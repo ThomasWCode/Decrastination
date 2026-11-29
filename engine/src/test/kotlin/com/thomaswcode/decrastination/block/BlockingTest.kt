@@ -186,13 +186,28 @@ class TeamsAutoSyncTest {
     private fun due(at: String, state: TeamsAutoSync.State = TeamsAutoSync.State(), syncedAt: String? = "2026-10-09T07:00", unlocked: Boolean = false) =
         TeamsAutoSync.due(Fixtures.at(at), LONDON, settings, state, syncedAt?.let(Fixtures::at), unlocked)
 
+    /** Whether an offer made at [offered] still stands at [at]. */
+    private fun stillWanted(at: String, offered: String = at, syncedAt: String? = null, noticedAt: String? = null, settings: Settings = this.settings) =
+        TeamsAutoSync.stillWanted(Fixtures.at(at), LONDON, settings, Fixtures.at(offered), syncedAt?.let(Fixtures::at), noticedAt?.let(Fixtures::at))
+
     @Test
     fun `an offer's banner running into quiet hours, or syncs switched off meanwhile, starts nothing`() {
-        assertTrue(TeamsAutoSync.stillWanted(Fixtures.at("2026-10-09T22:29"), LONDON, settings))
-        assertTrue(!TeamsAutoSync.stillWanted(Fixtures.at("2026-10-09T22:30"), LONDON, settings))
-        assertTrue(!TeamsAutoSync.stillWanted(Fixtures.at("2026-10-09T18:00"), LONDON, settings.copy(teamsAutoSync = false)))
+        assertTrue(stillWanted("2026-10-09T22:29"))
+        assertTrue(!stillWanted("2026-10-09T22:30"))
+        assertTrue(!stillWanted("2026-10-09T18:00", settings = settings.copy(teamsAutoSync = false)))
         // A morning one, before blocking's hours, still goes.
-        assertTrue(TeamsAutoSync.stillWanted(Fixtures.at("2026-10-09T07:30"), LONDON, settings))
+        assertTrue(stillWanted("2026-10-09T07:30"))
+    }
+
+    @Test
+    fun `Teams read while an offer's banner counts down, it starts nothing`() {
+        assertTrue(!stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05"))
+        // Read before the offer (a notice's comes soon after a sync), or never: it goes.
+        assertTrue(stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T17:59:50"))
+        assertTrue(stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = null))
+        // A notice newer than that read: it goes; one the read covered: not.
+        assertTrue(stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05", noticedAt = "2026-10-09T18:00:08"))
+        assertTrue(!stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05", noticedAt = "2026-10-09T17:59:55"))
     }
 
     @Test
@@ -250,7 +265,7 @@ class TeamsAutoSyncTest {
         assertEquals(TeamsAutoSync.Trigger.Noticed, noticed("2026-10-10T07:00", noticedAt = "2026-10-09T22:50", syncedAt = "2026-10-09T12:00"))
         assertEquals(TeamsAutoSync.Trigger.Noticed, noticed("2026-10-09T12:15", noticedAt = "2026-10-09T12:10", syncedAt = "2026-10-09T07:00"))
         // Delay 5 tapped: then, as a delayed one.
-        val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-10T12:11"))
+        val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-10T12:11"), offeredAt = Fixtures.at("2026-10-10T12:11"))
         assertNull(noticed("2026-10-10T12:14", noticedAt = "2026-10-10T12:10", state = delayed))
         assertEquals(TeamsAutoSync.Trigger.Delayed, noticed("2026-10-10T12:16", noticedAt = "2026-10-10T12:10", state = delayed))
         // Skip today: not today.
@@ -285,15 +300,44 @@ class TeamsAutoSyncTest {
 
     @Test
     fun `delay 5 min asks again then, and only then`() {
-        val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-09T17:00"))
+        val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-09T17:00"), offeredAt = Fixtures.at("2026-10-09T17:00"))
         assertNull(due("2026-10-09T17:04", delayed, syncedAt = "2026-10-09T12:00"))
         assertEquals(TeamsAutoSync.Trigger.Delayed, due("2026-10-09T17:05", delayed, syncedAt = "2026-10-09T12:00"))
     }
 
     @Test
+    fun `Teams read since a put-off sync was offered, it isn't offered again`() {
+        val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-10T12:01"), offeredAt = Fixtures.at("2026-10-10T12:00"))
+        // A sync of yours after Delay 5, or between the offer and the tap: nothing at its time, nor till three hours after the sync.
+        assertNull(due("2026-10-10T12:06", delayed, syncedAt = "2026-10-10T12:02"))
+        assertNull(due("2026-10-10T12:06", delayed, syncedAt = "2026-10-10T12:00:30"))
+        assertNull(due("2026-10-10T15:01", delayed, syncedAt = "2026-10-10T12:02", unlocked = true))
+        assertEquals(TeamsAutoSync.Trigger.Every3Hours, due("2026-10-10T15:02", delayed, syncedAt = "2026-10-10T12:02"))
+        // Read before the offer, however lately: it comes.
+        assertEquals(TeamsAutoSync.Trigger.Delayed, due("2026-10-10T12:06", delayed, syncedAt = "2026-10-10T11:59"))
+        // One put off by an older build, its offer's time not known: it comes.
+        assertEquals(TeamsAutoSync.Trigger.Delayed, due("2026-10-10T12:06", delayed.copy(delayedOfferAt = null), syncedAt = "2026-10-10T12:02"))
+        // One the widget didn't start, the same.
+        val offeredAt = Fixtures.at("2026-10-10T12:00")
+        val retried = TeamsAutoSync.retry(TeamsAutoSync.State(), TeamsAutoSync.offered(TeamsAutoSync.State(), offeredAt, LONDON, settings), offeredAt + 10_000L, offeredAt)
+        assertNull(due("2026-10-10T12:20", retried, syncedAt = "2026-10-10T12:02"))
+        assertEquals(TeamsAutoSync.Trigger.Delayed, due("2026-10-10T12:20", retried, syncedAt = "2026-10-10T11:59"))
+        // Offered next, nothing's put off.
+        assertNull(TeamsAutoSync.offered(delayed, Fixtures.at("2026-10-10T15:02"), LONDON, settings).delayedOfferAt)
+    }
+
+    @Test
+    fun `a notice newer than the read that dropped a put-off sync is still offered, once the delay is up`() {
+        val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-10T12:11"), offeredAt = Fixtures.at("2026-10-10T12:11"))
+        assertNull(noticed("2026-10-10T12:15", noticedAt = "2026-10-10T12:14", state = delayed, syncedAt = "2026-10-10T12:12"))
+        assertEquals(TeamsAutoSync.Trigger.Noticed, noticed("2026-10-10T12:16", noticedAt = "2026-10-10T12:14", state = delayed, syncedAt = "2026-10-10T12:12"))
+        assertNull(noticed("2026-10-10T12:16", noticedAt = "2026-10-10T12:10", state = delayed, syncedAt = "2026-10-10T12:12"))
+    }
+
+    @Test
     fun `skip today offers none till tomorrow, then as usual`() {
         // Skipped while a delay and the morning's offer stood: both go with the rest of the day's.
-        val before = TeamsAutoSync.delayed(TeamsAutoSync.State(morningUntil = Fixtures.at("2026-10-09T17:30")), Fixtures.at("2026-10-09T17:00"))
+        val before = TeamsAutoSync.delayed(TeamsAutoSync.State(morningUntil = Fixtures.at("2026-10-09T17:30")), Fixtures.at("2026-10-09T17:00"), offeredAt = Fixtures.at("2026-10-09T17:00"))
         val skipped = TeamsAutoSync.skipped(before, Fixtures.at("2026-10-09T17:00"), LONDON, settings)
         assertEquals("2026-10-09", skipped.skippedDay)
         assertNull(skipped.delayedUntil)
@@ -339,7 +383,7 @@ class TeamsAutoSyncTest {
 
     @Test
     fun `a sync the widget didn't start is offered again shortly, twice, then at its usual time`() {
-        fun failedAt(state: TeamsAutoSync.State, at: Long) = TeamsAutoSync.retry(state, TeamsAutoSync.offered(state, at, LONDON, settings), at)
+        fun failedAt(state: TeamsAutoSync.State, at: Long) = TeamsAutoSync.retry(state, TeamsAutoSync.offered(state, at, LONDON, settings), at, offeredAt = at)
         val at = Fixtures.at("2026-10-09T17:00")
         val first = failedAt(TeamsAutoSync.State(), at)
         // Not used up: the day's first-unlock sync, nor the three hours.
