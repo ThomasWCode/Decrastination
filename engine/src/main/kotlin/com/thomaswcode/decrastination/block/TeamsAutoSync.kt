@@ -11,7 +11,7 @@ import java.time.ZoneId
  * (22:30–07:00), a school day's hours as any other day's (D-105); and at an unlock in the hour and
  * a half after the morning briefing. Soon after Teams notifies you of assignments, too, within the
  * same hours (D-169). Any sync of Teams, yours or one of these, puts off every one of them but the
- * notice's for those three hours (D-169). Only while the phone is
+ * notice's for those three hours (D-169), and drops one put off that was offered before it. Only while the phone is
  * unlocked and in use, which the focus service knows; every one is announced first by a banner
  * counting down 10 s, with Delay 5 and Skip today, the skip taken back by the banner's Undo or
  * Settings' Resume (D-11). Pure.
@@ -32,6 +32,8 @@ object TeamsAutoSync {
         val retries: Int = 0,
         /** The day "Skip today" was tapped: no automatic sync is offered till the next (D-11). */
         val skippedDay: String? = null,
+        /** When the sync [delayedUntil] puts off was offered, or null where none is: Teams read since, it's dropped. */
+        val delayedOfferAt: Long? = null,
     )
 
     enum class Trigger { FirstUnlock, Every3Hours, Delayed, Morning, Noticed }
@@ -61,9 +63,13 @@ object TeamsAutoSync {
         val every = settings.teamsSyncEveryMin * 60_000L
         // Any sync this recent, yours included, puts off the timed ones (D-169).
         val recent = teamsSyncedAt != null && now - teamsSyncedAt < every
-        // Put off with "Delay 5": not before then, and then at once, though never at night.
+        // Put off with "Delay 5": not before then, and then at once, though never at night. Teams read since it was
+        // offered, it isn't needed: the usual rules from then (D-169).
         val delayed = state.delayedUntil
-        if (delayed != null) return if (now >= delayed && !BlockPolicy.isQuiet(now, zone, settings)) Trigger.Delayed else null
+        if (delayed != null) {
+            if (now < delayed) return null
+            if (!readSince(state.delayedOfferAt, teamsSyncedAt)) return if (!BlockPolicy.isQuiet(now, zone, settings)) Trigger.Delayed else null
+        }
         // The morning briefing's sync: at the next unlock in its hour and a half, school day or not.
         val morning = state.morningUntil
         if (unlocked && morning != null && now < morning && !recent && !BlockPolicy.isQuiet(now, zone, settings)) return Trigger.Morning
@@ -80,10 +86,17 @@ object TeamsAutoSync {
     }
 
     /**
-     * Whether an offer made a moment ago still stands when its banner runs out: automatic syncs
-     * still on, and not into quiet hours since.
+     * Whether an offer made a moment ago, at [offeredAt], still stands when its banner runs out:
+     * automatic syncs still on, not into quiet hours since, and Teams not read since, but for a
+     * notice newer than that read.
      */
-    fun stillWanted(now: Long, zone: ZoneId, settings: Settings): Boolean = settings.teamsAutoSync && !BlockPolicy.isQuiet(now, zone, settings)
+    fun stillWanted(now: Long, zone: ZoneId, settings: Settings, offeredAt: Long, teamsSyncedAt: Long?, noticedAt: Long?): Boolean {
+        if (!settings.teamsAutoSync || BlockPolicy.isQuiet(now, zone, settings)) return false
+        return !readSince(offeredAt, teamsSyncedAt) || (noticedAt != null && teamsSyncedAt != null && noticedAt > teamsSyncedAt)
+    }
+
+    /** Whether Teams was read after the offer made at [offeredAt]. */
+    private fun readSince(offeredAt: Long?, teamsSyncedAt: Long?): Boolean = offeredAt != null && teamsSyncedAt != null && teamsSyncedAt > offeredAt
 
     /** Within the hours automatic syncs may happen: outside quiet hours, a school day's as any other's (D-105). */
     fun allowed(now: Long, zone: ZoneId, settings: Settings): Boolean = !BlockPolicy.isQuiet(now, zone, settings)
@@ -98,6 +111,7 @@ object TeamsAutoSync {
         return state.copy(
             lastOfferedAt = now,
             delayedUntil = null,
+            delayedOfferAt = null,
             firstUnlockDay = if (afterFirstUnlockTime) today else state.firstUnlockDay,
             morningUntil = null,
             retries = 0,
@@ -105,15 +119,16 @@ object TeamsAutoSync {
     }
 
     /**
-     * The offer made at [now] came to nothing: the widget didn't start the sync (its sync service
+     * The offer made at [offeredAt] came to nothing at [now]: the widget didn't start the sync (its sync service
      * off, no answer). As things were [before] it, so the day's first-unlock sync isn't used up,
      * and offered again in [RETRY_MIN] minutes, as a delayed one is. After [RETRIES] such offers in
      * a row, the last ([offered]) stands, and the next comes at its usual time.
      */
-    fun retry(before: State, offered: State, now: Long): State =
-        if (before.retries >= RETRIES) offered else before.copy(delayedUntil = now + RETRY_MIN * 60_000L, retries = before.retries + 1)
+    fun retry(before: State, offered: State, now: Long, offeredAt: Long): State =
+        if (before.retries >= RETRIES) offered else before.copy(delayedUntil = now + RETRY_MIN * 60_000L, retries = before.retries + 1, delayedOfferAt = offeredAt)
 
-    fun delayed(state: State, now: Long, minutes: Int = 5): State = state.copy(delayedUntil = now + minutes * 60_000L)
+    /** The offer made at [offeredAt] put off at [now]. */
+    fun delayed(state: State, now: Long, offeredAt: Long, minutes: Int = 5): State = state.copy(delayedUntil = now + minutes * 60_000L, delayedOfferAt = offeredAt)
 
     /**
      * "Skip today" tapped at [now]: no automatic sync offered again till the next day, counted as

@@ -909,3 +909,14 @@ Your word of 24 Nov: "After selecting 'skip today' on the 10s countdown for the 
 2. **Undo and Resume are the same change** (`TeamsAutoSync.resumed`): only the day skipped is cleared. Undo then counts down 10 s again with *Delay 5* and *Skip today*, and its sync runs as any other's would.
 3. **The skip is kept at once**, not at the end of the 3 s, so one that's left alone stands even if the banner is taken away early (the service restarted, say).
 4. **No store's version raised**: nothing in `runtime.json` changes shape.
+
+## A put-off Teams sync dropped by a read (6.15.1, 29 Nov)
+
+Your report of 29 Nov: a sync put off with *Delay 5* still came after one you'd run by hand meanwhile. Your word, the cause and the fix put to you: "implement those fixes." D-169 is amended to it.
+
+#### Decided in building it
+
+1. **Counted from the offer, not the tap**: a read that ends between the banner's coming and *Delay 5* drops it too. The same comparison holds for a banner still counting down and for a sync the widget didn't start.
+2. **The five minutes stand either way**: nothing is offered before they're up, a notice newer than the read included; it's offered then.
+3. **A read just before the offer drops nothing**: a notice's sync may come minutes after one, and its *Delay 5* still brings it back.
+4. **A store's version raised** (`runtime.json` to 6), as 6.12.0 did, so the phone has the release before the server does (D-138). One put off by an older build has no offer's time, so it comes as it would have, once.

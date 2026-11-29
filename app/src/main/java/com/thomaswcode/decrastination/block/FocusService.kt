@@ -738,35 +738,34 @@ class FocusService : AccessibilityService() {
         if (banner.isShowing) return
         if (!inUse()) return
         val runtime = graph.runtime.value
-        // The widget's own times where it's been read since the app started: a sync it's just finished is known before the
-        // tasks' record of Teams has been read again.
-        val widget = graph.sync.teamsWidget.value
+        val offeredAt = graph.clock.now()
         val trigger = TeamsAutoSync.due(
-            now = graph.clock.now(),
+            now = offeredAt,
             zone = graph.clock.zone(),
             settings = graph.settings.value,
             state = runtime.teamsAuto,
-            teamsSyncedAt = listOfNotNull(graph.tasks.value.status(Source.Teams).dataAsOf, widget?.syncedAt).maxOrNull(),
+            teamsSyncedAt = teamsSyncedAt(),
             unlocked = SystemClock.elapsedRealtime() - unlockedAt < UNLOCK_WINDOW_MS,
-            noticedAt = widget?.noticedAt,
+            noticedAt = graph.sync.teamsWidget.value?.noticedAt,
         ) ?: if (force) TeamsAutoSync.Trigger.Delayed else return
         Log.i(TAG, "Offering an automatic Teams sync ($trigger)")
         banner.show(
             message = "Syncing Teams in %d s",
             seconds = BANNER_SECONDS,
-            onDelay = { scope.launch { graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now())) } } },
+            onDelay = { scope.launch { graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now(), offeredAt)) } } },
             onSkip = { scope.launch { graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.skipped(it.teamsAuto, graph.clock.now(), graph.clock.zone(), graph.settings.value)) } } },
             onUndo = { scope.launch { graph.resumeTeamsAutoSync() } },
             onTimeout = {
                 scope.launch {
                     // Ten seconds on, is it still a moment to take the screen? A call begun, or the
-                    // phone locked: offered again in five minutes, as Delay does. Quiet hours begun, or
-                    // automatic syncs switched off meanwhile: not now, counted as offered (BUG-P2-010).
+                    // phone locked: offered again in five minutes, as Delay does. Quiet hours begun,
+                    // automatic syncs switched off or Teams read meanwhile: not now, counted as offered
+                    // (BUG-P2-010, D-169).
                     if (!inUse()) {
-                        graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now())) }
+                        graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now(), offeredAt)) }
                         return@launch
                     }
-                    if (!force && !TeamsAutoSync.stillWanted(graph.clock.now(), graph.clock.zone(), graph.settings.value)) {
+                    if (!force && !TeamsAutoSync.stillWanted(graph.clock.now(), graph.clock.zone(), graph.settings.value, offeredAt, teamsSyncedAt(), graph.sync.teamsWidget.value?.noticedAt)) {
                         recordOffer()
                         return@launch
                     }
@@ -778,11 +777,17 @@ class FocusService : AccessibilityService() {
                     if (why == Sync.TEAMS_BUSY) return@launch
                     Log.w(TAG, "Automatic Teams sync didn't start: $why")
                     // Not started (its sync service off, no answer): offered again shortly, not in three hours.
-                    graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.retry(before, it.teamsAuto, graph.clock.now())) }
+                    graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.retry(before, it.teamsAuto, graph.clock.now(), offeredAt)) }
                 }
             },
         )
     }
+
+    /**
+     * When Teams was last read. The widget's own times where it's been read since the app started: a sync it's just
+     * finished is known before the tasks' record of Teams has been read again.
+     */
+    private fun teamsSyncedAt(): Long? = listOfNotNull(graph.tasks.value.status(Source.Teams).dataAsOf, graph.sync.teamsWidget.value?.syncedAt).maxOrNull()
 
     /** The phone on, unlocked, and not in a call: a moment the Teams sync may take the screen. */
     private fun inUse(): Boolean {
