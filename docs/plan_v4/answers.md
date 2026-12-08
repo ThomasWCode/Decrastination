@@ -920,3 +920,13 @@ Your report of 29 Nov: a sync put off with *Delay 5* still came after one you'd 
 2. **The five minutes stand either way**: nothing is offered before they're up, a notice newer than the read included; it's offered then.
 3. **A read just before the offer drops nothing**: a notice's sync may come minutes after one, and its *Delay 5* still brings it back.
 4. **A store's version raised** (`runtime.json` to 6), as 6.12.0 did, so the phone has the release before the server does (D-138). One put off by an older build has no offer's time, so it comes as it would have, once.
+
+## The banner's message starts the sync (6.16.0, 8 Dec)
+
+Your word of 8 Dec: "On the 10s countdown banner, allow clicking 'Syncing' text to start the sync immediately, skipping the countdown, similar to how 'Delay 5' delays it." D-11 is amended to it.
+
+#### Decided in building it
+
+1. **The whole message is the button**, not the word *Syncing* alone: a bigger thing to hit, as tall as the other two, pressed with their ripple. *Skipped for today* beside *Undo* does nothing.
+2. **A tap asks for the sync**, so it runs where the countdown's end would have dropped it: quiet hours begun, automatic syncs switched off or Teams read meanwhile. Locked or in a call, it's put off as ever.
+3. **Still the automatic sync**, started early: the widget rereads details as in any other (after three days, not one).
