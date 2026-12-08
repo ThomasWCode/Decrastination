@@ -755,20 +755,21 @@ class FocusService : AccessibilityService() {
             onDelay = { scope.launch { graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now(), offeredAt)) } } },
             onSkip = { scope.launch { graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.skipped(it.teamsAuto, graph.clock.now(), graph.clock.zone(), graph.settings.value)) } } },
             onUndo = { scope.launch { graph.resumeTeamsAutoSync() } },
-            onTimeout = {
+            onStart = { tapped ->
                 scope.launch {
-                    // Ten seconds on, is it still a moment to take the screen? A call begun, or the
-                    // phone locked: offered again in five minutes, as Delay does. Quiet hours begun,
-                    // automatic syncs switched off or Teams read meanwhile: not now, counted as offered
-                    // (BUG-P2-010, D-169).
+                    // Ten seconds on, or its message tapped: is it still a moment to take the screen?
+                    // A call begun, or the phone locked: offered again in five minutes, as Delay does.
+                    // Quiet hours begun, automatic syncs switched off or Teams read meanwhile: not now,
+                    // counted as offered (BUG-P2-010, D-169), unless a tap asked for it.
                     if (!inUse()) {
                         graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now(), offeredAt)) }
                         return@launch
                     }
-                    if (!force && !TeamsAutoSync.stillWanted(graph.clock.now(), graph.clock.zone(), graph.settings.value, offeredAt, teamsSyncedAt(), graph.sync.teamsWidget.value?.noticedAt)) {
+                    if (!force && !tapped && !TeamsAutoSync.stillWanted(graph.clock.now(), graph.clock.zone(), graph.settings.value, offeredAt, teamsSyncedAt(), graph.sync.teamsWidget.value?.noticedAt)) {
                         recordOffer()
                         return@launch
                     }
+                    if (tapped) Log.i(TAG, "The automatic Teams sync asked for by a tap on its banner")
                     // Counted as offered first, so the next look doesn't offer it again meanwhile.
                     val before = graph.runtime.value.teamsAuto
                     recordOffer()
