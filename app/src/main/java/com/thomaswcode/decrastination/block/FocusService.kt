@@ -756,7 +756,6 @@ class FocusService : AccessibilityService() {
             onSkip = { scope.launch { graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.skipped(it.teamsAuto, graph.clock.now(), graph.clock.zone(), graph.settings.value)) } } },
             onUndo = { scope.launch { graph.resumeTeamsAutoSync() } },
             onStart = { tapped ->
-                if (tapped) Log.i(TAG, "The automatic Teams sync started by a tap on its banner")
                 scope.launch {
                     // Ten seconds on, or its message tapped: is it still a moment to take the screen?
                     // A call begun, or the phone locked: offered again in five minutes, as Delay does.
@@ -770,6 +769,7 @@ class FocusService : AccessibilityService() {
                         recordOffer()
                         return@launch
                     }
+                    if (tapped) Log.i(TAG, "The automatic Teams sync asked for by a tap on its banner")
                     // Counted as offered first, so the next look doesn't offer it again meanwhile.
                     val before = graph.runtime.value.teamsAuto
                     recordOffer()

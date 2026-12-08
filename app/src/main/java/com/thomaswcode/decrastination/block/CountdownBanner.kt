@@ -21,8 +21,9 @@ import android.widget.TextView
  * The banner every automatic Teams sync shows first (Q21): at the top of the screen, counting
  * down 10 s, with **Delay 5** and **Skip today** (D-11). A tap on the message starts the sync at
  * once. Skip today leaves **Undo** on screen for 3 s, which takes the skip back and counts down
- * from the start again, with both buttons. A `TYPE_ACCESSIBILITY_OVERLAY` window, which an accessibility service may add without the overlay
- * permission; it looks like the Teams widget's own sync pill, which takes over once the sync starts.
+ * from the start again, with both buttons. A `TYPE_ACCESSIBILITY_OVERLAY` window, which an
+ * accessibility service may add without the overlay permission; it looks like the Teams widget's
+ * own sync pill, which takes over once the sync starts.
  */
 class CountdownBanner(private val service: AccessibilityService) {
 
