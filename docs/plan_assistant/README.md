@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan, not started, written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the twelve questions answered then (Q174 to Q185, [below](#the-questions)). Nothing here is built. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan, not started, written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Nothing here is built. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -46,18 +46,20 @@ Three decisions among those stay as they are:
 
 | Part | Where it is | Stage |
 |---|---|---|
-| The planner and slotter | `core/` `Planner.kt` (1,510 lines), `Slotter.kt` (502), `Plan.kt`, `SlotState.kt`, `Sittings.kt`, `Rebalance.kt` and their tests | unhooked in 1, deleted in 6 |
-| The Day tab, and the website's Day page | `DayScreen`, `DayGrid`, `DayDrag`, `MoveSheet`; `web/` `Day.tsx` | hidden in 1, deleted in 6 |
-| Work written to the calendar | `engine/calendar/CalendarWriter.kt`, `app/calendar/SlotCalendar.kt` | stopped in 1 |
-| Felix's messages about slots | `FelixRules.due`'s slot reasons: start, end, kept, day done | stopped in 1 |
-| Blocking by itself, earned free time, and the protection that guards them | `BlockPolicy`, `Focus`'s credit, `Protection`, `Watchdog` | stopped in 1, reshaped in 2 |
-| Pace and yields learned from slots | `learning.json`'s yields, `log.json`'s slots and days | 6 |
-| The week's review as it is: what it learns from slots, and its changes to the settings | `learn/Learning.kt`'s review, `enrich/ClaudeReviewer.kt` | 2 |
-| The mail brief's email, starred notes and drafts | the PC's skill, outside this repository | 3 |
+| The planner and slotter | `core/` `Planner.kt` (1,510 lines), `Slotter.kt` (502), `Plan.kt`, `SlotState.kt`, `Sittings.kt`, `Rebalance.kt` and their tests | 1 |
+| The Day tab, and the website's Day page | `DayScreen`, `DayGrid`, `DayDrag`, `MoveSheet`; `web/` `Day.tsx` | 1 |
+| Work written to the calendar | `engine/calendar/CalendarWriter.kt`, `app/calendar/SlotCalendar.kt` | 1, what stage 2's events can use of them kept |
+| Felix's messages about slots | `FelixRules.due`'s slot reasons: start, end, kept, day done | 1 |
+| Blocking by itself, earned free time, and the protection that guards them | `BlockPolicy`, `Focus`'s credit, `Protection`, `Watchdog` | 1; a session's blocking is built in 2 |
+| Pace and yields learned from slots | `learning.json`'s yields, `log.json`'s slots and days | 1 |
+| The week's review as it is: what it learns from slots, and its changes to the settings | `learn/Learning.kt`'s review, `enrich/ClaudeReviewer.kt` | 1; the week's note is built in 2 |
+| The mail brief's email, starred notes and drafts | the PC's skill, outside this repository | 6, when the app is first used |
+
+All of it in this repository is deleted in stage 1, not switched off there and deleted later: the app isn't used between the stages (Q186), so nothing is kept working only to be taken out at the end, and no later stage is built round code that's going.
 
 `FocusService` isn't deleted: besides blocking it runs the Teams sync's banner (`TeamsAutoSync`), AnkiDroid's counting (`AnkiWatch`) and settings changes whose wait is over, and it's what a focus session and the WhatsApp screen reader need.
 
-No store exists for slots alone. What's theirs sits inside `session.json`, `calendar.json`, `log.json` and `model.json`, so stage 6 raises those stores' versions with a migration each, tested from every earlier shape ([data-and-migrations.md](../plan_v4/data-and-migrations.md)).
+No store exists for slots alone. What's theirs sits inside `session.json`, `calendar.json`, `log.json` and `model.json`, so stage 1 raises those stores' versions with a migration each, tested from every earlier shape ([data-and-migrations.md](../plan_v4/data-and-migrations.md)).
 
 ## What stays
 
@@ -80,7 +82,7 @@ The calendar's events are all-day, written by the phone as slot events were, eac
 
 ### Focus sessions (A-2)
 
-A session is the timer with blocking on while it runs: started from a task or a step, or from Felix's offer. It ends at its time, when you end it, or when the task is done. There's no credit, nothing earned and nothing guarded: ending a session is always allowed, so device admin, the watchdog and the settings' waits lose their reason and go with the stage that builds this.
+A session is the timer with blocking on while it runs: started from a task or a step, or from Felix's offer. It ends at its time, when you end it, or when the task is done. There's no credit, nothing earned and nothing guarded: ending a session is always allowed, so device admin, the watchdog and the settings' waits lose their reason and go in stage 1, with the blocking they guarded. Between that stage and the one that builds this, nothing is blocked at all.
 
 ### Your pace (A-13)
 
@@ -94,7 +96,7 @@ Others of the same kind and class are what "similar" means, as the pace is keyed
 ### Weekly work, the widget and the week (Q181 to Q183)
 
 - **Weekly work** (D-124) is a task that returns: each Monday one task of your own with the week's total, due on its Sunday, with a start-by day like any other, its minutes counted by the timer or a session. A rule's days and session lengths go, as nothing places them; what falls short is dropped, as now. D-124 is amended that far and no further: its Sunday is shown as its due day, in Work and by the calendar's three events, but stays a plan and never a deadline. So the task is never overdue (the week closes and what's left is dropped), and it stays out of the record of deadlines met, Stats' on time or late with it.
-- **The widget** is a list of deadlines: the next tasks by due day, the overdue in red, each with ▶ to start the timer on it (a session from stage 2), and ↻. No headline, no ✓ and no "Then:" line, which were a slot's. Its warning strip stays. The timer counts a piece's minutes today (D-112), and with the planner unhooked there's no piece: so its move to a task or a step (A-2's amendment of D-112) is stage 1's, a step's own minutes or a task's left, and only a session's blocking waits for stage 2.
+- **The widget** is a list of deadlines: the next tasks by due day, the overdue in red, each with ▶ to start the timer on it (a session from stage 2), and ↻. No headline, no ✓ and no "Then:" line, which were a slot's. Its warning strip stays. The timer counts a piece's minutes today (D-112), and with the planner deleted there's no piece: so its move to a task or a step (A-2's amendment of D-112) is stage 1's, a step's own minutes or a task's left, and only a session's blocking waits for stage 2.
 - **The week** is a note of Felix's on Sunday evening, five lines at most: what was finished against its due day, and what's due next week with its start-by days. It changes no setting and learns nothing, which reverses D-71: what the review could change was the margin, undated minutes, the free-time ratio and the school day's hours, each the planner's or the blocker's and gone with them. D-123 stays in what's left of it: a note asked for midweek is of the week so far, and Sunday's still comes. Stats shows completions, on time or late, sessions' minutes by subject, Felix's messages by reason (A-11), and the pace with what you said that made it.
 
 ### Mail (A-5, A-7, A-8, A-10)
@@ -148,23 +150,29 @@ What makes him speak changes from slots to events: a deadline's start-by day rea
 
 ## The stages
 
-Each is a release, used before the next is started. Stage 1 alone removes what made the app unused, and it's the one that can be taken back: the planner's code stays where it is until stage 6.
+Each is a release, in the order that's simplest to build: what goes first, then each new part on what's left. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
 
-A merge deploys the server, and the phone and the server run the same rules, so a stage's build is installed on the phone before its merge wherever it changes what both run (stages 1, 2, 5 and 6) or a store (stages 3, 4 and 6; D-138). That's every stage after 0.
+- what's deleted is gone at once, and a screen that has lost what it showed is bare until its own stage: Stats, and no note of the week, from stage 1 to stage 2;
+- nothing is blocked from stage 1 to stage 2;
+- the mail brief goes on writing to you as it does until stage 6, beside the "Needs you" items stage 3 makes of the same mail.
+
+Two things hold at every stage all the same, as the app stays installed on a phone in daily use: no data is lost that this plan doesn't name as going, and the accessibility service is never taken down, the Teams sync's banner and AnkiDroid's counting being its work too.
+
+A merge deploys the server, and the phone and the server run the same rules, so a stage's build is installed on the phone before its merge wherever it changes what both run (stages 1, 2 and 5) or a store (stages 1, 3 and 4; D-138). That's every stage but 0 and 6.
 
 | Stage | What | On the phone |
 |---|---|---|
 | 0 | The unknowns: the backup's increments, the app's reach to the backup folder, WhatsApp's screen as the service sees it, a draft put into Gmail by IMAP, a PC paired as a client | a test build, nothing kept |
-| 1 | The cut: no messages about slots, no work in the calendar (what was written is removed), no blocking by itself; Day hidden; the widget a list of deadlines; the timer on a task or a step; weekly work a task that returns | installed before the merge; checked: silence where the nudges were, the calendar clean, nothing blocked, the widget's list and a timer started from it |
-| 2 | Start-by days, the all-day events, focus sessions; protection gone; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
+| 1 | The removal: the planner, the slotter and Day deleted, and with them Felix's messages about slots, work in the calendar (what was written is removed), blocking by itself, earned free time, protection, the week's review and all that's learned from slots; their stores migrated. What's left is made to stand without them: the widget a list of deadlines, the timer on a task or a step, weekly work a task that returns | installed before the merge; checked: every store read after its migration, the calendar clean, the service bound, the widget's list and a timer started from it |
+| 2 | Start-by days, the all-day events, focus sessions; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
-| 6 | The planner, the slotter and Day deleted; the stores migrated; the decisions and specs rewritten | installed before the merge; checked: every store read after its migration |
+| 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
 
 ## What could go wrong
 
-- **It becomes the work.** A change this size can be what's done instead of the work the app is for. Stage 1 is small on purpose, and each stage waits on the one before being used.
+- **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
 - **More noise, not less.** With no ceiling (Q179), every email and message is a chance to speak. The gate, the count and the ratings are how it's seen early; a ceiling is one line to add if they show it.
 - **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91): one is set before stage 5, and a job the server runs because the PC is away is counted like any other. The PC's jobs cost nothing a call and aren't under the cap, so they're recorded apart (above), not left unseen.
 - **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps every message, with none aged out (Q184): the whole history on the phone on 10 Dec 2026 was 22 MB as WhatsApp keeps it, against the box's 200 GB, so it costs nothing. They're kept out of the server's copies all the same, for their size there: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so each night's would hold the whole history again, against B2's free 10 GB. The messages are a copy of what the phone's backup holds, sent again whenever the server holds fewer than it should (above), so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
@@ -186,6 +194,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 - **Q183, the week's review and Stats**: *a short weekly note* of Felix's that changes no setting; Stats from completions, sessions and his messages.
 - **Q184, how long the server keeps a message**: asked first what it would cost in storage ("My worry is not about privacy if the box is hacked: it is about how much storage this will use"): nothing, at 22 MB for five years of them. Then *everything*, where the plan had 90 days. The phone keeps no history of its own to search: Felix searches the server's.
 - **Q185, the calendar's events**: the plan had one on the due day and a "start" one for work of two hours or more. Yours: "dont have all-day events on their start days. but for all events have all-day events for two days before due, one day before due and on the due day (as long as not completed by then). Start the event titles with 'DUE 2 DAYS: _' OR 'DUE TODAY: _' etc." And once the due day has passed: "the app should keep showing it as overdue. the calendar should show nothing unless the event's due date is resheduled for the future" (A-4).
+- **Q186, how the stages are used** (your word, unasked): "the app will not be used until all stages are complete, aside from any necessary testing, and stages do not need to leave the app tidy and ready-for-use." So what goes is deleted in stage 1, where the plan had it switched off there and deleted last; a stage is ordered by what's simplest to build; and the mail brief writes to you until the last.
 
 ## Still open
 
