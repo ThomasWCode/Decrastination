@@ -22,8 +22,8 @@ What you asked for instead is an assistant on the lines of OpenAI's dots (announ
 
 | A | What | Reverses or amends |
 |---|---|---|
-| A-1 | **No timed plan.** No slots, no day's allocation, no calendar events for work, no breaks laid, nothing learned from slots kept | D-21, D-22, D-25 to D-36, D-39 to D-44, D-108 to D-110, D-113 to D-118, D-122, D-124's placing |
-| A-2 | **Blocking only in a focus session**, one you start or one Felix offers and you accept (Q174). Nothing blocks by itself | D-55 ("gone and stay gone"), D-90's line on them, D-1's second half, D-45 to D-53 |
+| A-1 | **No timed plan.** No slots, no day's allocation, no calendar events for work, no breaks laid, nothing learned from slots kept | D-21, D-22, D-25 to D-36, D-39 to D-41, D-108 to D-110, D-113 to D-118, D-122, D-124's placing; D-42 amended (the calendar you made holds A-4's events, and nothing is pinned or taken by a move there) |
+| A-2 | **Blocking only in a focus session**, one you start or one Felix offers and you accept (Q174). Nothing blocks by itself | D-55 ("gone and stay gone"), D-90's line on them, D-1's second half, D-45 to D-53, D-54's first half (nothing earns now); D-112 amended (the timer is on a task or a step, and a session is one) |
 | A-3 | **Each dated task has a start-by day**, from its effort and the days left, shown in Work and told by Felix. Advice, never a plan | replaces `Plan.wontFit` |
 | A-4 | **Deadlines as all-day events in your calendar**: one on each dated task's due day, and a "start" one on its start-by day for work of two hours or more (a default of the plan's, not asked) | D-39 (the only events were slots) |
 | A-5 | **All of Gmail is read**, not the starred conversations alone; a starred one is still a task | D-10 |
@@ -34,6 +34,12 @@ What you asked for instead is an assistant on the lines of OpenAI's dots (announ
 | A-10 | **The mail brief is folded in** (Q178): it stops writing to you (its email, its starred notes, its drafts) and becomes the PC's worker, which reads the school's mail and runs the jobs it's given | new |
 | A-11 | **No ceiling on what Felix says unasked** (Q179), but a gate on the calls: plain rules decide what's put to him at all, and every message is counted | keeps D-58's "no daily ceiling", drops "only around scheduled work" |
 | A-12 | **Help starting**: on any task, its first ten minutes, what it needs gathered (the email, the assignment's text), and a focus session offered | extends AI-15 from a slot's piece to a task |
+
+Three decisions among those stay as they are:
+
+- **D-43**, the app never deletes an event of yours that it can tell from its own. Stage 1's removal of the slots' events and A-4's own events both go by it, with the fingerprints in `calendar.json`.
+- **D-44**, calendar events judged busy one by one (`EventJudge`). A busy event no longer takes time from a plan; it's still when Felix keeps quiet (D-58) and when a session isn't offered.
+- **D-56**, the blocker checked by hand on the phone: a focus session's blocking is.
 
 ## What goes
 
@@ -69,7 +75,7 @@ A session is the timer with blocking on while it runs: started from a task or a 
 
 ### Mail (A-5, A-7, A-8, A-10)
 
-The server already holds what it needs to read all of Gmail: IMAP with an app password (D-133, D-143), today asked only for starred conversations (`StarredConversations.list` in `GmailSource.kt`). The read widens to the inbox and the sent mail of the last weeks, headers first and a body only when a conversation may be waiting on you; Felix's tools search the rest on demand.
+The server already holds what it needs to read all of Gmail: IMAP with an app password (D-10), held there encrypted (D-133, D-143), today asked only for starred conversations (`StarredConversations.list` in `GmailSource.kt`). The read widens to the inbox and the sent mail of the last weeks, headers first and a body only when a conversation may be waiting on you; Felix's tools search the rest on demand.
 
 The school's mail has no API the app can use. The PC reads it through the browser it's signed in to, as the mail brief does today, and sends what it finds to the server as commands from a client paired like a phone.
 
@@ -83,9 +89,9 @@ Three readers, as none sees everything:
 
 - **Its notifications**, by a notification listener (the app has none today; the Teams widget does). Incoming messages as they arrive; nothing from a muted chat, nothing you send.
 - **Its nightly backup**, decrypted on the phone. Everything, both ways, with WhatsApp's own id for each message, up to a day late.
-- **Its screen while it's in front**, read by `FocusService`, whose configuration today reads content changes only in the browsers and, armed, three system apps. What you send, as you send it, and what you read with a chat open, for which no notification is posted.
+- **Its screen while it's in front**, read by `FocusService`, whose configuration today reads content changes only in Chrome and Brave and, armed, three system apps. What you send, as you send it, and what you read with a chat open, for which no notification is posted.
 
-A message from the first or third reader is provisional. The backup's row replaces it, matched by chat, sender, text and minute, so nothing is held three times. Felix doesn't say you haven't answered someone on the strength of provisional rows alone.
+A message from the first or third reader is provisional, and none is matched to the backup's rows one by one: a notification's time and a message's own can fall in different minutes, and two messages can be the same words in the same minute. A backup stands for everything up to its newest message instead. Once one is read, every provisional row older than that, less a few minutes' margin, is dropped and the backup's rows are what's held; a row inside the margin goes with the next night's. Between the two provisional readers, the same chat, sender and text within a few minutes is taken as one message, which can be wrong for a day and no longer. Felix doesn't say you haven't answered someone on the strength of provisional rows alone.
 
 Tried on the phone on 10 Dec 2026:
 
@@ -106,6 +112,8 @@ A linked device (the server joining the account as WhatsApp Web does) would see 
 
 The server keeps a queue of jobs. The PC's worker, a paired client, says it's there each minute and takes what's waiting; a job that needs thought (a deep read of the mail, research for a task) runs there under Claude Code. With the PC away the server runs the same job itself, through `ModelGateway` and under the cap, so nothing waits. Only a job that needs the school's mail waits for the PC, and says so.
 
+A job run on the PC makes no call to the API: it runs under Claude Code's own sign-in, so it costs nothing a call and the cap doesn't count it. It's put on record all the same. The worker reports each job's kind, length and outcome to the server, which keeps them beside the calls `model.json` records. D-142 is amended to that: the API is called from the server only, and the PC's jobs are the one piece of Claude's work outside `ModelGateway`.
+
 The app and the website show whether the PC is there. On the PC, a tray icon shows the worker idle, working ("don't close the lid") or unable to reach the server.
 
 ### Felix (A-8, A-11, A-12)
@@ -118,24 +126,26 @@ What makes him speak changes from slots to events: a deadline's start-by day rea
 
 Each is a release, used before the next is started. Stage 1 alone removes what made the app unused, and it's the one that can be taken back: the planner's code stays where it is until stage 6.
 
+A merge deploys the server, and the phone and the server run the same rules, so a stage's build is installed on the phone before its merge wherever it changes what both run (stages 1, 2 and 6) or a store (stages 3, 4 and 6; D-138).
+
 | Stage | What | On the phone |
 |---|---|---|
 | 0 | The unknowns: the backup's increments, the app's reach to the backup folder, WhatsApp's screen as the service sees it, a draft put into Gmail by IMAP, a PC paired as a client | a test build, nothing kept |
-| 1 | The cut: no messages about slots, no work in the calendar (what was written is removed), no blocking by itself; Day hidden | checked: silence where the nudges were, the calendar clean, nothing blocked |
-| 2 | Start-by days, the all-day events, focus sessions; protection gone | checked: events in the calendar, a session blocking and ending |
-| 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | checked: an item appearing and closing, a draft in Gmail |
-| 4 | WhatsApp's three readers and the messages' own storage | installed before the merge (D-138) |
+| 1 | The cut: no messages about slots, no work in the calendar (what was written is removed), no blocking by itself; Day hidden | installed before the merge; checked: silence where the nudges were, the calendar clean, nothing blocked |
+| 2 | Start-by days, the all-day events, focus sessions; protection gone | installed before the merge; checked: events in the calendar, a session blocking and ending |
+| 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
+| 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, and a backup taking their place |
 | 5 | Felix's tools, help starting, and what he says unasked | checked: a look-up, a start, a day's count |
-| 6 | The planner, the slotter and Day deleted; the stores migrated; the decisions and specs rewritten | installed before the merge (D-138) |
+| 6 | The planner, the slotter and Day deleted; the stores migrated; the decisions and specs rewritten | installed before the merge; checked: every store read after its migration |
 
 ## What could go wrong
 
 - **It becomes the work.** A change this size can be what's done instead of the work the app is for. Stage 1 is small on purpose, and each stage waits on the one before being used.
 - **More noise, not less.** With no ceiling (Q179), every email and message is a chance to speak. The gate, the count and the ratings are how it's seen early; a ceiling is one line to add if they show it.
-- **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91): one is set before stage 5, and a job the server runs because the PC is away is counted like any other.
-- **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79), and the server keeps a message for 90 days (a default of the plan's). [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
+- **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91): one is set before stage 5, and a job the server runs because the PC is away is counted like any other. The PC's jobs cost nothing a call and aren't under the cap, so they're recorded apart (above), not left unseen.
+- **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps a message for 90 days (a default of the plan's), and for that to be so of its copies too, the messages are kept out of them: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so a message in it would be kept for good. The messages are a copy of what the phone's backup holds and can be sent again, so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
 - **The screen reader.** It reads another app's layout, which changes. It fails without a word, and it must never take the accessibility service down: Android drops a service that crashes as it connects.
-- **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a table of their own on the server and a small cursor on the phone, with the backups and the resets taking both in.
+- **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small cursor store on the phone, which the backups take in; the resets clear both.
 - **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the worker fetches it.
 
 ## The questions
