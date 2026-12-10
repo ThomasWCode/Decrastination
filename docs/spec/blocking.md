@@ -1,0 +1,46 @@
+# Blocking
+
+What the blocker covers, what the accessibility service does, and the timer on a task or a step.
+Nothing is blocked: with no timed plan there's nothing to block for (D-171). The lists are kept for a focus session's blocking, the assistant plan's stage 2 ([plan_assistant/README.md](../plan_assistant/README.md), A-2).
+
+## The focus service
+
+`block/FocusService.kt` is an accessibility service (`res/xml/focus_service_config.xml`). It hears every app come to the front (window-state and windows-changed events), and covers nothing. Its work:
+- **AnkiDroid's counting** (NF-03, `block/AnkiWatch.kt`): its decks' counts read as it comes to the front and as it goes, so studying there is seen as work on its tasks ([sources.md](sources.md), [learning.md](learning.md)).
+- **The automatic Teams syncs**, offered with their 10-second banner while the phone is unlocked and in use (`block/TeamsAutoSync.kt`, `block/CountdownBanner.kt`; [sources.md](sources.md)). A notice of assignments the Teams widget saw is offered at once (D-169).
+- **Felix's look** every half minute, and at each unlock (LR-03, [felix.md](felix.md)). Once the phone sends commands, his look is the server's alone, its `looks` job each minute ([server.md](server.md) §Jobs).
+
+Setup's *This phone* says whether it's running, with *Open* to Android's accessibility settings where it isn't.
+Nothing guards it or the settings: every settings change applies at once (`settings/Preferences.kt`).
+
+## What's blocked
+
+`core/Blocklist.kt` holds the defaults; `Settings.blockedApps`, `blockedSites`, `checkedBrowsers` and `blockedBrowsers` hold the lists, edited in Settings → Blocking (the blocked apps first, then a search over the installed ones). The page is the phone's alone: the website doesn't show it. The defaults never hold calls, messages, study apps, maps and travel, banking, authenticators, AI assistants or health and support apps; any installed app can be added.
+- **Apps**: video and social apps (YouTube, TikTok's two builds, Netflix, BBC iPlayer, Twitch, Webtoon, Snapchat, Bluesky, Discord, LinkedIn).
+- **Sites**: the same services' sites. A site matches its subdomains, and an entry with a path matches its sub-paths (`Blocklist.blockedSite`).
+- **Browsers read for the sites**: Chrome and Brave, whose address bar (`<browser>:id/url_bar`) can be read.
+- **Browsers blocked outright**: Firefox (three builds) and Tor, whose address bars aren't read.
+
+`Focus.target` and `Focus.siteTarget` say what an app in front, or an address, comes to on the lists. Nothing calls them while nothing blocks.
+
+## A timer on a task or a step
+
+D-112; [plan_v4/answers.md](../plan_v4/answers.md) §The timer. **Start** runs a countdown in a silent notification (channel *Timer*) with **Stop**, counted down by Android's own chronometer, its tap opening the task's sheet.
+- **Its minutes**: on a step, the step's own at the pace learned (`TaskItem.plannedStepMinutes` by `Calibration.stepMultiplierFor`, your total shared out as given); on a task, what's left of it at the pace learned (`TaskItem.remaining`); at least one.
+- **Where it's started**: on a task's sheet, on each step still to do, or on the task where it has no steps; and on the widget, each task's ▶ (its first step still to do, else the task, `WidgetModel.startStep`), ■ while it runs on that task, with a pill "⏱ till 17:30", then "⏱ over".
+- **Your word you're on it**: something done on its task (`Looks.noteActivity`), and Felix is told of it beside its task ("timer on it since 17:02, 8 min left", `FelixRules.timerOn`).
+- **One at a time**: a Start replaces the one there is, and says so ("Timer moved from …"); a second on what it runs on restarts nothing ("The timer's already on it.").
+
+- **At its zero** an exact alarm says "Time's up" once (channel *Timer over*, popping up whatever the hour, so it's seen on silent too), and the running one is retitled "Over on: …", its counter running on as −mm:ss: its base stays at the zero throughout, so it carries on with a minus sign rather than starting again from nothing. "Time's up" stays only beside the timer it's about: a Start on another, a Stop or what it's on done takes it away (`TimerAlarms.keepsTimeUp`).
+- **It ends** by **Stop** (its notification's, the sheet's, the widget's ■), kept with its stop till the next Start; or by what it's on done, running or stopped: its step ticked, renamed or gone, or its task closed, hidden or gone. It's cleared then (`Focus.settleTimer`, at a tick, a completion, each change of the tasks, and at a start). An Undo doesn't restart it.
+- **Its minutes are counted on its task** (`TaskItem.workedMin`) as it stops, is replaced or ends: what it ran, at most twice its own, so one left running overnight doesn't count the night. They come off what's left of the task, and count towards a week of weekly work (D-124).
+- **It blocks nothing and teaches nothing**: the pace is learned from "How was it?" alone ([learning.md](learning.md)).
+- **On the website** it's started and stopped from a task's sheet, by the same commands (`StartTimer`, `StopTimer`). Its alarm and notifications stay the phone's, made to match what it hears. A browser that asked for pushes is told "Time's up" too (*When a timer ends*), opening Work.
+- **It's kept** in `session.json` (`SessionState.timer`, Focus's), not backed up. Its notifications and alarm are made to match it at each change and at a start (`block/TimerAlarms.kt`), so after a restart it's shown again, and a zero gone by meanwhile is told then, within half an hour of it. Later than that (the phone off over it, so its alarm went with a reboot) it's marked told without a word (`TimerAlarms.timely`). It runs on across midnight till it's stopped or what it's on is done; a reset leaves it.
+
+## Never break the phone
+
+- Nothing is covered, and no app's pages are acted on: the service only notes which app is in front.
+- The service must never crash as it connects: Android then drops it from the enabled list without a word.
+- A failure in one piece of its work is logged, never allowed to bring it down. A receiver's failure is logged too, not a crash, as a crash would take the service's connection with it (`TimerReceiver`).
+- Android can connect one instance twice, and can keep a stale connection after a crash: each connection is guarded, and a look that finds its connection gone ends it (`FocusService.tick`). Whether it really runs is its own connection's word in its process, else Android's list of bound services (`FocusService.isRunning`).

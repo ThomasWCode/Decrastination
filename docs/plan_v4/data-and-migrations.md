@@ -8,22 +8,20 @@ What's kept where, and how each change to stored data is made safely on a phone 
 |---|---|---|---|
 | `tasks.json` | the open tasks whole; finished ones as records, their text dropped a fortnight after they're finished; pairs told apart | Sync (Readings, Instructions, OwnTasks, Focus, Photos and Felix's acts write their own parts) | at each sync, tick or reading |
 | `instructions.json` | your changes and Felix's, read into values laid on the tasks (`TaskItem.mine`), each with who set it | Instructions | at each change |
-| `settings.json` | the settings in force (a change still waiting is in `protection.json`) | Protection | on a change |
+| `settings.json` | the settings in force | Preferences | on a change |
 | `runtime.json` | the daily runs, the last backup, Teams' auto-sync, the files found unreadable, the notifier's counts and held list | small owners | rarely |
-| `session.json` | credit, today's slots, slots being kept, the timer on a piece, photo checks under way, completions rewarded, what photo checks saw, a check's pages kept | Focus | every half minute |
-| `protection.json` | changes waiting, the override, the code's lock, the uptime mark | Protection | on a change |
-| `device.json` | what's only this phone's: the device admin's arming, the watchdog's finding, forced blocking | Protection and the watchdog | on a change |
+| `session.json` | the timer on a task or a step | Focus | as the timer starts and stops |
 | `sync.json` | this phone's pairing with the server, what's been sent it, the id Firebase reaches it by (5.11.0) | the replica | at each send, and as Firebase registers the phone |
 | `outbox.json` | commands the server hasn't answered | the commands and the replica | at each change, once the two keep in step by commands |
-| `model.json` | the month's usage, the last calls, failed readings, dropped-plan alerts, micro-plans | ModelGateway | at each call |
-| `anki.json` | Anki's readings, when AnkiDroid came to the front, the minutes worked in it | Focus (Anki's watch) | as AnkiDroid is used |
+| `model.json` | the month's usage, the last calls, failed readings, dropped-plan alerts | ModelGateway | at each call |
+| `anki.json` | Anki's readings, when AnkiDroid came to the front | Focus (Anki's watch) | as AnkiDroid is used |
 | `calendar.json` | the versions of its events the app wrote, what was written where, the calendars to clear, your answers about events | CalendarWriter | at each write |
 | `chat.json` | every message of yours and his with its kind; your read position; his state; the live window only | Conversation | at each message |
 | `chat-archive-<yyyy-MM>.json` | the messages past the window, a file a month, sent to the model only where a reply of yours quotes one, shown on scrolling back | Conversation | as the window moves |
 | `felix.json` | notes on tasks; reminders with their drafts | Conversation | as they're set, drafted, sent |
 | `memory.json` | facts and rules, each able to carry an until, a fact a task | Conversation | at each memory edit |
 | `gmail-writes.json` | the Gmail writes journaled and not yet made, and the receipts of those made, kept while their Undo stands | Sync (`GmailFinishes`) | at a finish, a try, an undo |
-| `log.json` | slots, completions, blocks, days, check-ins, reviews | Learning | at each slot and completion |
+| `log.json` | completions, check-ins, reviews, the weeks' records | Learning | at each completion |
 | `learning.json` | the calibration | Learning | at the review |
 | `school.json` | the school calendar | Instructions, and Conversation | rarely |
 
@@ -37,7 +35,7 @@ Every store has a version, and a change to its shape is a migration (D-94); no f
 2. **Migrations on the JSON, before decoding**: `Migration(from) { obj: JsonObject -> JsonObject }` (to `from + 1`), run in order by `JsonStore` as it loads (`data/Migration.kt`). Working on the JSON lets a migration rename, move or drop fields the new class no longer has.
 3. **The old file kept**: once migrated, the file it came from is kept as `<name>.v<from>` for a week from the migration, then let go at the next start that gets that far, and the new one written atomically. A clear or a reset takes the copies of what it clears with it (D-94).
 4. **One release, many stores.** A migration that moves fields between stores (`Move`) is made by `Stores` at start, before any service reads: it reads the old file, writes the new ones, and only then trims the old. A move guards on the files it writes, not the one it reads, so a failed first run doesn't run again over newer values; a move that decodes old files upgrades them through the store's migrations first.
-5. **Backups go through the same migrations.** A backup carries its parts' versions; restoring an older one migrates them first (`Backups.upgraded`), so a backup made before a change restores after it. A part a backup keeps of a store (your own tasks of `tasks.json`, the slots of `session.json`) is migrated as an object of only those fields, which its migrations must allow for; a field moved between stores is moved in a backup's parts too, which a test holds each new move to.
+5. **Backups go through the same migrations.** A backup carries its parts' versions; restoring an older one migrates them first (`Backups.upgraded`), so a backup made before a change restores after it. A part a backup keeps of a store (your own tasks of `tasks.json`, the reviews of `log.json`) is migrated as an object of only those fields, which its migrations must allow for; a field moved between stores is moved in a backup's parts too, which a test holds each new move to.
 6. **A raise with nothing to change** still happens where a type a store holds gains a field with a default (a step's `anyOrder`, a fact's `until`), so an older build sets the newer file aside whole rather than read it without the field. A type more than one store holds raises each store's version with it.
 7. **Unreadable stays recoverable.** `JsonStore`'s recovery (each field that reads on its own kept, the file set aside) runs after migration.
 8. **On the server the same.** Its stores are rows read by the same `JsonStore` with the same migrations (`server/SqliteBackend.kt`, [spec/storage-and-backups.md](../spec/storage-and-backups.md) §The store backend): the text before a migration is a row of `store_history` already, in place of `<name>.v<from>`, and one that can't be read is a row marked so. A release that raises a store's version is installed on the phone before its merge deploys the server (D-138).
@@ -83,6 +81,7 @@ Each store's migrations are listed in `data/Stores.kt`; the shapes they came fro
 - **6.11.0** (`EmptyTimetableMigration`): `tasks.json` raised to 6 for a timetable read with no lessons, held back while the last one is kept (`TaskState.emptyTimetable`, D-165), none in a file from before; not backed up, as the timetable isn't; the fixture `fixtures/stores/2026-11-21-6.11.0`.
 - **6.12.0** (`TeamsSkipMigration`): `runtime.json` raised to 5 for the day the Teams sync banner's *Skip today* was tapped (`TeamsAutoSync.State.skippedDay`, D-11), none in a file from before; not backed up, as `runtime.json` isn't; the fixture `fixtures/stores/2026-11-22-6.12.0`.
 - **6.15.1** (`TeamsDelayMigration`): `runtime.json` raised to 6 for when the Teams sync put off was offered (`TeamsAutoSync.State.delayedOfferAt`, D-169), not known in a file from before, whose put-off sync comes as it would have; the fixture `fixtures/stores/2026-11-29-6.15.1`.
+- **7.0.0** (`NoPlanMigration`, stage 1 of [the assistant plan](../plan_assistant/README.md), D-170, D-171): what was the planner's, the slots', the blocker's own, earned free time's, protection's, the week's review's changes, the photo check's and the home summary's taken out of every store that held it, the rest as it was. `session.json` to 6 (the timer alone, on its task or step); `log.json` to 5 (no slots, blocks, protection or days; reviews without their changes or summary; weeks without their slot counts); `anki.json` to 2; `model.json` to 2 (no micro-plans); `learning.json` to 2 (no yields or margins, the pace kept); `calendar.json` to 3 (the slots' events left to remove, by their fingerprints, D-43); `settings.json` to 5 (the planning, blocking and protection settings gone); `tasks.json` and `instructions.json` to 7 (the eight plan-only change types gone, with the minutes photo checks gave); `chat.json` to 15 and the archive's months to 14 (the kinds and actions of what's gone); `felix.json` to 4 (a reminder at a slot's start made one at its own time, or cancelled); `outbox.json` to 2 (the commands of what's gone dropped). `protection.json` and `device.json` are deleted at start, with their copies (`Stores.GONE`). Every step is idempotent; the fixture `fixtures/stores/2026-12-10-7.0.0`.
 
 ## Rolling back
 
