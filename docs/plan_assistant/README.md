@@ -91,7 +91,7 @@ Three readers, as none sees everything:
 - **Its nightly backup**, decrypted on the phone. Everything, both ways, with WhatsApp's own id for each message, up to a day late.
 - **Its screen while it's in front**, read by `FocusService`, whose configuration today reads content changes only in Chrome and Brave and, armed, three system apps. What you send, as you send it, and what you read with a chat open, for which no notification is posted.
 
-A message from the first or third reader is provisional, and none is matched to the backup's rows one by one: a notification's time and a message's own can fall in different minutes, and two messages can be the same words in the same minute. A backup stands for everything up to its newest message instead. Once one is read, every provisional row older than that, less a few minutes' margin, is dropped and the backup's rows are what's held; a row inside the margin goes with the next night's. Between the two provisional readers, the same chat, sender and text within a few minutes is taken as one message, which can be wrong for a day and no longer. Felix doesn't say you haven't answered someone on the strength of provisional rows alone.
+A message from the first or third reader is provisional, and none is matched to the backup's rows one by one: a notification's time and a message's own can fall in different minutes, and two messages can be the same words in the same minute. A backup stands for everything up to its newest message instead. Once one is read, every provisional row older than that, less a few minutes' margin, is dropped and the backup's rows are what's held, on the server only once those rows have reached it; a row inside the margin goes with the next night's. Between the two provisional readers, the same chat, sender and text within a few minutes is taken as one message, which can be wrong for a day and no longer. Felix doesn't say you haven't answered someone on the strength of provisional rows alone.
 
 Tried on the phone on 10 Dec 2026:
 
@@ -104,7 +104,7 @@ Not yet known, and stage 0's to find out:
 - whether the nightly increments decrypt the same way: if not, the backup is up to six days late and the screen reader carries more;
 - whether the app can read `Android/media/com.whatsapp/WhatsApp/Databases` with all-files access. The shell can; the app's own user, without the permission, sees the folder as empty.
 
-The key stays on the phone, in the app's encrypted settings, and the phone sends up only what the server lacks. The server says which is the newest message it holds, and the phone sends every message after that from the backup it has read, back to as far as the server keeps them. So a server that has lost its messages, or been rebuilt without them, is sent them all again at the phone's next read, with no cursor of the phone's own to move back.
+The key stays on the phone, in the app's encrypted settings, and the phone sends up only what the server lacks. The server says which is the newest message it holds from a backup, the provisional rows left out: they reach it through the day and are newer than any backup, so counting them would have the phone send nothing and the day's messages dropped with nothing in their place. The phone sends every message after that from the backup it has read, back to as far as the server keeps them. So a server that has lost its messages, or been rebuilt without them, is sent them all again at the phone's next read, with no cursor of the phone's own to move back.
 
 A linked device (the server joining the account as WhatsApp Web does) would see everything live. It isn't used: WhatsApp's help centre says linking to an unofficial client "may result in a temporary or permanent ban", and the number is your own. Exporting each chat by driving WhatsApp's screen was weighed too (Q175) and isn't used: one chat at a time, its whole history each time, and minutes of the phone taken.
 
@@ -134,7 +134,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 1 | The cut: no messages about slots, no work in the calendar (what was written is removed), no blocking by itself; Day hidden | installed before the merge; checked: silence where the nudges were, the calendar clean, nothing blocked |
 | 2 | Start-by days, the all-day events, focus sessions; protection gone | installed before the merge; checked: events in the calendar, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
-| 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, and a backup taking their place |
+| 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, and what he says unasked | installed before the merge; checked: a look-up, a start, a day's count |
 | 6 | The planner, the slotter and Day deleted; the stores migrated; the decisions and specs rewritten | installed before the merge; checked: every store read after its migration |
 
