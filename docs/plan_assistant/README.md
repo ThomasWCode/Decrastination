@@ -57,9 +57,16 @@ Three decisions among those stay as they are:
 
 All of it in this repository is deleted in stage 1, not switched off there and deleted later: the app isn't used between the stages (Q186), so nothing is kept working only to be taken out at the end, and no later stage is built round code that's going.
 
-`FocusService` isn't deleted: besides blocking it runs the Teams sync's banner (`TeamsAutoSync`), AnkiDroid's counting (`AnkiWatch`) and settings changes whose wait is over, and it's what a focus session and the WhatsApp screen reader need.
+`FocusService` isn't deleted: besides blocking it runs the Teams sync's banner (`TeamsAutoSync`) and AnkiDroid's counting (`AnkiWatch`), and it's what a focus session and the WhatsApp screen reader need.
 
-No store exists for slots alone. What's theirs sits inside `session.json`, `calendar.json`, `log.json` and `model.json`, so stage 1 raises those stores' versions with a migration each, tested from every earlier shape ([data-and-migrations.md](../plan_v4/data-and-migrations.md)).
+`protect/Watchdog.kt` goes, and Android holds two of its classes by name: `WatchdogWorker`, periodic work under a name of its own that every start of the app asks for again, and the device admin's `AdminReceiver`; `BootReceiver` calls the watchdog too. So stage 1:
+
+- cancels that work by its name, or WorkManager goes on trying every 15 minutes to make a class that's gone;
+- has the device admin given up before its build is installed, by disarming, which gives it up: a build without the receiver can't;
+- applies or drops each settings change still waiting, the worker being what applied them when due;
+- is checked with `private/tools/held_by_name.py` before it's built.
+
+No store exists for slots alone. What's theirs sits inside `session.json`, `calendar.json`, `log.json` and `model.json`, so stage 1 raises those stores' versions with a migration each, tested from every earlier shape ([data-and-migrations.md](../plan_v4/data-and-migrations.md)). `calendar.json`'s fingerprints aren't the slots' and are kept: the removal of the slots' events tells the copies a sync brought back by them (D-43), and A-4's events need them after. A migration runs when its store is first read, before that removal has run in the same build, so `calendar.json`'s keeps what the removal needs, the events still to remove with the fingerprints, and the removal lets the first go when it's done.
 
 ## What stays
 
@@ -150,7 +157,7 @@ What makes him speak changes from slots to events: a deadline's start-by day rea
 
 ## The stages
 
-Each is a release, in the order that's simplest to build: what goes first, then each new part on what's left. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
+Stages 1 to 5 are each a release, in the order that's simplest to build: what goes first, then each new part on what's left. Stage 0 is tests with nothing kept, and stage 6 the handover: a change to the PC's skill, and a PR of docs with no version raised. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
 
 - what's deleted is gone at once, and a screen that has lost what it showed is bare until its own stage: Stats, and no note of the week, from stage 1 to stage 2;
 - nothing is blocked from stage 1 to stage 2;
@@ -163,7 +170,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | Stage | What | On the phone |
 |---|---|---|
 | 0 | The unknowns: the backup's increments, the app's reach to the backup folder, WhatsApp's screen as the service sees it, a draft put into Gmail by IMAP, a PC paired as a client | a test build, nothing kept |
-| 1 | The removal: the planner, the slotter and Day deleted, and with them Felix's messages about slots, work in the calendar (what was written is removed), blocking by itself, earned free time, protection, the week's review and all that's learned from slots; their stores migrated. What's left is made to stand without them: the widget a list of deadlines, the timer on a task or a step, weekly work a task that returns | installed before the merge; checked: every store read after its migration, the calendar clean, the service bound, the widget's list and a timer started from it |
+| 1 | The removal: the planner, the slotter and Day deleted, and with them Felix's messages about slots, work in the calendar (what was written is removed), blocking by itself, earned free time, protection, the week's review and all that's learned from slots; their stores migrated. What's left is made to stand without them: the widget a list of deadlines, the timer on a task or a step, weekly work a task that returns | disarmed before the install, and installed before the merge; checked: every store read after its migration, the calendar clean with no copy left, the watchdog's work gone from WorkManager, no device admin, no settings change left waiting, the service bound, the widget's list and a timer started from it |
 | 2 | Start-by days, the all-day events, focus sessions; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
