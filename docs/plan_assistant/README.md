@@ -104,7 +104,7 @@ Not yet known, and stage 0's to find out:
 - whether the nightly increments decrypt the same way: if not, the backup is up to six days late and the screen reader carries more;
 - whether the app can read `Android/media/com.whatsapp/WhatsApp/Databases` with all-files access. The shell can; the app's own user, without the permission, sees the folder as empty.
 
-The key stays on the phone, in the app's encrypted settings, and the phone sends up only the messages added since its last read.
+The key stays on the phone, in the app's encrypted settings, and the phone sends up only what the server lacks. The server says which is the newest message it holds, and the phone sends every message after that from the backup it has read, back to as far as the server keeps them. So a server that has lost its messages, or been rebuilt without them, is sent them all again at the phone's next read, with no cursor of the phone's own to move back.
 
 A linked device (the server joining the account as WhatsApp Web does) would see everything live. It isn't used: WhatsApp's help centre says linking to an unofficial client "may result in a temporary or permanent ban", and the number is your own. Exporting each chat by driving WhatsApp's screen was weighed too (Q175) and isn't used: one chat at a time, its whole history each time, and minutes of the phone taken.
 
@@ -112,7 +112,7 @@ A linked device (the server joining the account as WhatsApp Web does) would see 
 
 The server keeps a queue of jobs. The PC's worker, a paired client, says it's there each minute and takes what's waiting; a job that needs thought (a deep read of the mail, research for a task) runs there under Claude Code. With the PC away the server runs the same job itself, through `ModelGateway` and under the cap, so nothing waits. Only a job that needs the school's mail waits for the PC, and says so.
 
-A job run on the PC makes no call to the API: it runs under Claude Code's own sign-in, so it costs nothing a call and the cap doesn't count it. It's put on record all the same. The worker reports each job's kind, length and outcome to the server, which keeps them beside the calls `model.json` records. D-142 is amended to that: the API is called from the server only, and the PC's jobs are the one piece of Claude's work outside `ModelGateway`.
+A job run on the PC makes no call to the API: it runs under Claude Code's own sign-in, so it costs nothing a call and the cap doesn't count it. It's put on record all the same. The worker reports each job's kind, length and outcome to the server, which keeps them beside the calls `model.json` records. D-142 is amended to that: the API is called from the server only (an unpaired phone still asking by itself, D-143), and the PC's jobs are the one piece of Claude's work outside `ModelGateway`.
 
 The app and the website show whether the PC is there. On the PC, a tray icon shows the worker idle, working ("don't close the lid") or unable to reach the server.
 
@@ -126,7 +126,7 @@ What makes him speak changes from slots to events: a deadline's start-by day rea
 
 Each is a release, used before the next is started. Stage 1 alone removes what made the app unused, and it's the one that can be taken back: the planner's code stays where it is until stage 6.
 
-A merge deploys the server, and the phone and the server run the same rules, so a stage's build is installed on the phone before its merge wherever it changes what both run (stages 1, 2 and 6) or a store (stages 3, 4 and 6; D-138).
+A merge deploys the server, and the phone and the server run the same rules, so a stage's build is installed on the phone before its merge wherever it changes what both run (stages 1, 2, 5 and 6) or a store (stages 3, 4 and 6; D-138). That's every stage after 0.
 
 | Stage | What | On the phone |
 |---|---|---|
@@ -135,7 +135,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 2 | Start-by days, the all-day events, focus sessions; protection gone | installed before the merge; checked: events in the calendar, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, and a backup taking their place |
-| 5 | Felix's tools, help starting, and what he says unasked | checked: a look-up, a start, a day's count |
+| 5 | Felix's tools, help starting, and what he says unasked | installed before the merge; checked: a look-up, a start, a day's count |
 | 6 | The planner, the slotter and Day deleted; the stores migrated; the decisions and specs rewritten | installed before the merge; checked: every store read after its migration |
 
 ## What could go wrong
@@ -143,9 +143,9 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 - **It becomes the work.** A change this size can be what's done instead of the work the app is for. Stage 1 is small on purpose, and each stage waits on the one before being used.
 - **More noise, not less.** With no ceiling (Q179), every email and message is a chance to speak. The gate, the count and the ratings are how it's seen early; a ceiling is one line to add if they show it.
 - **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91): one is set before stage 5, and a job the server runs because the PC is away is counted like any other. The PC's jobs cost nothing a call and aren't under the cap, so they're recorded apart (above), not left unseen.
-- **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps a message for 90 days (a default of the plan's), and for that to be so of its copies too, the messages are kept out of them: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so a message in it would be kept for good. The messages are a copy of what the phone's backup holds and can be sent again, so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
+- **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps a message for 90 days (a default of the plan's), and for that to be so of its copies too, the messages are kept out of them: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so a message in it would be kept for good. The messages are a copy of what the phone's backup holds, sent again whenever the server holds fewer than it should (above), so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
 - **The screen reader.** It reads another app's layout, which changes. It fails without a word, and it must never take the accessibility service down: Android drops a service that crashes as it connects.
-- **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small cursor store on the phone, which the backups take in; the resets clear both.
+- **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small store on the phone for the provisional rows and the last backup read, which the backups take in; the resets clear both.
 - **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the worker fetches it.
 
 ## The questions
