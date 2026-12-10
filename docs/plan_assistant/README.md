@@ -22,7 +22,7 @@ What you asked for instead is an assistant on the lines of OpenAI's dots (announ
 
 | A | What | Reverses or amends |
 |---|---|---|
-| A-1 | **No timed plan.** No slots, no day's allocation, no calendar events for work, no breaks laid, nothing learned from slots kept | D-21, D-22, D-25 to D-36, D-39 to D-41, D-108 to D-110, D-113 to D-118, D-122, D-124's placing; D-42 amended (the calendar you made holds A-4's events, and nothing is pinned or taken by a move there) |
+| A-1 | **No timed plan.** No slots, no day's allocation, no calendar events for work, no breaks laid, nothing learned from slots kept | D-21, D-22, D-25 to D-36, D-39 to D-41, D-108 to D-110, D-113 to D-118, D-122, D-124's placing, with a rule's days and session lengths (Q181); D-71 (Q183); D-42 amended (the calendar you made holds A-4's events, and nothing is pinned or taken by a move there) |
 | A-2 | **Blocking only in a focus session**, one you start or one Felix offers and you accept (Q174). Nothing blocks by itself | D-55 ("gone and stay gone"), D-90's line on them, D-1's second half, D-45 to D-53, D-54's first half (nothing earns now); D-112 amended (the timer is on a task or a step, and a session is one) |
 | A-3 | **Each dated task has a start-by day**, from its effort and the days left, shown in Work and told by Felix. Advice, never a plan | replaces `Plan.wontFit` |
 | A-4 | **Deadlines as all-day events in your calendar** (Q185): three for each dated task, two days before it's due, the day before and on the day, each titled by how near it is; none on a start-by day, and none once the due day has passed | D-39 (the only events were slots) |
@@ -86,16 +86,16 @@ A session is the timer with blocking on while it runs: started from a task or a 
 
 Today the pace is a multiplier for each kind and class of work, learned from the minutes of slots kept, and for untimed work from your answer to "How was it?" alone ([learning.md](../spec/learning.md)). With no slots the first is gone, and nothing takes its place: a session's minutes teach nothing. What you say is what's left (Q180):
 
-- the answer to "How was it?", as now: *harder* 10 % up, *easier* 10 % down;
+- the answer to "How was it?": *harder* 10 % up, *easier* 10 % down, as an untimed completion's is now. Today's 5 % is for work a kept slot timed, and none is timed that way again;
 - what you tell Felix of a task, "going to need longer for that": with a figure of yours ("twice as long"), the pace of its kind and class moves by it, within today's bounds of 0.5 and 3.0; with none, as a *harder* does (a default of the plan's).
 
 Others of the same kind and class are what "similar" means, as the pace is keyed today. It still stretches only the app's own estimates (D-4, D-35): minutes you give the task itself are kept as given. It learns slowly, a few answers a month where a slot gave one for each piece, so an estimate is mostly its reading's. The chat's schema is near the size the API will compile, so this is said through a field it has or a call of its own, settled in stage 5 with a live compile.
 
 ### Weekly work, the widget and the week (Q181 to Q183)
 
-- **Weekly work** (D-124) is a task that returns: each Monday one task of your own with the week's total, due on its Sunday, with a start-by day like any other, its minutes counted by the timer or a session. A rule's days and session lengths go, as nothing places them; what falls short is dropped, as now.
-- **The widget** is a list of deadlines: the next tasks by due day, the overdue in red, each with ▶ to start the timer on it (a session from stage 2), and ↻. No headline, no ✓ and no "Then:" line, which were a slot's. Its warning strip stays.
-- **The week** is a note of Felix's on Sunday evening, five lines at most: what was finished against its due day, and what's due next week with its start-by days. It changes no setting and learns nothing. Stats shows completions, on time or late, sessions' minutes by subject, Felix's messages by reason (A-11), and the pace with what you said that made it.
+- **Weekly work** (D-124) is a task that returns: each Monday one task of your own with the week's total, due on its Sunday, with a start-by day like any other, its minutes counted by the timer or a session. A rule's days and session lengths go, as nothing places them; what falls short is dropped, as now. D-124 is amended that far and no further: its Sunday is shown as its due day, in Work and by the calendar's three events, but stays a plan and never a deadline. So the task is never overdue (the week closes and what's left is dropped), and it stays out of the record of deadlines met, Stats' on time or late with it.
+- **The widget** is a list of deadlines: the next tasks by due day, the overdue in red, each with ▶ to start the timer on it (a session from stage 2), and ↻. No headline, no ✓ and no "Then:" line, which were a slot's. Its warning strip stays. The timer counts a piece's minutes today (D-112), and with the planner unhooked there's no piece: so its move to a task or a step (A-2's amendment of D-112) is stage 1's, a step's own minutes or a task's left, and only a session's blocking waits for stage 2.
+- **The week** is a note of Felix's on Sunday evening, five lines at most: what was finished against its due day, and what's due next week with its start-by days. It changes no setting and learns nothing, which reverses D-71: what the review could change was the margin, undated minutes, the free-time ratio and the school day's hours, each the planner's or the blocker's and gone with them. D-123 stays in what's left of it: a note asked for midweek is of the week so far, and Sunday's still comes. Stats shows completions, on time or late, sessions' minutes by subject, Felix's messages by reason (A-11), and the pace with what you said that made it.
 
 ### Mail (A-5, A-7, A-8, A-10)
 
@@ -155,7 +155,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | Stage | What | On the phone |
 |---|---|---|
 | 0 | The unknowns: the backup's increments, the app's reach to the backup folder, WhatsApp's screen as the service sees it, a draft put into Gmail by IMAP, a PC paired as a client | a test build, nothing kept |
-| 1 | The cut: no messages about slots, no work in the calendar (what was written is removed), no blocking by itself; Day hidden; the widget a list of deadlines; weekly work a task that returns | installed before the merge; checked: silence where the nudges were, the calendar clean, nothing blocked, the widget's list |
+| 1 | The cut: no messages about slots, no work in the calendar (what was written is removed), no blocking by itself; Day hidden; the widget a list of deadlines; the timer on a task or a step; weekly work a task that returns | installed before the merge; checked: silence where the nudges were, the calendar clean, nothing blocked, the widget's list and a timer started from it |
 | 2 | Start-by days, the all-day events, focus sessions; protection gone; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
