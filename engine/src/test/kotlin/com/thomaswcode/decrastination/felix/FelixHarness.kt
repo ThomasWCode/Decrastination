@@ -4,7 +4,6 @@ import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.core.About
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionStatus
@@ -15,7 +14,6 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.data.SecretCipher
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.enrich.KeyProblem
@@ -25,7 +23,6 @@ import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Learning
 import com.thomaswcode.decrastination.notify.NoticeId
 import com.thomaswcode.decrastination.notify.Notices
-import com.thomaswcode.decrastination.plan.Planning
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.tasks.Instructions
 import java.io.File
@@ -36,7 +33,6 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -49,7 +45,7 @@ import okhttp3.mockwebserver.QueueDispatcher
 
 /**
  * Felix's service on temporary stores (docs/plan_v4/architecture.md §The rules), for the flows' tests: the real stores,
- * gateway, focus, plan and outbox, and his calls through the real readers, answered by a stand-in for
+ * gateway, focus and outbox, and his calls through the real readers, answered by a stand-in for
  * Claude's API ([server]). Android is a list of what it was asked ([ports]); the other owners
  * ([owners]: your own tasks, your instructions and the calendar's answers) do, simply, what AppGraph's
  * functions do. For the chat's eval ([com.thomaswcode.decrastination.enrich.EvalRunTest]): the stores
@@ -86,23 +82,13 @@ class FelixHarness(
 
     /** Whether the server writes what he says by himself and asks Claude, the phone keeping in step by commands (D-142). */
     @Volatile var byServer = false
-    val focus: Focus = Focus(stores.tasks, stores.settings, stores.session, stores.learning, stores.protection, stores.log, clock) { state, s, now -> planning.plan(state, s, now) }
-    val planning: Planning = Planning(
-        stores.tasks, stores.settings, stores.session, stores.learning, stores.model, stores.log, stores.instructions, stores.school, clock, scope, gateway,
-        calendarTime = { calendar(stores) },
-        calendarChanges = emptyFlow<Unit>(),
-        sweep = {},
-        hooks = emptyList(),
-        profile = { conversation.profile(it) },
-        draftAhead = { _, _ -> },
-        onFailure = { throw it },
-    )
+    val focus: Focus = Focus(stores.tasks, stores.settings, stores.session, stores.learning, stores.log, clock)
     /** Android's notifications, as the morning's briefing posts what the night held back to them. */
     val notices: Notices = Shown()
     val outbox = Outbox(stores.chat, stores.chatArchive, stores.settings, notices, ports, { chatOnScreen }, { chatSeen }, clock)
     val conversation: Conversation = Conversation(
         stores.tasks, stores.settings, stores.learning, stores.log, stores.instructions, stores.chat, stores.school, stores.memory, stores.felix,
-        clock, scope, gateway, notices, focus, planning, ports, outbox, owners,
+        clock, scope, gateway, notices, focus, ports, outbox, owners,
         calendarTime = { calendar(stores) },
         answered = { message, words -> looks.answered(message, words) },
         draftReminders = { now -> looks.draftReminders(now) },
@@ -125,7 +111,7 @@ class FelixHarness(
     /** The sources his `sync` asked to read (G2), in order. */
     val synced: MutableList<Set<Source>> = Collections.synchronizedList(mutableListOf())
     val looks: Looks = Looks(
-        stores.tasks, stores.settings, stores.model, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, planning, ports, outbox,
+        stores.tasks, stores.settings, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, ports, outbox,
         calendarTime = { calendar(stores) },
         profile = { conversation.profile(it) },
         remember = { conversation.remember(it) },
@@ -140,7 +126,7 @@ class FelixHarness(
      * answers to his questions handed to [looks] once read: what [readInstructions] has his flows use.
      */
     val instructions: Instructions = Instructions(
-        stores.instructions, stores.tasks, stores.settings, stores.session, stores.school, stores.chat, clock, scope, gateway, focus, planning,
+        stores.instructions, stores.tasks, stores.school, stores.chat, clock, scope, gateway,
         calendarTime = { calendar(stores) },
         profile = { conversation.profile() },
         reread = {},
@@ -149,12 +135,6 @@ class FelixHarness(
         question = { looks.questionFor(it) },
         byServer = { byServer },
     )
-
-    /** [key]'s piece kept as Day's Done keeps it ([Focus.keepSlot]), with [extraMin] more and a [photo]. */
-    suspend fun focusKeep(key: String, extraMin: Int = 0, photo: Boolean = false): Boolean = focus.keepSlot(key, extraMin, photo)
-
-    /** [key]'s last piece kept since [since] taken back, as Day's Undo does ([Focus.unkeepSlot]). */
-    suspend fun focusUnkeep(key: String, since: Long): Boolean = focus.unkeepSlot(key, since)
 
     /** How work went, as it was put on record ([Looks.answered]): the task, when it was done, the answer. */
     val assessed: MutableList<Triple<String, Long, String>> = Collections.synchronizedList(mutableListOf())
@@ -354,19 +334,6 @@ class FelixHarness(
 
         override suspend fun restoreTaskPhoto(taskId: String, photo: TaskPhoto?) {
             stores.tasks.update { s -> s.copy(tasks = s.tasks.map { if (it.id == taskId) it.copy(photo = photo) else it }) }
-        }
-
-        /** The photo checks Felix handed on (6.9.0): the piece, the student's word and how many pages, each answered [checkAnswer]. */
-        val checked: MutableList<Triple<Chunk, String, Int>> = Collections.synchronizedList(mutableListOf())
-        var checkAnswer = "Not yet: Q6-10 aren't shown."
-
-        /** Whether a check fails, as a call with no connection does. */
-        var checkFails = false
-
-        override suspend fun checkPhotos(jpegs: List<ByteArray>, piece: Chunk, takenAt: Long, record: SlotRef?, said: String): String {
-            checked += Triple(piece, said, jpegs.size)
-            check(!checkFails) { "no connection" }
-            return checkAnswer
         }
 
         /** Your answer to his question, kept to be read, as `Instructions.addInstruction` keeps one. */

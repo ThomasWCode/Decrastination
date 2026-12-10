@@ -26,19 +26,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thomaswcode.decrastination.AppGraph
-import com.thomaswcode.decrastination.calendar.SlotCalendar
+import com.thomaswcode.decrastination.calendar.PhoneCalendar
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.learn.CalendarReader
+import com.thomaswcode.decrastination.learn.CalendarTime
 import kotlinx.coroutines.launch
 
-/** How to make the calendar the plan is written to: one the app made itself wouldn't leave the phone. */
+/** How to make the calendar the app's events are written to: one the app made itself wouldn't leave the phone. */
 private const val HOW =
     "Create a calendar called Decrastination at calendar.google.com (Settings → Add calendar → Create new calendar), wait a minute for it to appear below, then pick it. " +
         "If Google Calendar gives it default notifications, turn them off there: the app's events carry none."
 
 /**
  * The calendars (NF-07, DX-13; Settings → Calendar since UI-11): the permission, and the one the
- * plan's next seven days of slots are written to, picked from those events can be added to
+ * app's events are written to, picked from those events can be added to
  * ([choosing]); which are read for busy time, each with a tick ([reading]), the one written to
  * never; and how far each goes. Saved at once, as they're picked.
  */
@@ -48,8 +49,8 @@ fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = tru
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
     val canRead = remember(refresh) { CalendarReader.allowed(activity) }
-    val canWrite = remember(refresh) { SlotCalendar.allowed(activity) }
-    val calendars = remember(refresh, canRead) { runCatching { SlotCalendar.calendars(activity) }.getOrDefault(emptyList()) }
+    val canWrite = remember(refresh) { PhoneCalendar.allowed(activity) }
+    val calendars = remember(refresh, canRead) { runCatching { PhoneCalendar.calendars(activity) }.getOrDefault(emptyList()) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         refresh++
         scope.launch { graph.sync.refreshCalendar() }
@@ -65,12 +66,12 @@ fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = tru
 
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         if (!canRead || !canWrite) {
-            Note(if (canRead) "Writing your plan to a calendar needs the calendar's write permission." else "Choosing calendars needs the calendar's permissions.")
+            Note(if (canRead) "Writing the app's events to a calendar needs the calendar's write permission." else "Choosing calendars needs the calendar's permissions.")
             TextButton(onClick = { ask.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) }) { Text("Allow") }
         }
         if (!canRead) return@Column
         if (choosing) {
-            Text("Your plan in Google Calendar", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+            Text("The app's events in Google Calendar", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
             Note(HOW)
             Choice("None: not written", settings.calendarWriteId == null) { change { it.copy(calendarWriteId = null) } }
             calendars.filter { it.writable }.forEach { calendar ->
@@ -90,10 +91,7 @@ fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = tru
                     }
                 }
             }
-            Note(
-                "Read from today as far as the plan goes, ${com.thomaswcode.decrastination.core.Planner.MAX_HORIZON_DAYS} days; each event's verdict is on its sheet in Day. " +
-                    "The plan's slots are written for the next ${com.thomaswcode.decrastination.calendar.SlotCalendarDiff.DAYS} days.",
-            )
+            Note("Read from today, ${CalendarTime.HORIZON_DAYS} days ahead.")
         }
     }
 }

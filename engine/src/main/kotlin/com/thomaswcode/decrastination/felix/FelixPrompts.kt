@@ -2,18 +2,10 @@ package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.core.ChatHistory
 import com.thomaswcode.decrastination.core.ChatMessage
-import com.thomaswcode.decrastination.core.EarnsBy
-import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.Plan
-import com.thomaswcode.decrastination.core.Rebalance
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.Slot
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.data.PieceTimer
-import com.thomaswcode.decrastination.data.SlotOutcome
-import com.thomaswcode.decrastination.data.SlotRecord
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.enrich.TaskText
 import java.time.Instant
@@ -28,7 +20,7 @@ import java.util.Locale
  */
 object FelixPrompts {
     /** Why a message is written. */
-    enum class Reason { SlotStart, SlotEnd, SlotKept, DayDone, Morning, Question, Completions, Summary, Reply, CheckIn, Reminder }
+    enum class Reason { Morning, Question, Completions, Reply, CheckIn, Reminder }
 
     /**
      * Who he is to them (docs/spec/felix.md §Who he is, D-120), the first words of both his prompts, as [settings] name and
@@ -100,21 +92,24 @@ What you write has two jobs, and the second matters as much as the first: tell t
     /** A task's ticked steps he's told, at most: the last of them. */
     const val DONE_STEPS = 3
 
-    /** A piece's task's own text, as he's told it, at most (D-93): as much as a piece's first steps are read from. */
+    /** A task's own text, as he's told it, at most (D-93). */
     const val TEXT = 1_500
 
+    /** Tasks due soon he's told of in the morning, at most: the soonest. */
+    const val DUE_SOON = 12
+
     /**
-     * A running [timer] on a piece (D-112) as he's told it beside its piece: "timer on it since 17:02, 8 min left",
+     * A running [timer] on a task or a step (D-112) as he's told it beside its task: "timer on it since 17:02, 8 min left",
      * "…, its time just up" or "…, 12 min over".
      */
-    fun timerOn(timer: PieceTimer, now: Long, zone: ZoneId): String = "timer on it since ${Instant.ofEpochMilli(timer.startedAt).atZone(zone).format(CLOCK)}, " + when {
+    fun timerOn(timer: TaskTimer, now: Long, zone: ZoneId): String = "timer on it since ${Instant.ofEpochMilli(timer.startedAt).atZone(zone).format(CLOCK)}, " + when {
         timer.leftMin(now) > 0 -> "${timer.leftMin(now)} min left"
         timer.overMin(now) == 0 -> "its time just up"
         else -> "${timer.overMin(now)} min over"
     }
 
-    /** A running [timer] on a piece other than the one he's told of, in a line of its own: "Timer running on Essay: Plan since 17:02, 8 min left". */
-    fun timerLine(timer: PieceTimer, now: Long, zone: ZoneId): String = "Timer running on ${timer.label}" + timerOn(timer, now, zone).removePrefix("timer on it")
+    /** A running [timer] on a task other than the one he's told of, in a line of its own: "Timer running on Essay: Plan since 17:02, 8 min left". */
+    fun timerLine(timer: TaskTimer, now: Long, zone: ZoneId): String = "Timer running on ${timer.label}" + timerOn(timer, now, zone).removePrefix("timer on it")
 
     private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
     private val NOW = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.UK)
@@ -131,62 +126,46 @@ What you write has two jobs, and the second matters as much as the first: tell t
         ${who(settings)} You text them about it: every word you write lands on their phone as a text from you, so write like you're texting them, tonight, about this.
 
 """ + REGISTER.prependIndent("        ") + "\n\n" + FEELING.prependIndent("        ") + "\n\n" + PAIRS.prependIndent("        ") + "\n" + """
-        What the app shows you: first the story of today so far, in order, with what they said and how you felt as you texted; then how you may feel, at most; then your diary of the last days and their week's check-in, which you know and don't bring up unless it helps tonight; then the details, for when you need a fact (the piece, its task's own text, when it's due, what's left today, your texts before today). Write from the story.
+        What the app shows you: first the story of today so far, in order, with what they said and how you felt as you texted; then how you may feel, at most; then your diary of the last days and their week's check-in, which you know and don't bring up unless it helps tonight; then the details, for when you need a fact (the task, its own text, when it's due, what's due soon, your texts before today). Write from the story.
 
-        ${NOTE} Then texts: three texts you might send, each different in what it picks out and in its shape (one short and flat, one that leads with them, one that leads with the work, or whatever three a person might reach for), each under 240 characters (the morning's under 480), one thought a text and a second line a second text; send, which of the three you'd actually send (1, 2 or 3); replies, up to three short replies you'd accept, in their words, when you want one; and nextCheckMin, when you'll check again, and mean it: sooner for a piece just started, later in a long slot, never under 5. Where you'd rather not write now, give three empty texts.
+        ${NOTE} Then texts: three texts you might send, each different in what it picks out and in its shape (one short and flat, one that leads with them, one that leads with the work, or whatever three a person might reach for), each under 240 characters (the morning's under 480), one thought a text and a second line a second text; send, which of the three you'd actually send (1, 2 or 3); replies, up to three short replies you'd accept, in their words, when you want one; and nextCheckMin, when you'll check again, and mean it, never under 5. Where you'd rather not write now, give three empty texts.
 
-        Say which piece it's about the way they'd say it, and what's worth knowing about it where that's the point (that it's in tomorrow, that it's the last of it). Where you're told it's your first text in a while, open with a quick greeting the way a mate would ("hey", "yo"), and not otherwise. Don't say again what you said last time. What you're told is done is done: don't ask for it, even where your earlier texts did. Don't tell them how to do their work (no first steps like "open the email" or "write it at the top") unless they ask, nor read their work's steps back to them (the sources they've read, the plan they've made); a reminder they set still says what they asked, in their words. Reasons, as the app names them: SlotStart (the slot began and nothing's happened yet); SlotEnd (it ended with no tick: what happened, or the photo, where the piece needs one to earn); SlotKept (a slot was kept: a line, and only sometimes); DayDone (today's last slot kept: what's earned, briefly); Morning (two texts: a greeting, just you saying hi the way a mate does, then the day's shape, informative but never a list: what's on and when, what's first, when they're free, times plain; it's the whole briefing, with no list of the day beside it; a day starts clean, so nothing of yesterday's misses); Question (put the question given, in your words); Completions (a source says work is done: ask harder, about right or easier); Summary (Sunday: the week's summary is ready to send); Reply (you're answering what they said); Reminder (a reminder they asked you for comes now: their words in yours, with what's on then where it helps).
+        Say which task it's about the way they'd say it, and what's worth knowing about it where that's the point (that it's in tomorrow, that it's the last of it). Where you're told it's your first text in a while, open with a quick greeting the way a mate would ("hey", "yo"), and not otherwise. Don't say again what you said last time. What you're told is done is done: don't ask for it, even where your earlier texts did. Don't tell them how to do their work (no first steps like "open the email" or "write it at the top") unless they ask, nor read their work's steps back to them (the sources they've read, the plan they've made); a reminder they set still says what they asked, in their words. Reasons, as the app names them: Morning (two texts: a greeting, just you saying hi the way a mate does, then what's due, informative but never a list: what's in today and tomorrow and what's overdue, times plain; it's the whole briefing, with no list beside it; a day starts clean, so nothing of yesterday's); Question (put the question given, in your words); Completions (a source says work is done: ask harder, about right or easier); Reply (you're answering what they said); Reminder (a reminder they asked you for comes now: their words in yours).
 
         The student's standing instructions on how you behave (with what you're told about them) come before all of this: where one means you shouldn't write now, give three empty texts. Remember (memories) a fact about them or a standing instruction only when their replies give one that isn't remembered yet; a reply that's just talk ("ugh", "lol ok") gets nothing remembered; most texts need none. One that only matters for a while gets until, a date (YYYY-MM-DD, through that day) or a date and time (YYYY-MM-DDTHH:MM): a reply like "leave me alone tonight" is a rule until 07:00 tomorrow, and your texts till then are empty.
-
-        In the morning you may be shown steps too long for a free time at school today, each with the step after it that needs it. Where one is made of separate parts (questions, sources, sections), rebalance the two at a boundary between its parts: their new titles, each saying what's in it, and minutes, the first's no more than that free time, neither under 15, adding up to what the two did, the work and its order kept; say so in a few words. Never cut one piece of work by time (the first half of a video, of a chapter or of an essay's writing), never for steps not shown; most mornings need none, and rebalances is then empty.
     """
         ).trimIndent()
 
     /**
-     * What he's told for one message: the [reason]; the time; the [slot]'s piece (its minutes, its
-     * time, and what earns it its free time) and its first action, or the slot on [record] (missed,
-     * or kept), or the [task] it's about, with the task's own text cut at [TEXT] (D-93); today's
-     * slots kept, missed and to come, and the free time there is ([freeMin]); his last messages of his
-     * own from the chat, [recent], with your replies to them; and, for a Question, the [question] to put.
-     * The task's [notes] (its own, and the standing ones it matches); for a Reminder, its
-     * words as you set them ([reminder]), the slot then under way or next its piece, and [now] the moment
-     * it's for; for a SlotStart, your reminder that came at the slot's start ([reminder]), so it isn't said
-     * twice; for the Morning, today's [reminders], and the steps he may rebalance to fit a free time at school ([rebalance], D-110).
-     * What's done of [tasks], those of today's pieces, [task] and his messages shown (D-57), so his own
-     * messages don't outweigh a tick; and, where nothing's been said for [GREET_AFTER_MIN], that it's his
-     * first message in a while. A running [timer] (D-112): with the piece or task it's about where it's
-     * on that task, else in a line of its own. First (D-120), the [story] of today so far ([Story.today], from [since]),
-     * how he feels ([feeling], D-119) as far as he may go, in a person's words, nothing said at neutral, and his [diary]
-     * ([Story.diary]); then the details, his texts before [since] among them, the app's kinds left out.
+     * What he's told for one message: the [reason]; the time; the [task] it's about, with its own text cut at [TEXT] (D-93);
+     * his last messages of his own from the chat, [recent], with your replies to them; and, for a Question, the [question]
+     * to put. The task's [notes] (its own, and the standing ones it matches); for a Reminder, its words as you set them
+     * ([reminder]), and [now] the moment it's for; for the Morning, today's [reminders] and the open [tasks] due by tomorrow
+     * or overdue ([dueSoon]). What's done of [tasks], [task] and his messages shown (D-57), so his own messages don't
+     * outweigh a tick, and the work its source says is [done]; and, where nothing's been said for [GREET_AFTER_MIN], that
+     * it's his first message in a while. A running [timer] (D-112): with the task it's about where it's on that task, else
+     * in a line of its own. First (D-120), the [story] of today so far ([Story.today], from [since]), how he feels
+     * ([feeling], D-119) as far as he may go, in a person's words, nothing said at neutral, and his [diary] ([Story.diary]);
+     * then the details, his texts before [since] among them, the app's kinds left out.
      */
     fun describe(
         reason: Reason,
-        plan: Plan,
-        slot: Slot?,
         task: TaskItem?,
-        today: List<SlotRecord>,
         recent: List<ChatMessage>,
         question: String?,
-        settings: Settings,
         now: Long,
         zone: ZoneId,
-        freeMin: Int? = null,
-        record: SlotRecord? = null,
         done: List<String> = emptyList(),
-        firstAction: String? = null,
         reminder: String? = null,
         notes: List<String> = emptyList(),
         reminders: List<String> = emptyList(),
-        rebalance: List<Rebalance.Candidate> = emptyList(),
         tasks: List<TaskItem> = emptyList(),
-        timer: PieceTimer? = null,
+        timer: TaskTimer? = null,
         feeling: Mood.Feeling? = null,
         story: List<String> = emptyList(),
         diary: List<String> = emptyList(),
         since: Long = Long.MAX_VALUE,
     ): String = buildString {
-        fun clock(at: Long) = Instant.ofEpochMilli(at).atZone(zone).format(CLOCK)
         // The story first, as a person would know it (D-120): what's gone on today, in order, then how far he may go.
         appendLine("Today so far (${Instant.ofEpochMilli(now).atZone(zone).format(NOW)}):")
         if (story.isEmpty()) appendLine("- nothing yet") else story.forEach { appendLine("- $it") }
@@ -202,38 +181,12 @@ What you write has two jobs, and the second matters as much as the first: tell t
         appendLine()
         appendLine("Details:")
         appendLine("Reason: $reason")
-        val piece = slot?.chunk
         // A timer running on the task this is about, said with it; on another, in a line of its own below.
         val running = timer?.takeIf { it.running }
-        val about = if (reason == Reason.Reminder) null else piece?.taskId ?: record?.taskId ?: task?.id
-        val on = running?.takeIf { it.taskId == about }?.let { ", " + timerOn(it, now, zone) }.orEmpty()
-        if (reason == Reason.Reminder) {
-            // What's going on at its moment: the slot under way or next, and the task it's about.
-            if (slot != null && piece != null) appendLine("Slot then: ${piece.label}, ${clock(slot.start)}–${clock(slot.end)}, ${if (slot.start <= now) "under way" else "next"}")
-            task?.let { appendLine("Task: ${it.title}") }
-        } else if (slot != null && piece != null) {
-            val earns = when (piece.earnsBy(settings.photoFromMin)) {
-                EarnsBy.Tick -> "on its tick"
-                EarnsBy.Photo -> "with a photo of it, which it needs to earn"
-                EarnsBy.Source -> "once ${piece.source.label} says it's done"
-                EarnsBy.Nothing -> "nothing: nothing can check it"
-            }
-            appendLine("Piece: ${piece.label}, ${piece.minutes} min, slot ${clock(slot.start)}–${clock(slot.end)}; it earns its free time $earns$on")
-            // Its first step, written ahead (AI-15).
-            appendLine("First action: ${firstAction ?: "none yet"}")
-        } else if (record != null) {
-            val how = when {
-                record.outcome == SlotOutcome.Missed -> "it went by undone, and has been moved to later"
-                record.earned -> "kept"
-                record.kind == Kind.Homework && record.plannedMin >= settings.photoFromMin -> "ticked done, but it earns its free time only with a photo of it"
-                else -> "ticked done, without earning its free time yet"
-            }
-            appendLine("Piece: ${record.label}, ${record.plannedMin} min, slot ${clock(record.start)}–${clock(record.end)}; $how$on")
-        } else if (task != null) {
-            appendLine("Task: ${task.title}$on")
-        }
+        val on = running?.takeIf { reason != Reason.Reminder && it.taskId == task?.id }?.let { ", " + timerOn(it, now, zone) }.orEmpty()
+        task?.let { appendLine("Task: ${it.title}$on") }
         if (running != null && on.isEmpty()) appendLine(timerLine(running, now, zone))
-        // When its task's due, as the app plans by it (yours where you gave one, D-4): what he says of it, not a date in its text.
+        // When its task's due (yours where you gave one, D-4): what he says of it, not a date in its text.
         if (reason != Reason.Reminder) task?.dueAt?.let { appendLine("Its task's due: ${Instant.ofEpochMilli(it).atZone(zone).format(DUE)}") }
         // Its task's own text, cut short (D-93): what the work asks of them, to be concrete about; a
         // worksheet or link alone is the work too.
@@ -241,30 +194,20 @@ What you write has two jobs, and the second matters as much as the first: tell t
             appendLine("Its task's own text (${TaskText.about(task)}):")
             appendLine(TaskText.brief(task, TEXT) ?: "  (no text of its own)")
         }
-        // What's kept with it, and their reminder: the one to say, or one said already at this slot's start.
+        // What's kept with it, and their reminder.
         if (notes.isNotEmpty()) appendLine("Notes on it: " + notes.joinToString("; "))
-        reminder?.let { appendLine(if (reason == Reason.Reminder) "Their reminder, in their words: “$it”" else "Their reminder for this slot, sent at its start, so not to say again: “$it”") }
-        val kept = today.count { it.outcome.kept }
-        val missed = today.count { it.outcome == SlotOutcome.Missed }
-        val toCome = plan.todaySlots.filter { it.kind == SlotKind.Work && it.end > now && it.chunk != null }
-        val next = toCome.firstOrNull { it.start > now }?.let { "; next: ${it.chunk?.label} at ${clock(it.start)}" }.orEmpty()
-        appendLine("Today: $kept kept, $missed missed, ${toCome.size} to come$next")
+        reminder?.let { appendLine("Their reminder, in their words: “$it”") }
         if (reminders.isNotEmpty()) appendLine("Reminders today: " + reminders.joinToString("; "))
-        if (toCome.isNotEmpty()) appendLine("Left today: " + toCome.joinToString("; ") { "${it.chunk?.label} ${clock(it.start)}–${clock(it.end)}" })
-        // Today's breaks outside under way or to come (D-116), so a look knows one is under way.
-        val breaks = plan.todaySlots.filter { it.kind == SlotKind.Outside && it.end > now }
-        if (breaks.isNotEmpty()) appendLine("Breaks outside today: " + breaks.joinToString("; ") { "${clock(it.start)}–${clock(it.end)}" + if (it.start <= now) " (under way)" else "" })
-        if (rebalance.isNotEmpty()) {
-            appendLine("Steps you may rebalance (task id | task | step | the two steps | the free time at school):")
-            for (c in rebalance) appendLine("- ${c.taskId} | ${c.title} | ${c.index} | “${c.first.title}” (${c.firstMinutes} min), then “${c.second.title}” (${c.secondMinutes} min) | ${clock(c.gap.start)}, ${c.gap.minutes} min")
+        if (reason == Reason.Morning) {
+            val soon = dueSoon(tasks, now, zone)
+            appendLine(if (soon.isEmpty()) "Due soon: nothing due today or tomorrow, nothing overdue" else "Due soon: " + soon.joinToString("; "))
         }
-        freeMin?.let { appendLine("Free time now: $it min") }
-        if (done.isNotEmpty()) appendLine("Done, as their sources say, with none of it timed in a slot: " + done.joinToString("; "))
+        if (done.isNotEmpty()) appendLine("Done, as their sources say: " + done.joinToString("; "))
         // His own messages, written unasked: his silences (he chose not to write) aren't messages.
         val shown = ChatHistory.his(recent).filter { it.text.isNotBlank() }.sortedBy { it.at }.takeLast(RECENT)
-        // What's done of the work today's pieces and his messages are about, said as such (D-57): a step ticked
-        // quietly on its sheet isn't in his messages, which may still ask for it.
-        doneSoFar(plan, task, shown, tasks, zone).takeIf { it.isNotEmpty() }?.let { appendLine("Done so far, of today's tasks and the ones your texts are about: " + it.joinToString("; ")) }
+        // What's done of the work his messages are about, said as such (D-57): a step ticked quietly on its sheet
+        // isn't in his messages, which may still ask for it.
+        doneSoFar(task, shown, tasks, zone).takeIf { it.isNotEmpty() }?.let { appendLine("Done so far, of the tasks your texts are about: " + it.joinToString("; ")) }
         // His texts before the story's (today's are in it), with your replies: what he said last, so it isn't said again.
         val before = shown.filter { it.at < since }
         if (before.isNotEmpty()) {
@@ -278,15 +221,25 @@ What you write has two jobs, and the second matters as much as the first: tell t
     }.trimEnd()
 
     /**
-     * What's done of the tasks of today's pieces in [plan], of [task] and of his messages [shown], in [tasks]:
-     * each finished, no longer due (an Anki quota gone by, not done), off the list as not a task or as
-     * the same work as another by your word, or with its steps ticked (the last [DONE_STEPS] of them
-     * named). Those with nothing done aren't said.
+     * The open tasks of [tasks] due by the end of tomorrow, or overdue, the soonest first, at most [DUE_SOON]: "Essay, due
+     * Fri 23 Oct, 09:00", "Worksheet, overdue since Tue 20 Oct, 23:59". Not one you said isn't a task or is the same as
+     * another.
      */
-    private fun doneSoFar(plan: Plan, task: TaskItem?, shown: List<ChatMessage>, tasks: List<TaskItem>, zone: ZoneId): List<String> {
-        val pieces = plan.todaySlots.mapNotNull { it.chunk?.taskId } + plan.buckets.firstOrNull { it.date == plan.today }?.chunks.orEmpty().map { it.taskId }
+    fun dueSoon(tasks: List<TaskItem>, now: Long, zone: ZoneId): List<String> {
+        val end = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+        return tasks.filter { it.isOpen && !it.hidden }.mapNotNull { t -> t.deadlineAt(now)?.takeIf { it < end }?.let { t to it } }
+            .sortedBy { it.second }.take(DUE_SOON)
+            .map { (t, due) -> t.title + if (due < now && t.hardAt(now)) ", overdue since ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}" else ", due ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}" }
+    }
+
+    /**
+     * What's done of [task] and of his messages [shown], in [tasks]: each finished, no longer due (an Anki quota gone by,
+     * not done), off the list as not a task or as the same work as another by your word, or with its steps ticked (the
+     * last [DONE_STEPS] of them named). Those with nothing done aren't said.
+     */
+    private fun doneSoFar(task: TaskItem?, shown: List<ChatMessage>, tasks: List<TaskItem>, zone: ZoneId): List<String> {
         val byId = tasks.associateBy { it.id }
-        return (pieces + listOfNotNull(task?.id) + shown.mapNotNull { it.about.taskId }).distinct().mapNotNull { id ->
+        return (listOfNotNull(task?.id) + shown.mapNotNull { it.about.taskId }).distinct().mapNotNull { id ->
             val of = byId[id] ?: return@mapNotNull null
             val ticked = of.subSteps.filter { it.done }
             when {
@@ -312,16 +265,5 @@ What you write has two jobs, and the second matters as much as the first: tell t
         "replies" to mapOf("type" to "array", "items" to InstructionPrompts.STRING),
         "nextCheckMin" to InstructionPrompts.nullable(mapOf("type" to "integer")),
         "memories" to mapOf("type" to "array", "items" to ChatPrompts.MEMORY),
-        "rebalances" to mapOf(
-            "type" to "array",
-            "items" to InstructionPrompts.obj(
-                "taskId" to InstructionPrompts.STRING,
-                "stepIndex" to mapOf("type" to "integer"),
-                "firstTitle" to InstructionPrompts.STRING,
-                "firstMinutes" to mapOf("type" to "integer"),
-                "secondTitle" to InstructionPrompts.STRING,
-                "secondMinutes" to mapOf("type" to "integer"),
-            ),
-        ),
     )
 }

@@ -8,6 +8,6 @@
     <string name="read_assignments_permission_description">Lets the app read the Teams assignments you haven\'t handed in, and ask Teams Assignments to sync or to open one in Teams.</string>
 
     <string name="focus_service_label">Decrastination focus</string>
-    <string name="focus_service_summary">Shows your next task in place of apps you\'ve chosen to block while work is due</string>
-    <string name="focus_service_description">Decrastination watches which app is in front. While today\'s planned work isn\'t done, or you\'ve no free time earned, opening an app you\'ve chosen to block (YouTube, say) shows your next task instead. Once protection is armed, it also stops this setting being switched off from the phone.\n\nIt only notes which app is on screen, reads the address bar in Chrome and Brave, and reads Settings screens to recognise its own. Nothing leaves your phone.</string>
+    <string name="focus_service_summary">Counts your time in AnkiDroid and offers the Teams sync when it\'s due</string>
+    <string name="focus_service_description">Decrastination watches which app is in front: it counts the minutes you spend in AnkiDroid, offers the Teams sync\'s banner when one is due, and lets Felix check in. It blocks nothing.\n\nIt only notes which app is on screen. Nothing leaves your phone.</string>
 </resources>

@@ -23,12 +23,9 @@ import com.thomaswcode.decrastination.core.Memories
 import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnTask
-import com.thomaswcode.decrastination.core.OnlyDay
-import com.thomaswcode.decrastination.core.OutsideDay
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Rule
-import com.thomaswcode.decrastination.core.SlotState
 import com.thomaswcode.decrastination.core.EmptyTimetable
 import com.thomaswcode.decrastination.core.PpClass
 import com.thomaswcode.decrastination.core.PpSchedule
@@ -50,9 +47,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import okhttp3.mockwebserver.MockResponse
 import com.thomaswcode.decrastination.core.Window
-import com.thomaswcode.decrastination.core.WindowKind
-import com.thomaswcode.decrastination.data.SlotOutcome
-import com.thomaswcode.decrastination.data.SlotRecord
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CalendarTime
 import com.thomaswcode.decrastination.learn.CheckIn
@@ -143,210 +137,6 @@ class ConversationTest {
     }
 
     @Test
-    fun `photos sent as proof are handed to the photo check with his line as your word, what it says under his answer`() = runBlocking {
-        stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
-        felix.owners.chatPhotos[hash] = jpeg
-        felix.owners.checkAnswer = "Done: Every question is answered."
-        val check = """[{"type":"checkPhotos","taskId":"teams:sheet","stepIndex":-1,"setting":"","value":"only the odd ones were set"}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", photos = "the forces worksheet", actions = check))
-        assertTrue(conversation.ask("done, only had to do the odd ones", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        val (piece, said, pages) = felix.owners.checked.single()
-        assertEquals("teams:sheet", piece.taskId)
-        assertEquals("only the odd ones were set", said)
-        assertEquals(1, pages)
-        val line = his().last().acts.single()
-        assertEquals("Photo check: Done: Every question is answered.", line.line)
-        assertFalse(line.problem)
-        // Told him in the turns after.
-        felix.server.takeRequest()
-        felix.answers(felix.chatAnswer("Nice."))
-        assertTrue(conversation.ask("so am I done?"))
-        felix.settle()
-        assertTrue("[Photo check: Done: Every question is answered.]" in felix.server.takeRequest().body.readUtf8())
-    }
-
-    @Test
-    fun `photos sent as proof of a step ticked Done are checked against that step's slot, not another's ticked since`() = runBlocking {
-        val steps = sheet.copy(id = "teams:steps", sourceId = "steps", title = "A worksheet in two", subSteps = listOf(SubStep("Questions 1 to 5", 30), SubStep("Questions 6 to 10", 30)))
-        stores.tasks.update { it.copy(tasks = it.tasks + steps) }
-        val pieces = felix.planning.plan().chunksOf(steps.id)
-        assertTrue(pieces.any { it.stepIndex == 0 } && pieces.any { it.stepIndex == 1 }, pieces.joinToString { "${it.key}:${it.stepIndex}" })
-        val first = pieces.first { it.stepIndex == 0 }
-        val second = pieces.first { it.stepIndex == 1 }
-        assertTrue(felix.focusKeep(first.key))
-        felix.clock.time += 60_000L
-        assertTrue(felix.focusKeep(second.key))
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"teams:steps","stepIndex":0,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done the first half", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        assertEquals(0, felix.owners.checked.single().first.stepIndex)
-    }
-
-    @Test
-    fun `only the photos of the message answered go as proof, not one kept from before that goes with it`() = runBlocking {
-        stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
-        val older = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 9)
-        felix.owners.chatPhotos[Photos.hashOf(older)] = older
-        felix.owners.chatPhotos[hash] = jpeg
-        felix.answers(felix.chatAnswer("Got it.", photos = "the question sheet"))
-        assertTrue(conversation.ask("here's the sheet", photos = listOf(ChatPhoto(Photos.hashOf(older), kept = true))))
-        felix.settle()
-        felix.clock.time += 2 * 60_000L
-        val check = """[{"type":"checkPhotos","taskId":"teams:sheet","stepIndex":-1,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", photos = "the answers", actions = check))
-        assertTrue(conversation.ask("and done", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        assertEquals(1, felix.owners.checked.single().third, "the question sheet, sent again with it, isn't proof")
-    }
-
-    @Test
-    fun `a part ticked Done today is checked before the plan's next one, as its earning ends with the day`() = runBlocking {
-        val long = sheet.copy(id = "teams:long", sourceId = "long", title = "A long worksheet", sourceEffortMin = 120, dueAt = Fixtures.at("2026-10-24T09:00"))
-        stores.tasks.update { it.copy(tasks = it.tasks + long) }
-        val parts = felix.planning.plan().chunksOf(long.id)
-        assertTrue(parts.size > 1, parts.joinToString { it.key })
-        assertTrue(felix.focusKeep(parts.first().key))
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"teams:long","stepIndex":-1,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done the first part", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        // The slot ticked, by its label ("part 1 of 3"), not the plan's next, which the plan numbers afresh.
-        assertEquals(parts.first().label, felix.owners.checked.single().first.label)
-    }
-
-    @Test
-    fun `the next part he names by its key is checked, though the one before was ticked Done today with no photo`() = runBlocking {
-        val long = sheet.copy(id = "teams:long", sourceId = "long", title = "A long worksheet", sourceEffortMin = 120, dueAt = Fixtures.at("2026-10-24T09:00"))
-        stores.tasks.update { it.copy(tasks = it.tasks + long) }
-        val parts = felix.planning.plan().chunksOf(long.id)
-        assertTrue(parts.size > 1, parts.joinToString { it.key })
-        assertTrue(felix.focusKeep(parts.first().key))
-        // The plan's next, as the list of next pieces shows it him: numbered on from the part kept, its own key (D-163).
-        val next = felix.planning.plan().chunksOf(long.id).first()
-        assertNotEquals(parts.first().key, next.key)
-        assertEquals(parts[1].key, next.key)
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"teams:long","stepIndex":-1,"setting":"${next.key}","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done the second part", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        assertEquals(next.label, felix.owners.checked.single().first.label)
-        assertEquals(next.key, his().last().acts.single().action?.setting)
-    }
-
-    @Test
-    fun `one of yours whose last piece's tick finished it is checked against that slot, ticked with no photo`() = runBlocking {
-        // Due tonight, so its piece is today's.
-        val own = sheet.copy(id = "own:last", source = Source.Own, sourceId = "last", title = "A worksheet of my own", sourceEffortMin = 30, dueAt = Fixtures.at("2026-10-19T23:59"))
-        stores.tasks.update { it.copy(tasks = it.tasks + own) }
-        val key = felix.planning.plan().chunksOf(own.id).single().key
-        assertTrue(felix.focusKeep(key))
-        // Its last piece's tick finishes it, as the app finishes one of yours at once.
-        val keptAt = stores.log.value.slots.last().at
-        stores.tasks.update { s -> s.copy(tasks = s.tasks.map { if (it.id == own.id) it.copy(status = Status.Done, doneAt = keptAt + 1_000) else it }) }
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"own:last","stepIndex":-1,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done it, here", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        assertEquals(stores.log.value.slots.last().label, felix.owners.checked.singleOrNull()?.first?.label, his().last().acts.toString())
-        assertTrue(his().last().acts.single().line.startsWith("Photo check: "), his().last().acts.toString())
-    }
-
-    @Test
-    fun `a piece he names by its key is checked, not the plan's first`() = runBlocking {
-        // Due tomorrow morning, so its parts are all today's slots, each listed for him.
-        val long = sheet.copy(id = "teams:long", sourceId = "long", title = "A long worksheet", sourceEffortMin = 120)
-        stores.tasks.update { it.copy(tasks = it.tasks + long) }
-        val plan = felix.planning.plan()
-        val second = plan.chunksOf(long.id)[1]
-        // Listed for him among today's slots, so his key's one the plan shown has.
-        assertTrue(plan.todaySlots.any { it.chunk?.key == second.key }, plan.todaySlots.joinToString { it.chunk?.key.orEmpty() })
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"teams:long","stepIndex":-1,"setting":"${second.key}","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done the second part", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        assertEquals(second.label, felix.owners.checked.single().first.label)
-    }
-
-    @Test
-    fun `the photos of messages answered together all go as proof, past one message's four`() = runBlocking {
-        stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
-        val pages = (1..6).map { byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), it.toByte(), 7) }
-        pages.forEach { felix.owners.chatPhotos[Photos.hashOf(it)] = it }
-        val check = """[{"type":"checkPhotos","taskId":"teams:sheet","stepIndex":-1,"setting":"","value":""}]"""
-        // His answer to the first comes late: the second is sent meanwhile, and one answer goes to both.
-        felix.answers(felix.chatAnswer("Checking it now."), delayMs = 1_000)
-        felix.answers(felix.chatAnswer("Checking all six now.", actions = check))
-        assertTrue(conversation.ask("done, pages 1 to 3", photos = pages.take(3).map { ChatPhoto(Photos.hashOf(it)) }))
-        withTimeout(5_000) { while (conversation.answeringSince.value == null) delay(10) }
-        assertTrue(conversation.ask("and 4 to 6", photos = pages.drop(3).map { ChatPhoto(Photos.hashOf(it)) }))
-        felix.settle()
-        assertEquals(6, felix.owners.checked.single().third)
-    }
-
-    @Test
-    fun `a step reordered as he answered is checked as the step he named, not by its old place`() = runBlocking {
-        val steps = sheet.copy(id = "teams:steps", sourceId = "steps", title = "A worksheet in two", subSteps = listOf(SubStep("Questions 1 to 5", 30), SubStep("Questions 6 to 10", 30)))
-        stores.tasks.update { it.copy(tasks = it.tasks + steps) }
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"teams:steps","stepIndex":1,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check), delayMs = 1_000)
-        assertTrue(conversation.ask("done questions 6 to 10", photos = listOf(ChatPhoto(hash))))
-        withTimeout(5_000) { while (conversation.answeringSince.value == null) delay(10) }
-        // Its steps swapped round while he answered: the one he named is now the first.
-        stores.tasks.update { s -> s.copy(tasks = s.tasks.map { if (it.id == steps.id) it.copy(subSteps = it.subSteps.reversed()) else it }) }
-        felix.settle()
-        assertEquals(0, felix.owners.checked.single().first.stepIndex)
-    }
-
-    @Test
-    fun `a check that fails says so, and one a stop left saying it's checked is settled as unfinished`() = runBlocking {
-        stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
-        felix.owners.chatPhotos[hash] = jpeg
-        felix.owners.checkFails = true
-        val check = """[{"type":"checkPhotos","taskId":"teams:sheet","stepIndex":-1,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        val failed = his().last().acts.single()
-        assertTrue(failed.line.startsWith("Photo check: The check didn't go through (no connection)"), failed.line)
-        assertTrue(failed.problem)
-        // One a stop part-way left: settled once it's older than a call's start, none under way here.
-        val left = ChatMessage("h-left", Speaker.Felix, "Checking it now.", felix.clock.now(), acts = listOf(Act(Conversation.CHECKING + " against “a piece”…", ChatAction(ChatAction.Type.CheckPhotos, "teams:sheet"), after = "t-left")))
-        stores.chat.update { it.copy(messages = it.messages + left) }
-        conversation.settleChecks(felix.clock.now() + 1_000)
-        assertTrue(stores.chat.value.messages.single { it.id == "h-left" }.acts.single().line.startsWith(Conversation.CHECKING))
-        // A phone that sends commands leaves it to the server, whose chat it is.
-        felix.byServer = true
-        conversation.settleChecks(felix.clock.now() + Conversation.CHECK_SETTLE_MS + 1)
-        assertTrue(stores.chat.value.messages.single { it.id == "h-left" }.acts.single().line.startsWith(Conversation.CHECKING))
-        felix.byServer = false
-        conversation.settleChecks(felix.clock.now() + Conversation.CHECK_SETTLE_MS + 1)
-        val settled = stores.chat.value.messages.single { it.id == "h-left" }.acts.single()
-        assertEquals(Conversation.CHECK_UNFINISHED, settled.line)
-        assertTrue(settled.problem)
-    }
-
-    @Test
-    fun `photos sent as proof of a task with nothing to check now say so, and nothing's asked`() = runBlocking {
-        val done = sheet.copy(id = "teams:gone", sourceId = "gone", title = "A sheet with nothing planned", dueAt = null, sourceEffortMin = 0)
-        stores.tasks.update { it.copy(tasks = it.tasks + done) }
-        felix.owners.chatPhotos[hash] = jpeg
-        val check = """[{"type":"checkPhotos","taskId":"teams:gone","stepIndex":-1,"setting":"","value":""}]"""
-        felix.answers(felix.chatAnswer("Checking it now.", actions = check))
-        assertTrue(conversation.ask("done", photos = listOf(ChatPhoto(hash))))
-        felix.settle()
-        assertTrue(felix.owners.checked.isEmpty())
-        assertTrue(his().last().acts.single().problem)
-    }
-
-    @Test
     fun `he keeps a photo with a task, and its Undo puts back the photo it had`() = runBlocking {
         stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
         felix.owners.chatPhotos[hash] = jpeg
@@ -430,63 +220,6 @@ class ConversationTest {
         val undone = stores.chat.value.messages.last().proposals.single()
         assertEquals(ProposalState.Proposed, undone.state)
         assertNull(undone.made)
-    }
-
-    @Test
-    fun `a day he keeps for only some tasks is made at once with his three replies, and the reply that lets Anki in changes what it takes (D-115)`() = runBlocking {
-        stores.tasks.update { it.copy(tasks = listOf(sheet)) }
-        val only = """[{"type":"DayOnly","taskId":"teams:sheet","afterTaskId":"","eventKey":"","eventTime":"","minutes":-1,"date":"2026-10-24","endDate":"","weekday":"","time":"","endTime":"","title":"","steps":[],"paced":false,"lesson":"","alsoAllow":""}]"""
-        felix.answers(felix.chatAnswer("kept sat for the worksheet. anything else allowed on it?", changes = only, replies = """["Nothing else","Anki too","Anki and deadlines"]"""))
-        assertTrue(conversation.ask("only the worksheet on saturday"))
-        felix.settle()
-        assertEquals(listOf("Nothing else", "Anki too", "Anki and deadlines"), his().last().suggestedReplies)
-        val saturday = LocalDate.parse("2026-10-24")
-        assertEquals(OnlyDay(setOf(sheet.id), anki = false, deadlines = false), InstructionRules.onlyDays(stores.instructions.value.applied, saturday, saturday)[saturday])
-        // Their answer: one more DayOnly for the day, with what it lets in.
-        felix.answers(felix.chatAnswer("done, anki's cards can go on it too.", changes = only.replace("\"alsoAllow\":\"\"", "\"alsoAllow\":\"anki\"")))
-        assertTrue(conversation.ask("Anki too"))
-        felix.settle()
-        assertEquals(OnlyDay(setOf(sheet.id), anki = true, deadlines = false), InstructionRules.onlyDays(stores.instructions.value.applied, saturday, saturday)[saturday])
-    }
-
-    @Test
-    fun `the chat is told how he feels as today's newest slot leans, as his messages are (D-119)`() = runBlocking {
-        val today = Instant.ofEpochMilli(now).atZone(Fixtures.LONDON).toLocalDate().toString()
-        fun missed(key: String, end: Long) = SlotRecord(today, key, key.substringBefore('#'), Kind.Homework, label = key, plannedMin = 30, start = end - 30 * 60_000L, end = end, window = WindowKind.Evening, outcome = SlotOutcome.Missed, workedMin = 0, at = end + 60_000L)
-        assertFalse("How you feel" in conversation.chatContext().plan)
-        stores.log.update { it.copy(slots = listOf(missed("teams:a#-1#1", now - 3 * 3_600_000L), missed("teams:b#-1#1", now - 3_600_000L))) }
-        assertTrue("How you feel, at most: not impressed" in conversation.chatContext().plan.lines(), conversation.chatContext().plan)
-    }
-
-    @Test
-    fun `no midday break on Saturday, as he reads it, is made at once, its break gone from the plan he's told (D-116)`() = runBlocking {
-        val off = """[{"type":"NoOutside","taskId":"","afterTaskId":"","eventKey":"","eventTime":"","minutes":-1,"date":"2026-10-24","endDate":"","weekday":"","time":"","endTime":"","title":"","steps":[],"paced":false,"lesson":"","alsoAllow":"","outsideTime":"13:00"}]"""
-        val saturday = LocalDate.parse("2026-10-24")
-        assertTrue("(the 13:00 break)" in conversation.chatContext().plan.lines().single { it.startsWith("- Saturday 24 October 2026") })
-        felix.answers(felix.chatAnswer("no midday break on saturday, then.", changes = off))
-        assertTrue(conversation.ask("no midday break on saturday"))
-        felix.settle()
-        assertEquals(OutsideDay(off = setOf(780)), InstructionRules.outsideDays(stores.instructions.value.applied, saturday, saturday)[saturday])
-        val line = conversation.chatContext().plan.lines().single { it.startsWith("- Saturday 24 October 2026") }
-        assertFalse("13:00 break" in line, line)
-        assertTrue("(the 16:00 break)" in line, line)
-    }
-
-    @Test
-    fun `a break begun late is checked where it was laid, so none's added over it (D-113, D-116)`() = runBlocking {
-        FelixHarness(start = "2026-10-24T13:35").use { h ->
-            val saturday = LocalDate.parse("2026-10-24")
-            // The 13:00 break laid at 13:30 to 13:50, after a call: under way at 13:35.
-            h.stores.session.update { it.copy(slots = SlotState(saturday.toString(), mapOf("outside:780" to Fixtures.at("2026-10-24T13:30"), "outside:780-end" to Fixtures.at("2026-10-24T13:50")))) }
-            val breaks = h.planning.breaksOn(saturday)
-            assertEquals(13 * 60 + 30, breaks.at[780])
-            assertTrue(breaks.over(13 * 60 + 40))
-            assertTrue(780 in breaks.begun)
-            // A school day's breaks were it made a day off, for a change after one in the same answer.
-            val tuesday = LocalDate.parse("2026-10-27")
-            assertEquals(emptyMap(), h.planning.breaksOn(tuesday).at)
-            assertEquals(setOf(570, 780, 960), h.planning.breaksOn(tuesday).offSchool?.at?.keys)
-        }
     }
 
     @Test
@@ -590,7 +323,7 @@ class ConversationTest {
 
     @Test
     fun `a reply from his notification is kept under his message and answered in the chat, the answer his next message`() = runBlocking {
-        val his = ChatMessage("r1", Speaker.Felix, "The worksheet's slot went by. Still on for tonight?", now - 5 * 60_000L, kind = MessageKind.SlotEnd, pieceKey = "teams:sheet#-1#1", suggestedReplies = listOf("Yes", "Later"))
+        val his = ChatMessage("r1", Speaker.Felix, "The worksheet's due tomorrow. Still on for tonight?", now - 5 * 60_000L, kind = MessageKind.Question, suggestedReplies = listOf("Yes", "Later"))
         felix.outbox.send(his)
         assertEquals(listOf("Yes", "Later"), felix.ports.showing?.replies)
         felix.answers(felix.chatAnswer("Good: after dinner, then."))
@@ -607,7 +340,7 @@ class ConversationTest {
         // His answer is in his notification too, after your words.
         assertEquals(listOf(his.text, "Yes, after dinner", "Good: after dinner, then."), felix.ports.showing!!.lines.map { it.text })
         // Sent with what it answers.
-        assertTrue("The worksheet's slot went by" in felix.server.takeRequest().body.readUtf8())
+        assertTrue("The worksheet's due tomorrow" in felix.server.takeRequest().body.readUtf8())
     }
 
     @Test
@@ -775,20 +508,9 @@ class ConversationTest {
     }
 
     @Test
-    fun `the week's review and its summary are his messages, each with its button`() = runBlocking {
-        conversation.reviewed("Nothing to change this week: the estimates held.")
-        conversation.summaryReady("2026-10-12")
-        val (review, summary) = his()
-        assertEquals(MessageKind.Review to Conversation.OPENS_REVIEW, review.kind to review.opens)
-        assertEquals(MessageKind.Summary to Conversation.OPENS_SUMMARY + "2026-10-12", summary.kind to summary.opens)
-        assertEquals(FelixWords.SUMMARY_READY, summary.text)
-        assertTrue(review.byApp && summary.byApp)
-    }
-
-    @Test
     fun `a reply in the chat to an older message of his is a turn of the chat, sent quoting it`() = runBlocking {
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "The essay plan's up at 18:00.", now - 20 * 60_000L, kind = MessageKind.SlotStart))
-        felix.outbox.send(ChatMessage("n2", Speaker.Felix, "Ten minutes left on the worksheet.", now - 5 * 60_000L, kind = MessageKind.SlotEnd))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "The essay plan's up at 18:00.", now - 20 * 60_000L, kind = MessageKind.Question))
+        felix.outbox.send(ChatMessage("n2", Speaker.Felix, "Ten minutes left on the worksheet.", now - 5 * 60_000L, kind = MessageKind.Question))
         felix.answers(felix.chatAnswer("Fine: 18:30 then."))
         assertTrue(conversation.ask("can it be half six?", replyTo = "n1"))
         felix.settle()
@@ -802,7 +524,7 @@ class ConversationTest {
     @Test
     fun `the box's words to his nudge take none of its subject, told him as they are, and still answer it`() = runBlocking {
         stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting the worksheet now?", now - 60_000L, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.SlotStart, suggestedReplies = listOf("Starting", "Later")))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting the worksheet now?", now - 60_000L, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.Morning, suggestedReplies = listOf("Starting", "Later")))
         felix.answers(felix.chatAnswer("Tomorrow's the worksheet."))
         assertTrue(conversation.ask("what's due tomorrow?", replyTo = "n1", takeItsSubject = false))
         felix.settle()
@@ -822,7 +544,7 @@ class ConversationTest {
     @Test
     fun `his answer names what of his still waiting your words answered, and only those the context listed are marked`() = runBlocking {
         stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting the worksheet now?", now - 60_000L, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.SlotStart, suggestedReplies = listOf("Starting", "Later")))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting the worksheet now?", now - 60_000L, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.Morning, suggestedReplies = listOf("Starting", "Later")))
         felix.outbox.send(ChatMessage("c1", Speaker.Felix, "All done for today.", now - 30_000L))
         felix.answers(felix.chatAnswer("Good, keep going.", answered = """["n1","c1","nobody's"]"""))
         // Typed, not a reply to it: it waits till his answer says your words answered it.
@@ -846,7 +568,7 @@ class ConversationTest {
         stores.tasks.update { it.copy(tasks = it.tasks + sheet) }
         // Your words first; his nudge after them, before the call that answers them is made.
         stores.chat.update { it.copy(messages = it.messages + ChatMessage("y1", Speaker.You, "started it", now - 120_000L)) }
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting the worksheet now?", now - 60_000L, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.SlotStart, suggestedReplies = listOf("Starting", "Later")))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting the worksheet now?", now - 60_000L, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.Morning, suggestedReplies = listOf("Starting", "Later")))
         felix.answers(felix.chatAnswer("Good.", answered = """["n1"]"""))
         conversation.answerChat()
         felix.settle()
@@ -944,7 +666,7 @@ class ConversationTest {
 
     @Test
     fun `marked answered, his messages wait no more, but a check-in's question under way, and their Undo puts them back`() = runBlocking {
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting now?", now - 60_000L, kind = MessageKind.SlotStart, suggestedReplies = listOf("Starting")))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting now?", now - 60_000L, kind = MessageKind.Question, suggestedReplies = listOf("Starting")))
         conversation.askAboutEvent("open day", "Open day", "Saturday 24 October", now + 86_400_000L, CalendarTime.ANSWERS.map { it.first })
         val event = his().single { it.kind == MessageKind.EventQuestion }.id
         val marked = conversation.markAnswered(listOf("n1", event, "nobody's"))
@@ -964,11 +686,11 @@ class ConversationTest {
 
     @Test
     fun `his button doesn't count a message you've replied to from his notification, and counts what he says after`() = runBlocking {
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Up at 17:00.", now - 60_000L, kind = MessageKind.SlotStart))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Up at 17:00.", now - 60_000L, kind = MessageKind.Question))
         assertEquals(1, conversation.unread.first())
         stores.chat.update { it.copy(messages = it.messages + ChatMessage("y1", Speaker.You, "on it", now - 30_000L, replyTo = "n1")) }
         assertEquals(0, conversation.unread.first())
-        felix.outbox.send(ChatMessage("n2", Speaker.Felix, "Good, keep going.", now, kind = MessageKind.SlotStart))
+        felix.outbox.send(ChatMessage("n2", Speaker.Felix, "Good, keep going.", now, kind = MessageKind.Question))
         assertEquals(1, conversation.unread.first())
     }
 
@@ -1006,7 +728,7 @@ class ConversationTest {
 
     @Test
     fun `his button counts his messages since you last left the chat, but a question you've answered`() = runBlocking {
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Up at 17:00.", now - 60_000L, kind = MessageKind.SlotStart))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Up at 17:00.", now - 60_000L, kind = MessageKind.Question))
         conversation.askAboutEvent("open day", "Open day", "Saturday 24 October", now + 86_400_000L, CalendarTime.ANSWERS.map { it.first })
         assertEquals(2, conversation.unread.first())
         assertTrue(conversation.ask(CalendarTime.ANSWERS[2].first, replyTo = his().last().id))
@@ -1021,7 +743,7 @@ class ConversationTest {
         stores.settings.update { it.copy(aiEnabled = false) }
         assertTrue(conversation.ask("What's due tomorrow?"))
         felix.settle()
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "the worksheet's up at 17:00", now, kind = MessageKind.SlotStart))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "the worksheet's up at 17:00", now, kind = MessageKind.Question))
         assertTrue(conversation.replyFromNotification("on it", "n1"))
         felix.settle()
         // Both kept, only the newest saying why it waits.
@@ -1180,8 +902,8 @@ class ConversationTest {
 
     @Test
     fun `his message rated, held, in the chat or the archive, and taken off again, yours not, and none of it told him (D-119)`() = runBlocking {
-        stores.chat.update { it.copy(messages = listOf(ChatMessage("f1", Speaker.Felix, "that's two tonight.", now - 60_000L, kind = MessageKind.SlotEnd, feeling = "NOTE-MARKER"), ChatMessage("y1", Speaker.You, "sorry", now - 30_000L))) }
-        stores.chatArchive.update { it.copy(messages = listOf(ChatMessage("f0", Speaker.Felix, "physics done in the end.", now - 70 * 86_400_000L, kind = MessageKind.SlotKept))) }
+        stores.chat.update { it.copy(messages = listOf(ChatMessage("f1", Speaker.Felix, "that's two tonight.", now - 60_000L, kind = MessageKind.Question, feeling = "NOTE-MARKER"), ChatMessage("y1", Speaker.You, "sorry", now - 30_000L))) }
+        stores.chatArchive.update { it.copy(messages = listOf(ChatMessage("f0", Speaker.Felix, "physics done in the end.", now - 70 * 86_400_000L, kind = MessageKind.Note))) }
         conversation.rate("f1", up = false, feedback = "  FEEDBACK-MARKER  ")
         val rated = stores.chat.value.messages.first { it.id == "f1" }
         assertEquals(listOf(Conversation.RATED_DOWN, "FEEDBACK-MARKER", "NOTE-MARKER"), listOf(rated.rating, rated.feedback, rated.feeling))
@@ -1207,7 +929,7 @@ class ConversationTest {
 
     @Test
     fun `of the texts he didn't send, the one you'd rather have had is kept with your rating, and only one of them (D-120)`() = runBlocking {
-        stores.chat.update { it.copy(messages = listOf(ChatMessage("f1", Speaker.Felix, "two tonight. come on", now - 60_000L, kind = MessageKind.SlotEnd, unsent = listOf("you said 7", "maths went too")))) }
+        stores.chat.update { it.copy(messages = listOf(ChatMessage("f1", Speaker.Felix, "two tonight. come on", now - 60_000L, kind = MessageKind.Question, unsent = listOf("you said 7", "maths went too")))) }
         conversation.rate("f1", up = false, feedback = "too flat", preferred = "you said 7")
         assertEquals("you said 7", stores.chat.value.messages.single().preferred)
         // A text that isn't one of his: none picked.
@@ -1228,7 +950,7 @@ class ConversationTest {
         assertTrue(conversation.replyFromNotification("4", his().last().id))
         assertEquals(0, felix.ports.later)
         // A turn of the chat from it does.
-        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "the worksheet's up at 17:00", now, kind = MessageKind.SlotStart))
+        felix.outbox.send(ChatMessage("n1", Speaker.Felix, "the worksheet's up at 17:00", now, kind = MessageKind.Question))
         assertTrue(conversation.replyFromNotification("on it", "n1"))
         assertEquals(1, felix.ports.later)
     }

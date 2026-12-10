@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { BrowserPush } from "./BrowserPush";
 import { api, saying } from "./api";
 import { useLive } from "./live";
-import type { Action, CredentialGroup, ListLine, PendingLine, SettingField, SettingsPage, SettingsView, StorageView } from "./types";
+import type { Action, CredentialGroup, ListLine, SettingField, SettingsPage, SettingsView, StorageView } from "./types";
 
 type Value = unknown;
 
@@ -23,7 +23,7 @@ interface Window {
 
 /** One field's input, by the kind the server says it is: what's typed goes back as the value it sent. */
 function Input({ field, value, change, off }: { field: SettingField; value: Value; change: (value: Value) => void; off: boolean }) {
-  const label = `${field.label}${field.waits ? " †" : ""}`;
+  const label = field.label;
   switch (field.kind) {
     case "switch":
       return (
@@ -157,7 +157,6 @@ function Fields({ page, canChange }: { page: SettingsPage; canChange: boolean })
               setEdits({ ...edits, [field.name]: value });
             }}
           />
-          {field.note ? <p className="note">{field.note}</p> : null}
         </div>
       ))}
       {page.note ? <p className="note long">{page.note}</p> : null}
@@ -205,7 +204,7 @@ function School({ view }: { view: SettingsView }) {
   const add = (action: Action) => void saying(action).then(setSaid);
   return (
     <section>
-      {view.school.length === 0 ? <p className="note">No days off or half-days yet. A day off is planned as a weekend is.</p> : null}
+      {view.school.length === 0 ? <p className="note">No days off or half-days yet. A day off counts as a weekend.</p> : null}
       <Lines lines={view.school} says={setSaid} />
       {view.canChange ? (
         <>
@@ -363,56 +362,6 @@ function Credentials({ groups, mirroring }: { groups: CredentialGroup[]; mirrori
   );
 }
 
-/** What's waiting its hours: to cancel, or to apply now by a parent's code, which the holder types in seeing what it's for. */
-function Waiting({ line, parentCode }: { line: PendingLine; parentCode: boolean }) {
-  const [asking, setAsking] = useState(false);
-  const [code, setCode] = useState("");
-  const [said, setSaid] = useState<string | null>(null);
-  const apply = () => {
-    setCode("");
-    void saying({ type: "ApplyChangeNow", id: line.id, code }).then(setSaid);
-  };
-  return (
-    <li>
-      <span>{line.line}</span>
-      {line.cancel ? (
-        <button className="quiet" onClick={() => line.cancel && void saying(line.cancel).then(setSaid)}>
-          Cancel
-        </button>
-      ) : null}
-      {parentCode ? (
-        <button className="quiet" onClick={() => setAsking(!asking)}>
-          Parent code
-        </button>
-      ) : null}
-      {asking ? (
-        <form
-          className="adding"
-          aria-label="Parent code"
-          onSubmit={(event) => {
-            event.preventDefault();
-            apply();
-          }}
-        >
-          <p className="note long">For the code's holder to type in, seeing this: it applies this change now.</p>
-          <label>
-            Code
-            <input inputMode="numeric" autoComplete="off" maxLength={6} value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ""))} />
-          </label>
-          <button className="button" disabled={code.length !== 6}>
-            Apply
-          </button>
-        </form>
-      ) : null}
-      {said ? (
-        <p className="problem" role="status">
-          {said}
-        </p>
-      ) : null}
-    </li>
-  );
-}
-
 /** How hard Claude thinks, and its recent calls, each to open. */
 function Calls({ view }: { view: SettingsView }) {
   return (
@@ -466,7 +415,7 @@ function Storage({ storage }: { storage: StorageView | null }) {
   );
 }
 
-/** The settings that are shared state, a page at a time: what each takes is the server's to say, and a loosening waits there whichever client asks. */
+/** The settings that are shared state, a page at a time: what each takes is the server's to say, whichever client asks. */
 export function SettingsPageView() {
   const load = useCallback(() => api.settings(), []);
   const { value: view, failed } = useLive(load);
@@ -479,18 +428,7 @@ export function SettingsPageView() {
       <header>
         <h1>Settings</h1>
         {view.canChange ? null : <p className="fresh">Read only for now: change these on the phone.</p>}
-        {view.armed ? <p className="fresh">Protection is armed: a change to one marked † that loosens blocking waits {view.delayHours} hours.</p> : null}
       </header>
-      {view.pending.length > 0 ? (
-        <section className="waiting">
-          <h2>Waiting</h2>
-          <ul className="lines">
-            {view.pending.map((line) => (
-              <Waiting key={line.id} line={line} parentCode={view.parentCode} />
-            ))}
-          </ul>
-        </section>
-      ) : null}
       <div className="settings">
         <nav aria-label="Settings">
           {view.pages.map((one) => (

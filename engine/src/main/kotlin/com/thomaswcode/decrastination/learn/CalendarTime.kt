@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.learn
 
-import com.thomaswcode.decrastination.core.Planner
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -8,19 +7,18 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * The phone's calendar as busy time (Q7, docs/spec/slots-and-calendar.md): its events as far as the plan's days run ([readUntil]), judged one
- * by one ([EventJudge]), given to the planner; an all-day event the rules can't judge is asked
- * about once, as Felix's message in the chat, within the week before it, and takes all its time till answered.
+ * The phone's calendar as busy time (Q7, D-44): its events as far as [readUntil], judged one by one ([EventJudge]), when
+ * Felix keeps quiet; an all-day event the rules can't judge is asked about once, as Felix's message in the chat, within the
+ * week before it, and takes all its time till answered.
  */
 object CalendarTime {
     const val DAY_MS = 24 * 3_600_000L
-    /**
-     * The end of the plan's last day (DX-14): its days run to today + [Planner.MAX_HORIZON_DAYS], each
-     * whole, so the calendar is read to that day's midnight, where you are; a trip in the plan's third
-     * week takes its day's hours out of the spread.
-     */
+    /** How far ahead the calendar is read (DX-14), in days, each whole. */
+    const val HORIZON_DAYS = 90L
+
+    /** The end of the last day the calendar is read to (DX-14): today + [HORIZON_DAYS], to that day's midnight, where you are. */
     fun readUntil(now: Long, zone: ZoneId): Long =
-        Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(Planner.MAX_HORIZON_DAYS + 1).atStartOfDay(zone).toInstant().toEpochMilli()
+        Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(HORIZON_DAYS + 1).atStartOfDay(zone).toInstant().toEpochMilli()
     const val ASK_AHEAD_MS = 7 * DAY_MS
 
     /**

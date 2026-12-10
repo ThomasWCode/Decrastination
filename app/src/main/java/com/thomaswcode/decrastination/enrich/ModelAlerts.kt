@@ -45,9 +45,9 @@ object ModelAlerts {
             NoticeId.ModelDropped,
             Notify.builder(context, Channels.MODEL)
                 .setSmallIcon(R.drawable.ic_focus)
-                .setContentTitle("Claude's plan was dropped")
+                .setContentTitle("Claude's reading was dropped")
                 .setContentText("${task.title}: $why")
-                .setStyle(NotificationCompat.BigTextStyle().bigText("${task.title}: $why. It's planned as one piece meanwhile; Tasks shows it."))
+                .setStyle(NotificationCompat.BigTextStyle().bigText("${task.title}: $why. Its own estimate stands meanwhile; Work shows it."))
                 .let { Notify.opening(it, context, NoticeId.ModelDropped.code(), tab(context, MainActivity.TAB_TASKS)) }
                 .setAutoCancel(true)
                 .build(),

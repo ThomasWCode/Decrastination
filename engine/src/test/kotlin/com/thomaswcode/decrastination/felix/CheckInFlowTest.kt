@@ -4,12 +4,10 @@ import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.CheckInDraft
 import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.WindowKind
+import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.ActivityLog
-import com.thomaswcode.decrastination.data.SlotOutcome
-import com.thomaswcode.decrastination.data.SlotRecord
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.learn.DayRecord
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -17,9 +15,9 @@ import kotlin.test.assertTrue
 
 /** The Sunday check-in as Felix asks it (LR-02). */
 class CheckInFlowTest {
-    private fun slot(date: String, label: String, outcome: SlotOutcome, task: String = label) = SlotRecord(
-        date = date, key = "$task#0", taskId = task, kind = Kind.Homework, label = label, plannedMin = 30,
-        start = Fixtures.at("${date}T17:00"), end = Fixtures.at("${date}T17:30"), window = WindowKind.Evening, outcome = outcome, workedMin = 0, at = Fixtures.at("${date}T17:40"),
+    private fun done(title: String, at: String, due: String?) = CompletionRecord(
+        taskId = "teams:$title", title = title, source = Source.Teams, kind = Kind.Homework, estimateMin = 30, workedMin = 0,
+        dueAt = due?.let(Fixtures::at), firstSeenAt = Fixtures.at(at) - 86_400_000L, doneAt = Fixtures.at(at),
     )
 
     @Test
@@ -43,9 +41,14 @@ class CheckInFlowTest {
     @Test
     fun `what was put off is offered as replies to the second question`() {
         val log = ActivityLog(
-            slots = listOf(slot("2026-10-06", "Moments Prep: Q1-8", SlotOutcome.Missed), slot("2026-10-07", "Essay: plan", SlotOutcome.Moved), slot("2026-10-08", "Essay: plan", SlotOutcome.Moved)),
-            days = listOf(DayRecord("2026-10-09", plannedMin = 60, chunks = emptyList(), full = false)),
+            completions = listOf(
+                done("Moments Prep", "2026-10-07T18:00", due = "2026-10-06T09:00"),
+                done("Essay", "2026-10-08T18:00", due = "2026-10-09T09:00"),
+                done("Late form", "2026-10-09T18:00", due = "2026-10-08T09:00"),
+                // The week before: not this week's.
+                done("Old sheet", "2026-10-02T18:00", due = "2026-10-01T09:00"),
+            ),
         )
-        assertEquals(listOf("Moments Prep, missed", "Essay, moved 2 times", "Friday's plan"), CheckInFlow.replies(CheckInDraft("2026-10-05", step = 1), log, LONDON))
+        assertEquals(listOf("Moments Prep, late", "Late form, late"), CheckInFlow.replies(CheckInDraft("2026-10-05", step = 1), log, LONDON))
     }
 }

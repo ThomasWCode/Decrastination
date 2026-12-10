@@ -1,7 +1,6 @@
 package com.thomaswcode.decrastination.block
 
 import com.thomaswcode.decrastination.core.Deck
-import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.AnkiState
 import com.thomaswcode.decrastination.data.JsonStore
@@ -10,7 +9,6 @@ import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.learn.AnkiProgress
 import com.thomaswcode.decrastination.learn.AnkiReading
 import com.thomaswcode.decrastination.learn.DeckCount
-import com.thomaswcode.decrastination.plan.Planning
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.AnkiCame
@@ -25,10 +23,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * Time in AnkiDroid as work (NF-03): the decks' counts read as it comes to the front and as it goes,
- * so studying without touching this app ticks its pieces. Going out, a deck task whose work today
- * is all done has its slot kept (LR-09, earning by BL-08), the minutes past its piece's as more it
- * took; the speed a card is learned per deck (DX-11); and Anki is read again at once, so the plan
- * shows what's left (the counts are the progress: a piece part done is less of it). Each coming
+ * so studying without touching this app is seen. Going out, the decks studied are work on their tasks,
+ * as Felix sees it; the speed a card is learned per deck (DX-11); and Anki is read again at once, so
+ * Work shows what's left (the counts are the progress). Each coming
  * and going is decided as it's seen and handled after the one before, so leaving before the read
  * coming in is done isn't lost behind it. The decks are read on the phone; what's made of a reading
  * ([came], [went]) the server makes too, once the two keep in step by commands, as what's seen goes
@@ -40,9 +37,7 @@ class AnkiWatch(
     private val tasks: JsonStore<TaskState>,
     private val clock: WallClock,
     scope: CoroutineScope,
-    private val focus: Focus,
-    private val planning: Planning,
-    /** Anki read again at once, so the plan shows what's left ([com.thomaswcode.decrastination.sync.Sync.sync]): nothing on the server, which can't. */
+    /** Anki read again at once, so Work shows what's left ([com.thomaswcode.decrastination.sync.Sync.sync]): nothing on the server, which can't. */
     private val readAnki: suspend () -> Unit,
     /** AnkiDroid's package, by which it's known in front. */
     private val ankiPackage: String,
@@ -123,12 +118,9 @@ class AnkiWatch(
     suspend fun came(now: Long, reading: AnkiReading?) {
         if (anki.value.ankiFrontSince != null || reading == null) return
         anki.update { it.copy(ankiFrontSince = now, ankiReadings = (it.ankiReadings + reading).takeLast(AnkiProgress.KEEP)) }
-        // In AnkiDroid in a deck task's slot: work on it, as Felix sees it (LR-03). Not on every deck
-        // task: it may be the deck list, or another deck; going out, the decks that moved say which.
-        focus.plan(now).slotAt(now)?.chunk?.takeIf { it.source == Source.Anki }?.let { noteActivity(listOf(it.taskId), now) }
     }
 
-    /** AnkiDroid gone from the front at [now], its decks as [reading] has them: the stretch's time as work, a deck's done keeping its slot. */
+    /** AnkiDroid gone from the front at [now], its decks as [reading] has them: the decks studied as work on their tasks, and what a card takes. */
     suspend fun went(now: Long, reading: AnkiReading?) {
         if (anki.value.ankiFrontSince == null) return
         anki.update { state -> state.copy(ankiFrontSince = null, ankiReadings = reading?.let { (state.ankiReadings + it).takeLast(AnkiProgress.KEEP) } ?: state.ankiReadings) }
@@ -139,25 +131,10 @@ class AnkiWatch(
         val stretch = stretches.lastOrNull()?.takeIf { it.to == reading }
         if (stretch != null) {
             val state = tasks.value
-            val plan = planning.plan(now = now)
-            // Visits that didn't finish a deck's cards: their minutes kept towards the one that does.
-            var worked = anki.value.ankiWorked.on(Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString())
             val studied = AnkiProgress.done(stretch, state.tasks, reviewsOnly = state.ankiDay?.reviewsOnly == true)
             // The decks studied: work on their tasks, as Felix sees it (LR-03).
             noteActivity(studied.filter { it.cards > 0 }.map { it.taskId }, now)
-            for (done in studied) {
-                Log.i(Log.TAG, "AnkiDroid: ${done.cards} cards for ${done.taskId} in ${done.minutes} min${if (done.finished) ", today's done" else ""}")
-                if (!done.finished) {
-                    worked = worked.plus(done.taskId, done.minutes)
-                    continue
-                }
-                // Its next piece, today's or a later day's: studied ahead is kept all the same, with all
-                // of today's time on it. The cards counted are its evidence, as a photo is written work's (BL-08).
-                val piece = plan.ordered.firstOrNull { it.taskId == done.taskId } ?: continue
-                val minutes = (worked.minutes[done.taskId] ?: 0) + done.minutes
-                if (focus.keepSlot(piece.key, extraMin = (minutes - piece.minutes).coerceAtLeast(0), verified = true, now = now)) worked = worked.without(done.taskId)
-            }
-            anki.update { it.copy(ankiWorked = worked) }
+            studied.forEach { Log.i(Log.TAG, "AnkiDroid: ${it.cards} cards for ${it.taskId} in ${it.minutes} min${if (it.finished) ", today's done" else ""}") }
             // What a card takes, per deck (DX-11): a deck with new evidence takes it; the rest keep theirs (a backup's, say).
             val rates = AnkiProgress.secondsPerCard(stretches)
             learning.update {

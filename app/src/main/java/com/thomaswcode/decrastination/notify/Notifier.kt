@@ -8,7 +8,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
-import com.thomaswcode.decrastination.block.BlockPolicy
+import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.HeldNotification
@@ -133,7 +133,7 @@ class Notifier(
         if (channel !in NotifyRules.CEILINGED || !tray.shown(channel)) return false
         val now = clock.now()
         val date = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate().toString()
-        val quiet = BlockPolicy.isQuiet(now, clock.zone(), settings.value)
+        val quiet = QuietHours.isQuiet(now, clock.zone(), settings.value)
         val goes: Boolean
         val sent: Int
         val decided: Long

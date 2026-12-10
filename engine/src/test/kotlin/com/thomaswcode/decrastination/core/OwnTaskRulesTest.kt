@@ -29,8 +29,6 @@ class OwnTaskRulesTest {
 
     private fun applied(vararg changes: Change) = Instruction("i", "words", at = now, state = InstructionStatus.Applied, changes = changes.toList(), appliedAt = now)
 
-    private fun plan(tasks: List<TaskItem>, calibration: Calibration = Calibration()) = Planner.plan(Planner.Input(tasks, now, LONDON, Settings(), calibration = calibration))
-
     // --- Your own tasks ---
 
     @Test
@@ -93,22 +91,6 @@ class OwnTaskRulesTest {
         assertEquals(Fixtures.at("2026-10-14T00:00"), started.notBefore)
         // Starting after it's due isn't made: the task is as it was.
         assertSame(stepped, OwnTaskRules.changed(stepped, Change(ChangeType.StartFrom, taskId = stepped.id, time = Fixtures.at("2026-10-30T00:00"))))
-    }
-
-    @Test
-    fun `one of your own that can't start yet is planned from then, not hidden`() {
-        val task = own(due = "2026-10-20T17:00", from = "2026-10-15T00:00")
-        val plan = plan(listOf(task))
-        val days = plan.buckets.filter { b -> b.chunks.any { it.taskId == task.id } }.map { it.date }
-        assertTrue(days.isNotEmpty())
-        assertTrue(days.all { it >= LocalDate.parse("2026-10-15") })
-    }
-
-    @Test
-    fun `one of your own whose steps are all done leaves nothing to plan`() {
-        val stepped = own(steps = listOf(OwnStep("Draft", 60)))
-        val done = stepped.copy(subSteps = stepped.subSteps.map { it.copy(done = true) })
-        assertTrue(plan(listOf(done)).ordered.none { it.taskId == done.id })
     }
 
     @Test
@@ -241,18 +223,16 @@ class OwnTaskRulesTest {
     fun `your minutes aren't scaled by what the app has learned of its own estimates`() {
         val slow = Calibration(multipliers = mapOf("Homework|" to 2.0))
         val essay = teams("essay", "2026-10-16T09:00", effort = 60)
-        assertEquals(120, plan(listOf(essay), slow).chunksOf(essay.id).sumOf { it.minutes })
+        assertEquals(120.0, essay.remaining(slow.multiplierFor(essay)))
         val mine = essay.yours(minutes = 60)
-        assertEquals(60, plan(listOf(mine), slow).chunksOf(mine.id).sumOf { it.minutes })
+        assertEquals(60.0, mine.remaining(slow.multiplierFor(mine)))
     }
 
     @Test
     fun `your minutes for a task with steps scale its steps to add up to them`() {
         val steps = listOf(SubStep("Q1-8", 30), SubStep("Q9-16", 30))
         val mine = teams("prep", "2026-10-16T09:00", steps = steps).yours(minutes = 120)
-        val pieces = plan(listOf(mine)).chunksOf(mine.id)
-        assertEquals(listOf("Q1-8", "Q9-16"), pieces.map { it.step })
-        assertEquals(listOf(60, 60), pieces.map { it.minutes })
+        assertEquals(listOf(60, 60), mine.plannedStepMinutes(1.0))
     }
 
     @Test
@@ -260,7 +240,6 @@ class OwnTaskRulesTest {
         val steps = listOf(SubStep("a", 10), SubStep("b", 10), SubStep("c", 10))
         val mine = teams("prep", "2026-10-30T09:00", steps = steps).yours(minutes = 100)
         assertEquals(listOf(34, 33, 33), mine.plannedStepMinutes(1.0))
-        assertEquals(100, plan(listOf(mine)).chunksOf(mine.id).sumOf { it.minutes })
         // Fewer minutes than steps can't be given: they couldn't add up to it.
         assertEquals(3..OwnTaskRules.MINUTES.last, OwnTaskRules.minutesFor(mine))
         // A short step beside a long one, the total cut well below them: each its minute first, the total still yours.
@@ -334,19 +313,6 @@ class OwnTaskRulesTest {
         // A test date Claude read gone by, before Teams' own next Monday: under the real deadline's group.
         val test = teams("prep", "2026-10-09T08:30").copy(sourceValues = SourceValues(Kind.Homework, Fixtures.at("2026-10-19T09:00"), null))
         assertEquals(listOf(DueGroup.Later to listOf("prep")), Groups.byDue(listOf(test), now, LONDON).map { (g, ts) -> g to ts.map { it.title } })
-    }
-
-    @Test
-    fun `a day's pieces are a row a task, where its first piece comes, its pieces in order`() {
-        fun chunk(task: String, part: Int) = Chunk(
-            taskId = task, source = Source.Teams, kind = Kind.Homework, title = task, step = "part $part", minutes = 30,
-            dueAt = null, deadline = now, soft = false, overdue = false, dueToday = false, behind = false, part = part, parts = 3, taskMinutes = 90,
-            why = Why.Spread,
-        )
-        val rows = Groups.byTask(listOf(chunk("a", 1), chunk("b", 1), chunk("a", 2), chunk("a", 3)))
-        assertEquals(listOf("a", "b"), rows.map { it.taskId })
-        assertEquals(listOf(1, 2, 3), rows.first().pieces.map { it.part })
-        assertEquals(90, rows.first().minutes)
     }
 
     @Test

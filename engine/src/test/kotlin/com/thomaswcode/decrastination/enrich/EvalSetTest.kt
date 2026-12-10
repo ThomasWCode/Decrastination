@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.enrich
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.MemoryState
-import com.thomaswcode.decrastination.core.Planner
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.TaskItem
@@ -170,10 +169,8 @@ class EvalSetTest {
         // Where each step can be done (PL-15), as read: shown, not judged (no labels yet; rounds before it have none).
         if (case.job == Enrichments.Job.Assignment) e.subSteps?.let { steps -> add("where: " + steps.joinToString(", ") { "${it.title.take(24)} ${it.where ?: "-"}" } to true) }
         add(("plan kept" + (e.dropped?.let { ": dropped, $it" } ?: "")) to (e.dropped == null))
-        // As the app would plan it: something placed or said, nothing lost.
-        val plan = Planner.plan(Planner.Input(listOf(made), now, zone, Settings()))
-        val placed = plan.ordered.size + plan.unplanned.size
-        if (made.kind.name != "Info" && made.kind.name != "Event") add("planned ($placed pieces)" to (placed > 0))
+        // As the app lists it: work with minutes, nothing lost.
+        if (made.kind.name != "Info" && made.kind.name != "Event") add("minutes (${made.effortMin})" to (made.effortMin > 0))
     }
 
     /** The titles of the blocks or steps [answer] gives, whether or not the app kept them. */

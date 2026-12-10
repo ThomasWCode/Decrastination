@@ -11,10 +11,8 @@ import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatAction
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
-import com.thomaswcode.decrastination.core.DayBucket
 import com.thomaswcode.decrastination.core.Given
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
@@ -22,7 +20,6 @@ import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnStep
-import com.thomaswcode.decrastination.core.Plan
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Source
@@ -31,13 +28,8 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
-import com.thomaswcode.decrastination.core.Slot
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
-import com.thomaswcode.decrastination.core.Unplanned
-import com.thomaswcode.decrastination.core.Why
-import com.thomaswcode.decrastination.core.WindowKind
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.yours
 import com.thomaswcode.decrastination.core.asSubStep
@@ -156,17 +148,17 @@ class ChatTest {
                           {"title":"Far off","kind":"Admin","subject":null,"dueDate":"2031-01-01","dueTime":null,"startDate":null,"minutes":20,"notes":null,"steps":[]},
                           {"title":"Buy mum a present","kind":"Admin","subject":null,"dueDate":"2026-10-17","dueTime":null,"startDate":null,"minutes":45,"notes":null,"steps":[]}],
               "changes":[{"type":"DueBy","taskId":"teams:nope","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":null,"date":"2026-10-15","weekday":null,"time":null,"endTime":null},
-                         {"type":"DayLimit","taskId":null,"afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":0,"date":"2026-10-14","weekday":null,"time":null,"endTime":null}]}""",
+                         {"type":"Minutes","taskId":"teams:bridge","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":30,"date":null,"weekday":null,"time":null,"endTime":null}]}""",
         )!!
         assertEquals(listOf("Buy mum a present"), reading.tasks.map { it.title })
-        assertEquals(listOf(Change(ChangeType.DayLimit, date = "2026-10-14", freeMin = 0)), reading.changes)
+        assertEquals(listOf(Change(ChangeType.Minutes, taskId = "teams:bridge", minutes = 30)), reading.changes)
         assertEquals(3, reading.leftOut.size)
         assertTrue(reading.leftOut.any { "isn't listed" in it })
     }
 
     @Test
     fun `changes past the most taken at once are said, not dropped quietly`() {
-        val one = """{"type":"DayLimit","taskId":null,"afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":0,"date":"2026-10-14","weekday":null,"time":null,"endTime":null}"""
+        val one = """{"type":"Minutes","taskId":"teams:bridge","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":30,"date":null,"weekday":null,"time":null,"endTime":null}"""
         val reading = parse("""{"reply":"Here.","newTasks":[],"changes":[${List(ChatAnswers.MAX_CHANGES + 3) { one }.joinToString(",")}]}""")!!
         assertEquals(ChatAnswers.MAX_CHANGES, reading.changes.size)
         assertEquals(listOf("3 more changes than the app takes at once"), reading.leftOut)
@@ -458,14 +450,14 @@ class ChatTest {
     }
 
     @Test
-    fun `the context gives the student's pace, and what each task's minutes come to in the plan by it`() {
-        // D-63: Felix knows the pace, so he allows for it; minutes given are planned as given.
+    fun `the context gives the student's pace, and what each task's minutes come to by it`() {
+        // D-63: Felix knows the pace, so he allows for it; minutes given stand as given.
         val pace = Calibration(multipliers = mapOf("Homework|" to 1.5, "Homework|Physics" to 1.25), timed = mapOf("Homework|" to 6, "Homework|Physics" to 3))
         val physics = bridge.copy(id = "teams:physics", sourceId = "physics", title = "Physics", className = "Physics")
         val given = bridge.copy(id = "teams:given", sourceId = "given", title = "Given", subSteps = listOf(SubStep("All of it", 100))).yours(steps = listOf(OwnStep("All of it", 100)))
         val context = ChatPrompts.context(listOf(bridge, physics, given), emptyList(), emptyList(), now, LONDON, calibration = pace)
-        assertTrue("- teams:bridge | Bridge and Balances Beam Q's | Teams | - | Homework | Tue 13 Oct 2026 08:30 | 100, planned as 150 at their pace | 0 | -" in context, context)
-        assertTrue("| Physics | Teams | Physics | Homework | Tue 13 Oct 2026 08:30 | 100, planned as 125 at their pace |" in context, context)
+        assertTrue("- teams:bridge | Bridge and Balances Beam Q's | Teams | - | Homework | Tue 13 Oct 2026 08:30 | 100, 150 at their pace | 0 | -" in context, context)
+        assertTrue("| Physics | Teams | Physics | Homework | Tue 13 Oct 2026 08:30 | 100, 125 at their pace |" in context, context)
         assertTrue("| Given | Teams | - | Homework | Tue 13 Oct 2026 08:30 | 100, as given |" in context, context)
         // A total Felix worked out at their pace, said so, with the app's estimate it came from.
         val unpaced = bridge.copy(id = "teams:paced", sourceId = "paced", title = "Paced").yours(minutes = 150, pacedFrom = 100)
@@ -479,7 +471,7 @@ class ChatTest {
         assertTrue("- Homework, Physics | ×1.25 (from 3 timed)" in context, context)
         // Nothing learned yet: said so, and the minutes as they are.
         val none = ChatPrompts.context(listOf(bridge), emptyList(), emptyList(), now, LONDON, calibration = Calibration())
-        assertTrue("(nothing learned yet: the app's estimates are planned as they are)" in none, none)
+        assertTrue("(nothing learned yet: the app's estimates stand as they are)" in none, none)
         assertTrue("| Tue 13 Oct 2026 08:30 | 100 | 0 | -" in none, none)
     }
 
@@ -493,152 +485,6 @@ class ChatTest {
     }
 
     @Test
-    fun `work behind only the safety margin isn't said not to fit`() {
-        val margin = piece(bridge.id, bridge.title, null, 30, 1, 1, Fixtures.at("2026-10-14T23:59"), behind = true).copy(why = Why.Spread)
-        val text = ChatPrompts.plan(plan.copy(buckets = listOf(DayBucket(today, 315, listOf(margin)))), LONDON)
-        assertTrue("[why: spread] | due Wed 14 Oct 2026 23:59" in text, text)
-        assertFalse("won't fit before its deadline" in text, text)
-    }
-
-    /** A piece of [taskId] as the planner gives one. */
-    private fun piece(taskId: String, title: String, step: String?, minutes: Int, part: Int, parts: Int, dueAt: Long?, behind: Boolean = false) = Chunk(
-        taskId = taskId, source = Source.Teams, kind = Kind.Homework, title = title, step = step, minutes = minutes, dueAt = dueAt, deadline = dueAt ?: now,
-        soft = dueAt == null, overdue = false, dueToday = false, behind = behind, part = part, parts = parts, taskMinutes = minutes,
-        why = when {
-            dueAt == null -> Why.Soft
-            behind -> Why.NoRoom
-            else -> Why.Spread
-        },
-    )
-
-    private val today = LocalDate.of(2026, 10, 12)
-
-    /** Tonight's time gone with the physics still to do; nothing tomorrow; an essay's draft on Wednesday and its last part past the fortnight. */
-    private val plan = Plan(
-        now = now,
-        today = today,
-        buckets = (0L..14L).map { day ->
-            val date = today.plusDays(day)
-            val chunks = when (day) {
-                0L -> listOf(34, 33, 33).mapIndexed { i, m -> piece(bridge.id, bridge.title, "part ${i + 1} of 3", m, i + 1, 3, bridge.dueAt, behind = true) }
-                2L -> listOf(piece("own:essay", "Essay", "Draft", 40, 1, 2, Fixtures.at("2026-10-30T17:00")), piece("gmail:zip", "Zip card", null, 20, 1, 1, null, behind = true))
-                14L -> listOf(piece("own:essay", "Essay", "Redraft", 20, 2, 2, Fixtures.at("2026-10-30T17:00")))
-                else -> emptyList()
-            }
-            DayBucket(date, if (day == 0L) 0 else 315, chunks)
-        },
-        // An appointment tomorrow, under its day; a match after the fortnight, in the rest of Coming up.
-        events = listOf(
-            bridge.copy(id = "powerplanner:dentist", source = Source.PowerPlanner, sourceId = "dentist", title = "Dentist", kind = Kind.Event, dueAt = Fixtures.at("2026-10-13T16:20")),
-            bridge.copy(id = "own:match", source = Source.Own, sourceId = "match", title = "Match", kind = Kind.Event, dueAt = Fixtures.at("2026-11-01T09:00")),
-        ),
-        unplanned = listOf(Unplanned("powerplanner:pg", Source.PowerPlanner, "Pg 60&61", 30, 1, Unplanned.Reason.Waits, after = bridge.title)),
-    )
-
-    @Test
-    fun `the plan is sent as the Day and Work tabs have it, a day at a time and a task a line, with what it leaves out and why`() {
-        val text = ChatPrompts.plan(plan, LONDON)
-        assertTrue(text.startsWith("The plan: the work the app has them do each day"), text)
-        assertTrue("\nNext to do: Bridge and Balances Beam Q's: part 1 of 3 (34 min); then Bridge and Balances Beam Q's: part 2 of 3 (33 min)\n" in text, text)
-        // Tonight over its time, the physics on one line with its pieces.
-        assertTrue("\n- Today, Monday 12 October 2026: 100 min planned of 0 min of working time left, over by 100 min\n" in text, text)
-        assertTrue(
-            "\n  - teams:bridge | Bridge and Balances Beam Q's | 100 min: part 1 of 3 (34 min) [why: noroom], part 2 of 3 (33 min) [why: noroom], part 3 of 3 (33 min) [why: noroom] | due Tue 13 Oct 2026 08:30 | won't fit before its deadline\n" in text,
-            text,
-        )
-        assertTrue("\n- Tomorrow, Tuesday 13 October 2026: nothing planned (315 min of working time)\n  - event at 16:20: powerplanner:dentist | Dentist | Power Planner\n" in text, text)
-        assertTrue("\nEvents on the Plan other than those under their days below (past, after Sunday 25 October 2026, or with no date):\n- own:match | Match | Yours | Sun 1 Nov 2026 09:00\n" in text, text)
-        // Undated work behind only its soft deadline, the app's own: not said to be late.
-        assertTrue(
-            "\n- Wednesday 14 October 2026: 60 min planned of 315 min of working time\n  - own:essay | Essay | 40 min: Draft (40 min) [why: spread] | due Fri 30 Oct 2026 17:00\n" +
-                "  - gmail:zip | Zip card | 20 min: all of it (20 min) [why: soft] | no due date\n" in text,
-            text,
-        )
-        // The fortnight in full, then a line for the rest.
-        assertTrue("\n- Sunday 25 October 2026: nothing planned" in text, text)
-        assertFalse("Monday 26 October 2026:" in text, text)
-        assertTrue("\nPlanned after Sunday 25 October 2026: 20 min on 1 more day, the last Monday 26 October 2026, of: own:essay | Essay\n" in text, text)
-        assertTrue("\nNot planned (open work the plan leaves out, and why):\n- powerplanner:pg | Pg 60&61 | 1 piece, 30 min | waits until “Bridge and Balances Beam Q's” is done, as they said\n" in text, text)
-        // The summaries before the days, and the days last, the nearest first: a plan cut to fit loses its far days, not why something isn't planned.
-        assertTrue(text.indexOf("Not planned") < text.indexOf("\nDay by day:\n- Today, "), text)
-        assertTrue(text.endsWith("\n- Sunday 25 October 2026: nothing planned (315 min of working time)"), text)
-    }
-
-    @Test
-    fun `the plan's summaries are kept short, saying how many more`() {
-        val gaps = (1..25).map { Unplanned("own:t$it", Source.Own, "Task $it", 30, 1, Unplanned.Reason.NoRoom) }
-        val text = ChatPrompts.plan(plan.copy(unplanned = gaps), LONDON)
-        assertTrue("\n- own:t20 | Task 20 | 1 piece, 30 min | no room for it by Monday 26 October 2026, the plan's last day, within each day's limits\n- …and 5 more\nEvents on the Plan" in text, text)
-        assertFalse("own:t21" in text, text)
-    }
-
-    @Test
-    fun `a slot under way is what's being done now, with its time, as the Do now card has it`() {
-        val first = plan.todayBucket!!.chunks.first()
-        val slot = Slot(SlotKind.Work, first, now - 15 * 60_000L, now + 19 * 60_000L, WindowKind.Evening, pinned = false)
-        val laid = plan.copy(buckets = plan.buckets.mapIndexed { i, b -> if (i == 0) b.copy(slots = listOf(slot)) else b })
-        val text = ChatPrompts.plan(laid, LONDON)
-        assertTrue("\nNow: 22:30–23:04 Bridge and Balances Beam Q's: part 1 of 3 (34 min); then " in text, text)
-        assertFalse("Next to do" in text, text)
-        // Today's slots each say whether they've gone by, are under way or are to come (AI-13).
-        assertTrue("Today's slots (the times its pieces and breaks outside are laid at):\n- 22:30–23:04 Bridge and Balances Beam Q's: part 1 of 3 (34 min) [now]" in text, text)
-        val earlier = slot.copy(start = now - 90 * 60_000L, end = now - 60 * 60_000L)
-        val later = slot.copy(start = now + 30 * 60_000L, end = now + 64 * 60_000L)
-        val day = ChatPrompts.plan(plan.copy(buckets = plan.buckets.mapIndexed { i, b -> if (i == 0) b.copy(slots = listOf(earlier, later)) else b }), LONDON)
-        assertTrue("[past]" in day && "[ahead]" in day, day)
-        assertTrue("a deadline later today is still ahead" in ChatPrompts.system())
-    }
-
-    @Test
-    fun `today's breaks outside are among its slots and the week's on their days, each by its own time and who moved or added it (D-116)`() {
-        fun outside(date: LocalDate, own: Int, start: String, added: Boolean = false) =
-            Slot(SlotKind.Outside, null, Fixtures.at("${date}T$start"), Fixtures.at("${date}T$start") + 20 * 60_000L, WindowKind.Evening, pinned = false, outsideAt = own, outsideAdded = added)
-        val saturday = today.plusDays(5)
-        val far = today.plusDays(8)
-        val slots = mapOf(
-            // Tonight: one over at 22:20, completed, and one you added at 23:00.
-            today to listOf(outside(today, 1320, "22:00", added = true), outside(today, 1380, "23:00", added = true)),
-            saturday to listOf(outside(saturday, 570, "09:30"), outside(saturday, 780, "14:30"), outside(saturday, 1020, "17:00", added = true)),
-            far to listOf(outside(far, 570, "09:30")),
-        )
-        val placed = mapOf("$today/outside+:1320" to By.You, "$today/outside+:1380" to By.You, "$saturday/outside:780" to By.Felix, "$saturday/outside+:1020" to By.You)
-        val text = ChatPrompts.plan(plan.copy(buckets = plan.buckets.map { b -> slots[b.date]?.let { b.copy(slots = it) } ?: b }), LONDON, placed = placed)
-        assertTrue("Today's slots (the times its pieces and breaks outside are laid at):\n- 23:00–23:20 Outside, the 23:00 break, added by them [ahead]\n" in text, text)
-        assertFalse("22:00–22:20" in text, text)
-        assertTrue("\n- Saturday 17 October 2026: nothing planned (315 min of working time); breaks outside: 09:30 (the 09:30 break), 14:30 (the 13:00 break, moved by you), 17:00 (the 17:00 break, added by them)\n" in text, text)
-        // Past the week: not said.
-        assertTrue("\n- Tuesday 20 October 2026: nothing planned (315 min of working time)\n" in text, text)
-    }
-
-    @Test
-    fun `his changes to a day's breaks are kept where the day has the break and the time's free, else left out and said (D-116)`() {
-        val context = ChatPrompts.Context("", "", breaksOn = { day -> InstructionRules.dayBreaks(day, Settings(), day.dayOfWeek.value >= 6, emptyList()) })
-        fun one(change: String) = ChatAnswers.parse("""{"reply":"Done.","newTasks":[],"changes":[$change]}""", listOf(bridge), emptyList(), About(), now, LONDON, context = context)!!
-        assertEquals(listOf(Change(ChangeType.OutsideAt, date = "2026-10-17", outsideMin = 780, startMin = 870)), one("""{"type":"OutsideAt","date":"2026-10-17","time":"14:30","outsideTime":"13:00"}""").changes)
-        assertEquals(listOf("a change (there's no 12:00 break outside that day)"), one("""{"type":"OutsideAt","date":"2026-10-17","time":"14:30","outsideTime":"12:00"}""").leftOut)
-        assertEquals(listOf("a change (it would be over another break outside)"), one("""{"type":"OutsideAdded","date":"2026-10-17","time":"16:10"}""").leftOut)
-        assertEquals(listOf("a change (a day's breaks outside are changed on a date, never a weekday)"), one("""{"type":"NoOutside","weekday":"Saturday","outsideTime":"13:00"}""").leftOut)
-        // His skip of the 13:00 and a move of the 16:00 there, in one answer: both kept.
-        val both = one("""{"type":"NoOutside","date":"2026-10-17","outsideTime":"13:00"},{"type":"OutsideAt","date":"2026-10-17","time":"13:00","outsideTime":"16:00"}""")
-        assertEquals(emptyList(), both.leftOut)
-        assertEquals(2, both.changes.size)
-    }
-
-    @Test
-    fun `the plan follows the list and keeps a third of the room from a long one, its near days first`() {
-        val messages = listOf(ChatMessage("y", Speaker.You, "what's on tomorrow?", now))
-        val whole = ChatPrompts.turns(messages, "LIST", emptyMap(), LONDON, plan = "PLAN").single().second
-        assertEquals("LIST\n\nPLAN\n\nwhat's on tomorrow?", whole)
-        // A long list is cut at its end; the plan keeps a third of the room, cut at its end.
-        val room = 1_000 - "what's on tomorrow?".length - 2
-        val cut = ChatPrompts.turns(messages, "l".repeat(5_000), emptyMap(), LONDON, budget = 1_000, plan = "p".repeat(800)).single().second
-        assertEquals("l".repeat(room - 2 - room / 3) + "\n\n" + "p".repeat(room / 3) + "\n\nwhat's on tomorrow?", cut)
-        // A short list leaves the plan the rest.
-        val short = ChatPrompts.turns(messages, "LIST", emptyMap(), LONDON, budget = 1_000, plan = "p".repeat(5_000)).single().second
-        assertEquals("LIST\n\n" + "p".repeat(room - 6) + "\n\nwhat's on tomorrow?", short)
-    }
-
-    @Test
     fun `the prompts are whole, the change types in both, with no stray indent`() {
         for (system in listOf(ChatPrompts.system(), InstructionPrompts.system())) {
             assertTrue("\n- Minutes: how long the whole task takes" in system, system)
@@ -646,8 +492,6 @@ class ChatTest {
             assertFalse(system.lines().any { it.startsWith(" ") && !it.startsWith("  why: ") }, system)
         }
         assertNotNull(ChatPrompts.SCHEMA["properties"])
-        // Questions about a day go by the plan.
-        assertTrue("what's on a day, how full it is, what to do next and why something isn't planned from the plan" in ChatPrompts.system())
     }
 
     @Test
@@ -676,9 +520,9 @@ class ChatTest {
     @Test
     fun `everything a reading gives is made as it comes, its changes on one card, then each new task, then a task to show`() {
         val reading = ChatAnswers.Reading(
-            reply = "Moved it to 19:30, and added the statement and the half term.",
+            reply = "Due at 19:30 now, and added the statement and the half term.",
             tasks = listOf(OwnTask(title = "Statement", minutes = 60)),
-            changes = listOf(Change(ChangeType.AtTime, taskId = "teams:bridge", time = Fixtures.at("2026-10-13T19:30")), Change(ChangeType.NoSchool, date = "2026-10-26", endDate = "2026-10-30")),
+            changes = listOf(Change(ChangeType.DueBy, taskId = "teams:bridge", time = Fixtures.at("2026-10-13T19:30")), Change(ChangeType.NoSchool, date = "2026-10-26", endDate = "2026-10-30")),
             leftOut = emptyList(),
             actions = listOf(ChatAction(ChatAction.Type.Open, "teams:bridge")),
         )
@@ -686,7 +530,7 @@ class ChatTest {
         val cards = ChatAnswers.cards(reading, mapOf(bridge.id to bridge), LONDON) { "c${++n}" }
         // Days off and a new task too (D-60): nothing waits for Add or Apply.
         assertEquals(listOf("c1" to true, "c2" to true), cards.take(2).map { it.id to it.instant })
-        assertEquals(listOf(ChangeType.AtTime, ChangeType.NoSchool), cards[0].changes.map { it.type })
+        assertEquals(listOf(ChangeType.DueBy, ChangeType.NoSchool), cards[0].changes.map { it.type })
         assertEquals("Statement", cards[1].task?.title)
         assertEquals("teams:bridge", cards[2].open)
     }
@@ -705,7 +549,7 @@ class ChatTest {
     @Test
     fun `a message of Felix's before any of yours goes with your first turn`() {
         val messages = listOf(
-            ChatMessage("f", Speaker.Felix, "Ten minutes into the physics: starting?", now - 600_000L, kind = MessageKind.SlotStart),
+            ChatMessage("f", Speaker.Felix, "Ten minutes into the physics: starting?", now - 600_000L, kind = MessageKind.Question),
             ChatMessage("r", Speaker.You, "Give me 15", now),
         )
         val turns = ChatPrompts.turns(messages, "", mapOf(bridge.id to bridge), LONDON)
@@ -719,7 +563,7 @@ class ChatTest {
         val messages = listOf(
             ChatMessage("1", Speaker.You, "Move the physics", now - 3_000_000L, answeredAt = now - 2_900_000L),
             ChatMessage("2", Speaker.Felix, "Moved it to 19:30.", now - 2_900_000L),
-            ChatMessage("3", Speaker.Felix, "Ten minutes into the physics: starting?", now - 600_000L, kind = MessageKind.SlotStart),
+            ChatMessage("3", Speaker.Felix, "Ten minutes into the physics: starting?", now - 600_000L, kind = MessageKind.Question),
             ChatMessage("4", Speaker.You, "Give me 15", now),
         )
         val turns = ChatPrompts.turns(messages, "", mapOf(bridge.id to bridge), LONDON)
@@ -730,7 +574,7 @@ class ChatTest {
     @Test
     fun `a reply to a message that isn't just before it starts with that one, quoted, from the whole chat`() {
         val messages = listOf(
-            ChatMessage("n", Speaker.Felix, "The essay plan's up at 18:00.", now - 3_000_000L, kind = MessageKind.SlotStart),
+            ChatMessage("n", Speaker.Felix, "The essay plan's up at 18:00.", now - 3_000_000L, kind = MessageKind.Question),
             ChatMessage("1", Speaker.You, "Move the physics", now - 2_000_000L, answeredAt = now - 1_900_000L),
             ChatMessage("2", Speaker.Felix, "Moved it to 19:30.", now - 1_900_000L),
             ChatMessage("3", Speaker.You, "can it be half six?", now - 1_000_000L, replyTo = "n", answeredAt = now - 900_000L),
@@ -750,7 +594,7 @@ class ChatTest {
 
     @Test
     fun `a reply to a message the window no longer holds is quoted from the archive`() {
-        val old = ChatMessage("old", Speaker.Felix, "The essay's plan is due Friday.", now - 90 * 86_400_000L, kind = MessageKind.SlotStart)
+        val old = ChatMessage("old", Speaker.Felix, "The essay's plan is due Friday.", now - 90 * 86_400_000L, kind = MessageKind.Question)
         val asked = listOf(ChatMessage("q", Speaker.You, "is that still Friday?", now, replyTo = "old"))
         assertFalse("Replying to" in ChatPrompts.turns(asked, "", emptyMap(), LONDON).single().second)
         val newest = ChatPrompts.turns(asked, "", emptyMap(), LONDON, quoted = listOf(old)).single().second
@@ -786,9 +630,9 @@ class ChatTest {
         repeat(7) { i ->
             messages += ChatMessage("q$i", Speaker.You, "question $i", next(), answeredAt = at + 30_000L)
             messages += ChatMessage("a$i", Speaker.Felix, "answer $i", next())
-            messages += ChatMessage("n$i", Speaker.Felix, "nudge $i", next(), kind = MessageKind.SlotStart)
+            messages += ChatMessage("n$i", Speaker.Felix, "nudge $i", next(), kind = MessageKind.Question)
         }
-        messages += ChatMessage("silent", Speaker.Felix, "", next(), kind = MessageKind.SlotEnd)
+        messages += ChatMessage("silent", Speaker.Felix, "", next(), kind = MessageKind.Question)
         // A check-in's question answered with no call: your answer goes with it, not as the conversation's.
         messages += ChatMessage("ci", Speaker.Felix, "How was the week, 1 to 5?", next(), kind = MessageKind.CheckIn, byApp = true, answeredAt = at + 30_000L)
         messages += ChatMessage("ci-r", Speaker.You, "4", next(), replyTo = "ci", answeredAt = at)
@@ -814,9 +658,9 @@ class ChatTest {
         var at = now - 3_600_000L
         fun next() = (at + 60_000L).also { at = it }
         val messages = listOf(
-            ChatMessage("n0", Speaker.Felix, "nudge 0", next(), kind = MessageKind.SlotStart),
-            ChatMessage("n1", Speaker.Felix, "nudge 1", next(), kind = MessageKind.SlotEnd),
-            ChatMessage("n2", Speaker.Felix, "nudge 2", next(), kind = MessageKind.SlotStart),
+            ChatMessage("n0", Speaker.Felix, "nudge 0", next(), kind = MessageKind.Question),
+            ChatMessage("n1", Speaker.Felix, "nudge 1", next(), kind = MessageKind.Question),
+            ChatMessage("n2", Speaker.Felix, "nudge 2", next(), kind = MessageKind.Question),
             // Yours to the oldest nudge, then another sent while he answered it: both wait for his answer.
             ChatMessage("r0", Speaker.You, "can that one move?", next(), replyTo = "n0"),
             ChatMessage("new", Speaker.You, "to tomorrow, I mean", next()),
@@ -828,7 +672,7 @@ class ChatTest {
     fun `with fewer than twelve said, everything with words is sent`() {
         val messages = listOf(
             ChatMessage("n", Speaker.Felix, "the essay plan's up at 17:00", now - 120_000L, kind = MessageKind.Morning),
-            ChatMessage("s", Speaker.Felix, "", now - 90_000L, kind = MessageKind.SlotStart),
+            ChatMessage("s", Speaker.Felix, "", now - 90_000L, kind = MessageKind.Question),
             ChatMessage("y", Speaker.You, "and after it?", now),
         )
         assertEquals(listOf("n", "y"), ChatPrompts.history(messages).map { it.id })
@@ -875,7 +719,7 @@ class ChatTest {
                 action("untickStep", essay.id, 0), action("untickStep", essay.id, 1),
                 action("done", essay.id), action("done", bridge.id),
                 action("reopen", finished.id), action("delete", finished.id), action("delete", bridge.id),
-                action("setting", setting = "boxMin", value = "40"), action("setting", setting = "boxMin", value = "4000"), action("setting", setting = "blockedApps", value = "none"),
+                action("setting", setting = "felixDefaultCheckMin", value = "40"), action("setting", setting = "felixDefaultCheckMin", value = "4000"), action("setting", setting = "blockedApps", value = "none"),
             ).joinToString(",") + "]}",
             listOf(essay, finished, bridge), emptyList(), About(), now, LONDON, settings,
         )!!
@@ -885,12 +729,12 @@ class ChatTest {
                 ChatAction(ChatAction.Type.Done, essay.id),
                 ChatAction(ChatAction.Type.Reopen, finished.id),
                 ChatAction(ChatAction.Type.Delete, finished.id),
-                ChatAction(ChatAction.Type.Setting, "", setting = "boxMin", value = "40"),
+                ChatAction(ChatAction.Type.Setting, "", setting = "felixDefaultCheckMin", value = "40"),
             ),
             reading.actions.take(5),
         )
         assertEquals(5, reading.actions.size)
-        // A step not done, a Teams task marked done or deleted, a box of 4000 minutes, and a blocker's setting: each said, not taken.
+        // A step not done, a Teams task marked done or deleted, a check every 4000 minutes, and a blocker's setting: each said, not taken.
         assertEquals(5, reading.leftOut.size, reading.leftOut.toString())
         assertTrue(reading.leftOut.any { "is done when Teams says so" in it }, reading.leftOut.toString())
         assertTrue(reading.leftOut.any { "a setting the app doesn't let him change (blockedApps)" in it }, reading.leftOut.toString())
@@ -904,8 +748,8 @@ class ChatTest {
         // He's told of their own finished lately, and of the settings he can change, with their values.
         val context = ChatPrompts.context(listOf(essay, finished, bridge), emptyList(), emptyList(), now, LONDON, settings = settings)
         assertTrue("Their own tasks finished in the last week (id | title | finished):\n- ${finished.id} | Letter | " in context, context)
-        assertTrue("- boxMin | A piece's length (minutes) | 30" in context, context)
-        assertTrue("- weekdayHours | School-day working hours | 16:45-22:00" in context, context)
+        assertTrue("- felixDefaultCheckMin | Felix checks again after (minutes) | 20" in context, context)
+        assertTrue("- briefingWeekdayMin | Morning briefing, school days | 07:00" in context, context)
     }
 
     @Test
@@ -938,33 +782,4 @@ class ChatTest {
         }
     }
 
-    @Test
-    fun `a time the plan couldn't keep is said where the piece went`() {
-        val day = LocalDate.of(2026, 10, 16)
-        fun at(h: Int, m: Int) = day.atTime(h, m).atZone(LONDON).toInstant().toEpochMilli()
-        val test = piece("own:t", "Widget test", null, 5, 1, 1, null)
-        val other = piece("own:u", "Essay", null, 30, 1, 1, null)
-        fun slot(chunk: Chunk, start: Long, pinned: Boolean) = Slot(SlotKind.Work, chunk, start, start + chunk.minutes * 60_000L, WindowKind.Study, pinned)
-        val buckets = listOf(DayBucket(day, 325, listOf(test, other), slots = listOf(slot(test, at(10, 45), pinned = true), slot(other, at(19, 0), pinned = true))))
-        fun pin(taskId: String, time: Long, date: String? = "2026-10-16") = Change(ChangeType.AtTime, taskId = taskId, time = time, date = date)
-        // 06:35 had nothing free, so the first free time after it (PL-04).
-        assertEquals(listOf("06:35 had no free time: it's at 10:45."), ChatAnswers.movedPins(listOf(pin("own:t", at(6, 35))), buckets, LONDON))
-        // Kept to the minute: nothing to say; nor of a change that isn't a time, or a day past the plan.
-        assertEquals(emptyList(), ChatAnswers.movedPins(listOf(pin("own:u", at(19, 0)), Change(ChangeType.Minutes, taskId = "own:u", minutes = 20), pin("own:u", at(9, 0), "2026-11-30")), buckets, LONDON))
-        // Not laid that day at all.
-        assertEquals(listOf("21:50 had no free time, nor any after it that day."), ChatAnswers.movedPins(listOf(pin("own:v", at(21, 50))), buckets, LONDON))
-    }
-
-    @Test
-    fun `a task he puts on a day kept for only others is said to join them (D-115)`() {
-        fun task(id: String, title: String) = TaskItem(id = id, source = Source.Teams, sourceId = id, title = title, kind = Kind.Homework, firstSeenAt = 0, lastSeenAt = 0)
-        val tasks = listOf(task("teams:essay", "Essay"), task("teams:maths", "Maths")).associateBy { it.id }
-        fun applied(change: Change, at: Long) = Instruction("i$at", "words", at = at, state = InstructionStatus.Applied, changes = listOf(change), appliedAt = at)
-        val only = applied(Change(ChangeType.DayOnly, taskId = "teams:essay", date = "2026-10-24"), 1L)
-        val onDay = Change(ChangeType.OnDay, taskId = "teams:maths", date = "2026-10-24")
-        assertEquals(listOf("Sat 24 Oct was only for “Essay”: “Maths” joins it"), ChatAnswers.joined(listOf(onDay), listOf(only, applied(onDay, 2L)), tasks))
-        // One of the day's own tasks, or a day not kept for only some: nothing to say.
-        assertEquals(emptyList(), ChatAnswers.joined(listOf(onDay.copy(taskId = "teams:essay")), listOf(only, applied(onDay.copy(taskId = "teams:essay"), 2L)), tasks))
-        assertEquals(emptyList(), ChatAnswers.joined(listOf(onDay.copy(date = "2026-10-25")), listOf(only, applied(onDay.copy(date = "2026-10-25"), 2L)), tasks))
-    }
 }

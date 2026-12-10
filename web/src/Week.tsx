@@ -72,7 +72,6 @@ export function WeekPage() {
               <li key={line}>{line}</li>
             ))}
           </ul>
-          <p className="note">{view.latest.by}</p>
         </section>
       ) : null}
     </main>
@@ -95,37 +94,16 @@ function Line({ line, say, busy }: { line: ReviewLine; say: (undo: Action) => vo
 }
 
 function Card({ card, say, busy }: { card: ReviewCard; say: (undo: Action) => void; busy: boolean }) {
-  const summary = card.summary;
   return (
     <section className="review-card" aria-label={card.week} data-testid="review">
       <h2>{card.week}</h2>
-      <p className="note">{card.by}</p>
       {card.lines.map((line) => (
         <Markdown key={line} text={line} />
       ))}
-      {card.changes.length > 0 || card.tidy ? (
+      {card.tidy ? (
         <ul className="stat-lines">
-          {card.changes.map((line) => (
-            <Line key={line.text} line={line} say={say} busy={busy} />
-          ))}
-          {card.tidy ? <Line line={card.tidy} say={say} busy={busy} /> : null}
+          <Line line={card.tidy} say={say} busy={busy} />
         </ul>
-      ) : null}
-      {summary ? (
-        <>
-          <p className="note">The week's summary</p>
-          <Markdown text={summary} className="review-summary" />
-          <div className="buttons">
-            {card.mailto ? (
-              <a className="action" href={card.mailto}>
-                Send it
-              </a>
-            ) : null}
-            <button className="action" onClick={() => void navigator.clipboard.writeText(summary)}>
-              Copy
-            </button>
-          </div>
-        </>
       ) : null}
       {card.checkIn ? <p className="note">{card.checkIn}</p> : null}
     </section>

@@ -11,7 +11,7 @@
                     },
                     "minutes": {
                         "type": "integer",
-                        "description": "All its work, however long (the app cuts one over 60 minutes into sittings itself); never over 600"
+                        "description": "All its work, however long; never over 600"
                     },
                     "ankiSections": {
                         "type": "array",

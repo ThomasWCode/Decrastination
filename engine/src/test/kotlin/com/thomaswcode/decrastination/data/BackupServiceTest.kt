@@ -21,7 +21,6 @@ import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.learn.DayRecord
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.Test
@@ -76,7 +75,7 @@ class BackupServiceTest {
         /** Every JSON store's state, by file. */
         fun states(): Map<String, Any?> = mapOf(
             "tasks.json" to stores.tasks.value, "settings.json" to stores.settings.value, "runtime.json" to stores.runtime.value, "log.json" to stores.log.value,
-            "session.json" to stores.session.value, "protection.json" to stores.protection.value, "model.json" to stores.model.value,
+            "session.json" to stores.session.value, "model.json" to stores.model.value,
             "anki.json" to stores.anki.value, "learning.json" to stores.learning.value,
             "instructions.json" to stores.instructions.value, "chat.json" to stores.chat.value, "chat-archive.json" to stores.chatArchive.value, "school.json" to stores.school.value,
             "memory.json" to stores.memory.value, "felix.json" to stores.felix.value, "calendar.json" to stores.calendar.value,
@@ -203,16 +202,12 @@ class BackupServiceTest {
         assertEquals(was.felix.value, now.felix.value)
         assertEquals(was.learning.value.calibration, now.learning.value.calibration)
         assertEquals(was.calendar.value.eventAnswers, now.calendar.value.eventAnswers)
-        assertEquals(was.session.value.slots, now.session.value.slots)
-        // What photo checks saw (6.4.0): the only record of what was shown, with the pages deleted.
-        assertTrue(was.session.value.notes.isNotEmpty())
-        assertEquals(was.session.value.notes, now.session.value.notes)
         assertEquals(was.model.value.aiUsage.spentUsd, now.model.value.aiUsage.spentUsd, 1e-9)
         // Every record, in the order a merge keeps them: each list by its time.
         assertEquals(Backups.mergeLog(ActivityLog(), was.log.value, clock.time), now.log.value)
-        // The settings, but this phone's protection, key and calendars.
+        // The settings, but this phone's key and calendars.
         assertEquals(Backups.importedSettings(Settings(), Backups.decode(full.service.exportBackup(), full.stores.shapes)!!), now.settings.value)
-        assertEquals(listOf(false, false), listOf(now.settings.value.armed, now.settings.value.aiKeyActive))
+        assertFalse(now.settings.value.aiKeyActive)
         assertTrue(empty.laid > 0 && empty.scheduled == 1 && empty.reread == 1)
         // Every store a backup keeps something of has it back; those it keeps nothing of, nothing.
         val states = empty.states()
@@ -227,7 +222,7 @@ class BackupServiceTest {
         val full = Phone(full = true)
         val backup = Backups.decode(full.service.exportBackup(), full.stores.shapes)!!
         assertEquals(full.stores.shapes.mapValues { it.value.version }, backup.versions)
-        assertEquals(setOf("calendar.json", "chat.json", "chat-archive.json", "felix.json", "instructions.json", "log.json", "memory.json", "protection.json", "runtime.json", "session.json", "settings.json", "sync.json", "tasks.json"), backup.versions.filterValues { it > 1 }.keys)
+        assertEquals(setOf("anki.json", "calendar.json", "chat.json", "chat-archive.json", "felix.json", "instructions.json", "learning.json", "log.json", "memory.json", "model.json", "outbox.json", "runtime.json", "session.json", "settings.json", "sync.json", "tasks.json"), backup.versions.filterValues { it > 1 }.keys)
     }
 
     @Test
@@ -338,7 +333,7 @@ class BackupServiceTest {
     @Test
     fun `restored into a chat that isn't empty, his messages it hasn't come back with your replies to them`() = runTest {
         val from = Phone(full = false)
-        val nudge = ChatMessage("n1", Speaker.Felix, "Ten minutes in: starting?", 100, kind = MessageKind.SlotStart)
+        val nudge = ChatMessage("n1", Speaker.Felix, "Ten minutes in: starting?", 100, kind = MessageKind.Note)
         val reply = ChatMessage("r1", Speaker.You, "yes", 110, replyTo = "n1", answeredAt = 120)
         val talk = ChatMessage("t1", Speaker.You, "what's due?", 130, answeredAt = 140)
         from.stores.replace(from.stores.chat, ChatState(listOf(nudge, reply, talk)))
@@ -354,11 +349,11 @@ class BackupServiceTest {
     @Test
     fun `restored into a chat that isn't empty, his messages read there are read here, and what's unread stays so`() = runTest {
         val from = Phone(full = false)
-        val read = ChatMessage("n1", Speaker.Felix, "Ten minutes in: starting?", 100, kind = MessageKind.SlotStart)
-        val unread = ChatMessage("n2", Speaker.Felix, "Half an hour left.", 400, kind = MessageKind.SlotEnd)
+        val read = ChatMessage("n1", Speaker.Felix, "Ten minutes in: starting?", 100, kind = MessageKind.Note)
+        val unread = ChatMessage("n2", Speaker.Felix, "Half an hour left.", 400, kind = MessageKind.Note)
         from.stores.replace(from.stores.chat, ChatState(listOf(read, unread), readAt = 300))
         val to = Phone(full = false)
-        val here = ChatMessage("h1", Speaker.Felix, "Kept the slot: nice.", 220, kind = MessageKind.SlotKept)
+        val here = ChatMessage("h1", Speaker.Felix, "Kept the slot: nice.", 220, kind = MessageKind.Note)
         to.stores.replace(to.stores.chat, ChatState(listOf(here), readAt = 50))
         to.service.importBackup(from.service.exportBackup())
         settle()
@@ -492,16 +487,16 @@ class BackupServiceTest {
     }
 
     @Test
-    fun `a reset of the record keeps what came after its copy, a day's record by its day however it changed`() {
-        val copied = ActivityLog(days = listOf(DayRecord("2026-10-17", plannedMin = 60, chunks = emptyList())))
-        val now = ActivityLog(days = listOf(DayRecord("2026-10-17", plannedMin = 90, chunks = emptyList(), doneMin = 30), DayRecord("2026-10-18", plannedMin = 45, chunks = emptyList())))
-        assertEquals(listOf("2026-10-18"), now.since(copied).days.map { it.date })
+    fun `a reset of the record keeps what came after its copy, a week's totals by its week however they changed`() {
+        val copied = ActivityLog(weeks = listOf(WeekRollup("2026-10-12", finished = 2, onTime = 1)))
+        val now = ActivityLog(weeks = listOf(WeekRollup("2026-10-12", finished = 3, onTime = 2), WeekRollup("2026-10-19", finished = 1, onTime = 1)))
+        assertEquals(listOf("2026-10-19"), now.since(copied).weeks.map { it.week })
     }
 
     @Test
     fun `a restore brings back none of yours that waited for an answer, or for its Try again, and says how many it left out`() = runTest {
         val from = Phone(full = false)
-        val nudge = ChatMessage("n1", Speaker.Felix, "Ten minutes in: starting?", 100, kind = MessageKind.SlotStart)
+        val nudge = ChatMessage("n1", Speaker.Felix, "Ten minutes in: starting?", 100, kind = MessageKind.Note)
         val first = ChatMessage("w1", Speaker.You, "move maths to tomorrow", 110, note = "Cancelled", stuck = true)
         val second = ChatMessage("w2", Speaker.You, "and remind me at six", 120, replyTo = "n1")
         from.stores.replace(from.stores.chat, ChatState(listOf(nudge, first, second)))

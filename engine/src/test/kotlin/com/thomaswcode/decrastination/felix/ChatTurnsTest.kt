@@ -31,7 +31,7 @@ class ChatTurnsTest {
             val now = felix.clock.now()
             // Six long messages waiting, his between them and your newest, so they're a turn apart and can't all go.
             val waiting = (0..5).map { i -> ChatMessage("pending-$i", Speaker.You, "PENDING_${i}_MARK " + "x".repeat(1_880), now - 10_000 + i) }
-            val nudge = ChatMessage("nudge", Speaker.Felix, "what happened to the worksheet?", now - 2_000, kind = MessageKind.SlotEnd)
+            val nudge = ChatMessage("nudge", Speaker.Felix, "what happened to the worksheet?", now - 2_000, kind = MessageKind.Question)
             val newest = ChatMessage("latest", Speaker.You, "please answer what I sent", now - 1_000)
             felix.stores.chat.update { it.copy(messages = waiting + nudge + newest) }
             felix.answers(felix.chatAnswer("ok"))

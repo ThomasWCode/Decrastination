@@ -10,19 +10,6 @@ data class AnkiState(
     val ankiReadings: List<AnkiReading> = emptyList(),
     /** Since when AnkiDroid has been in front, read coming in; null when it isn't. */
     val ankiFrontSince: Long? = null,
-    /** AnkiDroid time on deck tasks today not in a kept slot yet (NF-03): the visits before the one that finishes their cards. */
-    val ankiWorked: AnkiWorked = AnkiWorked(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 1,
+    val version: Int = 2,
 )
-
-/** Minutes in AnkiDroid on each deck task on [date] (NF-03), kept till the visit that finishes its cards. */
-@Serializable
-data class AnkiWorked(val date: String = "", val minutes: Map<String, Int> = emptyMap()) {
-    /** As it stands on [date]: a new day starts empty. */
-    fun on(date: String): AnkiWorked = if (this.date == date) this else AnkiWorked(date)
-
-    fun plus(taskId: String, add: Int): AnkiWorked = copy(minutes = minutes + (taskId to (minutes[taskId] ?: 0) + add))
-
-    fun without(taskId: String): AnkiWorked = copy(minutes = minutes - taskId)
-}

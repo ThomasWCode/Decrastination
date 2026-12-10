@@ -41,12 +41,12 @@ object Duplicates {
     }
 
     /**
-     * [tasks] for the plan, each one kept as another's same work credited with that one's minutes
-     * worked (its kept slots' and its photos'), so work done under either comes off what's left. The
-     * stored tasks keep their own: taking the change back takes the credit with it.
+     * [tasks] as the screens count them, each one kept as another's same work credited with that one's minutes
+     * worked, so work done under either comes off what's left. The stored tasks keep their own: taking the
+     * change back takes the credit with it.
      */
     fun credited(tasks: List<TaskItem>): List<TaskItem> {
-        val credit = tasks.mapNotNull { t -> t.mine.sameAs?.value?.let { it to t.workedMin + t.photoMin } }.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }.filterValues { it > 0 }
+        val credit = tasks.mapNotNull { t -> t.mine.sameAs?.value?.let { it to t.workedMin } }.groupBy({ it.first }, { it.second }).mapValues { it.value.sum() }.filterValues { it > 0 }
         if (credit.isEmpty()) return tasks
         return tasks.map { t -> credit[t.id]?.let { t.copy(workedMin = t.workedMin + it) } ?: t }
     }

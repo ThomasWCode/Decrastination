@@ -80,37 +80,11 @@ data object AnkiReset : Action, Answers<Unit> {
     override suspend fun run(owners: Owners) = owners.ankiWatch.resetStretch()
 }
 
-/** A blocked app or site covered, as this phone's blocker saw it, for the record. */
-@Serializable
-@SerialName("RecordBlock")
-data class RecordBlock(val target: String, val reason: String) : Action, Answers<Unit> {
-    override suspend fun run(owners: Owners) = owners.focus.recordBlock(target, reason)
-}
-
-/**
- * [ms] of free time spent on [day], a blocked app run on what you'd earned: one a half-minute, merged with the one before it till
- * it's sent (W-24, [Merging]), so a pull, taken only with nothing waiting, can neither give it back nor take earned time.
- */
-@Serializable
-@SerialName("SpendFreeTime")
-data class SpendFreeTime(val day: String, val ms: Long) : Action, Answers<Unit>, Merging {
-    override suspend fun run(owners: Owners) = owners.focus.spend(ms, LocalDate.parse(day))
-
-    override fun merged(after: Action): Action? = (after as? SpendFreeTime)?.takeIf { it.day == day }?.let { SpendFreeTime(day, ms + it.ms) }
-}
-
 /** The timer's zero reached, as this phone's alarm heard it: told once, so its "time's up" isn't posted again at each pull. */
 @Serializable
 @SerialName("TimerOver")
 data object TimerOver : Action, Answers<Boolean> {
     override suspend fun run(owners: Owners): Boolean = owners.focus.timerOver()
-}
-
-/** Protection as this phone's watchdog found it, a lapse or its end, and whether it was put right, for the record. */
-@Serializable
-@SerialName("RecordProtection")
-data class RecordProtection(val problems: List<String>, val repaired: Boolean) : Action, Answers<Unit> {
-    override suspend fun run(owners: Owners) = owners.focus.recordProtection(problems, repaired)
 }
 
 /** A photo of [taskId]'s work kept with it (AI-23), as [photo] names it: the file's this phone's. */
@@ -120,9 +94,4 @@ data class AttachPhoto(val taskId: String, val photo: TaskPhoto) : Action, Answe
     override suspend fun run(owners: Owners) = owners.photos.keep(taskId, photo)
 
     override fun stale(owners: Owners) = if (owners.tasks.value.tasks.none { it.id == taskId }) "That task had gone" else null
-}
-
-/** An action that can take in the one made after it while neither's been sent, as one ([merged]), or null where it can't. */
-interface Merging {
-    fun merged(after: Action): Action?
 }

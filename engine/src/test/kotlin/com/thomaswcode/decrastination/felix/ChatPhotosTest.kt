@@ -121,45 +121,6 @@ class ChatPhotosTest {
     }
 
     @Test
-    fun `photos handed to the check carry their task, a step of its own and the student's word, only where there are photos`() {
-        val sheet = TaskItem(
-            id = "teams:s", source = Source.Teams, sourceId = "s", title = "Sheet", dueAt = now + 86_400_000L, kind = Kind.Homework, firstSeenAt = now, lastSeenAt = now,
-            subSteps = listOf(SubStep("Q1-5", 20), SubStep("Q6-10", 20)),
-        )
-        fun reading(action: String, photos: Set<String> = setOf(a)) = assertNotNull(
-            ChatAnswers.parse(
-                """{"reply":"Checking.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[$action],"research":"","details":[],"answered":[],"photos":""}""",
-                listOf(sheet), emptyList(), About(), now, LONDON,
-                context = ChatPrompts.Context("", "", keepable = mapOf("teams:s#1" to "teams:s", "teams:o#-1#2" to "teams:o"), kept = mapOf("teams:s#0" to "teams:s"), photos = photos),
-            ),
-        )
-        // The step with its title, so it's found as it is when the check's made.
-        assertEquals(listOf(ChatAction(ChatAction.Type.CheckPhotos, "teams:s", 1, value = "only the odd ones were set", stepTitle = "Q6-10")), reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":1,"setting":"","value":" only the odd ones were set "}""").actions)
-        assertEquals(listOf(ChatAction(ChatAction.Type.CheckPhotos, "teams:s", null, value = "")), reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":-1,"setting":"","value":""}""").actions)
-        assertTrue(reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":5,"setting":"","value":""}""").actions.isEmpty(), "a step it hasn't")
-        assertTrue(reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":-1,"setting":"","value":""}""", photos = emptySet()).actions.isEmpty(), "no photos here")
-        // The plan's piece by its key where he names one, of the task's and listed; never another task's, one not listed, nor one kept today, found without.
-        assertEquals(listOf(ChatAction(ChatAction.Type.CheckPhotos, "teams:s", 1, setting = "teams:s#1", value = "", stepTitle = "Q6-10")), reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":1,"setting":" teams:s#1 ","value":""}""").actions)
-        assertTrue(reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":-1,"setting":"teams:s#0","value":""}""").actions.isEmpty(), "a piece kept today")
-        assertTrue(reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":-1,"setting":"teams:o#-1#2","value":""}""").actions.isEmpty(), "another task's piece")
-        assertTrue(reading("""{"type":"checkPhotos","taskId":"teams:s","stepIndex":-1,"setting":"teams:s#7","value":""}""").actions.isEmpty(), "a piece not listed")
-        // One of yours its last piece's tick finished today (6.10.1), a piece of it kept today: checked, its slot found as Day's is; one
-        // finished with none kept today, not.
-        val done = TaskItem(id = "own:d", source = Source.Own, sourceId = "d", title = "Done", dueAt = now, kind = Kind.Homework, firstSeenAt = now, lastSeenAt = now, status = Status.Done, doneAt = now)
-        fun finished(kept: Map<String, String>) = ChatAnswers.parse(
-            """{"reply":"Checking.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[{"type":"checkPhotos","taskId":"own:d","stepIndex":-1,"setting":"","value":""}],"research":"","details":[],"answered":[],"photos":""}""",
-            listOf(done), emptyList(), About(), now, LONDON, context = ChatPrompts.Context("", "", kept = kept, photos = setOf(a)),
-        )!!.actions
-        assertEquals(listOf(ChatAction(ChatAction.Type.CheckPhotos, "own:d", null, value = "")), finished(mapOf("own:d#-1#1" to "own:d")))
-        assertTrue(finished(emptyMap()).isEmpty())
-        // One check a piece, the first: the same step twice, or the task's next beside a step of it, pays once; each step its own.
-        fun check(step: Int, said: String = "") = """{"type":"checkPhotos","taskId":"teams:s","stepIndex":$step,"setting":"","value":"$said"}"""
-        assertEquals(listOf("first"), reading(check(1, "first") + "," + check(1, "again")).actions.map { it.value })
-        assertEquals(listOf(1), reading(check(-1) + "," + check(1)).actions.map { it.stepIndex })
-        assertEquals(listOf(0, 1), reading(check(0) + "," + check(1)).actions.map { it.stepIndex })
-    }
-
-    @Test
     fun `a photo he asks to see takes a round, once`() {
         val reading = ChatAnswers.Reading("Looking", emptyList(), emptyList(), emptyList(), see = listOf(a))
         assertEquals(listOf(a), ChatRounds.next(reading, searched = false, searches = true, read = emptyList())?.see)

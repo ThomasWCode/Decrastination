@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 
-/** The phone's calendar read (Q7, docs/spec/slots-and-calendar.md), for [CalendarTime] to judge and the plan to use. */
+/** The phone's calendar read (Q7, docs/spec/calendar.md), for [CalendarTime] to judge. */
 object CalendarReader {
     const val PERMISSION = Manifest.permission.READ_CALENDAR
 

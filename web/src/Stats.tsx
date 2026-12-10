@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { api } from "./api";
 import { AskFirst } from "./AskFirst";
 import { useLive } from "./live";
-import type { DayBar, HeatCell, HeatRow, StatsView } from "./types";
+import type { DayBar, StatsView } from "./types";
 
 function Tile({ label, value, note, warn }: StatsView["tiles"][number]) {
   return (
@@ -23,63 +23,6 @@ function Day({ day }: { day: DayBar }) {
       </span>
       <span className="line">{day.line}</span>
     </li>
-  );
-}
-
-function cellClass(cell: HeatCell): string | undefined {
-  if (cell.missedMore) return "missed";
-  return cell.kept > 0 ? "kept" : undefined;
-}
-
-function Cell({ row, hour, cell }: { row: HeatRow; hour: number; cell: HeatCell }) {
-  const says = `${row.day} ${String(hour).padStart(2, "0")}:00: ${cell.kept} kept, ${cell.missed} missed`;
-  const shade = cell.kept > 0 && !cell.missedMore ? { background: `color-mix(in srgb, var(--accent) ${Math.round(25 + 75 * cell.share)}%, transparent)` } : undefined;
-  return (
-    <td className={cellClass(cell)} style={shade} title={says}>
-      <span className="visually-hidden">{says}</span>
-    </td>
-  );
-}
-
-/** When slots are kept (PL-09): a row a day, a cell an hour, darker for more kept, and hatched as well as red where more were missed, so it isn't told by colour alone. */
-function Heat({ view }: { view: StatsView }) {
-  return (
-    <section className="stat-section" aria-labelledby="stat-heat">
-      <h2 id="stat-heat">When you work</h2>
-      <table className="stat-heat">
-        <thead>
-          <tr>
-            <td />
-            {view.heatHours.map((hour) => (
-              <th key={hour} scope="col">
-                {hour % 3 === 1 ? hour : <span className="visually-hidden">{hour}</span>}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {view.heat.map((row) => (
-            <tr key={row.day}>
-              <th scope="row">{row.day}</th>
-              {row.cells.map((cell, index) => {
-                const hour = view.heatHours[index] ?? index;
-                return <Cell key={hour} row={row} hour={hour} cell={cell} />;
-              })}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      <p className="stat-key">
-        <span>{view.heatNote}</span>
-        <span>
-          <i className="kept" aria-hidden="true" /> darker for more kept
-        </span>
-        <span>
-          <i className="missed" aria-hidden="true" /> more missed
-        </span>
-      </p>
-      {view.hours ? <AskFirst button={view.hours} /> : null}
-    </section>
   );
 }
 
@@ -138,7 +81,6 @@ export function StatsPage() {
           </ul>
         </section>
       ) : null}
-      <Heat view={view} />
       <section className="stat-section" aria-labelledby="stat-learned">
         <h2 id="stat-learned">What the app has learned</h2>
         {view.nothingLearned ? <p>{view.nothingLearned}</p> : null}

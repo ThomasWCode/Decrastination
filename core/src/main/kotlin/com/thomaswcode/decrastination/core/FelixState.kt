@@ -3,15 +3,14 @@ package com.thomaswcode.decrastination.core
 import kotlinx.serialization.Serializable
 
 /**
- * Felix between looks (LR-03): when he said he'd check again, when he last wrote, a message he wrote
- * ahead (AC-10), and when something was last seen done on each task (opened, studied in AnkiDroid).
+ * Felix between looks (LR-03): when he said he'd check again, when he last wrote, and when something was
+ * last seen done on each task (opened, studied in AnkiDroid).
  * The conversation's ([com.thomaswcode.decrastination.core.ChatState.felix]), in `chat.json`.
  */
 @Serializable
 data class FelixState(
     val nextCheckAt: Long? = null,
     val lastSentAt: Long? = null,
-    val draft: FelixDraft? = null,
     val activity: Map<String, Long> = emptyMap(),
     /** The model's questions about tasks waiting to be put (AI-10). */
     val questions: List<FelixQuestion> = emptyList(),
@@ -34,20 +33,13 @@ data class FelixState(
     }
 }
 
-/** A message whose call didn't come back (held, failed): its reason and piece, tried again from [notBefore] (LR-03). */
+/** A message whose call didn't come back (held, failed): its reason, tried again from [notBefore] (LR-03); [key], none now. */
 @Serializable
 data class FelixRetry(val reason: String, val key: String?, val notBefore: Long)
 
 /** A question of the model's about [taskId]'s reading (AI-10), from [at]. */
 @Serializable
 data class FelixQuestion(val taskId: String, val question: String, val at: Long)
-
-/**
- * A message of Felix's written ahead (AC-10): sent if it still fits its reason and piece when the time comes. [mood]: the
- * level he was told as it was written (D-119), kept on the message as sent (Q103); null in a draft from before it was kept.
- */
-@Serializable
-data class FelixDraft(val reason: String, val key: String?, val answer: FelixAnswer, val at: Long, val mood: String? = null)
 
 /** A finished task's "how was it?" (LR-05): what he asks about, and when it was finished. */
 @Serializable

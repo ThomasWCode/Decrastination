@@ -47,27 +47,23 @@ import com.thomaswcode.decrastination.learn.Export
 import com.thomaswcode.decrastination.learn.Stats
 import com.thomaswcode.decrastination.sync.protocol.ForgetCalibration
 import java.io.File
-import java.time.DayOfWeek
 import java.time.Instant
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * The last fortnight (docs/spec/learning.md): what got finished, the slots kept, the blocks, what
- * protection found, today's free time, and what the app has learned about your work. The numbers
- * as tiles to skim, the sentences behind them folded under "In full".
+ * The last fortnight (docs/spec/learning.md): what got finished, the deadlines met, what Claude cost, and what the app
+ * has learned about your work. The numbers as tiles to skim, the sentences behind them folded under "In full".
  */
 @Composable
 fun StatsScreen(graph: AppGraph) {
     val log by graph.log.state.collectAsStateWithLifecycle()
     val learning by graph.stores.learning.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
-    val session by graph.stores.session.state.collectAsStateWithLifecycle()
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val now by produceState(graph.clock.now()) {
         while (true) {
@@ -83,20 +79,15 @@ fun StatsScreen(graph: AppGraph) {
     val days = remember(school, today, period) { StatsPage.days(period, today) { school.isSchoolDay(it) } }
     val stats = remember(log, now, days) { Stats.summary(log, now, zone, days) }
     val subjects = remember(log, now, days, settings.classMap) { Stats.bySubject(log, settings.classMap, now, zone, days) }
-    val heat = remember(log, now) { Stats.heat(log, now, zone) }
-    val suggested = remember(heat) { Stats.suggestedWeekdayHours(heat) }
-    var proposing by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val learned = remember(learning.calibration) { Stats.calibrationRows(learning.calibration) }
     // A class's figure to forget (LR-06), asked first.
     var forgetting by remember { mutableStateOf<Stats.CalibrationRow?>(null) }
-    val most = stats.days.maxOf { it.slotMin }.coerceAtLeast(1)
-    val credit = session.credit.on(graph.focus.today(now))
-    val leftMin = (graph.focus.creditLeftMs(now) / 60_000).toInt()
+    val most = stats.days.maxOf { it.completions }.coerceAtLeast(1)
     val usage = model.aiUsage.forMonth(AiUsage.monthOf(now, zone))
     val claudeOff = graph.gateway.claudeKey() == null && usage.calls == 0
-    val facts = StatsPage.Today((credit.earnedMs / 60_000).toInt(), (credit.spentMs / 60_000).toInt(), leftMin, usage.spentUsd, usage.calls, settings.aiMonthlyCapUsd, claudeOff)
+    val facts = StatsPage.Today(usage.spentUsd, usage.calls, settings.aiMonthlyCapUsd, claudeOff)
     var allDays by rememberSaveable { mutableStateOf(false) }
     var inFull by rememberSaveable { mutableStateOf(false) }
     val shown = if (allDays) stats.days else stats.days.take(StatsPage.WEEK)
@@ -115,20 +106,6 @@ fun StatsScreen(graph: AppGraph) {
             dismissButton = { TextButton(onClick = { forgetting = null }) { Text("Keep") } },
         )
     }
-    if (proposing && suggested != null) {
-        AlertDialog(
-            onDismissRequest = { proposing = false },
-            title = { Text(StatsPage.HOURS_TITLE) },
-            text = { Text(StatsPage.hoursDetail(suggested, settings.weekdayHours)) },
-            confirmButton = {
-                TextButton(onClick = {
-                    proposing = false
-                    scope.launch { graph.commands.changeSettings { it.copy(weekdayHours = suggested) } }
-                }) { Text("Set them") }
-            },
-            dismissButton = { TextButton(onClick = { proposing = false }) { Text("Keep mine") } },
-        )
-    }
     LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = FELIX_ROOM)) {
         item(key = "period") {
             FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -143,7 +120,7 @@ fun StatsScreen(graph: AppGraph) {
                 StatsPage.tiles(stats, facts).chunked(2).forEach { (left, right) -> TileRow({ StatTile(left) }, { StatTile(right) }) }
             }
         }
-        item(key = "days-title") { SectionHeading("Day by day", trailing = "bars: focus time") }
+        item(key = "days-title") { SectionHeading("Day by day", trailing = "bars: work finished") }
         itemsIndexed(shown, key = { _, it -> it.date.toString() }) { index, day ->
             // The last row folds or unfolds the older week.
             ListTile(index, shown.size + 1) { DayRow(day, most, stats.days.first().date) }
@@ -157,7 +134,7 @@ fun StatsScreen(graph: AppGraph) {
                 )
             }
         }
-        // By subject (PL-08): the minutes, the pieces, the deadlines met, and time against the estimates.
+        // By subject (PL-08): the work finished, and the deadlines met.
         if (subjects.isNotEmpty()) {
             item(key = "subjects") {
                 Group("By subject") {
@@ -167,17 +144,6 @@ fun StatsScreen(graph: AppGraph) {
                                 StatsPage.subject(row),
                             )
                         }
-                    }
-                }
-            }
-        }
-        // When slots are kept (PL-09): the last eight weeks by weekday and hour.
-        item(key = "heat") {
-            Group("When you work") {
-                GroupTile {
-                    HeatGrid(heat)
-                    suggested?.let { w ->
-                        TextButton(onClick = { proposing = true }) { Text(StatsPage.hoursLabel(w)) }
                     }
                 }
             }
@@ -226,30 +192,6 @@ fun StatsScreen(graph: AppGraph) {
     }
 }
 
-/** Slots kept by weekday and hour (PL-09): a row a day, a cell an hour from 7 to 23, darker for more kept, red where more were missed. */
-@Composable
-private fun HeatGrid(heat: Map<Pair<DayOfWeek, Int>, Pair<Int, Int>>) {
-    val most = heat.values.maxOfOrNull { it.first }?.coerceAtLeast(1) ?: 1
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        DayOfWeek.entries.forEach { day ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(day.getDisplayName(TextStyle.SHORT, Locale.UK), style = MaterialTheme.typography.labelSmall, modifier = Modifier.width(32.dp))
-                StatsPage.HEAT_HOURS.forEach { hour ->
-                    val (kept, missed) = heat[day to hour] ?: (0 to 0)
-                    val colour = when {
-                        missed > kept -> MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
-                        kept > 0 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.25f + 0.75f * kept / most)
-                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
-                    }
-                    Box(Modifier.weight(1f).height(12.dp).clip(RoundedCornerShape(2.dp)).background(colour))
-                }
-            }
-        }
-        Text(StatsPage.HEAT_NOTE, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-/** Two tiles side by side, as tall as the taller. */
 @Composable
 private fun TileRow(left: @Composable () -> Unit, right: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -288,10 +230,10 @@ private fun DayRow(day: Stats.Day, most: Int, today: LocalDate) {
             modifier = Modifier.width(88.dp),
         )
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            // Focus minutes as a bar, against the fortnight's busiest day.
+            // Work finished as a bar, against the fortnight's busiest day.
             Box(Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-                if (day.slotMin > 0) {
-                    Box(Modifier.fillMaxWidth(day.slotMin / most.toFloat()).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
+                if (day.completions > 0) {
+                    Box(Modifier.fillMaxWidth(day.completions / most.toFloat()).fillMaxHeight().background(MaterialTheme.colorScheme.primary))
                 }
             }
             Text(

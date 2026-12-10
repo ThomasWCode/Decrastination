@@ -42,10 +42,10 @@ class SetupPageTest {
     }
 
     @Test
-    fun `the bar's mark shows while the Day says it`() {
+    fun `the bar's mark shows while the server's out of step`() {
         val read = TaskState(sources = Source.SYNCED.associateWith { SourceStatus(lastSuccessAt = 1) })
-        assertFalse(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, watchdog = false, unreadable = false))
-        assertTrue(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, watchdog = false, unreadable = false, adrift = true))
+        assertFalse(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false))
+        assertTrue(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false, adrift = true))
     }
 
     private val held = EmptyTimetable(Timetable(null, emptyList()), now - 3 * HOUR)
@@ -83,8 +83,8 @@ class SetupPageTest {
     @Test
     fun `the bar's mark shows while an empty timetable's asked about, not once it's kept`() {
         val read = TaskState(sources = Source.SYNCED.associateWith { SourceStatus(lastSuccessAt = 1) })
-        assertTrue(SetupPage.attention(read.copy(emptyTimetable = held), gmailGivenUp = false, keyProblem = false, watchdog = false, unreadable = false))
-        assertFalse(SetupPage.attention(read.copy(emptyTimetable = held.copy(kept = true)), gmailGivenUp = false, keyProblem = false, watchdog = false, unreadable = false))
+        assertTrue(SetupPage.attention(read.copy(emptyTimetable = held), gmailGivenUp = false, keyProblem = false, unreadable = false))
+        assertFalse(SetupPage.attention(read.copy(emptyTimetable = held.copy(kept = true)), gmailGivenUp = false, keyProblem = false, unreadable = false))
     }
 
     private companion object {

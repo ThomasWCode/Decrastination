@@ -12,7 +12,6 @@ import com.thomaswcode.decrastination.core.Notes
 import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.SlotState
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.enrich.AiUsage
 import java.io.File
@@ -99,7 +98,7 @@ class RehearsalTest {
     /** The JSON files in [dir] the rehearsal doesn't read: neither a store, a month of the archive, nor one of [NOT_STORES]. */
     private fun unaccounted(dir: File): List<String> =
         dir.listFiles { f -> f.isFile && f.name.endsWith(".json") }.orEmpty().map { it.name }
-            .filter { it !in STORES && it !in NOT_STORES && !ChatArchiveStore.isMonth(it) }.sorted()
+            .filter { it !in STORES && it !in NOT_STORES && it !in Stores.GONE && !ChatArchiveStore.isMonth(it) }.sorted()
 
     @Test
     fun `the rehearsal reads every store the app keeps, the archive's months and nothing else unread`() {
@@ -167,8 +166,9 @@ class RehearsalTest {
             before(files, "settings.json", Settings.serializer()),
             before(files, "runtime.json", RuntimeState.serializer()),
             before(files, "session.json", SessionState.serializer()),
-            before(files, "protection.json", ProtectionState.serializer()),
-            before(files, "device.json", DeviceState.serializer()),
+            // The stores no build keeps now (7.0.0), read as JSON: what they held is counted before, and let go of after.
+            before(files, "protection.json", JsonObject.serializer()),
+            before(files, "device.json", JsonObject.serializer()),
             before(files, "model.json", ModelState.serializer()),
             before(files, "anki.json", AnkiState.serializer()),
             before(files, "learning.json", LearningState.serializer()),
@@ -209,7 +209,6 @@ class RehearsalTest {
         Stores.MOVES.forEach { it.run(moved) }
         val stores = Stores(copy, NoKeystore)
         fun there(name: String) = File(files, name).isFile || (name in SPLIT && File(files, "runtime.json").isFile) ||
-            (name == "device.json" && File(files, "protection.json").isFile) ||
             (name == ChatArchiveStore.NAME && archiveFiles(files).isNotEmpty())
         // Each file as the moves and its migrations leave it: what the store decodes, and should write back whole.
         fun upgraded(file: String, shape: String): JsonObject? = runCatching {
@@ -226,7 +225,7 @@ class RehearsalTest {
         val migrated = listOf(
             after(stores.tasks, TaskState.serializer(), "tasks.json"), after(stores.settings, Settings.serializer(), "settings.json"),
             after(stores.runtime, RuntimeState.serializer(), "runtime.json"),
-            after(stores.session, SessionState.serializer(), "session.json"), after(stores.protection, ProtectionState.serializer(), "protection.json"), after(stores.device, DeviceState.serializer(), "device.json"),
+            after(stores.session, SessionState.serializer(), "session.json"),
             after(stores.model, ModelState.serializer(), "model.json"), after(stores.anki, AnkiState.serializer(), "anki.json"),
             after(stores.learning, LearningState.serializer(), "learning.json"), after(stores.log, ActivityLog.serializer(), "log.json"),
             after(stores.instructions, InstructionState.serializer(), "instructions.json"), after(stores.chat, ChatState.serializer(), "chat.json"),
@@ -245,7 +244,7 @@ class RehearsalTest {
         // lost. Those a migration moves are compared through it instead, in the counts above ([MOVED]).
         val before = keyed(reads)
         val after = keyed(migrated)
-        val lists = (before.keys + after.keys).sorted().filter { before[it] != after[it] && it !in MOVED }.map { "  $it: ${before[it] ?: "none"} before, ${after[it] ?: "none"} after" }
+        val lists = (before.keys + after.keys).sorted().filter { before[it] != after[it] && it !in MOVED && !letGo(it) }.map { "  $it: ${before[it] ?: "none"} before, ${after[it] ?: "none"} after" }
         // Nothing of the chat's, nor any of Felix's records, gone: every message and record by its id in the chat after.
         val gone = ids(reads, "chat.json") + records(reads.json("log.json")).mapNotNull { it.string("id") } - ids(migrated, "chat.json")
         val report = buildString {
@@ -297,7 +296,7 @@ class RehearsalTest {
     /** [mine] with who set each value left aside: the move labels them all yours, the first lay Felix's where his. */
     private fun unlabelled(mine: Mine): Mine = mine.copy(
         notATask = mine.notATask?.copy(by = By.You), from = mine.from?.copy(by = By.You), after = mine.after?.copy(by = By.You), dueAt = mine.dueAt?.copy(by = By.You),
-        minutes = mine.minutes?.copy(by = By.You), onDay = mine.onDay?.copy(by = By.You), atTime = mine.atTime?.copy(by = By.You), sameAs = mine.sameAs?.copy(by = By.You),
+        minutes = mine.minutes?.copy(by = By.You), sameAs = mine.sameAs?.copy(by = By.You),
         steps = mine.steps?.let { it.copy(steps = it.steps.map { s -> s.copy(id = "") }, by = By.You) }, title = mine.title?.copy(by = By.You),
     )
 
@@ -351,8 +350,9 @@ class RehearsalTest {
             @Suppress("UNCHECKED_CAST")
             it as T
         }
-        // The splits' files (4.0.13, 4.13.0's device.json) aside: each is counted through its split, by what it holds, below; read whole, it's checked after.
-        val counted = reads.filter { it.file !in SPLIT && it.file != "device.json" }
+        // The splits' files (4.0.13) aside: each is counted through its split, by what it holds, below; read whole, it's checked after.
+        // Nor the stores no build keeps now (7.0.0), let go of whole.
+        val counted = reads.filter { it.file !in SPLIT && it.file !in Stores.GONE }
         appendLine("Stores: ${counted.count { it.value != null }} of ${counted.size} there; read whole: ${counted.count { it.value != null && it.problem == null }}; the same written again: ${counted.count { it.value != null && it.roundTrip }}")
         counted.filter { it.problem != null }.forEach { appendLine("  ${it.file} didn't read whole${if (it.problem!!.kept) ", some of it kept" else ""}") }
         counted.filter { !it.roundTrip }.forEach { appendLine("  ${it.file} changed read and written again") }
@@ -365,7 +365,7 @@ class RehearsalTest {
             val open = all.filter { it.status == Status.Open }
             appendLine("Tasks: ${all.size}; open ${open.size}, done ${all.count { it.status == Status.Done }}, missed ${all.count { it.status == Status.Missed }}; by source ${all.groupingBy { it.source.name }.eachCount().toSortedMap()}")
             appendLine("  steps ${all.sumOf { it.subSteps.size }}, ticked ${all.sumOf { t -> t.subSteps.count { it.done } }}; on open tasks ${open.sumOf { it.subSteps.size }}, ticked ${open.sumOf { t -> t.subSteps.count { it.done } }}")
-            appendLine("  with values of yours ${all.count { it.mine != Mine.NONE }}; your steps ${all.count { it.mine.steps?.steps != null }} (${all.sumOf { it.mine.steps?.steps.orEmpty().size }} steps); your minutes ${all.count { it.mine.minutes?.minutes != null }} (paced ${all.count { it.mine.minutes?.paced?.from != null }}); pins ${all.count { it.mine.atTime?.value != null }}; days ${all.count { it.mine.onDay != null }}; due dates ${all.count { it.mine.dueAt != null }}; not tasks ${all.count { it.hidden }}")
+            appendLine("  with values of yours ${all.count { it.mine != Mine.NONE }}; your steps ${all.count { it.mine.steps?.steps != null }} (${all.sumOf { it.mine.steps?.steps.orEmpty().size }} steps); your minutes ${all.count { it.mine.minutes?.minutes != null }} (paced ${all.count { it.mine.minutes?.paced?.from != null }}); due dates ${all.count { it.mine.dueAt != null }}; not tasks ${all.count { it.hidden }}")
             appendLine("  read by Claude ${all.count { it.enrichment.let { e -> e != null && e.by != "rules" } }}, by the rules ${all.count { it.enrichment?.by == "rules" }}; with a photo ${all.count { it.photo != null }}; waiting to be rewarded ${tasks.unrewarded.size}")
             appendLine("  ids unique: ${all.map { it.id }.toSet().size == all.size}")
         }
@@ -385,29 +385,26 @@ class RehearsalTest {
         append(conversation(reads))
         of<ChatArchive>("chat-archive.json")?.let { appendLine("The chat's earlier messages: ${it.messages.size}") }
         of<ActivityLog>("log.json")?.let { log ->
-            appendLine("Log: slots ${log.slots.size}, completions ${log.completions.size}, days ${log.days.size}, check-ins ${log.checkIns.size}, reviews ${log.reviews.size}, weeks ${log.weeks.size}")
+            appendLine("Log: completions ${log.completions.size}, check-ins ${log.checkIns.size}, reviews ${log.reviews.size}, weeks ${log.weeks.size}")
         }
         reads.json("runtime.json")?.let { runtime ->
             // Each field wherever it is: runtime.json's before the split, its own file's after (RuntimeSplit).
             fun field(name: String): JsonElement? = runtime[name] ?: RuntimeSplit.FIELDS.entries.firstOrNull { name in it.value }?.let { reads.json(it.key)?.get(name) }
             fun size(name: String) = when (val f = field(name)) { is JsonArray -> f.size; is JsonObject -> f.size; else -> 0 }
             val usage = field("aiUsage")?.let { JsonStore.json.decodeFromJsonElement(AiUsage.serializer(), it) } ?: AiUsage()
-            val slots = field("slots")?.let { JsonStore.json.decodeFromJsonElement(SlotState.serializer(), it) } ?: SlotState()
             val calibration = field("calibration")?.let { JsonStore.json.decodeFromJsonElement(Calibration.serializer(), it) } ?: Calibration()
-            appendLine("Runtime: the month ${usage.month}, spent \$${"%.2f".format(Locale.UK, usage.spentUsd)} in ${usage.calls} calls; calls kept ${size("calls")}; Anki readings ${size("ankiReadings")}; micro-plans ${size("microPlans")}")
-            appendLine("  today's slots ${slots.previous.size}, missed ${slots.missed.size}; changes waiting ${size("pending")}; held notifications ${size("heldNotifications")}; kept slots under way ${size("keeping")}; rewarded ${size("rewarded")}")
-            appendLine("  your event answers ${size("eventAnswers")}, asked ${size("eventsAsked")}; calendar events written ${size("calendarWritten")}; calibration ${calibration.multipliers.size} multipliers, ${calibration.timed.size} timed")
+            appendLine("Runtime: the month ${usage.month}, spent \$${"%.2f".format(Locale.UK, usage.spentUsd)} in ${usage.calls} calls; calls kept ${size("calls")}; Anki readings ${size("ankiReadings")}")
+            appendLine("  held notifications ${size("heldNotifications")}")
+            appendLine("  your event answers ${size("eventAnswers")}, asked ${size("eventsAsked")}; calibration ${calibration.multipliers.size} multipliers")
         }
-        // 4.13.0's moves, each read wherever it is: the pairs in the runtime or the tasks, the phone's own fields in protection.json or device.json.
+        // 4.13.0's move, read wherever it is: the pairs in the runtime or the tasks.
         val pairs = (reads.json("tasks.json")?.get("notSame") ?: reads.json("runtime.json")?.get("notSame")) as? JsonArray
-        fun own(name: String, there: String = name): JsonElement? = reads.json("device.json")?.get(there) ?: reads.json("protection.json")?.get(name)
-        val found = ((own("protection", "watchdog") as? JsonObject)?.get("problems") as? JsonArray)?.size ?: 0
-        appendLine("Pairs that aren't the same work: ${pairs?.size ?: 0}; the device admin armed: ${(own("adminArmed") as? JsonPrimitive)?.contentOrNull ?: false}; the watchdog's problems: $found")
+        appendLine("Pairs that aren't the same work: ${pairs?.size ?: 0}")
         of<MemoryState>("memory.json")?.let { appendLine("Memory: facts ${it.facts.size}, rules ${it.rules.size}") }
         of<FelixStore>("felix.json")?.let { appendLine("Felix's notes ${it.notes.size}, not deleted ${Notes.live(it.notes).size}; reminders ${it.reminders.size}, still to come ${it.reminders.count(Reminders::pending)}") }
         of<SchoolCalendar>("school.json")?.let { appendLine("School: days off ${it.noSchool.size}, half-days ${it.halfDays.size}") }
         of<CalendarState>("calendar.json")?.let { appendLine("Calendar: versions written ${it.written.size}") }
-        of<Settings>("settings.json")?.let { appendLine("Settings: armed ${it.armed}, Claude ${it.aiEnabled && it.aiKeyActive}, classes ${it.classMap.size}") }
+        of<Settings>("settings.json")?.let { appendLine("Settings: Claude ${it.aiEnabled && it.aiKeyActive}, classes ${it.classMap.size}") }
     }
 
     /** The newest nightly backup's [report], and its [problem]: why Import wouldn't restore it, or null (none there too). */
@@ -422,7 +419,7 @@ class RehearsalTest {
         val problem = Backups.problem(backup)
         return Nightly(buildString {
             appendLine("Nightly backup ${file.name}: format ${backup.format}; problem: ${problem ?: "none"}")
-            appendLine("  instructions ${backup.instructions.size}, own tasks ${backup.ownTasks.size}, chat ${backup.chat.messages.size} and ${backup.archive.messages.size} earlier, log slots ${backup.log.slots.size} completions ${backup.log.completions.size}, memory ${backup.memory.facts.size}+${backup.memory.rules.size}")
+            appendLine("  instructions ${backup.instructions.size}, own tasks ${backup.ownTasks.size}, chat ${backup.chat.messages.size} and ${backup.archive.messages.size} earlier, log completions ${backup.log.completions.size}, memory ${backup.memory.facts.size}+${backup.memory.rules.size}")
         }, problem)
     }
 
@@ -431,7 +428,7 @@ class RehearsalTest {
         val REQUIRED = listOf("tasks.json", "settings.json", "runtime.json", "log.json")
 
         /** Every store's file, the secrets aside (they can't be read off the phone), the archive's months found as they're read. */
-        val STORES = REQUIRED + listOf("instructions.json", "chat.json", "chat-archive.json", "school.json", "memory.json", "calendar.json") + listOf("session.json", "protection.json", "device.json", "model.json", "anki.json", "learning.json") + listOf("felix.json", "sync.json", "outbox.json", "gmail-writes.json")
+        val STORES = REQUIRED + listOf("instructions.json", "chat.json", "chat-archive.json", "school.json", "memory.json", "calendar.json") + listOf("session.json", "model.json", "anki.json", "learning.json") + listOf("felix.json", "sync.json", "outbox.json", "gmail-writes.json")
 
         /** The JSON files in the folder that aren't stores: the debug commands' (`ai-prompts`, a list). */
         val NOT_STORES = setOf("ai-prompts.json")
@@ -451,5 +448,23 @@ class RehearsalTest {
             // 4.0.13's: a task's steps of yours into its mine (counted in [describe], your steps).
             "tasks.json tasks[].userSteps", "tasks.json unrewarded[].userSteps",
         )
+
+        /**
+         * What 7.0.0 lets go of, as stage 1 of docs/plan_assistant names it (the planner, slots, blocking by itself, earned free time,
+         * protection, the week's review's changes and summary, the photo check, the instructions only the planner read), by file and
+         * path, a path's own lists with it: what was laid, kept and missed, the days' records, the blocks and protection's record, the
+         * free time and its ledger, what photo checks saw and the pages kept, the settings' windows, a review's changes, the plan-only
+         * changes in instructions and on cards. Never what's yours to keep (tasks, completions, the chat, notes and reminders).
+         */
+        val LET_GO = setOf(
+            "log.json slots", "log.json days", "log.json blocks", "log.json protection", "log.json reviews[].changes",
+            "session.json notes", "session.json pages", "session.json photosDone", "session.json rewarded", "session.json keeping",
+            "settings.json lunchWindows", "settings.json outsideTimes",
+            "instructions.json instructions", "instructions.json instructions[].changes",
+            "chat.json messages[].proposals", "chat-archive.json messages[].proposals", "chat-archive.json messages[].acts",
+        )
+
+        /** Whether the list at [key] ("<file> <path>") is [LET_GO], or inside one, or in a store no build keeps now. */
+        fun letGo(key: String): Boolean = key.substringBefore(' ') in Stores.GONE || LET_GO.any { key == it || key.startsWith("$it[]") }
     }
 }

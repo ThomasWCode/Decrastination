@@ -18,7 +18,7 @@ data class ChatState(
     /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 14,
+    val version: Int = 15,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
@@ -38,12 +38,11 @@ enum class Speaker {
 
 /**
  * Why a message was written (docs/spec/felix.md §His messages): [Chat] for yours and his answers to you;
- * else why he wrote unasked: his looks at a slot (`SlotStart`, `SlotEnd`, `SlotKept`), the day done,
- * the morning, a reading's question, how the day's completions went, the week's check-in, review and
- * summary, a calendar event's question; a reminder and a note of the app's.
+ * else why he wrote unasked: the morning, a reading's question, how the day's completions went, the week's
+ * check-in, a calendar event's question; a reminder and a note of the app's.
  */
 @Serializable
-enum class MessageKind { Chat, Morning, SlotStart, SlotEnd, SlotKept, DayDone, Question, Completions, CheckIn, Review, Summary, EventQuestion, Reminder, Note }
+enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note }
 
 @Serializable
 data class ChatMessage(
@@ -59,14 +58,10 @@ data class ChatMessage(
     val byApp: Boolean = false,
     /** The message this one answers: a reply from his notification, one of his chips, or a swipe or Reply on a message in the chat. */
     val replyTo: String? = null,
-    /** His, about a piece of the plan: its key (PL-13). */
-    val pieceKey: String? = null,
     /** His: when he said he'd look again. */
     val nextCheckAt: Long? = null,
     /** His Completions message's completions (LR-05): one of its three answers goes on each. */
     val asks: List<AssessLater> = emptyList(),
-    /** His, in the app's words: the button it carries under it, "review" (the week's) or "summary:<week>" (to send). */
-    val opens: String? = null,
     /** His Reminder message's reminder: what its *Done* and snoozes act on. */
     val reminderId: String? = null,
     /** Claude's: what it would do, each on a card. */
@@ -88,8 +83,8 @@ data class ChatMessage(
     val memoryEdits: List<MemoryEdit> = emptyList(),
     /**
      * Claude's: what its actions did (a step ticked or unticked, a task done, open again or deleted, a
-     * setting set), each with its Undo; and what came of the answer with nothing to undo (a time the
-     * plan couldn't keep, a text read in full, something not made), a line each.
+     * setting set), each with its Undo; and what came of the answer with nothing to undo (a text read
+     * in full, something not made), a line each.
      */
     val acts: List<Act> = emptyList(),
     /** Claude's: up to three short replies you might send next, in your words (AI-24, UI-06). */
@@ -99,8 +94,8 @@ data class ChatMessage(
     val sources: List<WebSource> = emptyList(),
     /**
      * His, written unasked: how he felt as he wrote it (D-119), a level of the app's rule's ("Firm", "Strong", "Pleased",
-     * "Proud"); empty for neutral, for a silence and for every other message. Kept, as the records it rested on change once
-     * the piece is kept (Q103).
+     * "Proud"); empty for neutral, for a silence and for every other message. Kept, as the records it rested on change
+     * (Q103).
      */
     val mood: String = "",
     /**
@@ -168,7 +163,7 @@ data class WebSource(val title: String, val url: String)
 data class ChatArchive(
     val messages: List<ChatMessage> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 13,
+    val version: Int = 14,
 )
 
 /** The conversation read as a thread. Pure. */
@@ -238,9 +233,8 @@ data class Proposal(
  * Something the chat does for you beyond a change (AI-14): a step of a task ticked, or a task shown;
  * a step unticked, a task of yours done, open again or deleted, and a setting about the work set (D-61),
  * [setting] to [value] ([FelixSettings]; [taskId] empty); a reminder set, moved or cancelled, and a note
- * added or deleted, the reminder's or the note's id its [value] ([taskId] its task's, or empty); a piece
- * kept as Day's Done keeps it, or kept no more, its key its [value] (G1); and a source
- * asked to read, its name its [setting], the task asked about its [taskId] (G2: said, with no Undo). A step's
+ * added or deleted, the reminder's or the note's id its [value] ([taskId] its task's, or empty); a chat
+ * photo kept with a task, its hash its [value]; and a source asked to read, its name its [setting], the task asked about its [taskId] (G2: said, with no Undo). A step's
  * action names the step as he was shown it: its place then ([stepIndex]), its [stepTitle], and its [stepId]
  * where it had one, so it lands on that step, wherever it is now, or on none ([ChatActs.stepOf]).
  */
@@ -254,14 +248,14 @@ data class ChatAction(
     val stepTitle: String? = null,
     val stepId: String? = null,
 ) {
-    enum class Type { TickStep, Open, UntickStep, Done, Reopen, Delete, Setting, SetReminder, MoveReminder, CancelReminder, AddNote, DeleteNote, KeepPiece, UnkeepPiece, Sync, KeepPhoto, CheckPhotos }
+    enum class Type { TickStep, Open, UntickStep, Done, Reopen, Delete, Setting, SetReminder, MoveReminder, CancelReminder, AddNote, DeleteNote, Sync, KeepPhoto }
 }
 
 /**
  * What one of the chat's actions did, said under its answer as [line], with what its Undo
  * needs: the [action]; the task as it was before it ([was]: deleted, or finished before it was
  * opened again), and the cards that had added a deleted one ([cards], "message|card"); a setting's
- * value before and after ([before], [after]); a piece's kept record's time ([after], G1: the one a keep made, or the one an unkeep took back), and what one taken back was kept with ([before]: its extra minutes, its photo, its source's word, and its piece's minutes as the plan laid it again, its own and its step's other sittings'); a reminder before it was moved ([reminder]). [undone]
+ * value before and after ([before], [after]); how a step was ticked ([after]); a reminder before it was moved ([reminder]). [undone]
  * once Undo has taken it back. With no [action],
  * a line saying what came of the answer, with nothing to undo; a [problem] where something wasn't
  * made or looked up.
@@ -297,25 +291,19 @@ object ChatSummary {
     /**
      * Whether [message] has anything under its words to fold (Q4: A): its cards but a task to open (the
      * point of a message that shows you one), what it did and said of it, what it remembered, what was
-     * searched and found. A message that's just talk has none: no chevron, no label. What's said outside
-     * the fold ([outside]) and what was left out are in the chat itself (6.10.1).
+     * searched and found. A message that's just talk has none: no chevron, no label. What was left out is
+     * in the chat itself (6.10.1).
      */
     fun folds(message: ChatMessage): Boolean =
-        message.proposals.any { it.open == null } || message.acts.any { !outside(it) } || message.memoryEdits.isNotEmpty() ||
+        message.proposals.any { it.open == null } || message.acts.isNotEmpty() || message.memoryEdits.isNotEmpty() ||
             message.searched.isNotEmpty() || message.sources.isNotEmpty()
-
-    /**
-     * Whether [act] is said in the chat, under its message's words, not folded (6.10.1, your note of 20 Nov): a photo check's line,
-     * its result once it's in, to be read where it's said, not looked for. What was left out ([ChatMessage.note]) is likewise.
-     */
-    fun outside(act: Act): Boolean = act.action?.type == ChatAction.Type.CheckPhotos
 
     /**
      * How many things folded under [message] went wrong (Q5: A): a card not made, a search not looked up;
      * and a card from before everything was made as it came whose making failed, said only on it. Any, and
-     * its chevron is red. What's said outside the fold is red where it's said.
+     * its chevron is red.
      */
-    fun problems(message: ChatMessage): Int = message.acts.count { it.problem && !outside(it) } + failedBefore(message)
+    fun problems(message: ChatMessage): Int = message.acts.count { it.problem } + failedBefore(message)
 
     /** Cards from before everything was made as it came whose making failed: their note says why, with no line of their own. */
     private fun failedBefore(message: ChatMessage): Int =
@@ -334,8 +322,8 @@ object ChatSummary {
      */
     fun line(message: ChatMessage): Line {
         val made = message.proposals.filter { it.open == null && it.state == ProposalState.Applied }.sumOf { if (it.task != null) 1 else it.changes.size }
-        val changes = made + message.acts.count { it.action != null && !it.undone && !outside(it) }
-        val notMade = message.acts.count { it.problem && it.line.startsWith(Act.NOT_MADE) && !outside(it) } + failedBefore(message)
+        val changes = made + message.acts.count { it.action != null && !it.undone }
+        val notMade = message.acts.count { it.problem && it.line.startsWith(Act.NOT_MADE) } + failedBefore(message)
         return Line(
             listOfNotNull(
                 "Changes: $changes".takeIf { changes > 0 },
@@ -366,12 +354,10 @@ object ChatActs {
      * still gone, and none of the cards that had added it made again since (Redo makes it anew); a
      * setting still as it was set; a reminder set or moved still unsent, not snoozed nor cancelled, and
      * not moved again since; one cancelled still cancelled, with room for it among those still to come; a
-     * note added still there; one deleted still deleted, and kept, with room for it on its task; a piece
-     * kept still kept by the record it made, its key's newest among today's [kept] (each key's newest
-     * record's time), one kept no more still not, its task open, the record it took back today's (from
-     * [dayStart] on: past midnight its key names another day's piece).
+     * note added still there; one deleted still deleted, and kept, with room for it on its task; a chat photo kept
+     * with a task while the task has it still.
      */
-    fun canUndo(act: Act, tasks: List<TaskItem>, settings: Settings, messages: List<ChatMessage>, notes: List<Note> = emptyList(), reminders: List<Reminder> = emptyList(), kept: Map<String, Long> = emptyMap(), messageId: String? = null, now: Long? = null, dayStart: Long? = null, finishing: Set<String> = emptySet(), readAt: (Source) -> Long? = { null }): Boolean {
+    fun canUndo(act: Act, tasks: List<TaskItem>, settings: Settings, messages: List<ChatMessage>, notes: List<Note> = emptyList(), reminders: List<Reminder> = emptyList(), messageId: String? = null, now: Long? = null, finishing: Set<String> = emptySet(), readAt: (Source) -> Long? = { null }): Boolean {
         if (act.undone) return false
         val a = act.action ?: return false
         val task = tasks.firstOrNull { it.id == a.taskId }
@@ -381,7 +367,7 @@ object ChatActs {
         val note = notes.firstOrNull { it.id == a.value }
         return when (a.type) {
             ChatAction.Type.Open -> false
-            ChatAction.Type.TickStep -> task != null && step?.done == true && (task.isOpen || task.source == Source.Own || task.tickDone) && tickedBy(act, task.id, at!!, step, kept)
+            ChatAction.Type.TickStep -> task != null && step?.done == true && (task.isOpen || task.source == Source.Own || task.tickDone) && tickedBy(act, step)
             ChatAction.Type.UntickStep -> task?.isOpen == true && step?.done == false
             // A starred email's finish while it, the act's own ([Act.after]), stands in the journal ([finishing], by id),
             // its task here or not (a backup restored brings back the receipt, but no read brings back an email unstarred).
@@ -396,15 +382,9 @@ object ChatActs {
             ChatAction.Type.CancelReminder -> reminder?.cancelledAt != null && reminders.count(Reminders::pending) < Reminders.MAX_PENDING && comes(reminder.copy(cancelledAt = null), tasks, now, readAt)
             ChatAction.Type.AddNote -> note != null && note.deletedAt == null
             ChatAction.Type.DeleteNote -> note?.deletedAt != null && Notes.hasRoom(note, notes)
-            // One it finished (one of yours, or one done by its tick, its last piece) too: its Undo opens it again, as a tick's does.
-            ChatAction.Type.KeepPiece -> act.after?.toLongOrNull()?.let { at -> kept[a.value] == at && task != null && (task.isOpen || finishedBy(task, at)) } == true
-            // Kept again since it took one back (a newer record of its key) bars it; an older box's record under the key doesn't.
-            ChatAction.Type.UnkeepPiece -> act.after?.toLongOrNull()?.let { removed -> removed >= (dayStart ?: Long.MIN_VALUE) && kept[a.value]?.let { it < removed } ?: true } == true && task?.isOpen == true
             ChatAction.Type.Sync -> false
             // A chat photo kept with a task (6.8.0): while the task has that photo still, the one before it goes back.
             ChatAction.Type.KeepPhoto -> act.was != null && task?.photo?.hash == a.value
-            // A photo check (6.9.0): what it earned is the check's, taken back as a tick is, on Day.
-            ChatAction.Type.CheckPhotos -> false
         }
     }
 
@@ -412,25 +392,14 @@ object ChatActs {
     private fun comes(r: Reminder, tasks: List<TaskItem>, now: Long?, readAt: (Source) -> Long?): Boolean = now == null || Reminders.letGo(listOf(r), tasks.associateBy { it.id }, now, readAt).isEmpty()
 
     /**
-     * Whether [task], finished, was finished by a piece of it kept at [at] (G1): one of yours, or one done by its
-     * tick, its finish then, as the app finishes it at once; not one finished another way since.
+     * Whether [step] is still done by [act]'s tick ([Act.after]): by hand while the step's still ticked by hand, which a
+     * later tick by hand looks the same as (a step keeps no time of its tick), and is taken back with it. An act from before
+     * this says nothing, and is as before; one that kept a slot (before 7.0.0) can't be taken back.
      */
-    fun finishedBy(task: TaskItem, at: Long): Boolean =
-        (task.source == Source.Own || task.tickDone) && !task.isOpen && task.doneAt?.let { it in at..at + FINISHED_BY_MS } == true
-
-    /** How soon after a piece's keep its task's finish is that keep's. */
-    private const val FINISHED_BY_MS = 60_000L
-
-    /**
-     * Whether [step] is still done by [act]'s tick ([Act.after]): one kept as its piece while the record it made is its
-     * key's newest among today's [kept], so a keep since (in its slot, or from Day) is another's to take back; one by
-     * hand while the step's still ticked by hand, which a later tick by hand from Day looks the same as (a step keeps
-     * no time of its tick), and is taken back with it. An act from before this says nothing, and is as before.
-     */
-    fun tickedBy(act: Act, taskId: String, index: Int, step: SubStep, kept: Map<String, Long>): Boolean = when (val after = act.after) {
+    fun tickedBy(act: Act, step: SubStep): Boolean = when (act.after) {
         null -> true
         TICKED_BY_HAND -> step.byHand
-        else -> after.toLongOrNull()?.let { at -> kept[Chunk.keyOf(taskId, index, 0)] == at } ?: true
+        else -> false
     }
 
     /** A tick's [Act.after] where it was by hand, not a keep of its piece ([tickedBy]). */
@@ -490,7 +459,7 @@ object ChatActs {
      */
     fun asReopened(task: TaskItem, was: TaskItem): Boolean {
         val left = OwnTaskRules.reopened(was)
-        return task.isOpen && task.subSteps == left.subSteps && task.workedMin == left.workedMin && task.photoMin == left.photoMin
+        return task.isOpen && task.subSteps == left.subSteps && task.workedMin == left.workedMin
     }
 
     /** Whether any of [cards] ("message|card") is made again (added): a deleted task's Undo would then make a second. */

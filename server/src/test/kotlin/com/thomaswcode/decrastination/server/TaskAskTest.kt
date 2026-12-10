@@ -1,11 +1,9 @@
 package com.thomaswcode.decrastination.server
 
-import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.CheckInDraft
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
@@ -14,10 +12,8 @@ import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
-import com.thomaswcode.decrastination.ui.Moves
-import com.thomaswcode.decrastination.views.Asked
+import com.thomaswcode.decrastination.sync.protocol.StartTimer
 import com.thomaswcode.decrastination.views.CheckInAsk
-import com.thomaswcode.decrastination.views.DayDrop
 import com.thomaswcode.decrastination.views.TaskAsk
 import java.io.File
 import java.io.IOException
@@ -147,16 +143,6 @@ class TaskAskTest {
     }
 
     @Test
-    fun `a day past what the task can take is refused here, whatever the page offered`() = runBlocking<Unit> {
-        withTasks()
-        assertTrue(graph.ask(own, TaskAsk(TaskAsk.DUE, at = System.currentTimeMillis() + 2 * 86_400_000L)).done)
-        val refused = graph.ask(own, TaskAsk(TaskAsk.TO_DAY, date = day(5)))
-        assertFalse(refused.done)
-        assertEquals("Not that day: it's due before then, or can't be started till later", refused.said)
-        assertTrue(graph.stores.instructions.value.applied.isEmpty())
-    }
-
-    @Test
     fun `one photo is read at a time, and the next can go once it's done`() = runBlocking<Unit> {
         val reading = CompletableDeferred<Unit>()
         val started = CompletableDeferred<Unit>()
@@ -182,17 +168,15 @@ class TaskAskTest {
         assertEquals("Next", graph.readPhoto(jpeg) { null to "Next" }?.why)
     }
 
-    private fun slotOf(id: String) = graph.planning.plan().buckets.flatMap { bucket -> bucket.slots.map { bucket.date to it } }.first { (_, slot) -> slot.chunk?.taskId == id }
-
     @Test
-    fun `a timer's started on the piece the page shows, as something done on its task`() = runBlocking<Unit> {
+    fun `a timer's started on the task the page shows, as something done on it`() = runBlocking<Unit> {
         withTasks()
         val start = assertNotNull(assertNotNull(graph.task(own)).actions.first { it.label == "Start" }.ask)
         assertTrue(graph.ask(own, start).done)
         val timer = assertNotNull(graph.stores.session.value.timer)
-        assertEquals(start.key, timer.key)
+        assertEquals(own to null, timer.taskId to timer.stepIndex)
         assertTrue(timer.running)
-        assertTrue(graph.stores.chat.value.felix.activity.containsKey(own), "so his nudge stays off")
+        assertTrue(graph.stores.chat.value.felix.activity.containsKey(own), "something done on it")
         assertTrue(assertNotNull(graph.task(own)).actions.any { it.label.startsWith("Stop") })
     }
 
@@ -200,126 +184,7 @@ class TaskAskTest {
     fun `a timer on a task that's gone says so`() = runBlocking<Unit> {
         withTasks()
         graph.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { if (it.id == own) it.copy(status = Status.Done) else it }) }
-        assertEquals(Moves.CHANGED, graph.ask(own, TaskAsk(TaskAsk.TIMER)).said)
-    }
-
-    @Test
-    fun `dropped on the grid, its next piece takes that time, to the nearest five, said in the phone's words`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = slotOf(own)
-        val answer = graph.drop(DayDrop(slot.key, day.toString(), minute = 17 * 60 + 3))
-        assertTrue(answer.done, answer.said)
-        assertTrue(assertNotNull(answer.said).endsWith(": undone in the chat's Your changes"), answer.said)
-        assertTrue(answer.said!!.contains("17:05"), answer.said)
-        assertEquals(17 * 60 + 5, graph.stores.instructions.value.applied.last().changes.single().startMin)
-    }
-
-    @Test
-    fun `dropped on another day, all of it goes there`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = slotOf(own)
-        val answer = graph.drop(DayDrop(slot.key, day.toString(), onto = day.plusDays(2).toString()))
-        assertTrue(answer.done, answer.said)
-        assertTrue(assertNotNull(answer.said).startsWith("All of it on"), answer.said)
-    }
-
-    @Test
-    fun `dropped on its own day, or nowhere, nothing happens and nothing's said`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = slotOf(own)
-        assertEquals(Asked(false), graph.drop(DayDrop(slot.key, day.toString(), onto = day.toString())))
-        assertEquals(Asked(false), graph.drop(DayDrop(slot.key, day.toString())))
-        assertTrue(graph.stores.instructions.value.applied.isEmpty())
-    }
-
-    @Test
-    fun `a drop's refused where the piece has gone, or the date can't be read`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = slotOf(own)
-        assertEquals(Moves.CHANGED, graph.drop(DayDrop("no such piece", day.toString(), minute = 600)).said)
-        assertEquals("That needs a date", graph.drop(DayDrop(slot.key, "not a date", minute = 600)).said)
-        assertEquals("That needs a date", graph.drop(DayDrop(slot.key, day.toString(), onto = "not a date")).said)
-    }
-
-    @Test
-    fun `a drop naming a day its piece isn't on is one drawn before a new plan`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = slotOf(own)
-        assertEquals(Moves.CHANGED, graph.drop(DayDrop(slot.key, day.plusDays(1).toString(), minute = 600)).said)
-    }
-
-    @Test
-    fun `a piece gone from the plan since it was lifted can't be moved`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = slotOf(own)
-        val gone = slot.copy(chunk = slot.chunk?.copy(taskId = "own:gone", stepIndex = 99))
-        val refused = assertNotNull(graph.moves.dropped(graph.planning.plan(), gone, day, null, 600, 30, graph.clock.zone()))
-        assertEquals(Moves.CHANGED, refused.why)
-    }
-
-    @Test
-    fun `only its next piece takes a time`() = runBlocking<Unit> {
-        withTasks()
-        graph.applier.apply(CommandBatch(listOf(Command("long", System.currentTimeMillis(), SaveOwnTask("long", OwnTask(title = "A long one", minutes = 400))))), Client.WEBSITE)
-        val pieces = graph.planning.plan().buckets.flatMap { bucket -> bucket.slots.map { bucket.date to it } }.filter { (_, slot) -> slot.chunk?.taskId == "own:long" }
-        assertTrue(pieces.size > 1, "it's in pieces")
-        val (day, later) = pieces.last()
-        assertEquals("Only its next piece takes a time: drag it onto a day above", graph.drop(DayDrop(later.key, day.toString(), minute = 600)).said)
-    }
-
-    @Test
-    fun `a break outside stays on its day`() = runBlocking<Unit> {
-        withTasks()
-        val (day, slot) = graph.planning.plan().buckets.flatMap { bucket -> bucket.slots.map { bucket.date to it } }.first { (_, slot) -> slot.kind == SlotKind.Outside }
-        assertEquals("A break outside stays on its day", graph.drop(DayDrop(slot.key, day.toString(), onto = day.plusDays(1).toString())).said)
-        val moved = graph.drop(DayDrop(slot.key, day.toString(), minute = 20 * 60 + 3))
-        assertTrue(moved.done, moved.said)
-        val change = graph.stores.instructions.value.applied.single().changes.single()
-        assertEquals(ChangeType.OutsideAt, change.type)
-        assertEquals(20 * 60 + 5, change.startMin, "to the nearest five, as a piece is")
-    }
-
-    @Test
-    fun `all of it moves to a day, said in the phone's words`() = runBlocking<Unit> {
-        withTasks()
-        val answer = graph.ask(own, TaskAsk(TaskAsk.TO_DAY, date = day(3)))
-        assertTrue(answer.done, answer.said)
-        assertTrue(assertNotNull(answer.said).startsWith("All of it on"))
-        assertEquals(1, graph.stores.instructions.value.applied.size)
-    }
-
-    @Test
-    fun `its next piece moves to a time, one that's gone refused`() = runBlocking<Unit> {
-        withTasks()
-        val gone = graph.ask(own, TaskAsk(TaskAsk.TO_TIME, date = day(-1), minute = 600))
-        assertFalse(gone.done)
-        assertEquals("That time's gone: pick a later one.", gone.said)
-        assertEquals("That needs a time", graph.ask(own, TaskAsk(TaskAsk.TO_TIME, date = day(1), minute = 24 * 60)).said)
-        val answer = graph.ask(own, TaskAsk(TaskAsk.TO_TIME, date = day(1), minute = 17 * 60))
-        assertTrue(answer.done, answer.said)
-        assertTrue(assertNotNull(answer.said).startsWith("At "))
-    }
-
-    @Test
-    fun `Done is of the piece the page showed, and if that's changed, of none`() = runBlocking<Unit> {
-        withTasks()
-        val shown = assertNotNull(assertNotNull(graph.task(own)).actions.first { it.label == "Done" }.ask)
-        val stale = graph.ask(own, shown.copy(key = "a piece done elsewhere since"))
-        assertFalse(stale.done)
-        assertEquals("That piece has changed since (done, or planned again).", stale.said)
-        assertTrue(graph.stores.log.value.slots.isEmpty(), "and the next isn't kept in its place")
-        assertFalse(graph.ask(own, TaskAsk(TaskAsk.DONE)).done, "nor one that doesn't say which")
-    }
-
-    @Test
-    fun `Done keeps whichever of its task's pieces the page showed, the first or not`() = runBlocking<Unit> {
-        graph.applier.apply(CommandBatch(listOf(Command("long", System.currentTimeMillis(), SaveOwnTask("long", OwnTask(title = "A long one", minutes = 400))))), Client.WEBSITE)
-        val pieces = graph.planning.plan().chunksOf("own:long")
-        assertTrue(pieces.size > 1, "it's in pieces")
-        val later = pieces.last()
-        val answer = graph.ask("own:long", TaskAsk(TaskAsk.DONE, at = System.currentTimeMillis(), key = later.key))
-        assertTrue(answer.done, answer.said)
-        assertEquals(listOf(later.key), graph.stores.log.value.slots.map { it.key })
+        assertEquals(StartTimer.CHANGED, graph.ask(own, TaskAsk(TaskAsk.TIMER)).said)
     }
 
     @Test
@@ -412,28 +277,6 @@ class TaskAskTest {
         assertEquals("Off", claude().value)
         graph.stores.model.update { it.copy(aiUsage = AiUsage(AiUsage.monthOf(System.currentTimeMillis(), graph.clock.zone()), 0.5, 3)) }
         assertEquals("$0.50", claude().value, "what's been spent is said, whoever's key it was")
-    }
-
-    @Test
-    fun `a task with nothing planned has nothing to move or do`() = runBlocking<Unit> {
-        withTasks()
-        graph.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { it.copy(status = com.thomaswcode.decrastination.core.Status.Done) }) }
-        assertFalse(graph.ask(own, TaskAsk(TaskAsk.TO_DAY, date = day(1))).done)
-        assertFalse(graph.ask(own, TaskAsk(TaskAsk.DONE)).done)
-    }
-
-    @Test
-    fun `Done keeps its next piece, says what it earned, and can be taken back`() = runBlocking<Unit> {
-        withTasks()
-        val before = graph.task(own)
-        val undo = assertNotNull(assertNotNull(before).actions.first { it.label == "Done" }.undo)
-        val done = assertNotNull(before.actions.first { it.label == "Done" }.ask)
-        val answer = graph.ask(own, done)
-        assertTrue(answer.done, answer.said)
-        assertTrue(assertNotNull(answer.said).startsWith("Done"))
-        assertEquals(1, graph.stores.log.value.slots.size)
-        val back = graph.applier.apply(CommandBatch(listOf(Command("undo", System.currentTimeMillis(), undo))), Client.WEBSITE).single()
-        assertNull(back.why)
     }
 
     @Test

@@ -5,13 +5,9 @@ import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.InstructionStatus
-import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
-import com.thomaswcode.decrastination.core.Source
-import com.thomaswcode.decrastination.core.Why
 import com.thomaswcode.decrastination.tasks.TasksHarness
 import java.time.LocalDate
 import kotlin.test.AfterTest
@@ -85,32 +81,11 @@ class TaskSheetStateTest {
     }
 
     @Test
-    fun `tomorrow, not a task and later today are changes of yours, each said`() = runBlocking {
+    fun `not a task is a change of yours`() = runBlocking {
         h.stores.tasks.update { it.copy(tasks = listOf(h.teams("essay"))) }
-        sheet.tomorrow(task("teams:essay"), LocalDate.parse("2026-10-20"))
-        assertEquals("Tomorrow: undone in the chat's Your changes", sheet.said)
-        assertEquals(Change(ChangeType.OnDay, taskId = "teams:essay", date = "2026-10-20"), h.instructions.value.applied.single().changes.single())
         sheet.notATask(task("teams:essay"), LocalDate.parse("2026-10-19"), LONDON)
         assertTrue(task("teams:essay").mine.notATask != null)
-        // Off the plan now: today has no time for its piece.
-        sheet.later(piece("teams:essay"), h.clock.now(), LONDON)
-        assertEquals("No time left today for it", sheet.said)
-    }
-
-    @Test
-    fun `later today puts its next piece at the first free time after its slot, a time of yours the plan keeps`() = runBlocking {
-        // Due tomorrow morning: its piece is laid this evening, in a school day's hours (16:45 to 22:00).
-        h.stores.tasks.update { it.copy(tasks = listOf(h.teams("essay", due = Fixtures.at("2026-10-20T09:00"), minutes = 30))) }
-        val slot = h.planning.plan().todaySlots.firstOrNull { it.chunk?.taskId == "teams:essay" }
-        assertNotNull(slot, "the essay's piece is laid today")
-        sheet.later(slot.chunk!!, h.clock.now(), LONDON)
-        val change = h.instructions.value.applied.single().changes.single()
-        assertEquals(ChangeType.AtTime, change.type)
-        val at = change.time!!
-        assertTrue(at >= slot.end, "after its slot")
-        assertEquals("Later today, at ${Format.at(at, h.clock.now(), LONDON)}: undone in the chat's Your changes", sheet.said)
-        // Laid there by the next plan, as a time you gave it (PL-04).
-        assertEquals(at, h.planning.plan().todaySlots.single { it.chunk?.taskId == "teams:essay" }.start)
+        assertEquals(ChangeType.NotATask, h.instructions.value.applied.single().changes.single().type)
     }
 
     @Test
@@ -152,10 +127,4 @@ class TaskSheetStateTest {
         assertNull(none.said)
         assertFalse(none.showInstructions)
     }
-
-    /** A piece of [taskId]'s, as a plan would lay it. */
-    private fun piece(taskId: String) = Chunk(
-        taskId = taskId, source = Source.Teams, kind = Kind.Homework, title = taskId, step = null, minutes = 30, dueAt = null,
-        deadline = Fixtures.at("2026-10-26T23:59"), soft = true, overdue = false, dueToday = false, behind = false, part = 1, parts = 1, taskMinutes = 30, why = Why.Spread,
-    )
 }

@@ -2,10 +2,7 @@ package com.thomaswcode.decrastination.debug
 
 import android.accounts.Account
 import android.app.Activity
-import android.app.admin.DevicePolicyManager
 import android.content.ContentResolver
-import android.content.ContentUris
-import android.content.ContentValues
 import android.content.Intent
 import android.os.Bundle
 import android.provider.CalendarContract
@@ -15,9 +12,8 @@ import com.anthropic.models.messages.OutputConfig
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.BuildConfig
 import com.thomaswcode.decrastination.block.FocusService
-import com.thomaswcode.decrastination.block.FreeTimeNotice
 import com.thomaswcode.decrastination.block.TeamsAutoSync
-import com.thomaswcode.decrastination.calendar.SlotCalendar
+import com.thomaswcode.decrastination.calendar.PhoneCalendar
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.AnkiRules
 import com.thomaswcode.decrastination.core.ChangeType
@@ -40,17 +36,13 @@ import com.thomaswcode.decrastination.core.withoutEnrichment
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.enrich.ClaudeEnricher
-import com.thomaswcode.decrastination.enrich.ClaudeReviewer
 import com.thomaswcode.decrastination.enrich.InstructionReader
 import com.thomaswcode.decrastination.enrich.MemoryTidier
-import com.thomaswcode.decrastination.enrich.MicroPlanner
 import com.thomaswcode.decrastination.enrich.ModelAlerts
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
-import com.thomaswcode.decrastination.enrich.PhotoChecker
 import com.thomaswcode.decrastination.enrich.PhotoTaskReader
 import com.thomaswcode.decrastination.enrich.ReadingPrompts
-import com.thomaswcode.decrastination.enrich.SummaryWriter
 import com.thomaswcode.decrastination.enrich.WebResearcher
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.ChatReader
@@ -60,8 +52,7 @@ import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.learn.Briefing
 import com.thomaswcode.decrastination.learn.CalendarReader
 import com.thomaswcode.decrastination.learn.EventJudge
-import com.thomaswcode.decrastination.protect.SettingsChanges
-import com.thomaswcode.decrastination.protect.Watchdog
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.sources.anki.AnkiProvider
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sync.ReplicaWorker
@@ -106,20 +97,17 @@ import kotlinx.serialization.json.JsonPrimitive
  * - `sync`, optionally `--es sources teams,gmail`: reads the sources now, as a job (see SyncWorker).
  * - `state`: logs each source's status and the open tasks' titles (`adb logcat -s Decrastination`).
  * - `open --es task <id>`: opens that task where it lives, as the widget's tap does.
- * - `force-block --ei minutes 10`: blocking hours apply for that long, whatever the time, for
- *   testing at night; 0 ends it. It can only tighten: quiet and school hours stop protecting.
- * - `protection [--ez repair true]`: runs the watchdog and logs what it found.
  * - `enrich`: enriches what's new or changed now (the rules, or the model if it's on) and logs
  *   who enriched what.
  * - `briefing`, `check-in`, `review`: the morning briefing, the Sunday check-in's reminder, and
- *   the week's review, now (the review learns the calibration from the log as Sunday's does).
+ *   the week's record, now (it learns the calibration from the log as Sunday's does).
  * - `calendar`: reads the calendar now, and logs how many events take time, load days, or need asking.
  * - `assess --es task <id>`: asks "how was it?" about that task, as a completion does.
  * - `ai-prompts --ei count 6`: writes `files/ai-prompts.json`, the exact prompts and schemas the
  *   model would get for up to that many tasks per job, for trying them out without the API (the
  *   file holds your tasks' text: pull it into the git-ignored `private/`, then delete it).
  * - `chat-context`: writes `files/chat-context.txt`, what the chat would send Claude with a message
- *   now (the tasks, the calendar, the changes in use and the plan), for the chat's eval; it too
+ *   now (the tasks, the calendar and the changes in use), for the chat's eval; it too
  *   holds your tasks' text, to pull into `private/` and delete.
  * - `chat-ask --es text "<words>"`: a message to *Ask Claude*, as sent on the phone (a paid call),
  *   logging Claude's reply; `chat-clear` empties the chat, as its menu's *Clear the chat* does.
@@ -138,12 +126,9 @@ import kotlinx.serialization.json.JsonPrimitive
  *   `--ei minutes 45`, `--es kind Revision`), logging its id; `own-done`, `own-reopen` and
  *   `own-delete --es task <id>`; and `quick-minutes --es task <id> --ei minutes N` (`--ei minutes 0`
  *   takes it back), a task's minutes as its sheet sets them. `forget-task --es task own:<id>` leaves no
- *   trace of a test's task of your own: gone, and its completions, slots and question with it.
- * - Test hooks: `test-arm`, `test-disarm` (at once, unlike the app's own disarming), `remove-admin`,
- *   `clear-parent-code`, `offer-teams-sync` (the countdown banner now, whatever the rules),
- *   `free-time --ei minutes 2` (free time's countdown and heads-up notifications, nothing spent), and
- *   `clean-up` (this app's notifications, a delayed Teams sync, forced blocking hours, the
- *   watchdog's restarts, and reviews run at other times than Sunday evening, cleared).
+ *   trace of a test's task of your own: gone, and its completions and question with it.
+ * - Test hooks: `offer-teams-sync` (the countdown banner now, whatever the rules), and `clean-up` (this app's
+ *   notifications, a delayed Teams sync, and reviews run at other times than Sunday evening, cleared).
  * - The debug page (the menu's *Debug*, on a debug build) has a button for each command that takes
  *   nothing ([PLAIN]), which starts this activity from inside the app.
  *
@@ -229,17 +214,6 @@ class CommandActivity : Activity() {
             }
             "state" -> logState(graph)
             "anki-counts" -> logAnkiCounts()
-            // The plan's next seven days: each day's minutes, its slots and what has none.
-            "plan" -> {
-                val plan = graph.planning.plan()
-                val zone = graph.clock.zone()
-                fun hm(time: Long) = Instant.ofEpochMilli(time).atZone(zone).toLocalTime().toString()
-                for (bucket in plan.buckets.take(7)) {
-                    val slots = bucket.slots.joinToString { "${it.kind} ${hm(it.start)}-${hm(it.end)} ${it.key}${if (it.pinned) " pinned" else ""}" }
-                    Log.i(TAG, "plan ${bucket.date}: ${bucket.plannedMin} of ${bucket.capacityMin} min; slots [$slots]; unslotted ${bucket.unslotted.map { it.key }}")
-                }
-                Log.i(TAG, "plan next ${plan.next?.key}, then ${plan.then?.key}; kept ${graph.stores.session.value.slots}; ${graph.stores.calendar.value.calendarWritten.size} written to calendar ${graph.settings.value.calendarWriteId}")
-            }
             // The app's events in the calendar written to, with their reminders (NF-07: it sets none,
             // but a calendar's own default notifications could be laid on them as they sync).
             "calendar-written" -> withContext(Dispatchers.IO) {
@@ -274,70 +248,17 @@ class CommandActivity : Activity() {
                         .onSuccess { Log.i(TAG, "Calendar sync asked for one account") }.onFailure { Log.w(TAG, "Calendar sync not asked for", it) }
                 }
             }
-            // The calendar the plan's written to, picked by its name, as Settings → Calendar does (NF-07).
+            // The calendar the app's events go in, picked by its name, as Settings → Calendar does (NF-07).
             "calendar-pick" -> {
                 val name = intent.getStringExtra("name")
-                val calendar = SlotCalendar.calendars(this).firstOrNull { it.writable && it.name == name }
+                val calendar = PhoneCalendar.calendars(this).firstOrNull { it.writable && it.name == name }
                 if (calendar == null) {
                     Log.w(TAG, "No calendar named $name to write to")
                 } else {
-                    val asked = graph.protection.asked
+                    val asked = graph.settings.value
                     graph.act(ChangeSettings(SettingsChanges.changed(asked, asked.copy(calendarWriteId = calendar.id))))
-                    Log.i(TAG, "Writing the plan to calendar ${calendar.id} ($name)")
+                    Log.i(TAG, "The app's events go in calendar ${calendar.id} ($name)")
                 }
-            }
-            // One of the app's own slot events moved (--ei by <minutes>) or deleted, as a hand in Google
-            // Calendar would, to check what the app makes of it (NF-07): --es key <slot key>.
-            "calendar-move", "calendar-delete" -> withContext(Dispatchers.IO) {
-                val key = intent.getStringExtra("key")
-                val calendarId = graph.settings.value.calendarWriteId
-                if (key == null || calendarId == null) return@withContext Log.w(TAG, "$command needs --es key and a calendar written to")
-                val events = CalendarContract.Events.CONTENT_URI
-                val found = contentResolver.query(
-                    events, arrayOf(CalendarContract.Events._ID, CalendarContract.Events.DTSTART, CalendarContract.Events.DTEND),
-                    "${CalendarContract.Events.CALENDAR_ID} = ? AND ${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ? AND ${CalendarContract.Events.CUSTOM_APP_URI} LIKE ? AND ${CalendarContract.Events.DELETED} = 0",
-                    arrayOf(calendarId.toString(), packageName, "%/$key"), null,
-                )?.use { c -> if (c.moveToFirst()) Triple(c.getLong(0), c.getLong(1), c.getLong(2)) else null }
-                if (found == null) return@withContext Log.w(TAG, "No event of the app's for $key")
-                val (id, start, end) = found
-                val uri = ContentUris.withAppendedId(events, id)
-                if (command == "calendar-delete") {
-                    contentResolver.delete(uri, null, null)
-                    Log.i(TAG, "Deleted the event for $key")
-                } else {
-                    val by = intent.getIntExtra("by", 30) * 60_000L
-                    contentResolver.update(
-                        uri,
-                        ContentValues().apply {
-                            put(CalendarContract.Events.DTSTART, start + by)
-                            put(CalendarContract.Events.DTEND, end + by)
-                        },
-                        null, null,
-                    )
-                    Log.i(TAG, "Moved the event for $key by ${by / 60_000} min")
-                }
-            }
-            "force-block" -> {
-                // Testing at night: blocking hours apply for this many minutes (tightening only).
-                val minutes = intent.getIntExtra("minutes", 10).coerceIn(0, 120)
-                val until = graph.clock.now() + minutes * 60_000L
-                graph.stores.device.update { it.copy(forceActiveUntil = if (minutes == 0) null else until) }
-                Log.i(TAG, "Blocking hours apply for $minutes min; verdict now ${graph.focus.verdict()}")
-            }
-            // Test hooks, from a PC only: arming and disarming at once, as no screen can, going round protection's waits and its
-            // parent code; so only while mirroring, as the server holds protection to them once the phone sends commands.
-            "test-arm" -> whileMirroring(graph.sendsCommands(), alone(command, ARMING_INSTEAD)) {
-                graph.settings.update { it.copy(armed = true) }
-                Log.i(TAG, "Armed (test)")
-            }
-            "test-disarm" -> whileMirroring(graph.sendsCommands(), alone(command, ARMING_INSTEAD)) {
-                graph.settings.update { it.copy(armed = false) }
-                graph.stores.protection.update { it.copy(pending = it.pending.filterNot { change -> change.field == "armed" }) }
-                Log.i(TAG, "Disarmed (test)")
-            }
-            "remove-admin" -> {
-                getSystemService(DevicePolicyManager::class.java)?.removeActiveAdmin(Watchdog.admin(this))
-                Log.i(TAG, "Device admin removed")
             }
             "clean-up" -> {
                 // After testing: this app's notifications gone, and no Teams sync left waiting.
@@ -351,28 +272,9 @@ class CommandActivity : Activity() {
                     }
                 }
                 graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.State()) }
-                graph.stores.device.update {
-                    it.copy(
-                        forceActiveUntil = null,
-                        watchdog = it.watchdog.copy(stoppedSince = null, restartedAt = null, restartTries = 0),
-                    )
-                }
                 Log.i(TAG, "Cleaned up after testing")
             }
-            // Free time's countdown and its last minute's heads-up, as spending it shows them, for checking the
-            // notifications from a PC: --ei minutes <n> till it would end; nothing is spent or given, and clean-up takes them away.
-            "free-time" -> {
-                val minutes = intent.getIntExtra("minutes", 2).coerceIn(1, 60)
-                FreeTimeNotice.show(this, "A test", graph.clock.now() + minutes * 60_000L)
-                FreeTimeNotice.warn(this, "A test")
-                Log.i(TAG, "free-time: the countdown to $minutes min and the heads-up posted (notifications ${if (graph.notifier.allowed()) "allowed" else "not allowed"})")
-            }
-            "clear-parent-code" -> graph.secrets.put(Secret.TotpSecret, null).also { Log.i(TAG, "Parent code cleared") }
             "offer-teams-sync" -> sendBroadcast(Intent(FocusService.ACTION_OFFER_TEAMS_SYNC).setPackage(packageName)).also { Log.i(TAG, "Asked the focus service to offer a Teams sync") }
-            "protection" -> {
-                Watchdog.check(this, repair = intent.getBooleanExtra("repair", false))
-                Log.i(TAG, "Protection: ${Watchdog.report(this)}; problems ${graph.stores.device.value.watchdog.problems}")
-            }
             "enrich" -> {
                 graph.readings.enrichNow()
                 val open = graph.tasks.value.tasks.filter { Enrichments.jobFor(it, GmailThreads::textRead) != null }
@@ -384,7 +286,7 @@ class CommandActivity : Activity() {
             "setting" -> {
                 val name = intent.getStringExtra("name").orEmpty()
                 val value = intent.getStringExtra("value").orEmpty()
-                val asked = graph.protection.asked
+                val asked = graph.settings.value
                 val set = FelixSettings.set(asked, name, value)
                 if (set != null) graph.act(ChangeSettings(SettingsChanges.changed(asked, set.first)))
                 Log.i(TAG, "setting: " + (set?.second ?: "$name not set to $value"))
@@ -393,7 +295,7 @@ class CommandActivity : Activity() {
             // sets it: not one of Felix's settings, so not `setting`'s.
             "gmail-finishes" -> {
                 val on = intent.getBooleanExtra("on", true)
-                val asked = graph.protection.asked
+                val asked = graph.settings.value
                 graph.act(ChangeSettings(SettingsChanges.changed(asked, asked.copy(gmailFinishes = on))))
                 Log.i(TAG, "gmail-finishes: ${if (graph.settings.value.gmailFinishes) "on" else "off"}")
             }
@@ -449,7 +351,7 @@ class CommandActivity : Activity() {
                 File(filesDir, "chat-context.txt").writeText(graph.conversation.chatContext().whole)
                 val messages = graph.chat.value.messages
                 val sent = messages.take(messages.indexOfLast { it.from == Speaker.You } + 1)
-                val turns = ChatPrompts.turns(sent, "(the context)", graph.tasks.value.tasks.associateBy { it.id }, graph.clock.zone(), plan = "(the plan)")
+                val turns = ChatPrompts.turns(sent, "(the context)", graph.tasks.value.tasks.associateBy { it.id }, graph.clock.zone(), today = "(today)")
                 File(filesDir, "chat-turns.txt").writeText(turns.joinToString("\n\n") { (from, text) -> "== $from\n$text" })
                 Log.i(TAG, "Wrote the chat's context to files/chat-context.txt, and the turns your newest message was sent with to files/chat-turns.txt")
             }
@@ -487,7 +389,7 @@ class CommandActivity : Activity() {
                 val state = chat.felix
                 Log.i(TAG, "felix: next check ${state.nextCheckAt?.let { Instant.ofEpochMilli(it).atZone(graph.clock.zone()).toLocalTime() }}, last sent ${state.lastSentAt}, activity ${state.activity.keys}, questions ${state.questions.size}, to ask how it went ${state.assessLater.size}, check-in ${state.checkInDraft?.step}; read to ${chat.readAt}")
                 ChatHistory.his(chat.messages).takeLast(10).forEach { m ->
-                    Log.i(TAG, "felix ${m.kind}${if (m.byApp) " (the app's words)" else ""} ${m.pieceKey}: ${m.text.ifBlank { "(silent)" }} ${m.suggestedReplies}${ChatHistory.replyOf(m, chat.messages)?.let { r -> " / reply: ${r.text}" }.orEmpty()}")
+                    Log.i(TAG, "felix ${m.kind}${if (m.byApp) " (the app's words)" else ""}: ${m.text.ifBlank { "(silent)" }} ${m.suggestedReplies}${ChatHistory.replyOf(m, chat.messages)?.let { r -> " / reply: ${r.text}" }.orEmpty()}")
                 }
                 // His notes and reminders, each with when it comes and what he's written ahead.
                 graph.conversation.notesAndReminders().forEach { Log.i(TAG, "felix $it") }
@@ -624,7 +526,7 @@ class CommandActivity : Activity() {
                     Log.w(TAG, "forget-task needs --es task own:<id>: only a task of your own, never a source's record")
                 } else whileMirroring(graph.sendsCommands(), alone(command, "own-delete takes the task away through the server; what else it left there is the server's")) {
                     graph.conversation.forgetAsks(id)
-                    graph.log.update { log -> log.copy(completions = log.completions.filterNot { it.taskId == id }, slots = log.slots.filterNot { it.taskId == id }) }
+                    graph.log.update { log -> log.copy(completions = log.completions.filterNot { it.taskId == id }) }
                     graph.ownTasks.deleteOwnTask(id)
                     Log.i(TAG, "forget-task: $id gone, with its log")
                 }
@@ -675,12 +577,8 @@ class CommandActivity : Activity() {
                     check(ModelEffort.Job.Chat) { ChatReader(client(ModelEffort.Job.Chat), zone).answer(listOf(ChatMessage("ai-check", Speaker.You, words, now)), emptyList(), emptyList(), ChatPrompts.Context(words, ""), now).let { "answered, reading ${it.reading != null}" } }
                     check(ModelEffort.Job.Felix) { FelixCaller(client(ModelEffort.Job.Felix)).say(words, "", words).let { "answered, message ${it.answer != null}" } }
                     check(ModelEffort.Job.Instruction) { InstructionReader(client(ModelEffort.Job.Instruction), zone).read(Instruction("ai-check", words, at = now), emptyList(), emptyList(), now).let { "answered, reading ${it.reading != null}" } }
-                    check(ModelEffort.Job.Review) { ClaudeReviewer(client(ModelEffort.Job.Review)).review(words).let { "answered, note ${it.answer != null}" } }
                     check(ModelEffort.Job.Tidy) { MemoryTidier(client(ModelEffort.Job.Tidy)).tidy(listOf(Fact("check", words, now)), now, zone).let { "answered, tidied ${it.answer != null}" } }
-                    check(ModelEffort.Job.MicroPlan) { MicroPlanner(client(ModelEffort.Job.MicroPlan)).plan("", words).let { "answered, text ${it.text != null}" } }
-                    check(ModelEffort.Job.PhotoCheck) { PhotoChecker(client(ModelEffort.Job.PhotoCheck)).check(listOf(byteArrayOf(1, 2, 3)), words).let { "answered, verdict ${it.verdict != null}" } }
                     check(ModelEffort.Job.PhotoToTask) { PhotoTaskReader(client(ModelEffort.Job.PhotoToTask)).read(byteArrayOf(1, 2, 3), now, zone).let { "answered, reading ${it.reading != null}" } }
-                    check(ModelEffort.Job.Summary) { SummaryWriter(client(ModelEffort.Job.Summary)).write("", words).let { "answered, text ${it.text != null}" } }
                     check(ModelEffort.Job.Research) { WebResearcher(client(ModelEffort.Job.Research)).look("a check", words, now, zone).let { "answered, found ${it.found != null}" } }
                 }
             }
@@ -740,10 +638,7 @@ class CommandActivity : Activity() {
         const val IMPORT_FILE = "credentials.import"
 
         /** The commands that take nothing: the debug page's buttons (AR-03). */
-        val PLAIN = listOf("sync", "enrich", "briefing", "review", "calendar", "protection", "backup-now")
-
-        /** What arms or disarms once the server holds protection to its waits and the parent code. */
-        private const val ARMING_INSTEAD = "arm or disarm in Settings, which the server holds to its waits and the parent code"
+        val PLAIN = listOf("sync", "enrich", "briefing", "review", "calendar", "backup-now")
     }
 }
 

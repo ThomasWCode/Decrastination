@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.enrich
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
-import com.thomaswcode.decrastination.learn.ReviewInput
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -57,11 +56,8 @@ class SchemaLimitsTest {
         val SCHEMAS: Map<String, Map<String, Any>> = mapOf(
             "chat" to ChatPrompts.SCHEMA,
             "instruction" to InstructionPrompts.SCHEMA,
-            "weekly review" to ReviewInput.schema(),
-            "photo check" to PhotoChecker.SCHEMA,
             "memory tidy" to MemoryTidy.SCHEMA,
             "Felix" to FelixPrompts.SCHEMA,
-            "micro-plan" to MicroPlans.SCHEMA,
             "photo to tasks" to PhotoTasks.SCHEMA,
         ) + Enrichments.Job.entries.associate { "enrichment ${it.name}" to ReadingPrompts.schema(it) }
     }

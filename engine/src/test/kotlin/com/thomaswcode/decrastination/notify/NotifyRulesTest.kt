@@ -19,10 +19,10 @@ class NotifyRulesTest {
     }
 
     @Test
-    fun `of his messages, the review's, the summary's and a calendar question wait for the morning in quiet hours, and the rest don't`() {
+    fun `of his messages, a calendar question waits for the morning in quiet hours, and the rest don't`() {
         for (kind in MessageKind.entries) {
             assertFalse(NotifyRules.waitsForMorning(kind, quiet = false))
-            assertEquals(kind in setOf(MessageKind.Review, MessageKind.Summary, MessageKind.EventQuestion), NotifyRules.waitsForMorning(kind, quiet = true), "$kind")
+            assertEquals(kind == MessageKind.EventQuestion, NotifyRules.waitsForMorning(kind, quiet = true), "$kind")
         }
     }
 

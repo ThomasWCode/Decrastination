@@ -5,8 +5,6 @@ import com.thomaswcode.decrastination.core.By
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatAction
-import com.thomaswcode.decrastination.core.DayBreaks
-import com.thomaswcode.decrastination.core.DayBucket
 import com.thomaswcode.decrastination.core.Due
 import com.thomaswcode.decrastination.core.DueKind
 import com.thomaswcode.decrastination.core.Enrichments
@@ -27,14 +25,12 @@ import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.Reminder
 import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.shareOut
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.enrich.InstructionAnswers
-import com.thomaswcode.decrastination.enrich.PhotoChecker
 import com.thomaswcode.decrastination.enrich.ResearchPrompts
 import com.thomaswcode.decrastination.enrich.filled
 import com.thomaswcode.decrastination.learn.CalendarEvent
@@ -52,43 +48,6 @@ import kotlinx.serialization.json.Json
 
 /** Claude's answer in the chat, checked: its reply, the tasks and changes the app can make, and what it left out. */
 object ChatAnswers {
-
-    /**
-     * The times given at once ([changes]' AtTime) that the plan, laid as [buckets], put elsewhere
-     * (PL-04, D-114: a pin is kept to the minute but where one given later covers it, its piece
-     * wouldn't be over by its deadline, or it's before its piece opens, when it goes to the first free
-     * time after it), a line each, as the answer names the time asked for: "06:35 had no free time:
-     * it's at 10:45." A minute or less apart is the time kept. Pure.
-     */
-    fun movedPins(changes: List<Change>, buckets: List<DayBucket>, zone: ZoneId): List<String> {
-        val hm = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
-        fun at(time: Long) = Instant.ofEpochMilli(time).atZone(zone)
-        return changes.filter { it.type == ChangeType.AtTime && it.taskId != null && it.time != null }.mapNotNull { c ->
-            val asked = c.time!!
-            val day = c.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: at(asked).toLocalDate()
-            // A day past the plan's week: nothing to say of it.
-            val bucket = buckets.firstOrNull { it.date == day } ?: return@mapNotNull null
-            val slots = bucket.slots
-                .filter { it.kind == SlotKind.Work && it.chunk?.taskId == c.taskId }
-            val laid = slots.firstOrNull { it.pinned } ?: slots.minByOrNull { abs(it.start - asked) }
-            when {
-                laid == null -> "${at(asked).format(hm)} had no free time, nor any after it that day."
-                abs(laid.start - asked) <= 60_000L -> null
-                else -> "${at(asked).format(hm)} had no free time: it's at ${at(laid.start).format(hm)}."
-            }
-        }.distinct()
-    }
-
-    /**
-     * The tasks [changes] (an OnDay, an AtTime) put on a day kept for only others, as [applied] has it now with them in, a
-     * line each (D-115, Q83): "Thu 29 Oct was only for “Essay”: “Maths” joins it". Pure.
-     */
-    fun joined(changes: List<Change>, applied: List<Instruction>, tasks: Map<String, TaskItem>): List<String> =
-        changes.filter { (it.type == ChangeType.OnDay || it.type == ChangeType.AtTime) && it.taskId != null }.mapNotNull { c ->
-            val day = c.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return@mapNotNull null
-            val only = InstructionRules.onlyDays(applied, day, day)[day]?.takeIf { c.taskId in it.joined } ?: return@mapNotNull null
-            InstructionRules.joinLine(day, only.taskIds - only.joined, c.taskId!!, tasks)
-        }.distinct()
 
     data class Reading(
         val reply: String,
@@ -265,8 +224,6 @@ object ChatAnswers {
         val titles = events.associate { EventJudge.key(it) to it.title } + listOfNotNull(about.eventKey?.let { it to (about.eventTitle ?: it) })
         // His reminders and notes come as changes of their own types (Q13: B): taken out first, made their own way.
         val (kept, given) = answer.changes.take(MAX_CHANGES).map(InstructionAnswers.Given::normalised).partition { it.type == ChatPrompts.REMIND_TYPE || it.type == ChatPrompts.NOTE_TYPE }
-        // A day's breaks as the changes before each leave them (D-116), so one can use time another frees.
-        val breaks = InstructionAnswers.Breaks(context?.breaksOn ?: { DayBreaks.NONE })
         val lessoned = given.map { lessonOf(it, context, now, zone) ?: it }
         // Its new weekly rules counted as they come, so one answer can't go past the most there can be.
         val rulesSoFar = context?.weekly.orEmpty().toMutableList()
@@ -276,13 +233,8 @@ object ChatAnswers {
             // A due date at a class's next lesson it can't be set from (G8): refused, saying why, so he asks.
             if (g.type == ChangeType.DueBy.name && g.lesson.isNotBlank()) return@mapNotNull null.also { leftOut += "a change (${lessonProblem(g.lesson, context, zone)})" }
             val against = if (g.type == ChangeType.Steps.name) due else byId
-            InstructionAnswers.change(g, against, titles, now, zone, breaks, rulesSoFar).also {
-                if (it == null) {
-                    leftOut += "a change (${InstructionAnswers.problem(g, against, titles, now, zone, breaks)})"
-                } else {
-                    breaks.take(it)
-                    InstructionAnswers.counted(rulesSoFar, it)
-                }
+            InstructionAnswers.change(g, against, titles, now, zone, rulesSoFar).also {
+                if (it == null) leftOut += "a change (${InstructionAnswers.problem(g, against, titles)})" else InstructionAnswers.counted(rulesSoFar, it)
             }
         }
         if (answer.changes.size > MAX_CHANGES) leftOut += "${answer.changes.size - MAX_CHANGES} more changes than the app takes at once"
@@ -300,7 +252,7 @@ object ChatAnswers {
         val replies = answer.suggestedReplies.map { it.trim().take(FelixAnswers.MAX_REPLY) }.filter { it.isNotEmpty() }.distinct().take(FelixAnswers.MAX_REPLIES)
         // A step ticked or unticked, a listed task shown (AI-14); a task of yours done, open again or
         // deleted, a setting set: each only as the task, or the setting, can be.
-        val actions = answer.actions.take(MAX_ACTIONS).mapNotNull { a -> action(a, byId, settings, felix, context, leftOut) }.distinct().let(::oneCheckAPiece)
+        val actions = answer.actions.take(MAX_ACTIONS).mapNotNull { a -> action(a, byId, settings, felix, context, leftOut) }.distinct()
         // Tasks to read in full (D-93): listed and open, not the one the message is about (it came whole); and beside
         // them what else it asks for, each once: the week's numbers, and the calendar past the fortnight or a
         // month of it, the first asked for. Any other word is dropped.
@@ -329,8 +281,7 @@ object ChatAnswers {
     /**
      * [given] as reminders the app keeps, at most [MAX_REMINDERS], checked against the tasks there are
      * ([byId]) and [felix]'s reminders, at [now]: a new one with its words, at a time from now to a year
-     * ahead (one gone by refused), at its task's next slot (a listed open task), or minutes before a
-     * listed open task's deadline, within a week; one with a listed reminder's id, still to come and never
+     * ahead (one gone by refused), or minutes before a listed open task's deadline, within a week; one with a listed reminder's id, still to come and never
      * sent, moved or reworded in place (its words, or its time where none is given, kept), its draft let
      * go; no more still to come than [Reminders.MAX_PENDING], those the same answer cancels ([cancelled]) not
      * counted; before a deadline the same answer sets ([dueBy], by task id) by that one; on a task it opens
@@ -365,19 +316,12 @@ object ChatAnswers {
                         Due(DueKind.At, at)
                     }
                 }
-                ChatPrompts.WHEN_SLOT, ChatPrompts.WHEN_BEFORE -> {
+                ChatPrompts.WHEN_BEFORE -> {
                     // A move that names no task keeps the one it had.
                     val on = task ?: was?.taskId?.let(byId::get)
-                        ?: return@mapNotNull no("“${words.take(60)}” at a task's ${if (kind == ChatPrompts.WHEN_SLOT) "slot" else "deadline"}, with no listed task")
+                        ?: return@mapNotNull no("“${words.take(60)}” at a task's deadline, with no listed task")
                     if (!on.isOpen && on.id !in reopened) return@mapNotNull no("“${words.take(60)}” on “${on.title.take(60)}”, which is finished")
-                    if (kind == ChatPrompts.WHEN_SLOT) {
-                        // An event, or one off the plan as you said, never has a slot of work for it to come at.
-                        if (Reminders.offPlan(on)) return@mapNotNull no("“${words.take(60)}” at a slot of “${on.title.take(60)}”, which never has one: it's ${if (on.kind == Kind.Event) "an event" else "off the plan"}")
-                        // From the day it's asked for, or now.
-                        val from = g.date.trim().takeIf { it.isNotEmpty() }?.let { at(it, null, LocalTime.MIDNIGHT, zone) ?: return@mapNotNull no("“${words.take(60)}” from a day that doesn't read") }
-                        if (from != null && from > now + YEAR_MS) return@mapNotNull no("“${words.take(60)}” more than a year ahead")
-                        Due(DueKind.SlotStart, maxOf(from ?: now, now))
-                    } else {
+                    run {
                         val deadline = dueBy[on.id] ?: on.deadlineAt(now) ?: return@mapNotNull no("“${words.take(60)}” before “${on.title.take(60)}” is due, which has no due date")
                         val before = g.minutesBefore.takeIf { it in 0..Reminders.MAX_BEFORE_MIN } ?: return@mapNotNull no("“${words.take(60)}” before a task's due by more than a week, or by no time")
                         // Its moment from the deadline in force now: one gone by is refused, as an At's is.
@@ -388,7 +332,7 @@ object ChatAnswers {
                 }
                 else -> return@mapNotNull no("“${words.take(60)}” when the app doesn't know (${kind.take(20)})")
             }
-            // An At keeps a task only as what it's about; a slot's or a deadline's is the task it waits on.
+            // An At keeps a task only as what it's about; a deadline's is the task it waits on.
             val dueTask = taskId ?: was?.taskId
             if (was != null) {
                 was.copy(text = words.ifEmpty { was.text }, due = due, taskId = dueTask).undrafted()
@@ -447,17 +391,6 @@ object ChatAnswers {
         return g.copy(date = start.toLocalDate().toString(), time = start.toLocalTime().format(CLOCK), lesson = "")
     }
 
-    /**
-     * [actions] with one photo check a piece (6.9.0), the first: two of a task's same step or piece, or one of its next piece beside one
-     * that names a step or piece of it, would each pay for a call on the same pages, the second unable to earn. Each step its own.
-     */
-    private fun oneCheckAPiece(actions: List<ChatAction>): List<ChatAction> {
-        fun named(a: ChatAction) = a.stepIndex != null || a.setting != null
-        val placed = actions.filter { it.type == ChatAction.Type.CheckPhotos && named(it) }.mapTo(HashSet()) { it.taskId }
-        val seen = HashSet<Triple<String, Int?, String?>>()
-        return actions.filter { a -> a.type != ChatAction.Type.CheckPhotos || ((named(a) || a.taskId !in placed) && seen.add(Triple(a.taskId, a.stepIndex, a.setting))) }
-    }
-
     /** Why a due date at [lesson]'s next lesson can't be set (G8): no timetable read, one over a week old or of no known age, or no such class with a lesson ahead. */
     private fun lessonProblem(lesson: String, context: ChatPrompts.Context?, zone: ZoneId): String {
         val lessons = context?.lessons ?: return "a due date at the next lesson, with no timetable read: ask them the date"
@@ -478,7 +411,7 @@ object ChatAnswers {
 
     /**
      * [a] as an action the app can take, checked against the tasks there are ([byId]), the [settings], [felix]'s
-     * reminders and notes, and the pieces the [context] listed; null, and why in [leftOut], if it can't be.
+     * reminders and notes, and what the [context] listed; null, and why in [leftOut], if it can't be.
      */
     private fun action(a: GivenAction, byId: Map<String, TaskItem>, settings: Settings?, felix: FelixStore, context: ChatPrompts.Context?, leftOut: MutableList<String>): ChatAction? {
         fun act(t: ChatAction.Type, id: String, step: Int? = null) = ChatAction(t, id, step)
@@ -493,17 +426,6 @@ object ChatAnswers {
             if (about != null && about.source != source) leftOut += "watching “${about.title.take(40)}” with a read of ${source.label}: it's from ${about.source.label}"
             return ChatAction(ChatAction.Type.Sync, about?.takeIf { it.source == source }?.id.orEmpty(), setting = source.name)
         }
-        // A piece kept as Day's Done keeps it, or taken back (G1): by its key, one the plan shown lists, or one kept today.
-        if (a.type == "keepPiece" || a.type == "unkeepPiece") {
-            val keep = a.type == "keepPiece"
-            val key = a.value.trim()
-            val of = (if (keep) context?.keepable else context?.kept)?.get(key)
-                ?: return no(if (keep) "a piece to keep that the plan shown doesn't list" else "a piece to take back that isn't one kept today")
-            // A finished task's piece isn't kept, nor taken back, but for one of yours (or one done by its tick) that the
-            // piece may have finished: taken back, that opens it again (Conversation.act judges it was that piece).
-            if (byId[of]?.let { it.isOpen || (!keep && (it.source == Source.Own || it.tickDone)) } != true) return no("a piece of a task that's finished")
-            return ChatAction(if (keep) ChatAction.Type.KeepPiece else ChatAction.Type.UnkeepPiece, of, value = key)
-        }
         // A reminder cancelled, still to come; a note deleted, still kept: by id, their task's taken from them.
         if (a.type == "cancelReminder") {
             val r = felix.reminders.firstOrNull { it.id == a.value.trim() }?.takeIf(Reminders::pending) ?: return no("a reminder to cancel that isn't one still to come")
@@ -517,19 +439,6 @@ object ChatAnswers {
             val field = FelixSettings.field(a.setting) ?: return no("a setting the app doesn't let him change (${a.setting.trim().take(40)})")
             if (settings != null && FelixSettings.set(settings, field.name, a.value) == null) return no("“${field.label}” set to “${a.value.trim().take(40)}”, which it can't be")
             return ChatAction(ChatAction.Type.Setting, "", setting = field.name, value = a.value.trim())
-        }
-        // Photos handed to the photo check as proof of work (6.9.0): a task listed and open, its step one of its own where named, with its
-        // title and id as a tick's, so it's found as it is when the check's made, and the plan's piece by its key where named, one of the
-        // task's the plan shown lists; what else was said that bears on it, a line or two, as the student's word. The check alone says
-        // whether it's done.
-        if (a.type == "checkPhotos") {
-            // Open, or finished with a piece of it kept today, whose slot may still earn by a photo (6.10.1: one of yours, its last piece).
-            val task = byId[a.taskId]?.takeIf { it.isOpen || context?.kept?.containsValue(it.id) == true } ?: return no("photos to check against a task that isn't listed, or is finished")
-            if (context?.photos.isNullOrEmpty()) return no("photos to check, with none here")
-            val index = a.stepIndex.takeIf { it >= 0 }
-            val step = index?.let { task.subSteps.getOrNull(it) ?: return no("photos to check against a step “${task.title.take(60)}” hasn't") }
-            val key = a.setting.trim().takeIf { it.isNotEmpty() }?.let { k -> k.takeIf { context?.keepable?.get(it) == task.id } ?: return no("photos to check against a piece of “${task.title.take(60)}” the plan shown doesn't list") }
-            return ChatAction(ChatAction.Type.CheckPhotos, task.id, index, setting = key, value = a.value.trim().take(PhotoChecker.MAX_SAID)).copy(stepTitle = step?.title, stepId = step?.id?.ifEmpty { null })
         }
         // A photo of theirs from the chat kept as a task's photo of the work (6.8.0): one still here, on an open task Claude reads, as the
         // task's own sheet offers it.

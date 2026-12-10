@@ -13,22 +13,19 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Timetable
 import com.thomaswcode.decrastination.core.Uptime
 import com.thomaswcode.decrastination.data.ChatMigration
-import com.thomaswcode.decrastination.data.DeviceState
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
-import com.thomaswcode.decrastination.data.ProtectionSplit
-import com.thomaswcode.decrastination.data.ProtectionState
 import com.thomaswcode.decrastination.data.RuntimeSplit
 import com.thomaswcode.decrastination.data.RuntimeState
 import com.thomaswcode.decrastination.data.SecretCipher
-import com.thomaswcode.decrastination.data.SecretStore
 import com.thomaswcode.decrastination.data.SpeechMigration
 import com.thomaswcode.decrastination.data.TeamsDelayMigration
 import com.thomaswcode.decrastination.data.TeamsSkipMigration
 import com.thomaswcode.decrastination.data.ZoomMigration
-import com.thomaswcode.decrastination.protect.Protection
-import com.thomaswcode.decrastination.protect.SettingsChanges
+import com.thomaswcode.decrastination.settings.Preferences
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -45,22 +42,20 @@ import kotlinx.coroutines.runBlocking
 
 /**
  * The Settings screen's state and actions without Compose (docs/plan_v4/architecture.md §The rules): your edits over
- * what it showed, a change made elsewhere laid under them, the save through the real Protection on
+ * what it showed, a change made elsewhere laid under them, the save through the real Preferences on
  * temporary stores, the fields that don't parse, the lists' edits, and the state kept through a turn
  * of the phone.
  */
 class SettingsScreenStateTest {
-    /** Saved as a settings command does: the fields changed, laid over what's asked for then. */
-    private suspend fun SettingsScreenState.saved(done: () -> Unit) = save(protection, { fields -> protection.changeSettings { SettingsChanges.laidOver(it, fields) } }, done)
+    /** Saved as a settings command does: the fields changed, laid over the settings then. */
+    private suspend fun SettingsScreenState.saved(done: () -> Unit) = save({ fields -> preferences.change { SettingsChanges.laidOver(it, fields) } }, { settings.value }, done)
 
     private val dir: File = Files.createTempDirectory("settings-screen").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T16:00"), LONDON, up = Uptime(boot = 1, elapsedMs = 1_000_000))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val protectionState = JsonStore(File(dir, "protection.json"), ProtectionState.serializer(), ::ProtectionState, migrations = listOf(ProtectionSplit.PROTECTION))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val device = JsonStore(File(dir, "device.json"), DeviceState.serializer(), ::DeviceState)
-    private val protection = Protection(settings, protectionState, device, SecretStore(File(dir, "secrets.bin"), Reverse, clock = { clock.now() }), clock, scope, adminActive = { false }) {}
+    private val preferences = Preferences(settings)
 
     /** How often the reminders' alarms were set again after a save. */
     private var scheduled = 0
@@ -73,61 +68,44 @@ class SettingsScreenStateTest {
 
     @Test
     fun `a change made elsewhere shows at once, your edits laid over it`() = runBlocking {
-        val screen = SettingsScreenState(protection.asked)
-        screen.draft = screen.draft.copy(boxMin = 40)
+        val screen = SettingsScreenState(settings.value)
+        screen.draft = screen.draft.copy(felixDefaultCheckMin = 40)
         assertTrue(screen.canSave)
         // Setup puts a key to use meanwhile.
         settings.update { it.copy(aiKeyActive = true) }
-        screen.shown(protection.asked)
+        screen.shown(settings.value)
         assertTrue(screen.draft.aiKeyActive)
-        assertEquals(40, screen.draft.boxMin)
-        assertEquals(protection.asked, screen.base)
+        assertEquals(40, screen.draft.felixDefaultCheckMin)
+        assertEquals(settings.value, screen.base)
         // Shown again as it is, nothing moves.
-        screen.shown(protection.asked)
-        assertEquals(40, screen.draft.boxMin)
+        screen.shown(settings.value)
+        assertEquals(40, screen.draft.felixDefaultCheckMin)
     }
 
     @Test
     fun `saved unarmed, your change applies and the screen begins again from what's asked for`() = runBlocking {
-        val screen = SettingsScreenState(protection.asked)
-        screen.typed("boxMin", "40")
-        screen.draft = screen.draft.copy(boxMin = 40)
+        val screen = SettingsScreenState(settings.value)
+        screen.typed("felixDefaultCheckMin", "40")
+        screen.draft = screen.draft.copy(felixDefaultCheckMin = 40)
         screen.saved { scheduled++ }
-        assertEquals(40, settings.value.boxMin)
+        assertEquals(40, settings.value.felixDefaultCheckMin)
         assertEquals("Saved.", screen.message)
         assertEquals(1, scheduled)
-        assertEquals(protection.asked, screen.base)
+        assertEquals(settings.value, screen.base)
         assertEquals(screen.base, screen.draft)
         assertEquals(emptyMap(), screen.raw)
         assertFalse(screen.canSave)
     }
 
     @Test
-    fun `saved armed, only what you changed goes, a loosening waits, and the message says how long`() = runBlocking {
-        settings.update { it.copy(armed = true) }
-        val screen = SettingsScreenState(protection.asked)
-        screen.draft = screen.draft.copy(freeAllowanceMin = 90)
-        // A change made elsewhere after the screen began, and not yet shown on it: kept, not saved over.
-        settings.update { it.copy(slotBreakMin = 10) }
-        screen.saved { scheduled++ }
-        assertEquals(10, settings.value.slotBreakMin)
-        assertEquals(60, settings.value.freeAllowanceMin)
-        assertEquals("Saved. 1 change loosening blocking waits 24 hours, shown below.", screen.message)
-        // Shown as asked for, its wait under the list.
-        assertEquals(90, screen.draft.freeAllowanceMin)
-        assertEquals(10, screen.draft.slotBreakMin)
-        assertFalse(screen.canSave)
-    }
-
-    @Test
     fun `a field that doesn't parse keeps its words and holds the save`() {
         val screen = SettingsScreenState(Settings())
-        screen.draft = screen.draft.copy(marginDays = 2)
-        screen.typed("boxMin", "4o")
-        screen.valid("boxMin", false)
-        assertEquals("4o", screen.raw["boxMin"])
+        screen.draft = screen.draft.copy(ankiTextbook = 2)
+        screen.typed("felixDefaultCheckMin", "4o")
+        screen.valid("felixDefaultCheckMin", false)
+        assertEquals("4o", screen.raw["felixDefaultCheckMin"])
         assertFalse(screen.canSave)
-        screen.valid("boxMin", true)
+        screen.valid("felixDefaultCheckMin", true)
         assertTrue(screen.canSave)
     }
 
@@ -193,11 +171,11 @@ class SettingsScreenStateTest {
 
     @Test
     fun `kept through a turn of the phone, but for what the last save said`() = runBlocking {
-        val screen = SettingsScreenState(protection.asked)
-        screen.draft = screen.draft.copy(boxMin = 40)
+        val screen = SettingsScreenState(settings.value)
+        screen.draft = screen.draft.copy(felixDefaultCheckMin = 40)
         screen.saved { scheduled++ }
         assertEquals("Saved.", screen.message)
-        screen.draft = screen.draft.copy(boxMin = 50)
+        screen.draft = screen.draft.copy(felixDefaultCheckMin = 50)
         screen.typed("marginDays", "x")
         screen.valid("marginDays", false)
         screen.section = "planning"

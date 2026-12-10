@@ -5,8 +5,6 @@ import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.provider.CalendarContract
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,11 +39,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.block.Focus
-import com.thomaswcode.decrastination.block.PhotoChecks
+import com.thomaswcode.decrastination.block.PhotoFiles
 import com.thomaswcode.decrastination.block.TimerAlarms
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
@@ -55,7 +52,6 @@ import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.Invite
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTaskRules
-import com.thomaswcode.decrastination.core.Plan
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
@@ -64,7 +60,6 @@ import com.thomaswcode.decrastination.core.invite
 import com.thomaswcode.decrastination.enrich.RuleEnricher
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.core.GmailWrites
-import com.thomaswcode.decrastination.enrich.MicroPlans
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import com.thomaswcode.decrastination.sync.protocol.AddNote
 import com.thomaswcode.decrastination.sync.protocol.DeleteNote
@@ -79,42 +74,28 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * A task opened from Day or Work, with what goes with it: the form for one of your own, the chat
- * about it, and its next piece moved (UI-04). [plan]: the screen's; [photo], its camera, for a
- * photo of the work; [note], its last word on the task (how a photo check went). [onClose] when
- * it's shut.
+ * A task opened from Work, with what goes with it: the form for one of your own, and the chat about it (UI-04). [onClose]
+ * when it's shut.
  */
 @Composable
-fun TaskSheetHost(graph: AppGraph, activity: Activity, taskId: String, plan: Plan, photo: PhotoCheck? = null, note: String? = null, onClose: () -> Unit) {
-    // The form or the move open over the sheet, kept through a turn of the phone; and what a move said.
+fun TaskSheetHost(graph: AppGraph, activity: Activity, taskId: String, onClose: () -> Unit) {
+    // The form open over the sheet, kept through a turn of the phone.
     var editing by rememberSaveable { mutableStateOf(false) }
-    var moving by rememberSaveable { mutableStateOf<String?>(null) }
-    var moved by rememberSaveable { mutableStateOf<String?>(null) }
     val task = graph.tasks.value.tasks.firstOrNull { it.id == taskId }
-    val piece = moving?.let { key -> plan.ordered.firstOrNull { it.key == key } }
-    // Planned again meanwhile, the piece gone: back to the sheet.
-    if (moving != null && piece == null) LaunchedEffect(moving) { moving = null }
     when {
         editing && task != null -> OwnTaskForm(graph, task) { editing = false }
-        piece != null -> MoveSheet(graph, piece, plan, graph.clock.zone(), onDone = { said ->
-            moving = null
-            moved = "$said: undone in the chat's Your changes"
-        }) { moving = null }
-        else -> TaskSheet(graph, activity, taskId, plan, photo, moved ?: note, onClose, onEdit = { editing = true }, onMove = { moving = it })
+        else -> TaskSheet(graph, activity, taskId, onClose, onEdit = { editing = true })
     }
 }
 
 /**
- * A task (Q30), in three parts (UI-09). **Do**: its next piece done (its slot kept, LR-09),
- * its steps where they're ticked here, the task where it lives, a photo of the work, and one of
- * your own all done; a source's task has no Done of its own, as its source says. **About**: when
- * it's due, how long it takes and when it can start, each changed at once, armed or not; what it
- * says, its steps, when its pieces are planned and why, and the instructions on it, folded.
- * **Change**: its next piece later today, tomorrow or to a day you pick, not a task, Felix asked
- * about it, and one of your own edited, deleted, or kept for home. A source's task keeps each
- * change as a quick change (an instruction with no Claude) over what the source says, which *Undo*
- * takes back; one of your own is changed itself. A deck's task, which Anki makes afresh, can't be
- * changed, but its pieces move.
+ * A task (Q30), in three parts (UI-09). **Do**: a timer on it, or on each of its steps (D-112), its steps where they're
+ * ticked here, the task where it lives, a photo of the work, and one of your own all done; a source's task has no Done of
+ * its own, as its source says. **About**: when it's due, how long it takes and when it can start, each changed at once;
+ * what it says, its steps, and the instructions on it, folded. **Change**: not a task, Felix asked about it, and one of
+ * your own edited, deleted, or kept for home. A source's task keeps each change as a quick change (an instruction with no
+ * Claude) over what the source says, which *Undo* takes back; one of your own is changed itself. A deck's task, which
+ * Anki makes afresh, can't be changed.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -122,23 +103,18 @@ fun TaskSheet(
     graph: AppGraph,
     activity: Activity,
     taskId: String,
-    plan: Plan,
-    photo: PhotoCheck?,
-    note: String?,
     onClose: () -> Unit,
     onEdit: () -> Unit,
-    onMove: (String) -> Unit,
 ) {
     val state by graph.tasks.state.collectAsStateWithLifecycle()
     // Read so a change taken back redraws what's yours.
     val instructions by graph.instructions.state.collectAsStateWithLifecycle()
     val learning by graph.stores.learning.state.collectAsStateWithLifecycle()
-    val model by graph.stores.model.state.collectAsStateWithLifecycle()
     // Its notes, read as they change.
     val felix by graph.stores.felix.state.collectAsStateWithLifecycle()
     // A starred email's finish in Gmail, read as it goes.
     val gmail by graph.gmailFinishes.state.collectAsStateWithLifecycle()
-    // The timer on a piece, read as it starts and stops (D-112).
+    // The timer, read as it starts and stops (D-112).
     val session by graph.stores.session.state.collectAsStateWithLifecycle()
     val task = state.tasks.firstOrNull { it.id == taskId }
     if (task == null) {
@@ -157,15 +133,13 @@ fun TaskSheet(
     var picking by sheet::picking
     var confirming by sheet::confirming
     var message by sheet::message
-    // What an action here said (a piece done, moved later), over the screen's last word.
+    // What an action here said (a timer started, a photo kept).
     var said by sheet::said
     var showInstructions by sheet::showInstructions
     val own = task.source == Source.Own
     val changeable = task.isOpen && !task.derived
     val byId = state.tasks.associateBy { it.id }
-    // Its next piece in the plan: to tick, photograph or move.
-    val next = TaskSheetModel.next(plan, task.id).takeIf { task.isOpen }
-    // An email's steps and your own are ticked here; the rest are what their source says.
+    // Steps are ticked here but an Anki deck's, which AnkiDroid's counts tick.
     val ticksHere = Focus.tickable(task) && task.subSteps.isNotEmpty()
     // A photo of the work (AI-23), for a task Claude reads: kept with it, and read with it.
     val shot = remember { File(activity.cacheDir, "photos/work.jpg").also { it.parentFile?.mkdirs() } }
@@ -177,7 +151,7 @@ fun TaskSheet(
             return@rememberPicture
         }
         graph.scope.launch {
-            val jpeg = withContext(Dispatchers.IO) { PhotoChecks.shrink(shot).also { shot.delete() } }
+            val jpeg = withContext(Dispatchers.IO) { PhotoFiles.shrink(shot).also { shot.delete() } }
             if (jpeg == null) {
                 message = "Couldn't read the photo."
             } else {
@@ -226,43 +200,30 @@ fun TaskSheet(
                 )
             }
             message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
-            (said ?: note)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
+            said?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
 
-            // Do: its next piece, its steps, where it lives, a photo of the work.
+            // Do: its steps, where it lives, a timer, a photo of the work.
             SectionHeading("Do", sheet = true)
-            next?.let { piece ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Next: ${piece.shown ?: if (piece.parts > 1) "part ${piece.part} of ${piece.parts}" else piece.title}", style = MaterialTheme.typography.bodyLarge)
-                        Text(Format.minutes(piece.minutes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    FilledTonalButton(onClick = { scope.launch { said = keepPiece(graph, piece, plan.now) } }) { Text("Done") }
-                }
-            }
             if (ticksHere) Steps(graph, activity, task, now, zone) { said = it }
             // An invite the email carries (DX-02): its time, and a tap putting it in your calendar.
             val invite = task.invite
             invite?.let { Text("Invite: " + Format.invite(it, zone), style = MaterialTheme.typography.bodyLarge) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!own) Button(onClick = { scope.launch { TaskOpener.open(activity, task)?.let { message = it } } }) { Text("Open in ${task.source.label}") }
-                // A task with no steps: a timer on its next piece in the plan (D-112); none while the plan has none.
-                if (task.subSteps.isEmpty() && next != null) {
-                    val timer = session.timer?.takeIf { it.running && it.key == next.key }
+                // A task with no steps: a timer on the task (D-112); with steps, each has its own.
+                if (task.subSteps.isEmpty() && task.isOpen) {
+                    val timer = session.timer?.takeIf { it.running && it.taskId == task.id && it.stepIndex == null }
                     val timerNow = rememberTimerNow(graph, timer)
                     if (timer != null) {
                         FilledTonalButton(onClick = { scope.launch { said = TimerAlarms.stop(activity) } }) { Text("Stop (${timerText(timer, timerNow).removePrefix("Timer: ")})") }
                     } else {
-                        OutlinedButton(onClick = { scope.launch { said = TimerAlarms.start(activity, task.id, next.stepIndex, next.key) } }) { Text("Start") }
+                        OutlinedButton(onClick = { scope.launch { said = TimerAlarms.start(activity, task.id, null) } }) { Text("Start") }
                     }
                 }
                 invite?.let { i -> OutlinedButton(onClick = { message = addToCalendar(activity, i, task.title, zone) }) { Text("Add to calendar") } }
                 // A starred email finished by your word: unstarred and archived in Gmail, after the grace.
                 if (task.source == Source.Gmail && task.isOpen && graph.settings.value.gmailFinishes && GmailWrites.state(gmail.writes, task.id) !in FINISHING) {
                     OutlinedButton(onClick = { scope.launch { said = finishSaid(graph.finishGmail(task.id)) } }) { Text("Finish: unstar and archive") }
-                }
-                // Written work: a photo shows it done, once Claude is on (Q16).
-                if (next != null && photo != null && photo.available && next.photoCheckable) {
-                    OutlinedButton(enabled = !photo.checking, onClick = { photo.take(next) }) { Text("Check with a photo") }
                 }
                 // The work itself photographed, so Claude reads its size from it (AI-23).
                 if (task.isOpen && Enrichments.jobFor(task, GmailThreads::textRead) != null) {
@@ -276,11 +237,6 @@ fun TaskSheet(
                 }
             }
             when {
-                own && task.isOpen -> Text(
-                    "All of it done earns no free time: nothing but you says it's done. Its pieces earn theirs.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
                 !own && task.isOpen -> Text(
                     if (task.tickDone) "It's done once you tick it off, or when ${task.source.label} no longer lists it." else "It's done when ${task.source.label} says so, read at each sync.",
                     style = MaterialTheme.typography.bodySmall,
@@ -290,7 +246,7 @@ fun TaskSheet(
             // Its finish in Gmail, where there's one: what it is, with its Undo or It's sorted.
             if (task.source == Source.Gmail) GmailFinishLine(graph, task)
 
-            // About: when it's due, how long it takes, what it says, when it's planned and why.
+            // About: when it's due, how long it takes, what it says.
             SectionHeading("About", sheet = true)
             if (task.kind == Kind.Event) {
                 Field("When", task.dueAt?.let { Format.at(it, now, zone) } ?: "No time", onChange = if (own && changeable) ({ picking = OwnChange.DueOn }) else null)
@@ -304,7 +260,7 @@ fun TaskSheet(
                         // Only a real deadline is overdue (PL-14); a date the app or Claude set moves on.
                         else -> when {
                             due >= now || task.hardAt(now) -> (if (due < now) "Overdue: " else "") + Format.at(due, now, zone).replaceFirstChar(Char::uppercase)
-                            else -> "Planned again: its date was " + Format.at(due, now, zone)
+                            else -> "Moved on: its date was " + Format.at(due, now, zone)
                         }
                     },
                     note = listOfNotNull(
@@ -338,9 +294,9 @@ fun TaskSheet(
                         if (task.subSteps.isNotEmpty() && task.mine.minutes?.minutes != null) "Its steps are scaled to match" else null,
                         // Read from its photo (AI-23), with what Claude saw in it.
                         if (fromPhoto(task)) "From your photo" + (Enrichments.current(task)?.reason?.takeIf { it.isNotBlank() }?.let { ": “$it”" } ?: "") else null,
-                        // The app's estimate as the plan takes it: by how long such work has taken you.
+                        // The app's estimate at your pace: by what you've said such work took you.
                         learning.calibration.multiplierFor(task).takeIf { abs(it - 1.0) >= 0.05 }?.let { m ->
-                            "Planned as ${Format.minutes((task.effortMin * m).roundToInt())}: such work has taken you ${if (m > 1) "longer" else "less time"}"
+                            "About ${Format.minutes((task.effortMin * m).roundToInt())} at your pace: such work has taken you ${if (m > 1) "longer" else "less time"}"
                         },
                     ).joinToString(". ").takeIf { it.isNotEmpty() },
                     onChange = if (changeable) ({ picking = OwnChange.Minutes }) else null,
@@ -351,7 +307,7 @@ fun TaskSheet(
                 Field(
                     "Can't start before",
                     start?.takeIf { it > now }?.let { Format.at(it, now, zone) } ?: "Any time",
-                    note = hiddenUntil?.let { "Hidden from the plan until ${Format.at(it, now, zone)}, ${task.source.label} says" },
+                    note = hiddenUntil?.let { "Hidden until ${Format.at(it, now, zone)}, ${task.source.label} says" },
                     onChange = if (changeable) ({ picking = OwnChange.StartFrom }) else null,
                     undo = when {
                         own && changeable && task.notBefore != null -> "Clear" to { make(Change(ChangeType.StartFrom, taskId = task.id, time = null), "") }
@@ -380,24 +336,6 @@ fun TaskSheet(
                 TextButton(onClick = { sheet.noting = true }) { Text("Add a note") }
             }
             if (!ticksHere) Steps(graph, activity, task, now, zone) { said = it }
-            // Its next piece's first steps (AI-15), as written ahead.
-            next?.let { model.microPlans[it.key] }?.let(MicroPlans::lines)?.takeIf { it.isNotEmpty() }?.let { lines ->
-                Text("Its next piece", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                lines.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
-            }
-            // When its pieces are planned, and why (PL-07).
-            TaskSheetModel.planned(plan, task.id, zone).takeIf { it.isNotEmpty() && task.isOpen }?.let { planned ->
-                Text("Planned", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                planned.take(MAX_PLANNED).forEach { Text("• " + TaskSheetModel.line(it, today, zone), style = MaterialTheme.typography.bodyMedium) }
-                if (planned.size > MAX_PLANNED) Text("and ${planned.size - MAX_PLANNED} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            // What photo checks of it saw (6.4.0), so what's still wanted can be seen before the camera's out.
-            TaskSheetModel.shown(session.notes.filter { it.taskId == task.id }, zone).takeIf { it.isNotEmpty() }?.let { shown ->
-                Text("Shown so far", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                shown.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
-            }
-            // A check's pages kept with it, the box unticked (6.5.0): sent again with its next check.
-            session.pages.filter { it.taskId == task.id }.takeIf { it.isNotEmpty() }?.let { kept -> KeptPages(graph, kept, zone) }
             // What you've said about it, folded.
             TaskSheetModel.instructions(instructions.applied, task.id).takeIf { it.isNotEmpty() }?.let { words ->
                 Row(Modifier.fillMaxWidth().clickable { showInstructions = !showInstructions }, verticalAlignment = Alignment.CenterVertically) {
@@ -407,17 +345,9 @@ fun TaskSheet(
                 if (showInstructions) words.forEach { Text("“$it”", style = MaterialTheme.typography.bodyMedium) }
             }
 
-            // Change: its next piece moved, what it is, Felix asked, yours edited.
+            // Change: what it is, Felix asked, yours edited.
             SectionHeading("Change", sheet = true)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                next?.let { piece ->
-                    OutlinedButton(onClick = { scope.launch { sheet.later(piece, now, zone) } }) { Text("Later today") }
-                    val tomorrow = today.plusDays(1)
-                    if (TaskSheetModel.canGo(task, tomorrow, now, zone)) {
-                        OutlinedButton(onClick = { scope.launch { sheet.tomorrow(task, tomorrow) } }) { Text("Tomorrow") }
-                    }
-                    OutlinedButton(onClick = { onMove(piece.key) }) { Text("Move…") }
-                }
                 if (changeable && task.mine.notATask == null) OutlinedButton(onClick = { confirming = "not-a-task" }) { Text("Not a task") }
                 if (task.isOpen) AskFelixButton(activity, About(taskId = task.id, taskTitle = task.title))
                 // Claude's reading made again, as the task is now (AC-06).
@@ -511,7 +441,7 @@ fun TaskSheet(
         "delete" -> AlertDialog(
             onDismissRequest = { confirming = null },
             title = { Text("Delete “${task.title}”?") },
-            text = { Text("It goes from the plan and the list. Its kept slots stay in the log.") },
+            text = { Text("It goes from the list.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
@@ -523,7 +453,7 @@ fun TaskSheet(
         "not-a-task" -> AlertDialog(
             onDismissRequest = { confirming = null },
             title = { Text("Not a task?") },
-            text = { Text("“${task.title}” comes off the plan and the list, as an email that's only to read does. It's listed under Not tasks, and taken back in Ask Claude, under Your changes.") },
+            text = { Text("“${task.title}” comes off the list, as an email that's only to read does. It's listed under Not tasks, and taken back in Ask Claude, under Your changes.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
@@ -570,7 +500,7 @@ private fun Notes(task: TaskItem, now: Long, zone: ZoneId, byId: Map<String, Tas
     val lines = buildList {
         task.mine.after?.value?.takeIf { task.isOpen && InstructionRules.waiting(task, byId) }?.let { add("Waits, as you said, until “${byId[it]?.title ?: it}” is done" to false) }
         if (task.mine.notATask != null) add("You said it isn't a task: take that back in Felix's chat, under Your changes" to false)
-        Enrichments.current(task)?.dropped?.takeIf { task.isOpen }?.let { add("Claude's plan was dropped ($it): planned as one piece" to true) }
+        Enrichments.current(task)?.dropped?.takeIf { task.isOpen }?.let { add("Claude's steps were dropped ($it): it's one piece of work" to true) }
         // Steps kept with their dates left out (AI-01).
         Enrichments.current(task)?.adjusted?.takeIf { it.isNotEmpty() && task.isOpen }?.let { lines ->
             add("Claude's dates for ${if (lines.size == 1) "one step were" else "${lines.size} steps were"} adjusted: ${lines.joinToString("; ")}" to false)
@@ -605,9 +535,6 @@ private fun Notes(task: TaskItem, now: Long, zone: ZoneId, byId: Map<String, Tas
     if (task.detail.isNotBlank()) Text(task.detail, style = MaterialTheme.typography.bodySmall)
 }
 
-/** The most of a task's pieces its sheet lists as planned: the rest are counted. */
-private const val MAX_PLANNED = 6
-
 /** [task]'s steps, each with its minutes and dates; an email's or one of your own's ticked off here. */
 @Composable
 private fun Steps(graph: AppGraph, activity: Activity, task: TaskItem, now: Long, zone: ZoneId, say: (String) -> Unit) {
@@ -616,7 +543,7 @@ private fun Steps(graph: AppGraph, activity: Activity, task: TaskItem, now: Long
     val session by graph.stores.session.state.collectAsStateWithLifecycle()
     // The timer's time on its task's steps, kept current while the sheet is open.
     val ticking = rememberTimerNow(graph, session.timer?.takeIf { it.running && it.taskId == task.id })
-    // As the plan shares them: your minutes over its steps add up to exactly yours.
+    // Your minutes shared over its steps add up to exactly yours.
     val planned = task.plannedStepMinutes(1.0)
     Text("Steps", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     task.subSteps.forEachIndexed { index, step ->

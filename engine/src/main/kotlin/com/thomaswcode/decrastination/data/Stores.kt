@@ -21,8 +21,6 @@ class Stores(
     private val backend: StoreBackend,
     val secrets: SecretStore,
     private val clock: () -> Long = System::currentTimeMillis,
-    /** Whether settings that can't be read at all start armed: while the device admin is on, as only arming turns it on (IMP-P1-003). */
-    armedIfUnreadable: () -> Boolean = { false },
     /** The folder a phone's stores are files in: its moves and its one file of the archive from before are the phone's alone. */
     dir: File? = null,
     /** Fields moved between stores, run before any is read ([Move]). */
@@ -33,9 +31,8 @@ class Stores(
         dir: File,
         cipher: SecretCipher,
         clock: () -> Long = System::currentTimeMillis,
-        armedIfUnreadable: () -> Boolean = { false },
         moves: List<Move> = MOVES,
-    ) : this(FileBackend(dir), SecretStore(File(dir, "secrets.bin"), cipher, clock), clock, armedIfUnreadable, dir, moves)
+    ) : this(FileBackend(dir), SecretStore(File(dir, "secrets.bin"), cipher, clock), clock, dir, moves)
 
     /** What the moves found they couldn't read, set aside before they wrote over it: said at this start as a store's file is ([problems]). */
     private val movedAside: List<JsonStore.Unreadable> = dir?.let { folder -> moves.flatMap { it.run(folder) } }.orEmpty()
@@ -43,37 +40,29 @@ class Stores(
     private fun <T> store(name: String, serializer: KSerializer<T>, default: () -> T, unreadable: () -> T = default, migrations: List<Migration> = emptyList(), onWrite: (T) -> T = { it }) =
         JsonStore(backend, name, serializer, default, unreadable = unreadable, clock = clock, migrations = migrations, onWrite = onWrite)
 
-    val tasks = store("tasks.json", TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS), onWrite = TaskState::withStepIds)
+    val tasks = store("tasks.json", TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS), onWrite = TaskState::withStepIds)
 
-    // A file that can't be read at all starts armed while the device admin is on, as only arming
-    // turns it on: a bad file never disarms protection (IMP-P1-003).
-    val settings = store("settings.json", Settings.serializer(), ::Settings, unreadable = { Settings(armed = armedIfUnreadable()) }, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
     val runtime = store("runtime.json", RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
 
-    /** What the blocker keeps from moment to moment, changing every half minute (Focus's). */
-    val session = store("session.json", SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION))
+    /** What the phone keeps from moment to moment: the timer (Focus's). */
+    val session = store("session.json", SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION, NoPlanMigration.SESSION))
 
-    /** Protection's state wherever it's asked for: changes waiting, the override, the code's lock. */
-    val protection = store("protection.json", ProtectionState.serializer(), ::ProtectionState, migrations = listOf(ProtectionSplit.PROTECTION))
-
-    /** What's only true of this phone: its device admin, the watchdog's finding, blocking forced from a PC. */
-    val device = store("device.json", DeviceState.serializer(), ::DeviceState)
-
-    /** What calling Claude keeps: the month's cost, the last calls, what was refused, the micro-plans. */
-    val model = store("model.json", ModelState.serializer(), ::ModelState)
+    /** What calling Claude keeps: the month's cost, the last calls, what was refused. */
+    val model = store("model.json", ModelState.serializer(), ::ModelState, migrations = listOf(NoPlanMigration.MODEL))
 
     /** What the Anki watch keeps as AnkiDroid is used. */
-    val anki = store("anki.json", AnkiState.serializer(), ::AnkiState)
+    val anki = store("anki.json", AnkiState.serializer(), ::AnkiState, migrations = listOf(NoPlanMigration.ANKI))
 
     /** What the app has learned about how long things take you: the calibration. */
-    val learning = store("learning.json", LearningState.serializer(), ::LearningState)
-    val log = store("log.json", ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG))
+    val learning = store("learning.json", LearningState.serializer(), ::LearningState, migrations = listOf(NoPlanMigration.LEARNING))
+    val log = store("log.json", ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
 
     /** Your instructions about tasks, events and days, and what Claude read them as. */
-    val instructions = store("instructions.json", InstructionState.serializer(), ::InstructionState, migrations = listOf(TasksMigration.INSTRUCTIONS, StepOrderMigration.INSTRUCTIONS, OnlyMigration.INSTRUCTIONS, OutsideMigration.INSTRUCTIONS, WeeklyMigration.INSTRUCTIONS), onWrite = InstructionState::withStepIds)
+    val instructions = store("instructions.json", InstructionState.serializer(), ::InstructionState, migrations = listOf(TasksMigration.INSTRUCTIONS, StepOrderMigration.INSTRUCTIONS, OnlyMigration.INSTRUCTIONS, OutsideMigration.INSTRUCTIONS, WeeklyMigration.INSTRUCTIONS, NoPlanMigration.INSTRUCTIONS), onWrite = InstructionState::withStepIds)
 
     /** Your chat with Felix, the live window of it: every message of his and yours, what became of his cards, and his state. */
-    val chat = store("chat.json", ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT))
+    val chat = store("chat.json", ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT))
 
     /**
      * The chat's messages past its window, oldest first, a month a file: each read only when it's wanted
@@ -104,21 +93,27 @@ class Stores(
     val memory = store("memory.json", MemoryState.serializer(), ::MemoryState, migrations = listOf(MemoryMigration.MEMORY))
 
     /** What Felix keeps at your asking: notes on tasks, standing notes, and reminders with their drafts. */
-    val felix = store("felix.json", FelixStore.serializer(), ::FelixStore, migrations = listOf(MoodMigration.FELIX, SpeechMigration.FELIX))
+    val felix = store("felix.json", FelixStore.serializer(), ::FelixStore, migrations = listOf(MoodMigration.FELIX, SpeechMigration.FELIX, NoPlanMigration.FELIX))
 
-    /** The versions of its events the app has written to calendars, so a copy of one is known; what it wrote where; your answers about events. */
-    val calendar = store("calendar.json", CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR))
+    /** The versions of its events the app has written to calendars, so a copy of one is known; the calendars still to clear of them; your answers about events. */
+    val calendar = store("calendar.json", CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR))
 
     /** This phone's pairing with the server, and what's been sent it. */
     val sync = store("sync.json", SyncState.serializer(), ::SyncState, migrations = listOf(SyncState.V2, SyncState.V3, SyncState.V4, SyncState.V5, SyncState.V6))
 
     /** The commands the server hasn't answered yet: none till the two keep in step by commands (docs/spec/sync.md). */
-    val outbox = store("outbox.json", OutboxState.serializer(), ::OutboxState)
+    val outbox = store("outbox.json", OutboxState.serializer(), ::OutboxState, migrations = listOf(NoPlanMigration.OUTBOX))
 
     /** The writes to Gmail a finished email makes, journaled before they're made, and their receipts while their Undo stands. */
     val gmailWrites = store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore)
 
-    private val json = listOf(tasks, settings, runtime, session, protection, device, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites)
+    private val json = listOf(tasks, settings, runtime, session, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites)
+
+    init {
+        // The stores no build keeps now let go, with their copies, at every start: nothing reads them (docs/plan_assistant, stage 1).
+        GONE.forEach { if (backend.holds(it)) backend.delete(it, "{}") }
+        backend.letGoOfCopies { it in GONE }
+    }
 
     /**
      * A store, what a backup keeps of it ([backup]; none, and [why] says why), and the resets that
@@ -136,13 +131,10 @@ class Stores(
     val all: List<Kept> = listOf(
         Kept("tasks.json", backup = "your own tasks, which no source gives back, and the pairs you've said aren't the same work"),
         // A memory reset clears only what they say about you: their copies hold the rest, an unreadable one perhaps its only record.
-        Kept("settings.json", backup = "the settings as asked for, a change still waiting among them", resets = setOf(Reset.Memories), clears = emptySet()),
+        Kept("settings.json", backup = "the settings", resets = setOf(Reset.Memories), clears = emptySet()),
         Kept("secrets.bin", backup = null, why = "passwords and keys stay on this phone (D-78)"),
         Kept("runtime.json", backup = null, why = "the notifications held, the daily runs and the files found unreadable are this phone's"),
-        // Everything learned takes what photo checks saw (6.4.0), and leaves the rest: its copies hold the rest.
-        Kept("session.json", backup = "today's slots, and what photo checks saw", resets = setOf(Reset.Everything), clears = emptySet()),
-        Kept("protection.json", backup = null, why = "protection is this phone's; a change still waiting goes with the settings"),
-        Kept("device.json", backup = null, why = "the device admin, the watchdog's finding and forced blocking are this phone's"),
+        Kept("session.json", backup = null, why = "a running timer is this phone's moment"),
         Kept("model.json", backup = "Claude's month"),
         Kept("anki.json", backup = null, why = "what AnkiDroid showed this phone"),
         Kept("learning.json", backup = "the calibration", resets = setOf(Reset.Stats, Reset.Calibration)),
@@ -224,18 +216,21 @@ class Stores(
         /**
          * The moves between stores this build makes at start: Felix's records and state into the chat (4.0.0); the
          * chat's archive into its months (4.0.4); your instructions' step ids onto the tasks they're laid on, and
-         * Felix's instructions marked from the chat, and runtime.json split by owner (4.0.13); protection.json split, and
-         * the pairs that aren't the same work to the tasks (4.13.0).
+         * Felix's instructions marked from the chat, and runtime.json split by owner (4.0.13); the pairs that aren't the same
+         * work to the tasks (4.13.0).
          */
-        val MOVES: List<Move> = listOf(ChatMigration.MOVE, ChatArchiveStore.SPLIT, TasksMigration.MOVE, RuntimeSplit.MOVE, ProtectionSplit.MOVE, NotSameMigration.MOVE)
+        val MOVES: List<Move> = listOf(ChatMigration.MOVE, ChatArchiveStore.SPLIT, TasksMigration.MOVE, RuntimeSplit.MOVE, NotSameMigration.MOVE)
+
+        /** The stores no build keeps now (7.0.0): protection's and the phone's device admin's, gone with them. */
+        val GONE: Set<String> = setOf("protection.json", "device.json")
 
         /**
          * What the server holds a copy of (docs/spec/sync.md §What's sent), the chat's archive's months among them: not
-         * `runtime.json`, `device.json` and `calendar.json`, which are this phone's, nor the sync's own. The Gmail journal from
+         * `runtime.json` and `calendar.json`, which are this phone's, nor the sync's own. The Gmail journal from
          * 5.15.0, as its writes are the server's once the phone sends commands: sent while mirroring, its writes still to come
          * among it, so the server takes them over at the switch.
          */
-        val MIRRORED: Set<String> = setOf("tasks.json", "settings.json", "session.json", "protection.json", "model.json", "anki.json", "learning.json", "log.json", "instructions.json", "chat.json", "school.json", "memory.json", "felix.json", "gmail-writes.json")
+        val MIRRORED: Set<String> = setOf("tasks.json", "settings.json", "session.json", "model.json", "anki.json", "learning.json", "log.json", "instructions.json", "chat.json", "school.json", "memory.json", "felix.json", "gmail-writes.json")
 
         /** How long the file an older shape came from is kept after its migration. */
         const val OLD_SHAPE_KEPT_MS = 7 * 24 * 3_600_000L

@@ -60,7 +60,7 @@ class ChatReader(
             .outputConfig(OutputConfig.builder().effort(ModelEffort.of(ModelEffort.Job.Chat)).format(JsonOutputFormat.builder().schema(schema).build()).build())
             .putAdditionalHeader("anthropic-beta", ClaudeEnricher.FALLBACK_BETA)
             .putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
-        val sent = ChatPrompts.sent(messages, context.known, tasks.associateBy { it.id }, zone, plan = context.plan, found = found, read = read, events = events, quoted = quoted, brought = brought, lastRound = last, notLooked = notLooked, live = live, seen = seen)
+        val sent = ChatPrompts.sent(messages, context.known, tasks.associateBy { it.id }, zone, today = context.today, found = found, read = read, events = events, quoted = quoted, brought = brought, lastRound = last, notLooked = notLooked, live = live, seen = seen)
         sent.turns.forEachIndexed { i, (from, text) ->
             when {
                 from != Speaker.You -> builder.addAssistantMessage(text)

@@ -4,12 +4,7 @@ import com.thomaswcode.decrastination.block.TeamsAutoSync
 import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Source
-import com.thomaswcode.decrastination.core.WindowKind
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.learn.DayRecord
-import com.thomaswcode.decrastination.learn.ReviewInput
-import java.time.Instant
-import java.time.ZoneOffset
 import kotlinx.serialization.Serializable
 
 /**
@@ -23,7 +18,7 @@ data class RuntimeState(
     val notifiedToday: Map<String, Int> = emptyMap(),
     /** Those held back by the ceiling or quiet hours (LR-07), to go at the next briefing. */
     val heldNotifications: List<HeldNotification> = emptyList(),
-    /** When each of the daily alarms (briefing, check-in, review) last ran, so a late one isn't run twice. */
+    /** When each of the daily alarms (briefing, check-in, the week's record) last ran, so a late one isn't run twice. */
     val dailyRanAt: Map<String, Long> = emptyMap(),
     /** Daily alarms whose last run failed, to be tried again ([DailyRetry]). */
     val dailyRetries: Map<String, DailyRetry> = emptyMap(),
@@ -61,35 +56,23 @@ data class RuntimeState(
 }
 
 /**
- * What happened, for calibration, the weekly review and the stats (docs/spec/learning.md): slots
- * kept and missed, completions, blocks and protection lapses. Kept in `log.json`, trimmed to
- * [KEEP_DAYS] days.
+ * What happened, for calibration and the stats (docs/spec/learning.md): completions, check-ins, the
+ * weeks' records and their totals. Kept in `log.json`, trimmed to [KEEP_DAYS] days.
  */
 @Serializable
 data class ActivityLog(
-    /** Each slot's outcome (LR-09): the record the days, the calibration and the stats read. */
-    val slots: List<SlotRecord> = emptyList(),
     val completions: List<CompletionRecord> = emptyList(),
-    val blocks: List<BlockRecord> = emptyList(),
-    val protection: List<ProtectionRecord> = emptyList(),
-    /** Each day's plan as it stood in the morning, and how much of it got done. */
-    val days: List<DayRecord> = emptyList(),
     val checkIns: List<CheckIn> = emptyList(),
     val reviews: List<WeeklyReview> = emptyList(),
-    /** Each reviewed week's totals (PL-10), kept [WEEKS_KEPT] weeks, past the [KEEP_DAYS] the rest is kept: Stats' longer periods read them. */
+    /** Each recorded week's totals (PL-10), kept [WEEKS_KEPT] weeks, past the [KEEP_DAYS] the rest is kept: Stats' longer periods read them. */
     val weeks: List<WeekRollup> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 4,
+    val version: Int = 5,
 ) {
     fun trimmed(now: Long): ActivityLog {
         val since = now - KEEP_DAYS * 24 * 3_600_000L
-        val sinceDay = Instant.ofEpochMilli(since).atZone(ZoneOffset.UTC).toLocalDate().toString()
         return ActivityLog(
-            slots = slots.filter { it.at >= since },
             completions = completions.filter { it.doneAt >= since },
-            blocks = blocks.filter { it.at >= since },
-            protection = protection.filter { it.at >= since },
-            days = days.filter { it.date >= sinceDay },
             checkIns = checkIns.filter { it.at >= since },
             reviews = reviews.filter { it.at >= since },
             weeks = weeks.sortedBy { it.week }.takeLast(WEEKS_KEPT),
@@ -99,18 +82,13 @@ data class ActivityLog(
 
     /**
      * What's here that [copied] doesn't hold: what came after a reset's copy was made, which the reset keeps. The records
-     * added one by one, record for record; a day's record and a week's totals, rewritten in place, by their day and week,
-     * so one the copy holds goes however it changed since.
+     * added one by one, record for record; a week's totals, rewritten in place, by their week, so one the copy holds goes
+     * however it changed since.
      */
     fun since(copied: ActivityLog): ActivityLog {
-        val dates = copied.days.mapTo(HashSet()) { it.date }
         val reviewed = copied.weeks.mapTo(HashSet()) { it.week }
         return ActivityLog(
-            slots = slots - copied.slots.toSet(),
             completions = completions - copied.completions.toSet(),
-            blocks = blocks - copied.blocks.toSet(),
-            protection = protection - copied.protection.toSet(),
-            days = days.filterNot { it.date in dates },
             checkIns = checkIns - copied.checkIns.toSet(),
             reviews = reviews - copied.reviews.toSet(),
             weeks = weeks.filterNot { it.week in reviewed },
@@ -126,50 +104,6 @@ data class ActivityLog(
     }
 }
 
-/** How a slot went (LR-09): kept in its time or after its grace, missed, or moved on purpose. */
-@Serializable
-enum class SlotOutcome {
-    Kept,
-    KeptLate,
-    Missed,
-    Moved,
-    ;
-
-    /** Done, in its time or after. */
-    val kept: Boolean get() = this == Kept || this == KeptLate
-}
-
-/**
- * A slot's outcome (LR-09): which piece ([key], its task's), when it was laid ([start] to [end], in
- * a [window]), how it went, and what was worked: the planned minutes and any more you said. [earned]
- * when it earned its free time (a short piece on its tick, a long one with its photo, BL-08); [at]
- * when it was recorded. A piece ticked with no slot of its own is recorded at the tick.
- */
-@Serializable
-data class SlotRecord(
-    val date: String,
-    val key: String,
-    val taskId: String,
-    val kind: Kind,
-    val className: String? = null,
-    val label: String,
-    val plannedMin: Int,
-    val start: Long,
-    val end: Long,
-    val window: WindowKind,
-    val outcome: SlotOutcome,
-    val workedMin: Int,
-    val photo: Boolean = false,
-    val earned: Boolean = false,
-    /**
-     * What its keep put in the day's ledger of free time, its cap within the day's plan and its rate then: what taking
-     * it back gives back (BL-08). Nothing on another day (yesterday's free time went at midnight); null for one kept
-     * before this was kept.
-     */
-    val earnedMin: Double? = null,
-    val at: Long,
-)
-
 @Serializable
 data class CompletionRecord(
     val taskId: String,
@@ -177,9 +111,9 @@ data class CompletionRecord(
     val source: Source,
     val kind: Kind,
     val className: String? = null,
-    /** The estimate it was planned with, before calibration. */
+    /** The estimate it was made with, before calibration. */
     val estimateMin: Int,
-    /** Minutes worked on it: its kept slots'. */
+    /** Minutes worked on it, as the timer counted them on weekly work. */
     val workedMin: Int,
     val dueAt: Long? = null,
     val firstSeenAt: Long,
@@ -190,10 +124,8 @@ data class CompletionRecord(
     val note: String? = null,
     /** Some of it ticked off by hand: its minutes aren't a measure of how long it took. */
     val byHand: Boolean = false,
-    /** Some of it found done by a photo check: untimed, so its minutes aren't a measure of how long it took either. */
-    val photo: Boolean = false,
     /**
-     * Planned with your own minutes (an instruction's, or a task of your own): not the app's
+     * Made with your own minutes (an instruction's, or a task of your own): not the app's
      * estimate, so it teaches nothing about how far off the app's estimates are.
      */
     val yourEstimate: Boolean = false,
@@ -201,52 +133,32 @@ data class CompletionRecord(
     val hardDeadline: Boolean = true,
 )
 
-/** The Sunday review: what changed, in a few lines, and who wrote it (the rules or the model). */
+/** A week's record, written on its Sunday evening: what the pace learned, in a few lines, and the week's tidy of what's remembered. */
 @Serializable
 data class WeeklyReview(
     val at: Long,
     val lines: List<String>,
-    val by: String,
-    /** The week it reviewed (its Monday), so each week has one, whenever the check-in is moved to. */
+    /** The week it records (its Monday), so each week has one, whenever the check-in is moved to. */
     val week: String? = null,
-    /** Why the rules wrote it, not Claude: off, resting, at its cap, or no answer that could be used. */
-    val why: String? = null,
     /** What's remembered before and after the week's tidy, when there was one (AI-21): for the Reviews page to show, and undo. */
     val memoryTidy: MemoryTidyRecord? = null,
-    /** The changes it made to the settings (AI-18, LR-01), and each one's value before: next week's review reads them, and the Reviews page undoes them. */
-    val changes: List<ReviewInput.Change> = emptyList(),
-    val settingsBefore: Map<String, Int> = emptyMap(),
-    /** The week's summary for home (NF-02), about the student in the third person (D-66): null till it's written. */
-    val summary: String? = null,
 )
 
 /**
- * A week's totals (PL-10), written at its review: its kept slots' minutes, what was finished (and of
- * that with a real deadline, how much by it), the blocks, the days whose plan was all done, and the
- * slots kept and missed. [week] is its Monday.
+ * A week's totals (PL-10), written on its Sunday: what was finished, and of that with a real deadline,
+ * how much by it. [week] is its Monday.
  */
 @Serializable
 data class WeekRollup(
     val week: String,
-    val minutes: Int,
     val finished: Int,
     val onTime: Int,
     val dated: Int = 0,
-    val blocks: Int,
-    val fullDays: Int,
-    val slotsKept: Int,
-    val slotsMissed: Int,
 )
 
 /** The facts remembered before a weekly tidy, and after it (AI-21). */
 @Serializable
 data class MemoryTidyRecord(val before: List<Fact>, val after: List<Fact>)
-
-@Serializable
-data class BlockRecord(val at: Long, val target: String, val reason: String)
-
-@Serializable
-data class ProtectionRecord(val at: Long, val problems: List<String>, val repaired: Boolean)
 
 /** A notification held back (LR-07): where it was to go, what it said, and its tap and buttons ([taps]), to be made again with. */
 @Serializable

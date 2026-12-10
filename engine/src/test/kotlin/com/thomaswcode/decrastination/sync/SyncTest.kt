@@ -17,6 +17,7 @@ import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.CalendarState
 import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.OnlyMigration
 import com.thomaswcode.decrastination.data.OutsideMigration
@@ -71,11 +72,11 @@ import kotlinx.coroutines.withTimeout
 class SyncTest {
     private val dir: File = Files.createTempDirectory("sync-service").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T16:00"), LONDON)
-    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val calendar = JsonStore(File(dir, "calendar.json"), CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR))
-    private val instructions = JsonStore(File(dir, "instructions.json"), InstructionState.serializer(), ::InstructionState, migrations = listOf(TasksMigration.INSTRUCTIONS, StepOrderMigration.INSTRUCTIONS, OnlyMigration.INSTRUCTIONS, OutsideMigration.INSTRUCTIONS, WeeklyMigration.INSTRUCTIONS))
+    private val calendar = JsonStore(File(dir, "calendar.json"), CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR))
+    private val instructions = JsonStore(File(dir, "instructions.json"), InstructionState.serializer(), ::InstructionState, migrations = listOf(TasksMigration.INSTRUCTIONS, StepOrderMigration.INSTRUCTIONS, OnlyMigration.INSTRUCTIONS, OutsideMigration.INSTRUCTIONS, WeeklyMigration.INSTRUCTIONS, NoPlanMigration.INSTRUCTIONS))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ports = Ports()
 
@@ -83,8 +84,6 @@ class SyncTest {
     private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
     /** The chips each event was asked with, by key. */
     private val chips: MutableMap<String, List<String>> = Collections.synchronizedMap(mutableMapOf())
-    private val forgot = AtomicInteger()
-    private val replans = AtomicInteger()
     private val watched = AtomicInteger()
 
     private class FakeSource(override val source: Source, var answer: suspend (ReadContext) -> SourceRead) : TaskSource {
@@ -104,7 +103,6 @@ class SyncTest {
 
     private val sync: Sync = Sync(
         settings, calendar, instructions, clock, scope, Syncer(tasks, settings, listOf(teams, gmail), clock), ports,
-        forgetPlan = { forgot.incrementAndGet() },
         watchCalendar = { watched.incrementAndGet() },
         askAboutEvent = { key, _, _, _, replies ->
             beforeAsk(key)
@@ -113,7 +111,6 @@ class SyncTest {
             if (recordsAsked) sync.eventAsked(key)
         },
         settleEvent = {},
-        replan = { replans.incrementAndGet() },
     )
 
     @AfterTest
@@ -203,7 +200,6 @@ class SyncTest {
         assertTrue(sync.calendarTime.busy.any { it.start == dentist.start && it.end == dentist.end }, "the dentist is busy time")
         assertEquals(listOf(EventJudge.key(openDay)), asked)
         assertEquals(setOf(EventJudge.key(openDay)), calendar.value.eventsAsked)
-        assertTrue(forgot.get() > 0, "the plan made before the read let go")
         assertEquals(sync.calendarTime, sync.calendarState.value)
         assertEquals(1, ports.redraws.get())
         // Read again: asked once only.
@@ -219,7 +215,7 @@ class SyncTest {
     }
 
     @Test
-    fun `an instruction's answer about an event, laid here or pulled from the server, judges the calendar again and makes the plan again`() = runBlocking {
+    fun `an instruction's answer about an event, laid here or pulled from the server, judges the calendar again`() = runBlocking {
         // Laid on the server and pulled, an instruction reaches this phone as its store changing alone: the 30-minute event
         // said to take an hour is busy for the hour, not its own half hour, without the calendar itself changing.
         val over = CalendarEvent(5, "Check over", Fixtures.at("2026-10-20T21:00"), Fixtures.at("2026-10-20T21:30"), allDay = false)
@@ -231,7 +227,6 @@ class SyncTest {
         instructions.update { it.copy(instructions = it.instructions + Instruction("i1", "it takes an hour", at = clock.now(), state = InstructionStatus.Applied, changes = listOf(change), appliedAt = clock.now())) }
         sync.start(emptyFlow())
         withTimeout(5_000) { while (sync.calendarTime.busy != listOf(Busy(over.start, Fixtures.at("2026-10-20T22:00")))) delay(20) }
-        withTimeout(5_000) { while (replans.get() == 0) delay(20) }
         // Taken back: its own half hour again.
         instructions.update { it.copy(instructions = emptyList()) }
         withTimeout(5_000) { while (sync.calendarTime.busy != listOf(Busy(over.start, over.end))) delay(20) }
@@ -257,8 +252,8 @@ class SyncTest {
         ports.failing = false
         sync.refreshCalendar()
         assertTrue(sync.calendarKnown.value)
-        // No permission: nothing in it's to be planned by, said as known.
-        val other = Sync(settings, calendar, instructions, clock, scope, Syncer(tasks, settings, emptyList(), clock), Ports().apply { allowed = false }, {}, {}, { _, _, _, _, _ -> }, {}, {})
+        // No permission: nothing in it's to be told, said as known.
+        val other = Sync(settings, calendar, instructions, clock, scope, Syncer(tasks, settings, emptyList(), clock), Ports().apply { allowed = false }, {}, { _, _, _, _, _ -> }, {})
         other.refreshCalendar()
         assertTrue(other.calendarKnown.value)
     }

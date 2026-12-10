@@ -4,7 +4,6 @@ import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.FelixAnswer
 import com.thomaswcode.decrastination.core.Given
 import com.thomaswcode.decrastination.core.MessageKind
-import com.thomaswcode.decrastination.core.Rebalance
 import com.thomaswcode.decrastination.core.Speaker
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -64,16 +63,6 @@ object FelixAnswers {
         return given.texts.indexOfFirst { it.isNotBlank() }.takeIf { it >= 0 } ?: 0
     }
 
-    /**
-     * The steps he rebalanced in [text], a morning's answer (D-110), every one: each is checked against what he
-     * was asked about as it's made, and one that isn't keeps his message, which may name it, from being sent.
-     */
-    fun rebalances(text: String): List<Rebalance.Given> =
-        runCatching { json.decodeFromString(Rebalances.serializer(), text).rebalances }.getOrDefault(emptyList())
-
-    @Serializable
-    private data class Rebalances(val rebalances: List<Rebalance.Given> = emptyList())
-
     /** [answer] within the bounds his are kept to ([parse]'s): one kept from elsewhere, a restored backup's draft, held to them as it's used. */
     fun bounded(answer: FelixAnswer, maxMessage: Int = MAX_MESSAGE): FelixAnswer {
         return FelixAnswer(
@@ -110,7 +99,7 @@ object FelixAnswers {
         if (message.from == Speaker.Felix && !message.byApp && message.kind in SPLIT) message.text.lines().filter { it.isNotBlank() }.ifEmpty { listOf(message.text) } else listOf(message.text)
 
     /** The kinds of his messages written from his prompt as texts ([FelixPrompts.system]). */
-    private val SPLIT = setOf(MessageKind.Morning, MessageKind.SlotStart, MessageKind.SlotEnd, MessageKind.SlotKept, MessageKind.DayDone, MessageKind.Question, MessageKind.Completions, MessageKind.Reminder)
+    private val SPLIT = setOf(MessageKind.Morning, MessageKind.Question, MessageKind.Completions, MessageKind.Reminder)
 
     /**
      * His message no longer than [max]: over it, ended at its first line's end where that leaves at least half the room

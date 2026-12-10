@@ -9,7 +9,6 @@ import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.MemoryTidyRecord
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.learn.ReviewInput
 import com.thomaswcode.decrastination.learn.Stats
 import java.time.LocalDate
 import java.time.ZoneId
@@ -19,10 +18,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** What the Stats page and the reviews say (docs/spec/learning.md), the phone's and the website's alike. */
+/** What the Stats page and the weeks' records say (docs/spec/learning.md), the phone's and the website's alike. */
 class StatsPageTest {
     private val zone: ZoneId = ZoneId.of("Europe/London")
-    private val today = StatsPage.Today(earnedMin = 30, spentMin = 10, leftMin = 20, spentUsd = 1.5, calls = 2, capUsd = 5, claudeOff = false)
+    private val today = StatsPage.Today(spentUsd = 1.5, calls = 2, capUsd = 5, claudeOff = false)
 
     private fun summary(log: ActivityLog = ActivityLog()) = Stats.summary(log, Fixtures.at("2026-10-14T12:00"), zone)
 
@@ -36,37 +35,33 @@ class StatsPageTest {
     @Test
     fun `the tiles say what's what, in the phone's words`() {
         val tiles = StatsPage.tiles(summary(), today)
-        assertEquals(listOf("Finished", "Slots kept", "Blocked", "Protection", "Free time left today", "Claude this month"), tiles.map { it.label })
-        assertEquals("$1.50", tiles[5].value)
-        assertEquals("2 calls, cap $5", tiles[5].note)
+        assertEquals(listOf("Finished", "Claude this month"), tiles.map { it.label })
+        assertEquals("$1.50", tiles[1].value)
+        assertEquals("2 calls, cap $5", tiles[1].note)
         assertEquals("none with a deadline", tiles[0].note)
-        assertEquals("nothing", tiles[2].note)
-        assertEquals("Fine", tiles[3].value)
-        assertFalse(tiles[3].warn)
     }
 
     @Test
     fun `Claude off says so, and one call is one`() {
-        assertEquals("Off", StatsPage.tiles(summary(), today.copy(claudeOff = true))[5].value)
-        assertEquals("nothing sent", StatsPage.tiles(summary(), today.copy(claudeOff = true))[5].note)
-        assertEquals("1 call", StatsPage.tiles(summary(), today.copy(calls = 1, capUsd = null))[5].note)
+        assertEquals("Off", StatsPage.tiles(summary(), today.copy(claudeOff = true))[1].value)
+        assertEquals("nothing sent", StatsPage.tiles(summary(), today.copy(claudeOff = true))[1].note)
+        assertEquals("1 call", StatsPage.tiles(summary(), today.copy(calls = 1, capUsd = null))[1].note)
     }
 
     @Test
     fun `a subject's line has only what applies`() {
-        assertEquals("Maths: 1 h in 1 piece", StatsPage.subject(Stats.SubjectRow("Maths", 60, 1, 0, 0, 0, null)))
-        assertEquals("Maths: 1 h in 2 pieces, 1 of 2 on time, 1.5× the estimates (from 3)", StatsPage.subject(Stats.SubjectRow("Maths", 60, 2, 2, 1, 3, 1.5)))
+        assertEquals("Maths: 1 finished", StatsPage.subject(Stats.SubjectRow("Maths", 1, 0, 0)))
+        assertEquals("Maths: 2 finished, 1 of 2 on time", StatsPage.subject(Stats.SubjectRow("Maths", 2, 2, 1)))
     }
 
     @Test
     fun `a day's line has only what applies, and an empty day fades`() {
-        val empty = Stats.Day(LocalDate.of(2026, 10, 14), 0, 0, 0, null)
+        val empty = Stats.Day(LocalDate.of(2026, 10, 14), 0)
         assertEquals("0 done", StatsPage.day(empty))
         assertTrue(StatsPage.quiet(empty))
-        val full = Stats.Day(LocalDate.of(2026, 10, 14), 2, 90, 1, true)
-        assertEquals("2 done · 1 h 30 min in slots · 1 block · plan done", StatsPage.day(full))
+        val full = Stats.Day(LocalDate.of(2026, 10, 14), 2)
+        assertEquals("2 done", StatsPage.day(full))
         assertFalse(StatsPage.quiet(full))
-        assertEquals("0 done · plan not done", StatsPage.day(empty.copy(planDone = false)))
     }
 
     @Test
@@ -79,55 +74,22 @@ class StatsPageTest {
     }
 
     @Test
-    fun `the offer of hours says what's suggested and what's now`() {
-        assertEquals("From 16:00 to 21:00, where most of your kept slots were on weekdays. Now 17:00 to 22:00.", StatsPage.hoursDetail(Window(16 * 60, 21 * 60), Window(17 * 60, 22 * 60)))
-    }
-
-    @Test
-    fun `a review's line says who wrote it, and why the rules did`() {
-        val review = WeeklyReview(1L, emptyList(), by = "rules", why = "Claude was off")
-        assertEquals("By the rules: Claude was off", ReviewPage.byLine(review))
-        assertEquals("By the rules", ReviewPage.byLine(review.copy(why = null)))
-        assertEquals("By Claude", ReviewPage.byLine(review.copy(by = "claude")))
-    }
-
-    private val change = ReviewInput.Change("softMinPerDay", 90, "made up")
-
-    @Test
-    fun `a review's change can be undone only while it's what the review left, and what it was is known`() {
-        val review = WeeklyReview(1L, emptyList(), by = "rules", week = "2026-10-12", changes = listOf(change), settingsBefore = mapOf("softMinPerDay" to 60))
-        fun card(settings: Settings, known: WeeklyReview = review) = ReviewPage.cards(ActivityLog(reviews = listOf(known)), settings, MemoryState(), zone).single().changes.single()
-        assertTrue(card(Settings(softMinPerDay = 90)).undoable)
-        assertFalse(card(Settings(softMinPerDay = 80)).undoable)
-        assertFalse(card(Settings(softMinPerDay = 90), review.copy(settingsBefore = emptyMap())).undoable)
-    }
-
-    @Test
-    fun `a setting changed twice can be undone only from the change that stands`() {
-        val changes = listOf(ReviewInput.Change("softMinPerDay", 80, "made up"), ReviewInput.Change("softMinPerDay", 90, "made up"))
-        val twice = WeeklyReview(1L, listOf("A made-up note."), by = "rules", changes = changes, settingsBefore = mapOf("softMinPerDay" to 60))
-        fun undoable(settings: Settings) = ReviewPage.cards(ActivityLog(reviews = listOf(twice)), settings, MemoryState(), zone).single().changes.map { it.undoable }
-        assertEquals(listOf(false, true), undoable(Settings(softMinPerDay = 90)))
-        assertEquals(listOf(false, false), undoable(Settings(softMinPerDay = 80)), "set back to the first's by hand, neither stands")
-    }
-
-    @Test
     fun `a tidy can be undone only while what's remembered is as it left it`() {
         val after = listOf(Fact("school", "Takes the bus", 1L))
-        val review = WeeklyReview(1L, emptyList(), by = "rules", memoryTidy = MemoryTidyRecord(after + after, after))
-        fun card(memory: MemoryState) = ReviewPage.cards(ActivityLog(reviews = listOf(review)), Settings(), memory, zone).single()
+        val review = WeeklyReview(1L, emptyList(), memoryTidy = MemoryTidyRecord(after + after, after))
+        fun card(memory: MemoryState) = ReviewPage.cards(ActivityLog(reviews = listOf(review)), memory, zone).single()
         assertEquals("What's remembered tidied: 2 facts into 1", card(MemoryState(facts = after)).tidy)
         assertTrue(card(MemoryState(facts = after)).tidyUndoable)
         assertFalse(card(MemoryState()).tidyUndoable)
     }
 
     @Test
-    fun `reviews come newest first, each with its week's check-in, and a week that can't be read goes by its moment`() {
+    fun `the weeks' records come newest first, each with its week's check-in, and a week that can't be read goes by its moment`() {
         val at = Fixtures.at("2026-10-14T12:00")
-        val older = WeeklyReview(at - 7 * 86_400_000L, emptyList(), by = "rules", week = "2026-10-05")
-        val newer = WeeklyReview(at, emptyList(), by = "rules", week = "not a week")
+        val older = WeeklyReview(at - 7 * 86_400_000L, emptyList(), week = "2026-10-05")
+        val newer = WeeklyReview(at, emptyList(), week = "not a week")
         val checkIn = CheckIn("2026-10-05", at, 4, "", "people", "", "")
-        val cards = ReviewPage.cards(ActivityLog(reviews = listOf(older, newer), checkIns = listOf(checkIn)), Settings(), MemoryState(), zone)
+        val cards = ReviewPage.cards(ActivityLog(reviews = listOf(older, newer), checkIns = listOf(checkIn)), MemoryState(), zone)
         assertEquals(listOf("Week of Wed 14 Oct", "Week of Mon 5 Oct"), cards.map { it.week })
         assertNull(cards[0].checkIn)
         assertEquals("The week felt 4/5. Avoided: -. In the way: people. Would change: -. Most energy: -.", cards[1].checkIn)

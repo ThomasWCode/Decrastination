@@ -20,12 +20,12 @@ object NotifyRules {
         channel !in CEILINGED || (!quiet && sentToday < CEILING)
 
     /**
-     * His messages of a kind the routine channels carried before they were his (the week's review and
-     * summary, a calendar event's question): in the chat at once, and in his notification once quiet
+     * His messages of a kind the routine channels carried before they were his (a calendar event's
+     * question): in the chat at once, and in his notification once quiet
      * hours are over, the morning's briefing making it again. The morning's own message is the
      * briefing, at its time (D-74), so it doesn't wait for itself.
      */
-    val MORNING_KINDS = setOf(MessageKind.Review, MessageKind.Summary, MessageKind.EventQuestion)
+    val MORNING_KINDS = setOf(MessageKind.EventQuestion)
 
     /** Whether a message of his of [kind] is left out of his notification now, [quiet] being whether it's quiet hours. */
     fun waitsForMorning(kind: MessageKind, quiet: Boolean): Boolean = quiet && kind in MORNING_KINDS

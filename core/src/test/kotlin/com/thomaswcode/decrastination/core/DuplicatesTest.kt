@@ -39,15 +39,15 @@ class DuplicatesTest {
         assertEquals(false, teams.withMine(one[teams.id] ?: Mine.NONE).hidden)
         val both = InstructionRules.taskOverrides(applied(Change(ChangeType.SameAs, taskId = planner.id, afterTaskId = teams.id), Change(ChangeType.SameAs, taskId = teams.id, afterTaskId = planner.id)))
         assertEquals(listOf(false, false), listOf(planner, teams).map { it.withMine(both.getValue(it.id)).hidden })
-        assertEquals("“Physics chapter 17 questions” is the same work as “Chapter 17 questions”: only that one is planned", InstructionRules.describe(Change(ChangeType.SameAs, taskId = planner.id, afterTaskId = teams.id), mapOf(planner.id to planner, teams.id to teams), Fixtures.LONDON))
+        assertEquals("“Physics chapter 17 questions” is the same work as “Chapter 17 questions”: only that one is listed", InstructionRules.describe(Change(ChangeType.SameAs, taskId = planner.id, afterTaskId = teams.id), mapOf(planner.id to planner, teams.id to teams), Fixtures.LONDON))
     }
 
     @Test
-    fun `the one kept is planned with the same work's minutes worked as its own, the stored ones as they were`() {
+    fun `the one kept is counted with the same work's minutes worked as its own, the stored ones as they were`() {
         val teams = task("t", Source.Teams, "Chapter 17 questions", "12.9-PH1", "2026-10-14T08:30").copy(workedMin = 20)
-        val planner = task("p", Source.PowerPlanner, "Physics chapter 17 questions", "Physics", "2026-10-13T23:59").copy(workedMin = 25, photoMin = 5)
+        val planner = task("p", Source.PowerPlanner, "Physics chapter 17 questions", "Physics", "2026-10-13T23:59").copy(workedMin = 25)
         val linked = listOf(teams, planner.yours(sameAs = teams.id))
-        assertEquals(listOf(50, 25), Duplicates.credited(linked).map { it.workedMin })
+        assertEquals(listOf(45, 25), Duplicates.credited(linked).map { it.workedMin })
         // Not linked (or the change taken back): each its own.
         assertEquals(listOf(20, 25), Duplicates.credited(listOf(teams, planner)).map { it.workedMin })
         assertEquals(listOf(20, 25), linked.map { it.workedMin })

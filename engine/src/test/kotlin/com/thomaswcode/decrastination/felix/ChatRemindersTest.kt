@@ -58,22 +58,21 @@ class ChatRemindersTest {
     private val listed = Reminder("r1", "call gran", now - 60 * min, By.Felix, due = Due(DueKind.At, Fixtures.at("2026-10-20T19:00")), draft = FelixAnswer("oi"), draftedAt = now)
 
     @Test
-    fun `a reminder is read at a time, at a task's next slot, or before its due, in their words`() {
+    fun `a reminder is read at a time or before its due, in their words, and one at a slot's start isn't`() {
         val reading = parse(answer(listOf(
             reminder(text = "call gran", date = "2026-10-21", time = "19:00"),
             reminder(text = "stretch", time = "17:03"),
             reminder(text = "bring the form", taskId = sheet.id, whenIs = "slotStart"),
             reminder(text = "print it", taskId = sheet.id, whenIs = "beforeDue", minutesBefore = 60),
         )))
-        assertEquals(emptyList(), reading.leftOut)
-        val (gran, stretch, form, print) = reading.reminders
+        // At a slot's start: there are none now, so it's left out, said.
+        assertTrue(reading.leftOut.single().contains("when the app doesn't know (slotStart)"), reading.leftOut.toString())
+        val (gran, stretch, print) = reading.reminders
         assertEquals(Due(DueKind.At, Fixtures.at("2026-10-21T19:00")), gran.due)
         // No date: today.
         assertEquals(Due(DueKind.At, Fixtures.at("2026-10-20T17:03")), stretch.due)
-        assertEquals(Due(DueKind.SlotStart, now), form.due)
-        assertEquals(sheet.id, form.taskId)
         assertEquals(Due(DueKind.BeforeDue, minutesBefore = 60), print.due)
-        assertTrue(reading.reminders.all { it.by == By.Felix && it.at == now && it.sentAt == null } && reading.reminders.map { it.id }.toSet().size == 4)
+        assertTrue(reading.reminders.all { it.by == By.Felix && it.at == now && it.sentAt == null } && reading.reminders.map { it.id }.toSet().size == 3)
         assertEquals("call gran", gran.text)
     }
 
@@ -83,9 +82,9 @@ class ChatRemindersTest {
             reminder(text = "too late", time = "16:00"),
             reminder(text = "no time"),
             reminder(text = ""),
-            reminder(text = "on nothing", taskId = "teams:gone", whenIs = "slotStart"),
-            reminder(text = "no task", whenIs = "slotStart"),
-            reminder(text = "on done", taskId = done.id, whenIs = "slotStart"),
+            reminder(text = "on nothing", taskId = "teams:gone", whenIs = "beforeDue", minutesBefore = 30),
+            reminder(text = "no task", whenIs = "beforeDue", minutesBefore = 30),
+            reminder(text = "on done", taskId = done.id, whenIs = "beforeDue", minutesBefore = 30),
             reminder(text = "no deadline", taskId = essay.id, whenIs = "beforeDue", minutesBefore = 30),
             reminder(text = "too long before", taskId = sheet.id, whenIs = "beforeDue", minutesBefore = 8 * 24 * 60),
             reminder(text = "next year", date = "2027-10-21", time = "19:00"),
@@ -95,39 +94,24 @@ class ChatRemindersTest {
         assertTrue(reading.reminders.isEmpty())
         assertEquals(10, reading.leftOut.size, reading.leftOut.joinToString("\n"))
         assertTrue(reading.leftOut.last().contains("which has gone by"))
-        // A slot's from a day past the year ahead never comes in reach: refused as an At's would be.
-        assertTrue(parse(answer(listOf(reminder(text = "in 2099", date = "2099-10-21", taskId = sheet.id, whenIs = "slotStart")))).leftOut.single().contains("more than a year ahead"))
+        assertTrue(parse(answer(listOf(reminder(text = "in 2099", date = "2099-10-21", time = "19:00")))).leftOut.single().contains("more than a year ahead"))
         assertTrue(reading.leftOut.first().contains("16:00, which has gone by"))
         // A minute behind, as his reading of now may be, is now.
         assertEquals(1, parse(answer(listOf(reminder(time = "16:59")))).reminders.size)
     }
 
     @Test
-    fun `a slot's reminder on an event or a task off the plan is refused, as it never has a slot, and one before an event's due isn't`() {
-        val test = task("teams:test", "End of topic test", "2026-10-22T09:00").copy(kind = Kind.Event)
-        val list = task("teams:list", "Reading list").copy(mine = Mine(notATask = SetBy(true, By.You)))
-        val reading = ChatAnswers.parse(answer(listOf(
-            reminder(text = "revise first", taskId = test.id, whenIs = "slotStart"),
-            reminder(text = "pick one", taskId = list.id, whenIs = "slotStart"),
-            reminder(text = "bring a pen", taskId = test.id, whenIs = "beforeDue", minutesBefore = 60),
-        )), tasks + test + list, emptyList(), About(), now, LONDON, felix = FelixStore())!!
-        assertEquals(listOf("bring a pen"), reading.reminders.map { it.text })
-        assertEquals(2, reading.leftOut.size, reading.leftOut.joinToString("\n"))
-        assertTrue(reading.leftOut[0].contains("it's an event") && reading.leftOut[1].contains("it's off the plan"))
-    }
-
-    @Test
     fun `a reminder on a task the same answer opens again is made, its actions being made first`() {
-        val poster = task("own:poster", "Poster", status = Status.Done).copy(source = Source.Own, sourceId = "poster", doneAt = now - 60 * min)
+        val poster = task("own:poster", "Poster", "2026-10-23T09:00", status = Status.Done).copy(source = Source.Own, sourceId = "poster", doneAt = now - 60 * min)
         val json = answer(
-            listOf(reminder(text = "use the big pens", taskId = poster.id, whenIs = "slotStart")),
+            listOf(reminder(text = "use the big pens", taskId = poster.id, whenIs = "beforeDue", minutesBefore = 30)),
             actions = """[{"type":"reopen","taskId":"${poster.id}","stepIndex":-1,"setting":"","value":""}]""",
         )
         val reading = ChatAnswers.parse(json, tasks + poster, emptyList(), About(), now, LONDON, felix = FelixStore())!!
         assertEquals(listOf(ChatAction.Type.Reopen), reading.actions.map { it.type })
         assertEquals(listOf("use the big pens"), reading.reminders.map { it.text }, reading.leftOut.toString())
         // Not opened again by it, it's refused as on any finished task.
-        assertTrue(parse(answer(listOf(reminder(text = "use the big pens", taskId = done.id, whenIs = "slotStart")))).leftOut.single().contains("which is finished"))
+        assertTrue(parse(answer(listOf(reminder(text = "use the big pens", taskId = done.id, whenIs = "beforeDue", minutesBefore = 30)))).leftOut.single().contains("which is finished"))
     }
 
     @Test
@@ -148,8 +132,8 @@ class ChatRemindersTest {
         // Reworded, its time kept.
         val reworded = parse(answer(listOf(reminder(id = "r1", text = "ring gran"))), felix).reminders.single()
         assertEquals(listed.due to "ring gran", reworded.due to reworded.text)
-        // To the start of the sheet's next slot.
-        assertEquals(Due(DueKind.SlotStart, now) to sheet.id, parse(answer(listOf(reminder(id = "r1", taskId = sheet.id, whenIs = "slotStart"))), felix).reminders.single().let { it.due to it.taskId })
+        // To an hour before the sheet's due.
+        assertEquals(Due(DueKind.BeforeDue, minutesBefore = 60) to sheet.id, parse(answer(listOf(reminder(id = "r1", taskId = sheet.id, whenIs = "beforeDue", minutesBefore = 60))), felix).reminders.single().let { it.due to it.taskId })
         val refused = parse(answer(listOf(reminder(id = "r2", time = "20:00"), reminder(id = "nope", time = "20:00"))), felix)
         assertTrue(refused.reminders.isEmpty() && refused.leftOut.size == 2)
     }
@@ -231,7 +215,7 @@ class ChatRemindersTest {
         val many = (1..80).map { task("teams:t$it", "Task $it", "2026-10-22T09:00", className = "12X/Ph1") }
         val notes = many.flatMap { t -> (1..10).map { Note("${t.id}-$it", "x".repeat(Notes.MAX_TEXT), now, By.Felix, taskId = t.id) } } +
             (1..Notes.MAX_STANDING).map { Note("s$it", "y".repeat(Notes.MAX_TEXT), now, By.You, scope = NoteScope(subject = "Physics")) }
-        val context = ChatPrompts.context(many, emptyList(), emptyList(), now, LONDON, classMap = mapOf("12X/Ph1" to "Physics"), notes = notes, reminders = listOf(listed), moments = mapOf("r1" to Fixtures.at("2026-10-20T19:00")))
+        val context = ChatPrompts.context(many, emptyList(), emptyList(), now, LONDON, classMap = mapOf("12X/Ph1" to "Physics"), notes = notes, reminders = listOf(listed), moments = mapOf("r1" to Fixtures.at("2026-10-20T19:00"), "r2" to Fixtures.at("2026-10-22T08:30")))
         // The notes in about their room and the standing ones' once, not 80 tasks' worth of each.
         assertTrue(context.length < 30_000, "${context.length}")
         assertTrue("more notes of it, on its sheet" in context)
@@ -249,10 +233,10 @@ class ChatRemindersTest {
         )
         val reminders = listOf(
             listed,
-            Reminder("r2", "bring the form", now, By.Felix, sheet.id, Due(DueKind.SlotStart, now)),
+            Reminder("r2", "bring the form", now, By.Felix, sheet.id, Due(DueKind.BeforeDue, minutesBefore = 30)),
             listed.copy(id = "r3", sentAt = now - min),
         )
-        val context = ChatPrompts.context(tasks, emptyList(), emptyList(), now, LONDON, classMap = mapOf("12X/Ph1" to "Physics"), notes = notes, reminders = reminders, moments = mapOf("r1" to Fixtures.at("2026-10-20T19:00")))
+        val context = ChatPrompts.context(tasks, emptyList(), emptyList(), now, LONDON, classMap = mapOf("12X/Ph1" to "Physics"), notes = notes, reminders = reminders, moments = mapOf("r1" to Fixtures.at("2026-10-20T19:00"), "r2" to Fixtures.at("2026-10-22T08:30")))
         val lines = context.lines()
         val step = lines.indexOfFirst { it.startsWith("    step 0: Questions 1 to 4") }
         assertEquals("    note n1 (yours): use the second source", lines[step + 1])
@@ -269,7 +253,7 @@ class ChatRemindersTest {
         val header = lines.indexOf("Reminders set, still to come (id | when | their words | its task):")
         assertTrue(header in 0 until lines.indexOfFirst { it.startsWith("Open tasks") })
         assertEquals(
-            listOf("- r1 | Tue 20 Oct 19:00 | call gran | -", "- r2 | at the start of “Forces worksheet”'s next slot, none planned yet | bring the form | teams:sheet"),
+            listOf("- r1 | Tue 20 Oct 19:00 | call gran | -", "- r2 | 30 min before “Forces worksheet” is due, Thu 22 Oct 08:30 | bring the form | teams:sheet"),
             lines.subList(header + 1, header + 3),
         )
         // Sent, it's not to come.

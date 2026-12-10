@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.views
 
+import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatMessage
@@ -23,7 +24,6 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WebSource
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.enrich.PhotoChecker
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixAnswers
@@ -97,7 +97,7 @@ data class ChatView(
     val maxText: Int = ChatPrompts.MAX_TEXT,
     /** What a message's photos may be (6.8.0): how many, and the side each is shrunk to in the browser, as a check's pages are. */
     val maxPhotos: Int = ChatPhoto.MAX,
-    val photoSide: Int = PhotoChecker.MAX_SIDE,
+    val photoSide: Int = Photos.MAX_SIDE,
     val maxFeedback: Int = Conversation.MAX_FEEDBACK,
     val readAfterMs: Long = ChatRows.READ_AFTER_MS,
     val undoMs: Long = ChatRows.UNDO_BAR_MS,
@@ -188,14 +188,11 @@ data class ChatRow(
     val problem: Boolean = false,
     val searched: String? = null,
     val sources: List<ChatSourceLine> = emptyList(),
-    /** His message's own button, in the app's words: the week's review, or its summary to send, both on the Reviews page. */
-    val opens: String? = null,
     /** A task he shows you, never folded; then the cards folded with the rest. */
     val shown: List<ChatCard> = emptyList(),
     val cards: List<ChatCard> = emptyList(),
     val lines: List<ChatDid> = emptyList(),
-    /** Said under his words, not folded (6.10.1): a photo check's line, red where it didn't pass; then what was left out ([said]). */
-    val outside: List<ChatDid> = emptyList(),
+    /** Said under his words, not folded (6.10.1): what was left out. */
     val said: String? = null,
     /** Yours, its photos (6.8.0): each where it can be fetched while its file's here, and Felix's line of it. */
     val photos: List<ChatPhotoView> = emptyList(),
@@ -239,7 +236,6 @@ object ChatViews {
         memory: MemoryState,
         felix: FelixStore,
         instructions: InstructionState,
-        kept: Map<String, Long>,
         answering: Long?,
         claudeOn: Boolean,
         today: LocalDate,
@@ -257,7 +253,6 @@ object ChatViews {
         val awaiting = Replies.awaitingIds(chat.messages, checkIn, now, zone)
         val markable = Replies.markable(chat.messages, checkIn, awaiting)
         val turn = Replies.turn(chat.messages, checkIn, now, zone)
-        val dayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
         val calendarDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
         fun quote(message: ChatMessage) = ChatQuote(message.id, if (message.from == Speaker.Felix) name else "You", message.said.trim().lineSequence().first())
@@ -271,8 +266,7 @@ object ChatViews {
         fun lines(message: ChatMessage, live: Boolean): List<ChatDid> =
             message.memoryEdits.mapIndexed { index, edit -> ChatDid(edit.line, edit.undone, UndoMemory(message.id, index).takeIf { live && !edit.undone && Memories.undo(memory, edit) != null }) } +
                 message.acts.mapIndexedNotNull { index, act ->
-                    if (ChatSummary.outside(act)) return@mapIndexedNotNull null
-                    val can = live && !act.undone && ChatActs.canUndo(act, tasks.tasks, settings, chat.messages, felix.notes, felix.reminders, kept, messageId = message.id, now = now, dayStart = dayStart, finishing = finishing, readAt = { source -> tasks.status(source).lastSuccessAt })
+                    val can = live && !act.undone && ChatActs.canUndo(act, tasks.tasks, settings, chat.messages, felix.notes, felix.reminders, messageId = message.id, now = now, finishing = finishing, readAt = { source -> tasks.status(source).lastSuccessAt })
                     ChatDid(act.line, act.undone, UndoAct(message.id, index).takeIf { can })
                 }
 
@@ -313,9 +307,7 @@ object ChatViews {
                 shown = message.proposals.filter { it.open != null }.map { card(message, it, byId, live, now, zone) },
                 cards = message.proposals.filter { it.open == null }.map { card(message, it, byId, live, now, zone) },
                 lines = lines(message, live),
-                outside = message.acts.filter(ChatSummary::outside).map { ChatDid(it.line, it.undone, problem = it.problem) },
                 said = message.note,
-                opens = message.opens?.let { if (it.startsWith(Conversation.OPENS_SUMMARY)) "Send it" else "Open the review" },
             )
         }
 

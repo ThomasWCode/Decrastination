@@ -36,7 +36,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
-import com.thomaswcode.decrastination.block.PhotoChecks
+import com.thomaswcode.decrastination.block.PhotoFiles
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatPhoto
@@ -70,7 +70,7 @@ internal fun rememberChatPhoto(graph: AppGraph, activity: Activity, name: String
             shot.delete()
         } else {
             graph.scope.launch(Dispatchers.IO) {
-                val jpeg = PhotoChecks.shrink(shot).also { shot.delete() } ?: return@launch
+                val jpeg = PhotoFiles.shrink(shot).also { shot.delete() } ?: return@launch
                 val hash = Photos.hashOf(jpeg)
                 draftDir(app).apply { mkdirs() }.resolve("$hash.jpg").writeBytes(jpeg)
                 chatDraft.update { (it + hash).distinct().take(ChatPhoto.MAX) }

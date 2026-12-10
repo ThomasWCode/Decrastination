@@ -10,12 +10,11 @@ import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.SettingsLimits
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
-import com.thomaswcode.decrastination.protect.PendingChange
-import com.thomaswcode.decrastination.protect.SettingsChanges
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,32 +29,30 @@ class SettingsViewTest {
 
     private fun view(
         settings: Settings = Settings(),
-        pending: List<PendingChange> = emptyList(),
         school: SchoolCalendar = SchoolCalendar(),
         memory: MemoryState = MemoryState(),
         held: Set<String> = emptySet(),
-        parentCode: Boolean = false,
         writable: Boolean = true,
-    ) = SettingsViews.of(settings, pending, TaskState(), school, memory, AiUsage(), held, parentCode, now, LONDON, writable)
+    ) = SettingsViews.of(settings, TaskState(), school, memory, AiUsage(), held, now, LONDON, writable)
 
     private fun SettingsView.field(name: String) = pages.flatMap { it.fields }.single { it.name == name }
 
     @Test
     fun `a browser's offered telling only with the box's key, and not while mirroring`() {
-        fun push(key: String?, writable: Boolean) = SettingsViews.of(Settings(), emptyList(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), false, now, LONDON, writable, pushKey = key).push
+        fun push(key: String?, writable: Boolean) = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), now, LONDON, writable, pushKey = key).push
         assertEquals(PushView("made-up"), push("made-up", writable = true))
-        assertEquals(listOf("felix", "slots", "timer"), PushView.CHANNELS.map { it.key })
+        assertEquals(listOf("felix", "timer"), PushView.CHANNELS.map { it.key })
         assertNull(push("made-up", writable = false))
         assertNull(push(null, writable = true))
     }
 
     @Test
     fun `what's the phone's alone is said, and Claude's calls are shown newest first`() {
-        assertEquals(listOf("Blocking and protection", "Calendar", "This phone's pairing", "The last crash"), view().phoneOnly)
+        assertEquals(listOf("Blocking", "Calendar", "This phone's pairing", "The last crash"), view().phoneOnly)
         assertEquals(ModelEffort.table().size, view().efforts.size)
         assertTrue(view().efforts.first().startsWith(ModelEffort.table().first().first + ": "), view().efforts.first())
         val calls = listOf(CallRecord(1L, "older", effort = "high", outcome = "ok"), CallRecord(2L, "newer", effort = "high", outcome = "ok"))
-        val shown = SettingsViews.of(Settings(), emptyList(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), false, now, LONDON, true, calls).calls
+        val shown = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), now, LONDON, true, calls).calls
         assertEquals(listOf(2L, 1L), shown.map { it.at })
         assertEquals(calls.last().details(LONDON), shown.first().details)
         assertTrue("newer" in shown.first().line, shown.first().line)
@@ -63,66 +60,29 @@ class SettingsViewTest {
 
     @Test
     fun `the pages are the phone's that are shared state, and leave out what's the phone's own`() {
-        assertEquals(listOf("about", "hours", "school", "planning", "felix", "claude", "sources", "storage", "notifications"), view().pages.map { it.key })
+        assertEquals(listOf("about", "hours", "school", "felix", "claude", "sources", "storage", "notifications"), view().pages.map { it.key })
         val names = view().pages.flatMap { it.fields }.map { it.name }
-        for (phones in listOf("armed", "blockedApps", "blockedSites", "calendarWriteId", "aiKeyActive", "version")) assertFalse(phones in names, phones)
+        for (phones in listOf("blockedApps", "blockedSites", "calendarWriteId", "aiKeyActive", "version")) assertFalse(phones in names, phones)
     }
 
     @Test
     fun `every field is a setting, one a change can reach`() {
-        val settings = SettingsChanges.fields
+        val settings = SettingsChanges.values(Settings())
         for (field in view().pages.flatMap { it.fields }) assertTrue(field.name in settings, field.name)
     }
 
     @Test
     fun `a number says its range, as the phone's page holds it`() {
-        val box = view().field("boxMin")
-        assertEquals(SettingField.NUMBER, box.kind)
-        assertEquals(SettingsLimits.BOX_MIN.first, box.min)
-        assertEquals(SettingsLimits.BOX_MIN.last, box.max)
-        assertEquals(JsonPrimitive(Settings().boxMin), box.value)
+        val check = view().field("felixDefaultCheckMin")
+        assertEquals(SettingField.NUMBER, check.kind)
+        assertEquals(SettingsLimits.FELIX_CHECK_MIN.first, check.min)
+        assertEquals(SettingsLimits.FELIX_CHECK_MIN.last, check.max)
+        assertEquals(JsonPrimitive(Settings().felixDefaultCheckMin), check.value)
     }
 
     @Test
-    fun `those that can loosen blocking say so, and those about the work don't`() {
-        for (name in listOf("quietHours", "weekdayBlockFromMin", "weekendBlockFromMin", "workMinPerFreeMin", "photoFromMin", "freeAllowanceMin")) assertTrue(view().field(name).waits, name)
-        for (name in listOf("boxMin", "weekdayHours", "felixName", "aiEnabled")) assertFalse(view().field(name).waits, name)
-    }
-
-    @Test
-    fun `what can wait is what the rules say can loosen, so the two can't drift apart`() {
-        val tighter = Settings(armed = true, workMinPerFreeMin = 5, photoFromMin = 30, freeAllowanceMin = 30, weekdayBlockFromMin = 600, weekendBlockFromMin = 600)
-        val looser = tighter.copy(workMinPerFreeMin = 2, photoFromMin = 60, freeAllowanceMin = 60, weekdayBlockFromMin = 700, weekendBlockFromMin = 700)
-        for (name in listOf("workMinPerFreeMin", "photoFromMin", "freeAllowanceMin", "weekdayBlockFromMin", "weekendBlockFromMin")) assertTrue(SettingsChanges.loosens(name, tighter, looser), name)
-        for (field in view().pages.flatMap { it.fields }.filterNot { it.waits }) assertFalse(SettingsChanges.loosens(field.name, tighter, looser), field.name)
-    }
-
-    @Test
-    fun `quiet hours may cross midnight, and working hours can't`() {
+    fun `quiet hours may cross midnight`() {
         assertTrue(view().field("quietHours").overnight)
-        assertFalse(view().field("weekdayHours").overnight)
-    }
-
-    @Test
-    fun `a field says what it does, as it stands, where the phone says`() {
-        assertTrue(assertNotNull(view().field("weekendHours").note).contains("on a weekend day or a day off"))
-        assertNull(view().field("felixName").note)
-    }
-
-    @Test
-    fun `what's waiting shows, with its Cancel`() {
-        val change = PendingChange("c", "workMinPerFreeMin", JsonPrimitive(1), "Minutes of work per free minute: 3 → 1", now, now + 3_600_000)
-        val line = view(pending = listOf(change), settings = Settings(armed = true)).pending.single()
-        assertEquals("c", line.id)
-        assertTrue(line.line.startsWith("Minutes of work per free minute: 3 → 1: applies about"), line.line)
-        assertNotNull(line.cancel)
-    }
-
-    @Test
-    fun `a parent's code is offered only where the server holds the secret`() {
-        assertFalse(view().parentCode)
-        assertTrue(view(parentCode = true).parentCode)
-        assertFalse(view(parentCode = true, writable = false).parentCode)
     }
 
     @Test
@@ -152,11 +112,9 @@ class SettingsViewTest {
 
     @Test
     fun `in mirror mode it's all there to read, and there's nothing to press`() {
-        val change = PendingChange("c", "workMinPerFreeMin", JsonPrimitive(1), "A change", now, now + 3_600_000)
         val memory = MemoryState(rules = listOf(Rule("a rule", 1)))
-        val sheet = view(pending = listOf(change), school = SchoolCalendar(halfDays = listOf(HalfDay("2026-11-02", 750))), memory = memory, writable = false)
+        val sheet = view(school = SchoolCalendar(halfDays = listOf(HalfDay("2026-11-02", 750))), memory = memory, writable = false)
         assertFalse(sheet.canChange)
-        assertNull(sheet.pending.single().cancel)
         assertNull(sheet.school.single().delete)
         assertNull(sheet.rules.single().delete)
     }

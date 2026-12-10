@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.tasks
 
-import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
@@ -15,18 +14,12 @@ import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Mine
 import com.thomaswcode.decrastination.core.NoSchool
 import com.thomaswcode.decrastination.core.OwnTaskRules
-import com.thomaswcode.decrastination.core.Planner
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.SchoolCalendar
-import com.thomaswcode.decrastination.core.SchoolDays
-import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.SlotState
-import com.thomaswcode.decrastination.core.Slotter
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.withMine
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.data.SessionState
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.InstructionAnswers
@@ -38,7 +31,6 @@ import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.ModelHold
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.learn.EventJudge
-import com.thomaswcode.decrastination.plan.Planning
 import com.thomaswcode.decrastination.ports.Log
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -53,27 +45,22 @@ import kotlinx.coroutines.withContext
 /**
  * Your instructions (docs/plan_v4/architecture.md §The rules): written and read by Claude
  * ([addInstruction], [readInstructions]), or made yourself as quick changes ([addOwnChange],
- * [laterToday], [takeBackQuick]); applied at once once read, or refused saying why ([applyInstruction]);
+ * [takeBackQuick]); applied at once once read, or refused saying why ([applyInstruction]);
  * deleted or taken back ([deleteInstruction]); and laid over everything they change ([layInstructions],
  * [layTaskOverrides]). The rest of the app reads `instructions.json` here ([value], [state]); a card of
  * Felix's adds the instruction it makes itself, then has it applied here.
- * Built like [com.thomaswcode.decrastination.block.Focus]: its stores, the clock, the gateway, the focus
- * and the plan, and small callbacks. Their pure rules are [InstructionRules]'s,
+ * Built like [com.thomaswcode.decrastination.block.Focus]: its stores, the clock, the gateway and small callbacks. Their pure rules are [InstructionRules]'s,
  * named in full here, as this class has their name.
  */
 class Instructions(
     private val instructions: JsonStore<InstructionState>,
     private val tasks: JsonStore<TaskState>,
-    private val settings: JsonStore<Settings>,
-    private val session: JsonStore<SessionState>,
     private val school: JsonStore<SchoolCalendar>,
     /** The chat, whose card that made an instruction is told when it's taken back. */
     private val chat: JsonStore<ChatState>,
     private val clock: WallClock,
     private val scope: CoroutineScope,
     private val gateway: ModelGateway,
-    private val focus: Focus,
-    private val planning: Planning,
     /** The calendar's busy time and events, as last read and judged. */
     private val calendarTime: () -> EventJudge.Time,
     /** Who the student is, as each call sends it (AI-05). */
@@ -137,48 +124,15 @@ class Instructions(
         val instruction = Instruction(id, text, about, clock.now(), state = InstructionStatus.Understood, changes = listOf(change), quick = true)
         instructions.update { state ->
             // An earlier quick change of the same kind to the same task is replaced, not piled under
-            // this one; the new one is laid in its place as it's applied. A break outside's, which has no task, is the same
-            // break's that day (D-116).
+            // this one; the new one is laid in its place as it's applied.
             state.copy(instructions = state.instructions.filterNot { it.id != id && replaces(it, change) } + instruction)
         }
         applyInstruction(id)
     }
 
-    /**
-     * [key]'s piece later today (UI-03): to the first time after its slot (or now, or when its task
-     * can start) with its minutes free, around today's other slots and busy times, as a time you
-     * gave it (a change of yours, taken back in Your changes). Its task's next piece only, as a time
-     * pins that one (PL-04), and only a time the plan keeps (before its real deadline). The start, or
-     * null when today has none.
-     */
-    suspend fun laterToday(key: String): Long? {
-        val now = clock.now()
-        val zone = clock.zone()
-        val plan = planning.plan(now = now)
-        val chunk = plan.ordered.firstOrNull { it.key == key } ?: return null
-        if (plan.chunksOf(chunk.taskId).firstOrNull()?.key != key) return null
-        val task = tasks.value.tasks.firstOrNull { it.id == chunk.taskId } ?: return null
-        val own = plan.todaySlots.firstOrNull { it.chunk?.key == key }
-        val windows = SchoolDays.windows(plan.today, settings.value, tasks.value.timetable, school.value)
-        val busy = calendarTime().busy + InstructionRules.busy(instructions.value.applied, zone, plan.today, plan.today)
-        val from = listOfNotNull(now, own?.end, task.notBefore).max()
-        val start = Slotter.firstFreeAfter(
-            plan.todaySlots.filter { it.chunk?.key != key }, windows, busy, from, chunk.minutes, chunk.where, plan.today, zone, settings.value.slotBreakMin,
-        )?.takeIf { Planner.pinProblem(task, it, now, zone, chunk.minutes) == null } ?: return null
-        val at = Instant.ofEpochMilli(start).atZone(zone)
-        addOwnChange(
-            Ids.next(),
-            "Later today",
-            About(taskId = chunk.taskId, taskTitle = chunk.title),
-            Change(ChangeType.AtTime, taskId = chunk.taskId, date = at.toLocalDate().toString(), startMin = at.hour * 60 + at.minute, time = start),
-        )
-        return start
-    }
-
-    /** Whether [change], a quick change of yours, takes [instruction]'s place: of its kind to its task; a break's, that break's that day. */
+    /** Whether [change], a quick change of yours, takes [instruction]'s place: of its kind to its task. */
     private fun replaces(instruction: Instruction, change: Change): Boolean =
         isQuick(instruction, change.taskId, change.type) &&
-            (change.type != ChangeType.OutsideAt || instruction.changes.single().let { it.date == change.date && it.outsideMin == change.outsideMin }) &&
             // An event's, which has no task either, is the same event's (every event of its name).
             (change.type != ChangeType.EventTime || instruction.changes.single().eventKey == change.eventKey)
 
@@ -236,7 +190,7 @@ class Instructions(
             val waiting = run call@{
                 val reader = gateway.client(ModelEffort.Job.Instruction)?.let { InstructionReader(it, clock.zone(), profile = profile()) } ?: return@call gateway.because(ModelHold.Off)
                 // Through a rest only for you waiting on it (AC-04): after a sync or an enrichment it waits.
-                val result = when (val called = gateway.call(interactive = interactive, record = ModelCalls.OnRecord(ModelEffort.Job.Instruction, next.text) { r: InstructionReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: InstructionReader.Result -> r.costUsd to r.refused }) { at -> reader.read(next, tasks.value.tasks, calendarTime().events, at, question = if (next.answer) answering[next.id] ?: question(next) else null, breaksOn = { planning.breaksOn(it) }, rules = WeeklyRules.inForce(instructions.value.applied)) }) {
+                val result = when (val called = gateway.call(interactive = interactive, record = ModelCalls.OnRecord(ModelEffort.Job.Instruction, next.text) { r: InstructionReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: InstructionReader.Result -> r.costUsd to r.refused }) { at -> reader.read(next, tasks.value.tasks, calendarTime().events, at, question = if (next.answer) answering[next.id] ?: question(next) else null, rules = WeeklyRules.inForce(instructions.value.applied)) }) {
                     is Called.Held -> return@call gateway.because(called.hold)
                     is Called.Failed -> {
                         Log.w(Log.TAG, "Reading an instruction failed", called.error)
@@ -299,22 +253,8 @@ class Instructions(
         val instruction = instructions.value.instructions.firstOrNull { it.id == id && it.state == InstructionStatus.Understood } ?: return@withLock false
         if (refuseCircle(instruction)) return@withLock false
         if (refuseOnOwnTasks(instruction)) return@withLock false
-        if (refuseLate(instruction)) return@withLock false
         setApplied(id)
         true
-    }
-
-    /**
-     * [instruction] would put a task's work after its real deadline (PL-04): it's marked unclear,
-     * saying so, rather than applied.
-     */
-    private suspend fun refuseLate(instruction: Instruction): Boolean {
-        val byId = tasks.value.tasks.associateBy { it.id }
-        if (instruction.changes.none { c -> c.taskId?.let(byId::get)?.let { InstructionRules.latePin(c, it, clock.zone(), clock.now()) } == true }) return false
-        instructions.update { state ->
-            state.copy(instructions = state.instructions.map { if (it.id == instruction.id) it.copy(state = InstructionStatus.Unclear, note = "It's due before then") else it })
-        }
-        return true
     }
 
     /**
@@ -338,7 +278,7 @@ class Instructions(
         instructions.update { state ->
             state.copy(
                 instructions = state.instructions.map {
-                    if (it.id == instruction.id) it.copy(state = InstructionStatus.Unclear, note = "It would have tasks wait for each other in a circle, so none would ever be planned") else it
+                    if (it.id == instruction.id) it.copy(state = InstructionStatus.Unclear, note = "It would have tasks wait for each other in a circle, so none could ever be started") else it
                 },
             )
         }
@@ -346,28 +286,8 @@ class Instructions(
     }
 
     private suspend fun setApplied(id: String) {
-        // The tasks it gives new steps, and what those leave of each one's as they were, read before your own task takes
-        // them: its change is then made on it and gone from the instruction.
-        val restepped = instructions.value.instructions.firstOrNull { it.id == id }?.changes.orEmpty().filter { it.type == ChangeType.Steps }.mapNotNull { it.taskId }
-        val unchanged = unchangedSteps(id)
         makeOnSchool(id)
         makeOnOwnTasks(id)
-        // A time, a day or a start you gave a task moves it on purpose: its slots today are recorded
-        // moved (LR-09), as they were, and its missed slots forgotten (PL-13).
-        val moved = instructions.value.instructions.firstOrNull { it.id == id }?.changes.orEmpty()
-            .filter { it.type == ChangeType.AtTime || it.type == ChangeType.OnDay || it.type == ChangeType.StartFrom }.mapNotNull { it.taskId }
-        if (moved.isNotEmpty()) {
-            val changes = instructions.value.instructions.firstOrNull { it.id == id }?.changes.orEmpty()
-            InstructionRules.movedSlots(changes, focus.plan()).forEach { slot -> focus.moveSlot(slot.key, Focus.Laid(slot.start, slot.end, slot.window)) }
-            session.update { state -> state.copy(slots = moved.fold(state.slots) { s, taskId -> s.moved(taskId) }) }
-        }
-        // New steps on a task, a rebalance's among them (D-110), are laid afresh: its starts kept today were its
-        // old steps', and a step kept at one would stay there, shorter or longer. One begun stays where it is, and
-        // one as it was keeps its start, so the times said of it still hold.
-        if (restepped.isNotEmpty()) {
-            val now = clock.now()
-            session.update { state -> state.copy(slots = restepped.fold(state.slots) { s, taskId -> s.released(taskId, now, unchanged[taskId].orEmpty()) }) }
-        }
         instructions.update { state ->
             state.copy(instructions = state.instructions.map { if (it.id == id && it.state == InstructionStatus.Understood) it.copy(state = InstructionStatus.Applied, appliedAt = clock.now()) else it })
         }
@@ -392,22 +312,6 @@ class Instructions(
     /** A half-day taken out of the school calendar, as Settings → School deletes one. */
     suspend fun deleteSchoolDays(entry: HalfDay) {
         school.update { it.without(entry) }
-    }
-
-    /** For each task [id] gives new steps, the places where they're its steps as they were ([SlotState.unchanged]), as the plan takes it now. */
-    private fun unchangedSteps(id: String): Map<String, Set<Int>> {
-        val instruction = instructions.value.instructions.firstOrNull { it.id == id } ?: return emptyMap()
-        val changes = instruction.changes.filter { it.type == ChangeType.Steps }
-        if (changes.isEmpty()) return emptyMap()
-        val calibration = planning.calibration()
-        // Each task as it is, and as it will be with [instruction]: a total you gave shares its steps' minutes out.
-        val before = planning.asPlanned().associateBy { it.id }
-        val after = planning.asPlanned(applied = instructions.value.applied + instruction).associateBy { it.id }
-        return changes.mapNotNull { c ->
-            val was = c.taskId?.let(before::get) ?: return@mapNotNull null
-            val will = after[was.id] ?: return@mapNotNull null
-            was.id to SlotState.unchanged(was, c.steps.orEmpty(), was.plannedStepMinutes(calibration.multiplierFor(was)), will.plannedStepMinutes(calibration.multiplierFor(will)))
-        }.toMap()
     }
 
     /**
@@ -507,15 +411,12 @@ class Instructions(
 
     /**
      * The applied instructions laid over everything they change: each task's overrides (on the
-     * task, so syncs keep them), the calendar's answers, and the plan, with today's record made
-     * again as an answer about an event does.
+     * task, so syncs keep them), and the calendar's answers, read again as an answer about an event does.
      */
     suspend fun layInstructions() {
         layTaskOverrides()
-        focus.forgetPlan()
         reread()
-        // A day's or time's instruction changes no store the widget watches, and the calendar's read
-        // (which redraws it) is skipped without its permission: so it's redrawn here.
+        // The calendar's read (which redraws the widget) is skipped without its permission: so it's redrawn here.
         runCatching { redraw() }.onFailure { Log.w(Log.TAG, "Widget update failed", it) }
     }
 

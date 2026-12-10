@@ -1,13 +1,12 @@
 package com.thomaswcode.decrastination.data
 
 import com.thomaswcode.decrastination.enrich.AiUsage
-import com.thomaswcode.decrastination.enrich.MicroPlan
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
 import kotlinx.serialization.Serializable
 
-/** What calling Claude keeps (the gateway's; the micro-plans its callers write ahead): the month's cost, the last calls, what was refused or warned of. Kept in `model.json`. */
+/** What calling Claude keeps (the gateway's): the month's cost, the last calls, what was refused or warned of. Kept in `model.json`. */
 @Serializable
 data class ModelState(
     /** What the model has cost this month. */
@@ -22,10 +21,8 @@ data class ModelState(
      * they can; a later plan dropped for changed content is another warning.
      */
     val droppedAlerted: Map<String, String> = emptyMap(),
-    /** Today's and tomorrow's pieces' first steps (AI-15), by piece key: written ahead, as the plan has them. */
-    val microPlans: Map<String, MicroPlan> = emptyMap(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 1,
+    val version: Int = 2,
 )
 
 /**

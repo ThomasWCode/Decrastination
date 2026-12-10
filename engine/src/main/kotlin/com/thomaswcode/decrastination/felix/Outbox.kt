@@ -1,6 +1,6 @@
 package com.thomaswcode.decrastination.felix
 
-import com.thomaswcode.decrastination.block.BlockPolicy
+import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
@@ -132,7 +132,7 @@ class Outbox(
      * them. On screen and not seen yet (Q120), it's made again as it is, never sounding.
      */
     fun notify(now: Long, alertFor: String? = null) = synchronized(posting) {
-        val quiet = BlockPolicy.isQuiet(now, clock.zone(), settings.value)
+        val quiet = QuietHours.isQuiet(now, clock.zone(), settings.value)
         val onScreen = chatOnScreen()
         val notice = if ((onScreen && chatSeen()) || !notices.shown(Channels.FELIX)) null else notice(chat.value, settings.value.felixName, quiet, alertFor.takeUnless { onScreen })
         if (notice == null) ports.cancel() else ports.show(notice)

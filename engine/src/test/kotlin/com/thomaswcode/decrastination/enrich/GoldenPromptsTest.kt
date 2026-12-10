@@ -13,7 +13,6 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
-import com.thomaswcode.decrastination.learn.ReviewInput
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -56,12 +55,8 @@ class GoldenPromptsTest {
         // With finishing emails in Gmail switched off: an email's done is then its source's, as Teams' is.
         put("chat-gmail-off.txt", ChatPrompts.system(SETTINGS.copy(gmailFinishes = false)))
         prompt("instruction", InstructionPrompts.system(YEAR), InstructionPrompts.SCHEMA)
-        prompt("photo-check", PhotoChecker.system(YEAR), PhotoChecker.SCHEMA)
-        prompt("review", ReviewInput.system(YEAR), ReviewInput.schema())
         prompt("felix", FelixPrompts.system(SETTINGS), FelixPrompts.SCHEMA)
-        prompt("micro-plan", MicroPlans.SYSTEM, MicroPlans.SCHEMA)
         prompt("photo-tasks", PhotoTasks.SYSTEM, PhotoTasks.SCHEMA)
-        prompt("summary", SummaryPrompts.SYSTEM, SummaryPrompts.SCHEMA)
         prompt("memory-tidy", MemoryTidy.system(YEAR, 10), MemoryTidy.SCHEMA)
     }
 

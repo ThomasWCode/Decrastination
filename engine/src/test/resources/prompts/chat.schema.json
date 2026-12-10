@@ -107,19 +107,11 @@
                             "DueBy",
                             "Minutes",
                             "EventTime",
-                            "DayLimit",
-                            "BusyTime",
                             "NoSchool",
                             "HalfDay",
-                            "OnDay",
-                            "AtTime",
                             "Steps",
                             "SameAs",
                             "Rename",
-                            "DayOnly",
-                            "OutsideAt",
-                            "NoOutside",
-                            "OutsideAdded",
                             "Weekly",
                             "WeeklyEnd",
                             "Remind",
@@ -155,19 +147,6 @@
                     "endDate": {
                         "type": "string",
                         "description": "YYYY-MM-DD, or empty"
-                    },
-                    "weekday": {
-                        "type": "string",
-                        "enum": [
-                            "Monday",
-                            "Tuesday",
-                            "Wednesday",
-                            "Thursday",
-                            "Friday",
-                            "Saturday",
-                            "Sunday",
-                            ""
-                        ]
                     },
                     "time": {
                         "type": "string",
@@ -219,18 +198,6 @@
                             "additionalProperties": false
                         }
                     },
-                    "alsoAllow": {
-                        "type": "string",
-                        "enum": [
-                            "",
-                            "anki",
-                            "anki-deadlines"
-                        ]
-                    },
-                    "outsideTime": {
-                        "type": "string",
-                        "description": "HH:MM, 24-hour, or empty"
-                    },
                     "paced": {
                         "type": "boolean"
                     },
@@ -247,13 +214,10 @@
                     "minutes",
                     "date",
                     "endDate",
-                    "weekday",
                     "time",
                     "endTime",
                     "title",
                     "steps",
-                    "alsoAllow",
-                    "outsideTime",
                     "paced",
                     "lesson"
                 ],
@@ -318,11 +282,8 @@
                             "setting",
                             "cancelReminder",
                             "deleteNote",
-                            "keepPiece",
-                            "unkeepPiece",
                             "sync",
-                            "keepPhoto",
-                            "checkPhotos"
+                            "keepPhoto"
                         ]
                     },
                     "taskId": {

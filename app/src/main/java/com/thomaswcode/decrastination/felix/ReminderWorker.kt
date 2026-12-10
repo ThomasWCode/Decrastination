@@ -10,7 +10,7 @@ import androidx.work.OutOfQuotaPolicy
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import com.thomaswcode.decrastination.AppGraph
-import com.thomaswcode.decrastination.block.SlotAlarms
+import com.thomaswcode.decrastination.block.Alarms
 import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.NoticeId
 import com.thomaswcode.decrastination.notify.Notify
@@ -25,7 +25,7 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val graph = AppGraph.get(applicationContext)
         val sent = runCatching { graph.looks.remindNow() }.onFailure { Log.w(AppGraph.TAG, "Sending a reminder in his words failed", it) }.isSuccess
         // Failed, it's tried again a while on, not at once: its moment's gone by, so its alarm would ring straight away.
-        runCatching { graph.armReminder(after = if (sent) null else graph.clock.now() + SlotAlarms.REMINDER_RETRY_MS) }
+        runCatching { graph.armReminder(after = if (sent) null else graph.clock.now() + Alarms.REMINDER_RETRY_MS) }
             .onFailure { Log.w(AppGraph.TAG, "Setting the reminders' alarm failed", it) }
         return Result.success()
     }

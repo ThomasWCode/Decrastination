@@ -41,8 +41,8 @@ import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.sync.SyncWorker
 
 /**
- * The app's screens over the chat, its home (D-121): the plan, the tasks every source lists, and the
- * stats, opened from the chat's Plan button. Setup, settings, protection and the week's check-in are
+ * The app's screens over the chat, its home (D-121): the tasks every source lists, and the
+ * stats, opened from the chat's Plan button. Setup, settings and the week's check-in are
  * out of the way in the menu, which shows a dot when something there needs you. The launcher's entry
  * still, as the home-screen icon names it: a launcher start hands over to the chat ([Home.start]).
  */
@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
     /** A task to open in Tasks ([EXTRA_TASK]), till Tasks has opened it. */
     private val askedTask = mutableStateOf<String?>(null)
 
-    /** Back at the task's root opens the chat in Day's place (Q116); over the chat, it closes Day as usual. */
+    /** Back at the task's root opens the chat in Work's place (Q116); over the chat, it closes Work as usual. */
     private val backToChat = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             startActivity(AskActivity.intent(this@MainActivity))
@@ -65,7 +65,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        // The launcher's start hands over to the chat before anything's drawn, so Day never shows first (D-121).
+        // The launcher's start hands over to the chat before anything's drawn, so Work never shows first (D-121).
         val start = Home.start(
             launcher = intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER),
             root = isTaskRoot,
@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
         setContent { AppTheme { Main(graph) } }
     }
 
-    /** An alert about setup opens it over the plan, so Back comes to the plan. */
+    /** An alert about setup opens it over Work, so Back comes to Work. */
     private fun openSetupIfAsked(intent: Intent) {
         if (intent.getIntExtra(EXTRA_TAB, 0) != OPEN_SETUP) return
         intent.removeExtra(EXTRA_TAB)
@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
         GmailOkSheet(graph)
         Scaffold(
             // Felix on every screen (UI-16): Work has him above its New task.
-            floatingActionButton = { if (tab != 1) FelixFab(this@MainActivity) },
+            floatingActionButton = { if (tab != TAB_TASKS) FelixFab(this@MainActivity) },
             topBar = {
                 TopAppBar(
                     title = { Text("Decrastination", fontWeight = FontWeight.Bold) },
@@ -161,8 +161,7 @@ class MainActivity : ComponentActivity() {
                     TABS.forEachIndexed { i, name -> Tab(selected = tab == i, onClick = { tab = i }, text = { Text(name) }) }
                 }
                 when (tab) {
-                    0 -> DayScreen(graph, this@MainActivity)
-                    1 -> WorkScreen(graph, this@MainActivity, askedTask.value) { askedTask.value = null }
+                    TAB_TASKS -> WorkScreen(graph, this@MainActivity, askedTask.value) { askedTask.value = null }
                     else -> StatsScreen(graph)
                 }
             }
@@ -171,21 +170,21 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         /**
-         * The tab to open on: [TAB_TASKS] from a dropped plan's alert; or [OPEN_SETUP], Setup over the plan, from a
-         * protection or key alert. Asked for, a launcher start stays here rather than going to the chat ([Home.start]).
+         * The tab to open on: [TAB_TASKS] from a dropped plan's alert; or [OPEN_SETUP], Setup over Work, from a
+         * key alert. Asked for, a launcher start stays here rather than going to the chat ([Home.start]).
          */
         const val EXTRA_TAB = "tab"
 
         /** A task to open in Tasks, by id: one of your own's Open. */
         const val EXTRA_TASK = "task"
-        const val TAB_TASKS = 1
+        const val TAB_TASKS = 0
         const val OPEN_SETUP = 3
-        /** Day is when, Work is what (UI-17), over the chat, the app's home. */
-        private val TABS = listOf("Day", "Work", "Stats")
+        /** Work is what (UI-17), over the chat, the app's home. */
+        private val TABS = listOf("Work", "Stats")
 
         /**
-         * The menu (UI-18), on Day's bar and under the chat's own items: the week, the reviews (LR-01), and
-         * Settings, which has every page Setup and Protection had. Setup itself is the attention mark's.
+         * The menu (UI-18), on Work's bar and under the chat's own items: the week, the reviews (LR-01), and
+         * Settings, which has every page Setup had. Setup itself is the attention mark's.
          */
         internal val MENU = listOfNotNull(
             "This week" to CheckInActivity::class.java,

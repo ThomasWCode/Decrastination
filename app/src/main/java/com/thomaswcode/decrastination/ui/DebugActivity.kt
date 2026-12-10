@@ -43,14 +43,13 @@ import com.thomaswcode.decrastination.core.ChatHistory
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.debug.CommandActivity
 import com.thomaswcode.decrastination.enrich.ReadingPrompts
-import com.thomaswcode.decrastination.protect.Watchdog
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import java.time.Instant
 
 /**
  * The debug page (AR-03, debug builds, the menu's): the model's recent calls, a task's prompt as it
  * would be sent, the chat's context, Felix's state and last messages, his notes and reminders, the stores' sizes and ages,
- * each source's last read and the watchdog's findings, each block with Copy; and the commands that
+ * each source's last read, each block with Copy; and the commands that
  * take nothing, as the PC sends them.
  */
 class DebugActivity : ComponentActivity() {
@@ -67,17 +66,16 @@ class DebugActivity : ComponentActivity() {
 private fun DebugPage(graph: AppGraph, activity: Activity) {
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
-    val device by graph.stores.device.state.collectAsStateWithLifecycle()
     val state by graph.tasks.state.collectAsStateWithLifecycle()
     val log by graph.log.state.collectAsStateWithLifecycle()
     val chat by graph.chat.state.collectAsStateWithLifecycle()
     val zone = graph.clock.zone()
     val now = graph.clock.now()
-    // Made again on a tap: the context and the plan are the costly ones.
+    // Made again on a tap: the context is the costly one.
     var round by remember { mutableIntStateOf(0) }
     var taskId by rememberSaveable { mutableStateOf<String?>(null) }
     fun at(time: Long?) = time?.let { Format.ago(it, now) } ?: "never"
-    val context = remember(round, state) { graph.conversation.chatContext().let { it.known + "\n\n" + it.plan } }
+    val context = remember(round, state) { graph.conversation.chatContext().whole }
     Scaffold(topBar = { TopAppBar(title = { Text("Debug") }) }) { padding ->
         LazyColumn(Modifier.padding(padding).fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item(key = "commands") {
@@ -134,10 +132,6 @@ private fun DebugPage(graph: AppGraph, activity: Activity) {
                         "${source.label}: read ${at(s.lastSuccessAt)}, tried ${at(s.lastAttemptAt)}" + (s.dataAsOf?.let { ", its data ${at(it)}" } ?: "") + (s.error?.let { "; failed: $it" } ?: "") + (s.note?.let { "; $it" } ?: "")
                     }.ifEmpty { "none read yet" },
                 )
-            }
-            item(key = "watchdog") {
-                val report = remember(round) { runCatching { Watchdog.report(activity).toString() }.getOrElse { "couldn't be made: ${it.message}" } }
-                Block(activity, "The watchdog", "Problems: ${device.watchdog.problems.ifEmpty { listOf("none") }.joinToString("; ")}\nChecked ${at(device.watchdog.checkedAt)}\n\n$report")
             }
         }
     }

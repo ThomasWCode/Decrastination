@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.Intent
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
-import com.thomaswcode.decrastination.block.SlotAlarms
+import com.thomaswcode.decrastination.block.Alarms
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.enrich.EnrichWorker
 import com.thomaswcode.decrastination.learn.DailyAlarms
@@ -21,7 +21,7 @@ class AndroidFelixPorts(private val context: Context) : FelixPorts {
 
     override fun cancel() = FelixNotifications.cancel(context)
 
-    override fun armLook(at: Long?) = SlotAlarms.armFelix(context, at)
+    override fun armLook(at: Long?) = Alarms.armFelix(context, at)
 
     override fun remindLater() = ReminderWorker.enqueue(context)
 

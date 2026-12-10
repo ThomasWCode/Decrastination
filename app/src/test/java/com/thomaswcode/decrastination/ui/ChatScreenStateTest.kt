@@ -20,7 +20,7 @@ import kotlin.test.assertTrue
 
 /** The chat screen's state beside the chat (docs/spec/felix.md §The chat), without Compose. */
 class ChatScreenStateTest {
-    private fun his(id: String, at: String, text: String = "Up at 17:00.") = ChatMessage(id, Speaker.Felix, text, Fixtures.at(at), kind = MessageKind.SlotStart)
+    private fun his(id: String, at: String, text: String = "Up at 17:00.") = ChatMessage(id, Speaker.Felix, text, Fixtures.at(at), kind = MessageKind.Question)
 
     private fun yours(id: String, at: Long, replyTo: String? = null) = ChatMessage(id, Speaker.You, "on it", at, replyTo = replyTo, answeredAt = at)
 
@@ -98,16 +98,16 @@ class ChatScreenStateTest {
         val screen = ChatScreenState()
         screen.offer(ChatMessage("q", Speaker.Felix, "What did you avoid?", 2, kind = MessageKind.CheckIn), checkInUnderWay = true)
         assertEquals("q" to true, screen.replyingTo?.id to screen.offered)
-        screen.offer(ChatMessage("n", Speaker.Felix, "Starting now?", 3, kind = MessageKind.SlotStart, suggestedReplies = listOf("Starting")), checkInUnderWay = true)
+        screen.offer(ChatMessage("n", Speaker.Felix, "Starting now?", 3, kind = MessageKind.Question, suggestedReplies = listOf("Starting")), checkInUnderWay = true)
         assertEquals(null to false, screen.replyingTo to screen.offered)
         // One you chose stays chosen.
         val chosen = his("h", "2026-10-18T17:00")
         screen.replyTo(chosen)
-        screen.offer(ChatMessage("n2", Speaker.Felix, "Ten minutes left.", 4, kind = MessageKind.SlotEnd, suggestedReplies = listOf("Done")), checkInUnderWay = true)
+        screen.offer(ChatMessage("n2", Speaker.Felix, "Ten minutes left.", 4, kind = MessageKind.Question, suggestedReplies = listOf("Done")), checkInUnderWay = true)
         assertEquals("h", screen.replyingTo?.id)
         // A nudge further up than the message just above the box is offered as a question is, with its strip.
         val fresh = ChatScreenState()
-        fresh.offer(ChatMessage("n3", Speaker.Felix, "Starting now?", 5, kind = MessageKind.SlotStart, suggestedReplies = listOf("Starting")), checkInUnderWay = false, nudge = true)
+        fresh.offer(ChatMessage("n3", Speaker.Felix, "Starting now?", 5, kind = MessageKind.Question, suggestedReplies = listOf("Starting")), checkInUnderWay = false, nudge = true)
         assertEquals("n3" to true, fresh.replyingTo?.id to fresh.offered)
     }
 

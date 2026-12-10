@@ -12,13 +12,13 @@ object GmailFinish {
     fun finishable(task: TaskItem): Boolean = task.source == Source.Gmail && task.isOpen
 
     /**
-     * Whether [task]'s work is all done, so that the keep or the tick that made it so finishes it: an open
-     * Gmail task, not hidden, with every step ticked, or, with none, nothing left of its minutes at the pace
-     * learned ([multiplier]) as the plan rounds them ([Planner.remaining]), so its last box kept is the end of it.
+     * Whether [task]'s work is all done, so that the tick that made it so finishes it: an open Gmail task, not
+     * hidden, with every step ticked, or, with none, nothing left of its minutes at the pace learned ([multiplier],
+     * [remaining]).
      */
     fun due(task: TaskItem, multiplier: Double): Boolean = finishable(task) && !task.hidden && workDone(task, multiplier)
 
     /** Whether [task]'s work is all done, open or not: every step ticked, or, with none, nothing left of its minutes at the pace learned. */
     fun workDone(task: TaskItem, multiplier: Double): Boolean =
-        if (task.subSteps.isNotEmpty()) task.subSteps.all { it.done } else Planner.remaining(task, multiplier).roundToInt() <= 0
+        if (task.subSteps.isNotEmpty()) task.subSteps.all { it.done } else task.remaining(multiplier).roundToInt() <= 0
 }

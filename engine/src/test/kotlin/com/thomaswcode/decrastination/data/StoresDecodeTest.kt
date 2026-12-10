@@ -65,8 +65,6 @@ class StoresDecodeTest {
         store("settings.json", Settings.serializer(), ::Settings),
         store("runtime.json", RuntimeState.serializer(), ::RuntimeState),
         store("session.json", SessionState.serializer(), ::SessionState, since = "2026-10-20"),
-        store("protection.json", ProtectionState.serializer(), ::ProtectionState, since = "2026-10-20"),
-        store("device.json", DeviceState.serializer(), ::DeviceState, since = "2026-10-31"),
         store("model.json", ModelState.serializer(), ::ModelState, since = "2026-10-20"),
         store("anki.json", AnkiState.serializer(), ::AnkiState, since = "2026-10-20"),
         store("learning.json", LearningState.serializer(), ::LearningState, since = "2026-10-20"),
@@ -107,7 +105,7 @@ class StoresDecodeTest {
             val stores = Stores(copy, Reverse)
             // The chat's archive, a month a file: all of it read, then what couldn't be.
             if (store.file == stores.chatArchive.name) return stores.chatArchive.value.let { it to stores.chatArchive.problems.firstOrNull() }
-            val read = stores.let { s -> listOf(s.tasks, s.settings, s.runtime, s.session, s.protection, s.device, s.model, s.anki, s.learning, s.log, s.instructions, s.chat, s.school, s.memory, s.felix, s.calendar, s.sync, s.outbox, s.gmailWrites) }.single { it.name == store.file }
+            val read = stores.let { s -> listOf(s.tasks, s.settings, s.runtime, s.session, s.model, s.anki, s.learning, s.log, s.instructions, s.chat, s.school, s.memory, s.felix, s.calendar, s.sync, s.outbox, s.gmailWrites) }.single { it.name == store.file }
             return read.value to read.problem
         } finally {
             copy.deleteRecursively()
@@ -134,6 +132,8 @@ class StoresDecodeTest {
         for (dir in shapes) for (store in storesIn(dir)) {
             val (value, problem) = read(store, dir)
             assertNull(problem, "${dir.name}/${store.file} didn't read whole")
+            // A session with no timer in it held only the slots', the credit's and the checks' (7.0.0): nothing's left of it.
+            if (store.file == "session.json" && strict.parseToJsonElement(File(dir, store.file).readText()).jsonObject["timer"].let { it == null || it is JsonNull }) continue
             assertTrue(value != store.default(), "${dir.name}/${store.file} read as nothing")
         }
     }
@@ -215,9 +215,9 @@ class StoresDecodeTest {
         assertTrue(byId.getValue("teams:as-essay").let { it.mine.minutes?.paced?.from != null && it.mine.minutes?.paced?.contentHash != null && it.mine.minutes?.minutes != null })
         val yours = state.tasks.flatMap { t ->
             listOfNotNull("notATask".takeIf { t.mine.notATask != null }, "from".takeIf { t.mine.from?.value != null }, "after".takeIf { t.mine.after?.value != null }, "dueAt".takeIf { t.mine.dueAt?.value != null },
-                "onDay".takeIf { t.mine.onDay?.value != null }, "atTime".takeIf { t.mine.atTime?.value != null }, "sameAs".takeIf { t.mine.sameAs?.value != null }, "steps".takeIf { t.mine.steps?.steps != null }, "title".takeIf { t.mine.title?.value != null })
+                "sameAs".takeIf { t.mine.sameAs?.value != null }, "steps".takeIf { t.mine.steps?.steps != null }, "title".takeIf { t.mine.title?.value != null })
         }.toSet()
-        assertEquals(setOf("notATask", "from", "after", "dueAt", "onDay", "atTime", "sameAs", "steps", "title"), yours)
+        assertEquals(setOf("notATask", "from", "after", "dueAt", "sameAs", "steps", "title"), yours)
         // Finished: done, missed; an email's extras.
         assertEquals(setOf(Status.Open, Status.Done, Status.Missed), state.tasks.map { it.status }.toSet())
         assertTrue(byId.getValue("gmail:thr-trip").extra.keys.containsAll(listOf("messageId", "uids", "uidValidity", "textReadTo", "attachments")))
@@ -243,7 +243,7 @@ class StoresDecodeTest {
         assertTrue(listOf("remembered", "done").all { field -> messages.any { it[field]?.jsonArray?.isNotEmpty() == true } } && messages.any { it["reason"] !is JsonNull })
         val records = json("log.json").getValue("felix").jsonArray.map { it.jsonObject }
         // Every reason there was then: a reminder's (4.1.0) came after his records were the chat's.
-        assertEquals(FelixPrompts.Reason.entries.filter { it != FelixPrompts.Reason.Reminder }.map { it.name }.toSet(), records.map { it.getValue("reason").jsonPrimitive.content }.toSet())
+        assertEquals(setOf("Morning", "SlotStart", "SlotEnd", "SlotKept", "DayDone", "Question", "Completions", "Summary", "Reply", "CheckIn"), records.map { it.getValue("reason").jsonPrimitive.content }.toSet())
         assertTrue(records.count { it["replyText"] !is JsonNull } >= 3)
         // A record in the chat by its id (copied when you replied to it), and an answer's under its chat id.
         val ids = messages.map { it.getValue("id").jsonPrimitive.content }

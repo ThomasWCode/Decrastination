@@ -3,18 +3,14 @@ package com.thomaswcode.decrastination.server
 import com.thomaswcode.decrastination.block.AnkiWatch
 import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.block.Photos
-import com.thomaswcode.decrastination.block.Slots
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
-import com.thomaswcode.decrastination.core.Chunk
-import com.thomaswcode.decrastination.core.DayKind
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.GmailWrite
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.OwnTask
-import com.thomaswcode.decrastination.core.SchoolDays
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
@@ -22,7 +18,6 @@ import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CalendarRead
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.JsonStore
@@ -43,9 +38,8 @@ import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.NoticeId
 import com.thomaswcode.decrastination.notify.Notices
-import com.thomaswcode.decrastination.plan.Planning
 import com.thomaswcode.decrastination.ports.Log
-import com.thomaswcode.decrastination.protect.Protection
+import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sources.gmail.GmailSource
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sources.powerplanner.PowerPlannerApi
@@ -54,6 +48,7 @@ import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.sync.protocol.Owners
 import com.thomaswcode.decrastination.tasks.Instructions
+import com.thomaswcode.decrastination.tasks.Listed
 import com.thomaswcode.decrastination.tasks.OwnTasks
 import java.io.File
 import java.io.IOException
@@ -124,7 +119,6 @@ class ServerOwners(
     private val clock: WallClock,
     private val scope: CoroutineScope,
     private val gateway: ModelGateway,
-    private val planning: Planning,
     private val calendarTime: () -> EventJudge.Time,
     /** Where a task's photo is kept, as the phone sent it, by its hash (D-148): read here, a photo of homework is kept nowhere. */
     photosFolder: File,
@@ -144,7 +138,7 @@ class ServerOwners(
     private val told: (Outbox.Notice) -> Unit = {},
     /** No command open: what a command sets off that reaches Claude waits here, so one rolled back finds nothing to ask. */
     private val afterCommands: suspend () -> Unit = {},
-    /** The calendar as the phone last read it, kept, as the plan's made from it here (`ObserveCalendar`). */
+    /** The calendar as the phone last read it, kept, as Felix is told of it here (`ObserveCalendar`). */
     private val seenCalendar: suspend (CalendarRead) -> Unit = {},
     /** [block] with no command open, so what it writes is committed as it returns, a write made while one's open waiting for it. */
     private val committed: suspend (suspend () -> Boolean) -> Boolean = { it() },
@@ -209,16 +203,14 @@ class ServerOwners(
     private val chatOutbox = Outbox(stores.chat, stores.chatArchive, stores.settings, FelixOnly, ports, chatOnScreen = { false }, chatSeen = { true }, clock)
 
     override val focus: Focus = Focus(
-        stores.tasks, stores.settings, stores.session, stores.learning, stores.protection, stores.log, clock,
-        onOwnTaskDone = { ownTasks.finishOwnTask(it) },
-        // An email's work all done by a keep or a tick is finished in Gmail; taken back, so is its finish, once its work isn't all done.
+        stores.tasks, stores.settings, stores.session, stores.learning, stores.log, clock,
+        // An email's work all done by a tick is finished in Gmail; taken back, so is its finish, once its work isn't all done.
         onWorked = { runCatching { gmailFinishes.finish(it, explicit = false) }.onFailure { e -> Log.w(Log.TAG, "Finishing an email in Gmail failed: ${e::class.simpleName}") } },
         onUnworked = { runCatching { gmailFinishes.unworked(it) }.onFailure { e -> Log.w(Log.TAG, "Taking back an email's finish failed: ${e::class.simpleName}") } },
-        schoolDay = { SchoolDays.kindOf(it, stores.school.value) == DayKind.Weekday },
-    ) { state, settings, now -> planning.plan(state, settings, now) }
+    )
 
     override val looks: Looks = Looks(
-        stores.tasks, stores.settings, stores.model, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, planning, ports, chatOutbox,
+        stores.tasks, stores.settings, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, ports, chatOutbox,
         calendarTime = calendarTime,
         profile = { conversation.profile(it) },
         remember = { conversation.remember(it) },
@@ -229,21 +221,20 @@ class ServerOwners(
     )
 
     override val conversation: Conversation = Conversation(
-        stores.tasks, stores.settings, stores.learning, stores.log, stores.instructions, stores.chat, stores.school, stores.memory, stores.felix, clock, scope, gateway, NoNotices, focus, planning, ports, chatOutbox,
+        stores.tasks, stores.settings, stores.learning, stores.log, stores.instructions, stores.chat, stores.school, stores.memory, stores.felix, clock, scope, gateway, NoNotices, focus, ports, chatOutbox,
         owners = object : Conversation.Owners {
             override suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean = ownTasks.saveOwnTask(sourceId, task)
             override fun chatPhoto(hash: String): ByteArray? = photos.chatPhoto(hash)
             override fun hasChatPhoto(hash: String): Boolean = photos.chatPhotoFile(hash).isFile
             override suspend fun keepPhotoFromChat(taskId: String, hash: String, jpeg: ByteArray) { photos.keepFromChat(taskId, hash, jpeg) }
             override suspend fun restoreTaskPhoto(taskId: String, photo: TaskPhoto?) { photos.keep(taskId, photo) }
-            override suspend fun checkPhotos(jpegs: List<ByteArray>, piece: Chunk, takenAt: Long, record: SlotRef?, said: String): String = photos.quiet { photos.checkJpegs(jpegs, piece, takenAt, record = record, said = said) }
             override suspend fun finishOwnTask(taskId: String) { ownTasks.finishOwnTask(taskId) }
             override suspend fun reopenOwnTask(taskId: String) { ownTasks.reopenOwnTask(taskId) }
             override suspend fun deleteOwnTask(taskId: String) { ownTasks.deleteOwnTask(taskId) }
             override suspend fun applyInstruction(id: String) { instructions.applyInstruction(id) }
             override suspend fun deleteInstruction(id: String) { instructions.deleteInstruction(id) }
             override suspend fun layTaskOverrides() { instructions.layTaskOverrides() }
-            override suspend fun changeSettings(change: (Settings) -> Settings) { protection.changeSettings(change) }
+            override suspend fun changeSettings(change: (Settings) -> Settings) { preferences.change(change) }
             // A calendar question answered on the website: kept as your quick change about the event, as only the phone keeps
             // the calendar's answers (`calendar.json`), so it reaches the phone as an instruction and counts there. One answered
             // on the phone is kept there by the phone's own run of its command, and is nothing to keep here.
@@ -266,11 +257,11 @@ class ServerOwners(
     )
 
     override val instructions: Instructions = Instructions(
-        stores.instructions, stores.tasks, stores.settings, stores.session, stores.school, stores.chat, clock, scope, gateway, focus, planning,
+        stores.instructions, stores.tasks, stores.school, stores.chat, clock, scope, gateway,
         calendarTime = calendarTime,
         profile = { conversation.profile() },
-        // Today's record made again, as the phone's is; the calendar's the phone's to read, and it says what it reads.
-        reread = { briefing.replanToday() },
+        // The calendar's the phone's to read, and it says what it reads.
+        reread = {},
         redraw = {},
         answerRead = { instruction, answers, changed -> looks.answerRead(instruction, answers, changed) },
         question = { looks.questionFor(it) },
@@ -279,16 +270,13 @@ class ServerOwners(
 
     override val ownTasks: OwnTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, clock, scope) { settleCompletions() }
 
-    override val protection: Protection = Protection(stores.settings, stores.protection, stores.device, stores.secrets, clock, scope, adminActive = { false }) {}
+    override val preferences: Preferences = Preferences(stores.settings)
 
     override val learning: Learning = Learning(
-        stores.log, stores.learning, stores.settings, stores.memory, stores.chat, stores.instructions, clock, gateway, focus, protection,
+        stores.log, stores.learning, stores.settings, stores.memory, clock, gateway,
         resets = { backups.resets.get() },
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
-        reviewed = { line -> conversation.reviewed(line) },
-        summaryReady = { week -> conversation.summaryReady(week) },
-        tasks = { stores.tasks.value.tasks },
     )
 
     /**
@@ -297,12 +285,12 @@ class ServerOwners(
      */
     override val backups: BackupService = BackupService(
         stores, clock, scope, nightly ?: NoFolder, resetCopies, version,
-        changeSettings = { change -> protection.changeSettings(change) },
+        changeSettings = { change -> preferences.change(change) },
         applying = instructions.applying,
         layInstructions = { instructions.layInstructions() },
         layTaskOverrides = { instructions.layTaskOverrides() },
         schedule = {},
-        reread = { briefing.replanToday() },
+        reread = {},
         cancelFelix = {},
         eventAnswers = eventAnswers,
         answersBack = answersBack,
@@ -329,14 +317,14 @@ class ServerOwners(
 
     /** A photo of homework read into tasks of your own: the browser's shrunk it already. A task's photo, the phone's, kept with it by name. */
     override val photos: Photos = Photos(
-        stores.tasks, stores.settings, stores.chat, clock, scope, gateway, focus, photosFolder, shrink = { null }, profile = { conversation.profile() }, fileOf = photoFile,
+        stores.tasks, stores.settings, stores.chat, clock, scope, gateway, photosFolder, shrink = { null }, profile = { conversation.profile() }, fileOf = photoFile,
         // A chat photo Felix keeps with a task (6.8.0): read with it now, as nothing else sets a reading off till the next command.
         read = { taskId -> readings.enrichNow(only = taskId) },
     )
 
     /** Time in AnkiDroid as work, as the phone saw it and sent it (`AnkiCame`, `AnkiWent`): its decks read there, and nothing to read here. */
     override val ankiWatch: AnkiWatch = AnkiWatch(
-        stores.anki, stores.learning, stores.tasks, clock, scope, focus, planning,
+        stores.anki, stores.learning, stores.tasks, clock, scope,
         readAnki = {},
         ankiPackage = "",
         decks = { null },
@@ -348,11 +336,8 @@ class ServerOwners(
     /** What's been asked of the calendar is the phone's to keep, where it's read (`calendar.json`): the server holds no record of it. */
     override suspend fun eventAsked(key: String) = Unit
 
-    /** Today's slots as they pass. */
-    val slots: Slots = Slots(stores.session, stores.settings, stores.tasks, stores.school, clock, planning, focus)
-
     /** The morning, its calendar what the phone last sent. */
-    val briefing: Briefing = Briefing(planning, stores.log, stores.runtime, stores.school, clock, NoNotices, readCalendar = {}, looks, conversation)
+    val briefing: Briefing = Briefing(stores.tasks, stores.runtime, clock, NoNotices, readCalendar = {}, looks, conversation)
 
     override val sources: Syncer get() = syncer
 
@@ -370,7 +355,7 @@ class ServerOwners(
     val gmailFinishes: GmailFinishes = GmailFinishes(
         stores.gmailWrites,
         settings = { stores.settings.value },
-        task = { id -> planning.asPlanned().firstOrNull { it.id == id } },
+        task = { id -> Listed.of(stores.tasks.value.tasks, stores.instructions.value.applied).firstOrNull { it.id == id } },
         multiplier = { stores.learning.value.calibration.multiplierFor(it) },
         clock = clock,
         ports = object : GmailFinishes.Ports {
@@ -405,7 +390,7 @@ class ServerOwners(
         ankiRates = { stores.learning.value.calibration.ankiSecondsPerCard },
     )
 
-    /** The week's review, unless the week's had it: on its own time, as it can take a minute, and never inside a command. */
+    /** The week's record, unless the week's had it: on its own time, as it can take a minute, and never inside a command. */
     fun reviewSoon() {
         scope.launch {
             try {
@@ -435,7 +420,6 @@ class ServerOwners(
         // What follows a read, as `AppGraph` has it, less what's the phone's: its calendar, its notifications.
         syncer.addListener { settleCompletions() }
         syncer.addAfterEverySync { conversation.afterSync() }
-        syncer.addAfterEverySync { conversation.settleChecks() }
         syncer.addAfterEverySync { conversation.askKept() }
         syncer.addAfterEverySync { instructions.layTaskOverrides() }
         syncer.addAfterEverySync { ownTasks.pruneOwn() }
@@ -457,9 +441,9 @@ class ServerOwners(
         if (stores.instructions.value.instructions.any { it.state == InstructionStatus.Reading }) instructions.readInstructions()
     }
 
-    /** Work a task's finish completes, earning its free time and asked about, as `AppGraph` settles it. */
+    /** Work a task's finish completes, kept on record and asked about, as `AppGraph` settles it. */
     private suspend fun settleCompletions() {
-        focus.rewardCompletions { completed -> conversation.askHowItWent(Assessment.asks(completed, stores.log.value)) }
+        focus.recordCompletions { completed -> conversation.askHowItWent(Assessment.asks(completed, stores.log.value)) }
     }
 }
 

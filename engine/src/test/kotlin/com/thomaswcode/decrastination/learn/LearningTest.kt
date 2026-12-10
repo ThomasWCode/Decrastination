@@ -7,7 +7,6 @@ import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Memories
-import com.thomaswcode.decrastination.core.Planner
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.CompletionRecord
@@ -20,7 +19,6 @@ import com.thomaswcode.decrastination.enrich.MemoryTidy
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.enrich.Profile
-import com.thomaswcode.decrastination.protect.Protection
 import java.nio.file.Files
 import java.time.LocalDate
 import java.util.Collections
@@ -55,7 +53,7 @@ import okhttp3.mockwebserver.MockWebServer
  * What's learned from the log, through the Learning service on temporary stores (docs/plan_v4/architecture.md §The rules):
  * the week's review from a fixed log, its change and its tidy put back, the week's summary from
  * its input (Claude's API a stand-in), and the week's check-in and a completion's answer on record.
- * The pure rules are `LearnTest`'s, `StatsTest`'s and `SummaryTest`'s.
+ * The pure rules are `LearnTest`'s and `StatsTest`'s.
  */
 class LearningTest {
     private val dir = Files.createTempDirectory("learning").toFile()
@@ -69,12 +67,6 @@ class LearningTest {
     /** Claude's key, while there is one. */
     @Volatile private var key: String? = null
     private val gateway = ModelGateway(stores.settings, { key }, stores.model, stores.tasks, clock, NoAlerts, scope) {}.also { it.endpoint = server.url("").toString().trimEnd('/') }
-    private val focus = Focus(stores.tasks, stores.settings, stores.session, stores.learning, stores.protection, stores.log, clock) { state, s, now -> Planner.plan(Planner.Input(state.tasks, now, LONDON, s)) }
-    private val protection = Protection(stores.settings, stores.protection, stores.device, stores.secrets, clock, scope, adminActive = { false }) {}
-
-    /** The review's lines put in the chat, and the weeks whose summary was offered. */
-    private val told: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    private val offered: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
     /** Run part-way through a review, for a test to hold one there. */
     @Volatile private var midReview: suspend () -> Unit = {}
@@ -83,7 +75,7 @@ class LearningTest {
     @Volatile private var byServer = false
 
     private val learning = Learning(
-        stores.log, stores.learning, stores.settings, stores.memory, stores.chat, stores.instructions, clock, gateway, focus, protection,
+        stores.log, stores.learning, stores.settings, stores.memory, clock, gateway,
         resets = { 0 },
         profile = { _, _ -> Profile.Block.NONE },
         // By the tasks alone: what the chat's acts hold and the sources' reads are Conversation's.
@@ -91,8 +83,6 @@ class LearningTest {
             midReview()
             stores.memory.update { Memories.expired(it, stores.tasks.value.tasks.associateBy { t -> t.id }, now) }
         },
-        reviewed = { told += it },
-        summaryReady = { offered += it },
         byServer = { byServer },
     )
 
@@ -112,16 +102,15 @@ class LearningTest {
     )
 
     @Test
-    fun `the week's review from a fixed log with Claude off learns the calibration afresh, keeps the rules' note and the week's totals, and tells Felix`() = runBlocking {
-        stores.log.update { it.copy(completions = listOf(done("a", 30, 45, "2026-10-14T18:00"), done("b", 40, 60, "2026-10-15T18:00"), done("c", 20, 30, "2026-10-16T18:00"))) }
-        val learned = Calibrator.learn(stores.log.value, stores.learning.value.calibration, today = LocalDate.parse("2026-10-18"), zone = LONDON, defaultMargin = stores.settings.value.marginDays)
+    fun `the week's record from a fixed log learns the pace afresh, keeps what changed and the week's totals, and says nothing in the chat`() = runBlocking {
+        stores.log.update { it.copy(completions = listOf(done("a", 30, 45, "2026-10-14T18:00").copy(assessment = Calibrator.HARDER), done("b", 40, 60, "2026-10-15T18:00"), done("c", 20, 30, "2026-10-16T18:00"))) }
+        val learned = Calibrator.learn(stores.log.value, stores.learning.value.calibration)
         learning.review(ifDue = false)
         assertEquals(learned.calibration, stores.learning.value.calibration)
         val review = stores.log.value.reviews.single()
         assertEquals(week, review.week)
-        assertEquals("rules", review.by)
-        assertEquals("Claude was off", review.why)
-        assertEquals(listOf(review.lines.first()), told)
+        assertEquals(learned.changes, review.lines)
+        assertTrue(stores.chat.value.messages.isEmpty())
         assertTrue(stores.log.value.weeks.any { it.week == week }, "the week's totals kept")
         // Had its review: the evening's, if due, makes no second.
         learning.review(ifDue = true)
@@ -133,7 +122,6 @@ class LearningTest {
         byServer = true
         learning.review(ifDue = false)
         assertTrue(stores.log.value.reviews.isEmpty())
-        assertTrue(told.isEmpty())
         byServer = false
         learning.review(ifDue = false)
         assertEquals(1, stores.log.value.reviews.size)
@@ -148,7 +136,6 @@ class LearningTest {
         held.complete(Unit)
         joinAll(quiet, review)
         assertTrue(stores.log.value.reviews.isEmpty(), "none made here: it's the server's")
-        assertTrue(told.isEmpty())
     }
 
     @Test
@@ -168,46 +155,12 @@ class LearningTest {
         letGo.complete(Unit)
         joinAll(first, second)
         assertEquals(1, stores.log.value.reviews.size)
-        assertEquals(1, told.size)
     }
 
     @Test
-    fun `a review of the week so far learns nothing, and Sunday's still comes and learns (D-123)`() = runBlocking {
-        stores.log.update { it.copy(completions = listOf(done("a", 30, 45, "2026-10-13T18:00"), done("b", 40, 60, "2026-10-14T18:00"), done("c", 20, 30, "2026-10-14T19:00"))) }
-        val before = stores.learning.value.calibration
-        clock.time = Fixtures.at("2026-10-15T17:00")
-        learning.review(ifDue = true)
-        assertEquals(before, stores.learning.value.calibration)
-        assertEquals(listOf(week), stores.log.value.reviews.map { it.week })
-        clock.time = Fixtures.at("2026-10-18T21:00")
-        learning.review(ifDue = true)
-        assertEquals(2, stores.log.value.reviews.size)
-        assertTrue(stores.learning.value.calibration != before, "Sunday's learned")
-    }
-
-    @Test
-    fun `a setting a review changed twice goes back from the change that stands`() = runBlocking {
-        stores.settings.update { it.copy(softMinPerDay = 90) }
-        val changes = listOf(ReviewInput.Change("softMinPerDay", 80, "made up"), ReviewInput.Change("softMinPerDay", 90, "made up"))
-        val review = WeeklyReview(clock.now(), listOf("A made-up note."), by = "rules", changes = changes, settingsBefore = mapOf("softMinPerDay" to 60))
+    fun `a week's tidy is undone while what's remembered is as it left it`() = runBlocking {
+        val review = WeeklyReview(clock.now(), listOf("A made-up note."))
         stores.log.update { it.copy(reviews = listOf(review)) }
-        assertEquals("${ReviewInput.label("softMinPerDay")} is back to ${ReviewInput.valueText("softMinPerDay", 60)}.", learning.undoReviewChange(review.at, "softMinPerDay"))
-        assertEquals(60, stores.settings.value.softMinPerDay)
-    }
-
-    @Test
-    fun `a review's change is put back as a change of yours, and its tidy undone, while each is as the review left it`() = runBlocking {
-        stores.settings.update { it.copy(softMinPerDay = 90) }
-        val change = ReviewInput.Change("softMinPerDay", 90, "made up")
-        val review = WeeklyReview(clock.now(), listOf("A made-up note."), by = "rules", changes = listOf(change), settingsBefore = mapOf("softMinPerDay" to 60))
-        val unknown = review.copy(at = review.at + 1, settingsBefore = emptyMap())
-        stores.log.update { it.copy(reviews = listOf(review, unknown)) }
-        assertEquals("${ReviewInput.label("softMinPerDay")} is back to ${ReviewInput.valueText("softMinPerDay", 60)}.", learning.undoReviewChange(review.at, "softMinPerDay"))
-        assertEquals(60, stores.settings.value.softMinPerDay)
-        assertEquals("It's been changed since: left as it is.", learning.undoReviewChange(review.at, "softMinPerDay"))
-        assertEquals("What it was before isn't known.", learning.undoReviewChange(unknown.at, "softMinPerDay"))
-        assertEquals("That review didn't change it.", learning.undoReviewChange(review.at, "maxMinPerDay"))
-        assertEquals("That review has gone.", learning.undoReviewChange(5L, "softMinPerDay"))
         // The tidy: put back while what's remembered is as it left it.
         val before = listOf(Fact("school", "Takes the bus", 1L), Fact("school", "Takes the bus at 8", 2L))
         val after = listOf(Fact("school", "Takes the bus at 8", 3L))
@@ -244,25 +197,6 @@ class LearningTest {
         assertNull(learning.tidyMemory(clock.now()))
         assertEquals(plain, stores.memory.value.facts)
         assertEquals(0, server.requestCount)
-    }
-
-    @Test
-    fun `the week's summary is written from its input after its review and kept with it, Felix offering it, and none while Claude's off`() = runBlocking {
-        stores.log.update { it.copy(completions = listOf(done("a", 30, 45, "2026-10-14T18:00")), reviews = listOf(WeeklyReview(clock.now(), listOf("A made-up note."), by = "rules", week = week))) }
-        assertNull(learning.writeSummary(week))
-        assertEquals(emptyList(), offered)
-        key = "test-key"
-        stores.settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
-        answers("""{"summary":"A made-up week: the essay done."}""")
-        assertEquals("A made-up week: the essay done.", learning.writeSummary(week))
-        assertEquals("A made-up week: the essay done.", stores.log.value.reviews.single().summary)
-        assertEquals(listOf(week), offered)
-        // What it was asked: the week as Summary.input has it, from the log, your changes and the chat.
-        val sent = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
-        val asked = sent.getValue("messages").jsonArray.single().jsonObject.getValue("content")
-        val words = (asked as? JsonPrimitive)?.content ?: asked.jsonArray.joinToString("") { it.jsonObject["text"]?.jsonPrimitive?.content.orEmpty() }
-        val input = Summary.input(stores.log.value, stores.instructions.value.applied, week, LONDON, stores.chat.value.messages)
-        assertEquals(input.take(Pricing.MAX_INPUT_CHARS), words)
     }
 
     @Test

@@ -21,14 +21,12 @@ object FelixWords {
     /** After the check-in's last answer. */
     const val CHECK_IN_THANKS = "nice, the week's review is next."
 
-    /** The week's summary written (NF-02), with its button to send it (which opens your email app: he doesn't send it). */
-    const val SUMMARY_READY = "the week's summary's ready. send it?"
 
     /** How [title], finished, went (LR-05), asked with Claude off: the three answers its replies. */
     fun howItWent(title: String): String = "done: $title. how'd it go?"
 
     /** A calendar event the plan can't judge, [title] on [day] (Q7): how much of it it takes, its three answers the replies. The event's name as your calendar has it. */
-    fun eventQuestion(title: String, day: String): String = "$title, ${day.lowercase()}: how much of your day does that take? the plan leaves you that much less."
+    fun eventQuestion(title: String, day: String): String = "$title, ${day.lowercase()}: how much of your day does that take?"
 
     /** The morning's list when he has no words for it (LR-04): the day's [title], then its [lines]. */
     fun morningList(title: String, lines: List<String>): String = (listOf(title) + lines).joinToString("\n")

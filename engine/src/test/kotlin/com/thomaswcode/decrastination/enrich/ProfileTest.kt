@@ -45,9 +45,8 @@ class ProfileTest {
             listOf(
                 "About the student",
                 "Year 12 at a UK sixth form. Subjects: Physics (12.9-PH1), 12.1-MA2.",
-                "School days: break 10:45–11:15; lunch 13:15–14:35 (eating 13:40–13:55).",
                 // Only the days off still to come.
-                "Works school days 16:45–22:00, weekends and days off 08:30–22:30. No school: 26 Oct–30 Oct (half term).",
+                "No school: 26 Oct–30 Oct (half term).",
                 "German textbook 1.",
                 "From the student:",
                 "- I play football on Tuesdays",
@@ -81,7 +80,7 @@ class ProfileTest {
     }
 
     @Test
-    fun `the school day comes from the week's lessons, study periods by day`() {
+    fun `the school day comes from the week's lessons`() {
         val week = Timetable(
             "2026-08-24T00:00:00",
             listOf(
@@ -90,7 +89,7 @@ class ProfileTest {
             ),
         )
         val text = Profile.block(Settings(), emptyList(), week, SchoolCalendar(), MemoryState(), now, LONDON)
-        assertTrue("School days: lessons 08:50–15:30; study periods Tue 14:35–15:30; break 10:45–11:15;" in text, text)
+        assertTrue("School days: lessons 08:50–15:30.\n" in text, text)
     }
 
     @Test

@@ -70,7 +70,7 @@ internal fun DeleteAfterUse(checked: Boolean, onChange: (Boolean) -> Unit) {
 
 /**
  * [uri], a picture picked, copied into [into] as it is, its EXIF note with it, so it's turned upright and shrunk as a camera's is
- * ([com.thomaswcode.decrastination.block.PhotoChecks.shrink]); whether there's one there now.
+ * ([com.thomaswcode.decrastination.block.PhotoFiles.shrink]); whether there's one there now.
  */
 internal fun copyPicked(context: Context, uri: Uri, into: File): Boolean = runCatching {
     // Its folder made here, as the camera's path makes it: a cache cleared since leaves none.

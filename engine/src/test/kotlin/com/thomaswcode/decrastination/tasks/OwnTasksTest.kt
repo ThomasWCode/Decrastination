@@ -123,15 +123,15 @@ class OwnTasksTest {
         rule(guitar)
         h.ownTasks.rollWeeks()
         h.ownTasks.rollWeeks()
-        // A Monday's rule: the whole of it, this week and next.
-        assertEquals(listOf("2026-10-19" to 180, "2026-10-26" to 180), weeks().map { it.weekly!!.week to it.effortMin })
+        // A Monday's rule: the whole of it, this week's alone, next week's made on its Monday (Q181).
+        assertEquals(listOf("2026-10-19" to 180), weeks().map { it.weekly!!.week to it.effortMin })
         // Taken back with nothing done: they go, and made again with it, they come back.
         h.instructions.deleteInstruction("weekly-g")
         h.ownTasks.rollWeeks()
         assertEquals(emptyList(), weeks())
         rule(guitar)
         h.ownTasks.rollWeeks()
-        assertEquals(2, weeks().size)
+        assertEquals(1, weeks().size)
     }
 
     @Test
@@ -139,11 +139,7 @@ class OwnTasksTest {
         val guitar = WeeklyRule("g", "Guitar practice", 180, setAt = h.clock.now())
         rule(guitar)
         h.ownTasks.rollWeeks()
-        val (first, next) = weeks()
-        h.ownTasks.deleteOwnTask(next.id)
-        h.ownTasks.rollWeeks()
-        assertEquals(listOf(first.id), weeks().map { it.id })
-        assertEquals(listOf(next.weekly), h.stores.tasks.value.weeksDeleted)
+        val first = weeks().single()
         h.stores.tasks.update { s -> s.copy(tasks = s.tasks.map { if (it.id == first.id) it.copy(workedMin = 60) else it }) }
         h.clock.time = Fixtures.at("2026-10-26T07:00")
         h.ownTasks.rollWeeks()
@@ -152,7 +148,14 @@ class OwnTasksTest {
         assertEquals(60, closed.workedMin)
         h.ownTasks.reopenOwnTask(first.id)
         assertEquals(Status.Missed, weeks().single { it.id == first.id }.status)
-        // The week deleted isn't made again; the one after it is.
+        // The new week's deleted: it isn't made again; the one after it is, on its Monday.
+        val next = weeks().single { it.isOpen }
+        h.ownTasks.deleteOwnTask(next.id)
+        h.ownTasks.rollWeeks()
+        assertEquals(listOf(first.id), weeks().map { it.id })
+        assertEquals(listOf(next.weekly), h.stores.tasks.value.weeksDeleted)
+        h.clock.time = Fixtures.at("2026-11-02T07:00")
+        h.ownTasks.rollWeeks()
         assertEquals(listOf("2026-11-02"), weeks().filter { it.isOpen }.map { it.weekly!!.week })
     }
 
@@ -161,8 +164,8 @@ class OwnTasksTest {
         h.ownTasks.start()
         rule(WeeklyRule("g", "Guitar practice", 180, setAt = h.clock.now()))
         val until = System.currentTimeMillis() + 5_000
-        while (weeks().size < 2 && System.currentTimeMillis() < until) delay(10)
-        assertEquals(2, weeks().size)
+        while (weeks().isEmpty() && System.currentTimeMillis() < until) delay(10)
+        assertEquals(1, weeks().size)
     }
 
     private companion object {

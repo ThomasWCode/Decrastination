@@ -99,8 +99,6 @@ class Sync(
     private val scope: CoroutineScope,
     private val syncer: Syncer,
     private val ports: SyncPorts,
-    /** The plan kept for the minute let go, the calendar it was made from changed ([com.thomaswcode.decrastination.block.Focus.forgetPlan]). */
-    private val forgetPlan: () -> Unit,
     /** The calendar watched for changes, once it may be read ([com.thomaswcode.decrastination.calendar.CalendarWriter.watchCalendar]). */
     private val watchCalendar: () -> Unit,
     /**
@@ -110,8 +108,6 @@ class Sync(
     private val askAboutEvent: suspend (key: String, title: String, day: String, start: Long, answers: List<String>) -> Unit,
     /** His questions about the events named a key settled ([com.thomaswcode.decrastination.felix.Conversation.settleEvent]). */
     private val settleEvent: suspend (String) -> Unit,
-    /** The plan made again ([com.thomaswcode.decrastination.plan.PlanWatcher.poke]). */
-    private val replan: () -> Unit,
     /** A source's note where its status shows it ([Syncer.note]), or, once the two keep in step by commands, sent as one. */
     private val noteSource: suspend (Source, String) -> Unit = { source, note -> syncer.note(source, note) },
 ) {
@@ -122,14 +118,12 @@ class Sync(
     fun syncNow(sources: Set<Source>? = null) = ports.syncNow(sources)
 
     /**
-     * The calendar's busy time and per-day loads, as last read and judged: the calendar as the
-     * planner counts it, from its last read. A plan made before that read is dropped with it.
+     * The calendar's busy time and per-day loads, as last read and judged: what Felix is told of it, from its last read.
      */
     @Volatile
     var calendarTime: EventJudge.Time = EventJudge.Time(emptyList(), emptyMap(), emptyList())
         private set(value) {
             field = value
-            forgetPlan()
             calendarState.value = value
         }
 
@@ -138,8 +132,8 @@ class Sync(
 
     /**
      * Whether [calendarTime] says what the calendar holds: once it's been read in this process, or can't be read at all (no
-     * permission, so nothing in it's to be planned by); not the nothing it starts from, nor a first read that failed. The server
-     * plans by it once the phone sends commands, so only this is sent as what's seen, and what it last had stands meanwhile.
+     * permission, so nothing in it's to be told); not the nothing it starts from, nor a first read that failed. The server
+     * tells Felix of it once the phone sends commands, so only this is sent as what's seen, and what it last had stands meanwhile.
      */
     val calendarKnown: StateFlow<Boolean> get() = known
 
@@ -212,7 +206,7 @@ class Sync(
     private val asking = HashSet<String>()
 
     /**
-     * Reads the calendar, judges it for the planner, and asks about what it can't judge. What's said in Felix's name of it is said
+     * Reads the calendar, judges it, and asks about what it can't judge. What's said in Felix's name of it is said
      * once the calendar's let go, as it goes as a command once the phone sends them, and a command being applied can be waiting to
      * read the calendar again meanwhile (a source read's after-work does): asked for under the lock, it would wait on that command.
      * An event's on record as asked once its question is ([eventAsked]), so one not asked, stopped first, is asked the next time.
@@ -289,26 +283,18 @@ class Sync(
      * calendars picked, Anki's settings, and the Teams widget's list.
      */
     fun start(calendarChanges: Flow<Unit>) {
-        // A change in the calendar: read again, and the plan made again, so a slot you've moved or
-        // deleted in the calendar written to (which isn't read) is seen (NF-07). The app's own write
-        // brings one replan more, which writes nothing.
+        // A change in the calendar: read again (NF-07).
         scope.launch {
-            calendarChanges.debounce(CALENDAR_QUIET_MS).collect {
-                refreshCalendar()
-                replan()
-            }
+            calendarChanges.debounce(CALENDAR_QUIET_MS).collect { refreshCalendar() }
         }
         // Your instructions' answers about events changed (one laid or taken back here, or pulled from the server, which lays
-        // them once the phone sends commands): the calendar's judged again with them and the plan made again, as nothing
+        // them once the phone sends commands): the calendar's judged again with them, as nothing
         // else here reads the calendar for an instruction the server laid, and the event's sheet already shows its answer.
         // Against what the last read judged with, not the store's first value nor the last seen here, so a change made before this
         // watch began counts too, and one taken back while a read judged with it isn't missed.
         scope.launch {
             instructions.state.map { InstructionRules.eventAnswers(it.applied) }.collect { answers ->
-                if (judgedWith != null && answers != judgedWith) {
-                    refreshCalendar()
-                    replan()
-                }
+                if (judgedWith != null && answers != judgedWith) refreshCalendar()
             }
         }
         // The calendar written to, or those not read, changed (NF-07, DX-13): the calendar's read again.

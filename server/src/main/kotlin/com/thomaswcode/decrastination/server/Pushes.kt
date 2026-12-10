@@ -116,7 +116,6 @@ class Pushes(private val db: Database, private val scope: CoroutineScope, privat
 
     companion object {
         const val FELIX = PushView.FELIX
-        const val SLOTS = PushView.SLOTS
         const val TIMER = PushView.TIMER
         private val KNOWN = PushView.CHANNELS.map { it.key }.toSet()
 

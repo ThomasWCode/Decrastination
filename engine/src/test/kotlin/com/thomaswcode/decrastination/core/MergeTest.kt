@@ -302,14 +302,11 @@ class MergeTest {
         // the deck is read again with 25 left: 20 and 5, 12 minutes, not 12 less the session's 9.
         fun deck(vararg steps: Pair<String, Int>) =
             Fetched(sourceId = "deck:1", title = "Deck", kind = Kind.Homework, derived = true, dueAt = t0 + 10 * DAY, subSteps = steps.map { SubStep(it.first, it.second) })
-        fun planned(task: TaskItem) = Planner.plan(Planner.Input(listOf(task), t0 + 2, ZoneId.of("Europe/London"), Settings())).ordered.sumOf { it.minutes }
         val stored = Merge.apply(emptyList(), Source.Anki, listOf(deck("20 new cards" to 9, "20 new cards" to 9, "5 new cards" to 3)), t0).tasks
         val studied = stored.map { t -> t.copy(workedMin = 9, subSteps = t.subSteps.mapIndexed { i, s -> if (i == 0) s.copy(done = true) else s }) }
         val read = Merge.apply(studied, Source.Anki, listOf(deck("20 new cards" to 9, "5 new cards" to 3)), t0 + 1).tasks.single()
         assertEquals(9, read.stepsWorkedMin)
-        assertEquals(12, planned(read))
-        // A session stopped early on the new steps still comes off them.
-        assertEquals(8, planned(read.copy(workedMin = 13)))
+        assertEquals(listOf(9, 3), read.plannedStepMinutes(1.0))
         // Done and then listed again (a task a source can reopen), a new round starts from nothing.
         val reopenable = read.copy(derived = false, status = Status.Done, doneAt = t0 + 3)
         val again = Merge.apply(listOf(reopenable), Source.Anki, listOf(deck("20 new cards" to 9).copy(derived = false)), t0 + 4).tasks.single()

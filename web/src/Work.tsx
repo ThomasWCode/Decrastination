@@ -83,29 +83,10 @@ function Column({ group, only, open }: { group: TaskGroup; only: string | null; 
 function Folded({ view, only, open }: { view: WorkView; only: string | null; open: Open }) {
   // Each fold is of one source's too, where one is chosen.
   const mine = <T extends { source: string }>(items: T[]) => items.filter((item) => only === null || item.source === only);
-  const notPlanned = mine(view.notPlanned);
   const hidden = mine(view.hidden);
   const finished = mine(view.finished);
   return (
     <div className="folded">
-      {notPlanned.length > 0 ? (
-        <details>
-          <summary>
-            Not planned <span className="count">{notPlanned.length}</span>
-          </summary>
-          <ul>
-            {notPlanned.map((gap) => (
-              <li key={gap.id} className="task">
-                <button className="title" onClick={() => open(gap.id)}>
-                  {gap.title}
-                </button>
-                <span className="minutes">{gap.minutes}</span>
-                <span className="line">{gap.why}</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      ) : null}
       {hidden.length > 0 ? (
         <details>
           <summary>
