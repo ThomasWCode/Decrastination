@@ -132,7 +132,7 @@ Tried on the phone on 10 Dec 2026:
 - That file decrypted with the key to a zlib-compressed SQLite database, whose `message` table has `key_id`, `chat_row_id`, `from_me`, `timestamp` and `text_data`. AES-GCM and inflate are in Android's own libraries.
 - A whole database is written about every six days, with small `msgstore-increment-N` files each night between.
 
-Stage 0 answered the rest ([below](#what-stage-0-found)): the app reads the folder with all-files access, and decrypts a backup itself. Whether the nightly increments decrypt the same way waits on the first written since the key was chosen: if not, the backup is up to six days late and the screen reader carries more.
+Stage 0 answered the rest ([below](#what-stage-0-found)): the app reads the folder with all-files access, and decrypts a backup itself, the nightly increments too. An increment isn't a database but the changes since the backup before, its messages in WhatsApp's own protobuf. So the backup is a day late at most only if the app reads the increments as well as the whole database, which stage 4 does.
 
 The key stays on the phone, in the app's encrypted settings, and the phone sends up only what the server lacks. The server says which is the newest message it holds from a backup, the provisional rows left out: they reach it through the day and are newer than any backup, so counting them would have the phone send nothing and the day's messages dropped with nothing in their place. The phone sends every message after that from the backup it has read; the server keeps them all (Q184). So a server that has lost its messages, or been rebuilt without them, is sent them all again at the phone's next read, with no cursor of the phone's own to move back.
 
@@ -186,7 +186,15 @@ Tried on 10 Dec 2026, on the phone with a test build installed and taken off aga
 - the key: HMAC-SHA256 of the 64-digit key under 32 zero bytes, then HMAC-SHA256 of `backup encryption` and a byte `1` under that;
 - the end: a full backup ends with an MD5 of everything before it, after the GCM tag; the tools read a file whose last 16 bytes aren't that as a multi-file backup, its last 16 bytes the tag.
 
-**The increments.** Every increment on the phone is still `.crypt14`, written before the key was chosen: the first `.crypt15` one is the next night's. Whether it decrypts the same way is said here once it's been tried.
+**The increments.** The first `.crypt15` increment came the next night, at 02:13 (`msgstore-increment-1.db.crypt15`, 19 KB). It decrypts exactly as the whole backup does: the same key and header, and an MD5 at the end. The Python copy of the test build's steps gave the same bytes as the PC's tools. Inside is a zip, not a database:
+
+- `messages.bin`: every message added or changed since the backup before, as one length-prefixed protobuf. Its layout is WhatsApp Web's history sync (`HistorySync`, each message a `WebMessageInfo`), as open-source clients such as whatsmeow define it. Each chat comes with its JID. Each message has its key (the chat, whether it's yours, and WhatsApp's id, the database's `key_id`), its row's `_id`, its time in seconds and its status. Its content is plain text (field 1), text with a quote or a link (6), a document (7) or an edit (12, naming the message it replaces).
+- a JSON file for each table's rows changed or deleted: receipts, chats, calls, contacts' ids and others. `deletedMessages_1.json` lists the `_id`s of messages deleted.
+- `header.json`: what each file holds, and how many messages the database holds with the increment applied.
+
+This one held the 41 messages since the whole backup at 10:51 and two older ones changed, 43 in all. The whole backup's 40,671 messages and the 41 make the header's 40,712. Its one deleted id was a message written and deleted between the two.
+
+So a backup, as this plan uses the word, is the newest whole database with every increment since applied in order. Each increment adds, replaces and deletes rows by their `_id`. Whether each holds only the changes since the one before, or all since the whole database, wasn't seen: the `.crypt14` ones' sizes rise and fall, which suggests the first. Read in order, either gives the same rows. WhatsApp publishes no schema for the protobuf. The fields above are read by their numbers, as this increment held them.
 
 **WhatsApp's screen (A-6).** `FocusService` as it's configured hears WhatsApp already: its content changes come from every app, and nothing filters them by package. About 160 events came in a minute of use. WhatsApp marks no view as sensitive to accessibility (`isAccessibilityDataSensitive`), so the service needs no `isAccessibilityTool` flag to see them. What it sees:
 
