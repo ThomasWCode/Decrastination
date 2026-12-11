@@ -132,10 +132,7 @@ Tried on the phone on 10 Dec 2026:
 - That file decrypted with the key to a zlib-compressed SQLite database, whose `message` table has `key_id`, `chat_row_id`, `from_me`, `timestamp` and `text_data`. AES-GCM and inflate are in Android's own libraries.
 - A whole database is written about every six days, with small `msgstore-increment-N` files each night between.
 
-Not yet known, and stage 0's to find out:
-
-- whether the nightly increments decrypt the same way: if not, the backup is up to six days late and the screen reader carries more;
-- whether the app can read `Android/media/com.whatsapp/WhatsApp/Databases` with all-files access. The shell can; the app's own user, without the permission, sees the folder as empty.
+Stage 0 answered the rest ([below](#what-stage-0-found)): the app reads the folder with all-files access, and decrypts a backup itself, the nightly increments too. An increment isn't a database but the changes since the backup before, its messages in WhatsApp's own protobuf. So the backup is a day late at most only if the app reads the increments as well as the whole database, which stage 4 does.
 
 The key stays on the phone, in the app's encrypted settings, and the phone sends up only what the server lacks. The server says which is the newest message it holds from a backup, the provisional rows left out: they reach it through the day and are newer than any backup, so counting them would have the phone send nothing and the day's messages dropped with nothing in their place. The phone sends every message after that from the backup it has read; the server keeps them all (Q184). So a server that has lost its messages, or been rebuilt without them, is sent them all again at the phone's next read, with no cursor of the phone's own to move back.
 
@@ -176,6 +173,44 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
+
+## What stage 0 found
+
+Tried on 10 Dec 2026, on the phone with a test build installed and taken off again, and from this PC; nothing of it was kept.
+
+**The backup folder (A-6).** With all-files access (`MANAGE_EXTERNAL_STORAGE`, granted over adb for the test; an app asks for it with Android's `ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION` page), the app lists `Android/media/com.whatsapp/WhatsApp/Databases` and reads its files; without it, the folder is there and lists empty. The grant didn't restart the app, so the focus service ran on through it.
+
+**Decrypting on the phone.** The test build decrypted the full backup itself, with Android's own `Cipher` (AES-GCM) and `Inflater`, in under a second for 11 MB, to a database of the same size and counts as the PC's tools gave; the same steps in Python on the PC gave the same bytes. What it took:
+
+- the header: a length byte, a `1` byte when the backup holds a features table, then a protobuf (`BackupPrefix`) whose field 3 holds the IV in its own field 1;
+- the key: HMAC-SHA256 of the 64-digit key under 32 zero bytes, then HMAC-SHA256 of `backup encryption` and a byte `1` under that;
+- the end: a full backup ends with an MD5 of everything before it, after the GCM tag; the tools read a file whose last 16 bytes aren't that as a multi-file backup, its last 16 bytes the tag.
+
+**The increments.** The first `.crypt15` increment came the next night, at 02:13 (`msgstore-increment-1.db.crypt15`, 19 KB). It decrypts exactly as the whole backup does: the same key and header, and an MD5 at the end. The Python copy of the test build's steps gave the same bytes as the PC's tools. Inside is a zip, not a database:
+
+- `messages.bin`: every message added or changed since the backup before, as one length-prefixed protobuf. Its layout is WhatsApp Web's history sync (`HistorySync`, each message a `WebMessageInfo`), as open-source clients such as whatsmeow define it. Each chat comes with its JID. Each message has its key (the chat, whether it's yours, and WhatsApp's id, the database's `key_id`), its row's `_id`, its time in seconds and its status. Its content is plain text (field 1), text with a quote or a link (6), a document (7) or an edit (12, naming the message it replaces).
+- a JSON file for each table's rows changed or deleted: receipts, chats, calls, contacts' ids and others. `deletedMessages_1.json` lists the `_id`s of messages deleted.
+- `header.json`: what each file holds, and how many messages the database holds with the increment applied.
+
+This one held the 41 messages since the whole backup at 10:51 and two older ones changed, 43 in all. The whole backup's 40,671 messages and the 41 make the header's 40,712. Its one deleted id was a message written and deleted between the two.
+
+So a backup, as this plan uses the word, is the newest whole database with every increment since applied in order. Each increment adds, replaces and deletes rows by their `_id`. Whether each holds only the changes since the one before, or all since the whole database, wasn't seen: the `.crypt14` ones' sizes rise and fall, which suggests the first. Read in order, either gives the same rows. WhatsApp publishes no schema for the protobuf. The fields above are read by their numbers, as this increment held them.
+
+**WhatsApp's screen (A-6).** `FocusService` as it's configured hears WhatsApp already: its content changes come from every app, and nothing filters them by package. About 160 events came in a minute of use. WhatsApp marks no view as sensitive to accessibility (`isAccessibilityDataSensitive`), so the service needs no `isAccessibilityTool` flag to see them. What it sees:
+
+- a chat (`com.whatsapp.Conversation`): its name (`conversation_contact_name`); each message a `conversation_row_text` holding its text (`message_text`, 489 characters the longest seen), its time (`date`, hours and minutes) and, only on one of yours, its ticks (`status`), which is how yours are told from theirs; the day between them (`conversation_row_date_divider`); calls (`conversation_row_call_log`) and reactions as rows of their own;
+- the chat list (`com.whatsapp.home.ui.HomeActivity`): each chat's name, last message and time (`conversations_row_contact_name`, `single_msg_tv`, `conversations_row_date`), and on some rows a `msg_from_tv` not looked into;
+- a locked chat asks to be unlocked first (`ChatLockRequestAuthInterstitialActivity`), and is read like any other once it's open;
+- what you send appears as a new row with its ticks; the tap on Send came with no view id.
+
+Not tried: a group chat's rows (whose sender's name is on each message), a photo's caption, and a message long enough to be cut with *Read more*.
+
+**A draft in Gmail by IMAP (A-8).** With the app password the server holds: `APPEND` to the folder with the `\Drafts` special use, flagged `\Draft`, a reply to a starred conversation by its `In-Reply-To` and `References`, addressed to you alone. Gmail put it in that conversation (the same `X-GM-THRID`), and it opened in Gmail as a draft to edit, inside the conversation. Labelled `\Trash`, then expunged from the Trash by its UID, it was gone for good. `ImapClient` can't send one today: it writes each command as one line and waits for no `+` from the server, which a message's literal needs. Stage 3 adds that.
+
+**The PC as a client (A-9).** The PC claimed a code made on the Phone page, as a phone does, and with its token read every view and the whole state, and heard `GET /api/events` (the revision, then a heartbeat every 25 seconds). It was refused what's the website's alone: the devices, the credentials, a pairing code. Revoked on the Phone page, it's marked so on the box. Two things stage 3 has to change, as the server takes every device for a phone (`Client.Phone`):
+
+- **Freshness.** The website's "From the phone … ago" is the newest contact of any device (`Devices.lastSeen`), so a worker saying it's there each minute would hide a phone that's gone quiet. During the test it said "just now", when the phone's last contact was five minutes before.
+- **What a phone alone may do.** A worker's token would pass for a phone's on the routes only a phone uses: a seed, the switch, Firebase's id, the parent code, a task's photo. And the time zone the server keeps is whatever a device says in `X-Zone`. So a device has a kind, given at its pairing.
 
 ## What could go wrong
 
