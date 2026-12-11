@@ -110,8 +110,9 @@ class Focus(
     }
 
     /**
-     * The step of [taskId] at [index], still [title], to do again (Felix unticks it, or undoes his tick), with the minutes
-     * it kept back on the steps after it. With [reopen], one of your own, or one done by its tick (NF-06), that its tick
+     * The step of [taskId] at [index], still [title], to do again (Felix unticks it, or undoes his tick), keeping the minutes
+     * timed on it ([com.thomaswcode.decrastination.core.SubStep.timedMin]), so they aren't shared out to the steps after it
+     * and are its own again at its next tick. With [reopen], one of your own, or one done by its tick (NF-06), that its tick
      * finished is open again with it to do, in the one write, so it isn't finished again at once. Says whether it was.
      */
     suspend fun untickBlock(taskId: String, index: Int, title: String, reopen: Boolean = false): Boolean {
@@ -123,7 +124,7 @@ class Focus(
                     val opens = reopen && !t.isOpen && (t.source == Source.Own || t.tickDone) && t.status == Status.Done
                     if (!t.isOpen && !opens) return@map t
                     unticked = true
-                    val steps = t.subSteps.mapIndexed { j, s -> if (j == index) s.copy(done = false, byHand = false, timedMin = 0) else s }
+                    val steps = t.subSteps.mapIndexed { j, s -> if (j == index) s.copy(done = false, byHand = false) else s }
                     if (opens) t.copy(status = Status.Open, doneAt = null, subSteps = steps) else t.copy(subSteps = steps)
                 },
             )

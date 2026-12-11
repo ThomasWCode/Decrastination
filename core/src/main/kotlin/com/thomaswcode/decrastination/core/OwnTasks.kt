@@ -127,12 +127,12 @@ object OwnTaskRules {
     )
 
     /**
-     * [task], done, open again: its minutes worked stay. One with every step ticked has its last open
-     * again: something's left, or it would be finished again at once.
+     * [task], done, open again: its minutes worked stay, and each step's timed minutes with them. One with every step
+     * ticked has its last open again: something's left, or it would be finished again at once.
      */
     fun reopened(task: TaskItem): TaskItem {
         val steps = if (task.subSteps.isNotEmpty() && task.subSteps.all { it.done }) {
-            task.subSteps.mapIndexed { i, s -> if (i == task.subSteps.lastIndex) s.copy(done = false, byHand = false, timedMin = 0) else s }
+            task.subSteps.mapIndexed { i, s -> if (i == task.subSteps.lastIndex) s.copy(done = false, byHand = false) else s }
         } else {
             task.subSteps
         }
@@ -287,9 +287,9 @@ object OwnTaskRules {
             steps.isNotEmpty() -> steps.sumOf { it.minutes }
             else -> task.minutes
         }
-        // A step done and gone takes its worked minutes with it: the plan counts a done step's out of
-        // the worked time, so left in it they'd come off the steps still to do.
-        val gone = old.subSteps.withIndex().filter { it.index !in matched && it.value.done }.sumOf { (_, s) -> if (s.byHand) s.timedMin else s.minutes }
+        // A step gone takes its worked minutes with it, as a step's are counted out of the worked time
+        // ([unspentMin]): a done one's, and one to do's own timer's. Left in it, they'd come off the steps still to do.
+        val gone = old.subSteps.withIndex().filter { it.index !in matched }.sumOf { (_, s) -> if (!s.done || s.byHand) s.timedMin else maxOf(s.minutes, s.timedMin) }
         return old.copy(
             workedMin = (old.workedMin - gone).coerceAtLeast(0),
             title = task.title.trim().take(MAX_TITLE),

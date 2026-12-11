@@ -234,6 +234,21 @@ class FocusTest {
     }
 
     @Test
+    fun `a step unticked keeps the minutes timed on it, so the next step ticked keeps its own and its own tick again keeps them`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 50, steps = listOf(SubStep("Q1-5", 30), SubStep("Q6-10", 20))))) }
+        focus.startTimer("teams:sheet", 0)
+        clock.time += 50 * 60_000L
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        assertTrue(focus.untickBlock("teams:sheet", 0, "Q1-5"))
+        assertEquals(50, stored("teams:sheet").subSteps[0].timedMin)
+        focus.tickBlock("teams:sheet", 1, "Q6-10")
+        assertEquals(70, WeeklyRules.doneMin(stored("teams:sheet")))
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        assertEquals(listOf(50, 0), stored("teams:sheet").subSteps.map { it.timedMin })
+        assertEquals(70, WeeklyRules.doneMin(stored("teams:sheet")))
+    }
+
+    @Test
     fun `a step's own minutes from several runs of its timer are all its, and another step's are that one's`() = runTest {
         tasks.update { it.copy(tasks = listOf(task("sheet", effort = 50, steps = listOf(SubStep("Q1-5", 30), SubStep("Q6-10", 20))))) }
         focus.startTimer("teams:sheet", 0)
