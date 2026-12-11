@@ -145,6 +145,8 @@ class Focus(
     /** Work a source confirmed done: a record in the log, once per completion however often it's offered. */
     suspend fun onCompleted(completed: List<TaskItem>) {
         if (completed.isEmpty()) return
+        // A timer still running on one of them stopped first, its minutes counted to the close, so the record has them.
+        session.value.timer?.takeIf { t -> t.running && completed.any { it.id == t.taskId } }?.let { stopTimer() }
         val now = clock.now()
         // What was worked on it: as stored, where it's still this completion; once it has reopened (its minutes
         // started again), as the completion had it.
@@ -247,12 +249,20 @@ class Focus(
 
     /**
      * The minutes [t] ran by [end] counted on its task (weekly work's are counted so, D-124), at most twice its own, so one
-     * left running overnight doesn't count the night. A task closed since is left as its completion had it.
+     * left running overnight doesn't count the night. A task closed while it ran (finished with the timer going) has them
+     * up to its close, for its completion ([onCompleted]); one closed before it started is left as it was.
      */
     private suspend fun count(t: TaskTimer, end: Long) {
-        val ran = minOf(t.ranMin(end), 2 * t.minutes)
-        if (ran <= 0) return
-        tasks.update { state -> state.copy(tasks = state.tasks.map { if (it.id == t.taskId && it.isOpen) it.copy(workedMin = it.workedMin + ran) else it }) }
+        tasks.update { state ->
+            state.copy(
+                tasks = state.tasks.map { task ->
+                    if (task.id != t.taskId) return@map task
+                    val until = if (task.isOpen) end else task.doneAt?.takeIf { it >= t.startedAt }?.let { minOf(it, end) } ?: return@map task
+                    val ran = minOf(t.ranMin(until), 2 * t.minutes)
+                    if (ran <= 0) task else task.copy(workedMin = task.workedMin + ran)
+                },
+            )
+        }
     }
 
     /** Whether what [t] is on is done: its task gone, closed or hidden (not a task, the same as another); its step gone, renamed or ticked. */

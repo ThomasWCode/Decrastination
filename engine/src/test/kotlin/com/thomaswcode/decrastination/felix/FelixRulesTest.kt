@@ -56,7 +56,10 @@ class FelixRulesTest {
     }
 
     @Test
-    fun `he looks again at his check while something waits, at the evening's minute with completions waiting, and at a retry`() {
+    fun `he looks again at his check while something waits, at the evening's minute with completions waiting, at a retry, and soon while what he could say is held`() {
+        // Held by quiet hours or a busy event, his check gone by: a look in a while, not none.
+        assertEquals(afternoon + FelixRules.WAITING_MS, FelixRules.next(FelixState(nextCheckAt = afternoon - 1, questions = listOf(question)), afternoon, LONDON))
+        assertEquals(evening + FelixRules.WAITING_MS, FelixRules.next(FelixState(assessLater = listOf(ask)), evening, LONDON))
         assertNull(FelixRules.next(FelixState(nextCheckAt = afternoon + 600_000), afternoon, LONDON))
         assertEquals(afternoon + 600_000, FelixRules.next(FelixState(nextCheckAt = afternoon + 600_000, questions = listOf(question)), afternoon, LONDON))
         assertEquals(Fixtures.at("2026-10-20T19:00"), FelixRules.next(FelixState(assessLater = listOf(ask)), afternoon, LONDON))

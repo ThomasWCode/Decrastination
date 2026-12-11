@@ -183,6 +183,20 @@ class FocusTest {
     }
 
     @Test
+    fun `a task finished while its timer runs keeps the minutes it ran to its close, on its completion too`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("essay", effort = 60))) }
+        focus.startTimer("teams:essay", null)
+        clock.time += 20 * 60_000L
+        val done = stored("teams:essay").copy(status = Status.Done, doneAt = clock.time)
+        tasks.update { it.copy(tasks = listOf(done)) }
+        clock.time += 10 * 60_000L
+        focus.onCompleted(listOf(done))
+        assertEquals(20, stored("teams:essay").workedMin)
+        assertEquals(20, log.value.completions.single().workedMin)
+        assertNull(focus.timer)
+    }
+
+    @Test
     fun `a timer's zero is told once`() = runTest {
         tasks.update { it.copy(tasks = listOf(task("sheet", effort = 30))) }
         focus.startTimer("teams:sheet", null)

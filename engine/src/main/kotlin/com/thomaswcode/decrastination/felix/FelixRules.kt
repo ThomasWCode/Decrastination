@@ -58,18 +58,24 @@ object FelixRules {
      */
     const val RETRY_MS = 5 * 60_000L
 
+    /** How soon he looks again while something he could say now waits on quiet hours or a busy event, with no other look set ([next]). */
+    const val WAITING_MS = 15 * 60_000L
+
     /** How far ahead a reminder's words are written (AC-10). */
     const val AHEAD_MS = 10 * 60_000L
 
     /**
      * When to look again (LR-03): the check he set, while there's a question or completions waiting; the evening's
      * question's minute today, with completions waiting before it; and when a message whose call didn't come back is
-     * tried again. Null with nothing ahead.
+     * tried again. With none of those ahead and something waiting he could say now (held by quiet hours or a busy
+     * event), in [WAITING_MS], so it isn't left with no look to come. Null with nothing ahead.
      */
     fun next(state: FelixState, now: Long, zone: ZoneId, toAsk: List<AssessLater> = state.assessLater): Long? {
         val waiting = state.questions.isNotEmpty() || toAsk.isNotEmpty()
         val evening = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atStartOfDay(zone).plusMinutes(COMPLETIONS_FROM_MIN.toLong()).toInstant().toEpochMilli()
             .takeIf { toAsk.isNotEmpty() }
+        val sayable = state.questions.isNotEmpty() || (toAsk.isNotEmpty() && QuietHours.minuteOfDay(now, zone) >= COMPLETIONS_FROM_MIN)
         return listOfNotNull(state.nextCheckAt?.takeIf { waiting }, evening, state.retry?.notBefore).filter { it > now }.minOrNull()
+            ?: (now + WAITING_MS).takeIf { sayable }
     }
 }
