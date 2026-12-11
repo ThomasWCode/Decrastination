@@ -37,8 +37,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
@@ -58,7 +59,9 @@ class CalendarWriterTest {
 
     @AfterTest
     fun cleanUp() {
-        scope.cancel()
+        // Waited for, as a store's write runs on past a cancel: the folder goes once nothing can write to it, so no write
+        // fails in a later test.
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         dir.deleteRecursively()
     }
 
