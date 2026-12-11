@@ -81,6 +81,7 @@ Makes the stores (through `Stores`), the gateway, the notifier, the services, th
 | **Readings** (`enrich/`) | the readings on tasks | Sync, screens |
 | **Sync** (`sync/`: `Syncer` reads the sources, `Sync` runs the phone's jobs and reads the calendar) | `tasks.json`: the tasks as sources give them, the sources' statuses (`Syncer`); the events asked about, in `calendar.json`; `gmail-writes.json` (`GmailFinishes`) and `GmailWriteWorker` | workers, screens, the Conversation's `sync` action, the finish of an email |
 | **Photos** (`block/`) | the photos folder | screens |
+| **Needs** (`needs/`) | `needs.json`: what's waiting on you in your mail, its drafts' state, how the mail was last read, whether the PC's there (D-178, D-179) | Work's section and the website, by commands; on the server `MailWork`, with what a read found and what a job answered; the Conversation's `sync` of Outlook |
 | **Learning** (`learn/`) | `log.json`, `learning.json` (the calibration) | workers, screens, the Conversation's replies |
 | **Backups** (`data/BackupService`) | the backup folder, reset copies | screens, the backup worker |
 | **Replica** and **Commands** (`sync/`, `sync/protocol/`) | `sync.json`: the pairing, the mode and what was sent; `outbox.json`: the commands on their way | `graph.act`, `ReplicaWorker`, the push service |
@@ -119,6 +120,8 @@ Small interfaces for what Android does, so services are tested without it:
 | `FelixPorts` | his notification, his look's alarm, the work that outlives what asked, a task opened where it lives | `AndroidFelixPorts` | `FelixHarness`'s |
 | `SyncPorts` | a sync as a job, the Teams widget asked, watched and its state read, the calendar read, the widget drawn | `AndroidSyncPorts` | `SyncTest`'s |
 | `GmailWriter` | the writes a finished email needs | `ImapGmailWriter`, over `ImapWriter`'s commands on the socket | a fake writer, with the commands it was sent |
+| `MailReader`, `MailDrafts` (`sources/gmail/`) | all of Gmail read for what's waiting on you, a conversation's text for a draft; a draft put where its mail is | `GmailInbox`, `GmailDrafts`, over IMAP, on the server | a fake mailbox, with the drafts it was given |
+| `Needs.Ports` | what a draft asked for and a read of the school's mail asked for set going | the server's queue (`MailWork.ports`); nothing on the phone | counters |
 
 ## The data model
 
@@ -162,6 +165,8 @@ Small interfaces for what Android does, so services are tested without it:
 ### The website and the box
 
 - **`web/`**: TypeScript strict, ESLint's flat config, vitest for units, Playwright against a test server; made-up fixtures, no personal data (D-79); comments in the same plain present tense. It holds no rule about a task or a day (D-137).
+- **The queue** (`server/WorkQueue.kt`, `server/MailWork.kt`; D-177): jobs that need thought, each holding the words it's run from, so the PC's worker and the server run the same one. A job's prompts and its answer's parser are `:engine`'s (`needs/NeedsPrompts.kt`, `NeedsAnswers.kt`), with golden copies; the queue is a table of the server's, not a store ([server.md](../spec/server.md) §The queue).
+- **`worker/`**: the PC's worker, one Python file on the standard library alone (`pystray` and Pillow only for its tray icon), with its tests beside it (`worker/tests`, a stand-in server and a stand-in Claude Code). It holds no prompt and no rule: it runs what a job gives it and sends back the answer.
 - **`deploy/`**: `compose.yaml`, `Caddyfile`, `bootstrap.sh`, the update timer and `env.production.example`, which lists every name with no secret's value.
 
 ### Tests
@@ -181,7 +186,7 @@ A cleanup PR claims to keep behaviour, and shows it three ways: every test passe
 | Where | What |
 |---|---|
 | `README.md` | what the app is, how to build and install it, where everything else is |
-| `docs/spec/` | how the app works now, one area a file: `sources.md`, `readings.md`, `calendar.md`, `blocking.md`, `felix.md` (with `felix-inputs.md`, everything Felix is sent, written by a test), `learning.md`, `storage-and-backups.md`, `privacy.md`, `sync.md`, `server.md`, `website.md`, `hosting.md`; and `requirement-ids.md`, what each id the code cites asks of the app |
+| `docs/spec/` | how the app works now, one area a file: `sources.md`, `readings.md`, `calendar.md`, `blocking.md`, `felix.md` (with `felix-inputs.md`, everything Felix is sent, written by a test), `learning.md`, `storage-and-backups.md`, `privacy.md`, `needs.md` (what's waiting on you in your mail, and drafts), `sync.md`, `server.md`, `website.md`, `hosting.md`; and `requirement-ids.md`, what each id the code cites asks of the app |
 | `docs/decisions.md` | your decisions, numbered (D-1…), dated, each with what it means for the code and where it applies; and what's still open for you |
 | `docs/development.md` | how changes are made, reviewed, checked on the phone and shipped; the public repository's rules |
 | `docs/plan_v4/` | the 4.x plan's record: this file, the plan's README, the stores and migrations, the questions answered |

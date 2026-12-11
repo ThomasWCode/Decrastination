@@ -99,9 +99,10 @@ Anki is read again at once when AnkiDroid leaves the screen (NF-03, `block/AnkiW
 
 ## Gmail
 
-Your starred emails, over IMAP with a Google app password (`sources/gmail/`): `imap.gmail.com:993`, TLS, the host checked against its certificate in the handshake, on the phone and on the server alike (`GmailConnection`). The address and app password are in the encrypted secrets file.
+Your starred emails, each a task, over IMAP with a Google app password (`sources/gmail/`); the rest of the mail is read too, by the server, for what's waiting on you, which is never a task ([needs.md](needs.md), D-178): `imap.gmail.com:993`, TLS, the host checked against its certificate in the handshake, on the phone and on the server alike (`GmailConnection`). The address and app password are in the encrypted secrets file.
 
-- **Read, but for one write.** `ImapClient` (`Imap.kt`) sends only `LOGIN`, `LIST`, `EXAMINE`, `UID SEARCH`, `UID FETCH` (bodies with `BODY.PEEK`) and `LOGOUT`: a read marks nothing read, moves or sends nothing. Each command is logged at debug level, the login left out. The one write, an email finished here, is `ImapWriter`'s (below).
+- **Read, but for two writes.** `ImapClient` (`Imap.kt`) sends of itself only `LOGIN`, `LIST`, `EXAMINE`, `UID SEARCH`, `UID FETCH` (bodies with `BODY.PEEK`) and `LOGOUT`: a read marks nothing read, moves or sends nothing. Each command is logged at debug level, the login left out. The writes are `ImapWriter`'s: an email finished here (below), and a draft appended to Gmail's Drafts (D-179, [needs.md](needs.md) §Drafts), for which `ImapClient` can send a command that ends in a literal (`sendLiteral`: the literal goes only once the server answers `+`, and is logged by its length alone). IMAP sends no mail.
+- **All of it, for what's waiting on you** (7.2.0, `GmailInbox`, the server's alone): All Mail's messages of the last 21 days by their flags and labels, and the text only of a conversation that may be waiting on you; a starred one is left to the read below. `EmailRules.automated` tells a machine's mail, by its sender (a no-reply address, a known notification service) or its list headers, which is never read for it.
 - **Starred only** (DX-03, `StarredConversations.list`). All Mail is found by its special use (`\All`, else a name ending `/All Mail`), examined, and searched for `FLAGGED`, Gmail's star.
 - Then every message of those conversations is listed (`X-GM-THRID`, forty a search): starred or not, yours included, drafts aside.
 - **One task per conversation**, keyed by its thread id, named by its newest message's subject. It's with the sender of the newest message that isn't yours; it's a note to self only when every message is yours (Gmail's `\Sent` label).
@@ -110,7 +111,7 @@ Your starred emails, over IMAP with a Google app password (`sources/gmail/`): `i
 - The rules read an email's dates as of the day its newest message came, not the day it's read: a date it gives before then is history, one after is kept, a deadline gone by included, so an unchanged email reads the same at every sync and its reading stays its own (`EmailRules.triage`).
 - One with a message come or gone has every envelope fetched and its text read again, whole. A new `UIDVALIDITY` reads everything afresh.
 
-Texts (`GmailSource.text`, `Mime.readable`, `GmailThreads.conversationText`):
+Texts (`MessageTexts.text` in `GmailSource.kt`, `Mime.readable`, `GmailThreads.conversationText`):
 - A message's text is its first `text/plain` part, else its HTML, found from `BODYSTRUCTURE` and fetched whole up to 200 KB; decoded, flattened, invisible padding dropped, cut to 20 000 characters.
 - A part past 200 KB whose text came short ends "[The rest of this email is too long to be read here.]" (BUG-P2-022).
 - A conversation of several is oldest first, each message headed `--- From …, YYYY-MM-DD HH:MM ---` ("From you" for yours), within 16 000 characters filled from the newest back.
