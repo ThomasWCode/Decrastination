@@ -310,6 +310,33 @@ test("a setting's saved, and comes back as saved", async ({ page }) => {
   await expect(page.getByLabel("He checks again after, if he doesn't say (minutes)")).toHaveValue(next);
 });
 
+test("how you write emails is saved, many lines as one text", async ({ page }) => {
+  await settingsPage(page, /^About you/);
+  const box = page.getByLabel(/^How you write emails/);
+  const words = `Short and plain.\nTo a teacher: Dear and their name. ${Date.now()}`;
+  await box.fill(words);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await settingsPage(page, /^About you/);
+  await expect(page.getByLabel(/^How you write emails/)).toHaveValue(words);
+});
+
+test("what's waiting on you is put away, and brought back", async ({ page }) => {
+  await page.goto("/work");
+  const need = page.getByTestId("need").filter({ hasText: "Confirm you can come on Saturday" });
+  await need.getByRole("button", { name: "Not waiting on me" }).click();
+  await expect(need).toBeHidden();
+  await page.getByText(/^Put away lately/).click();
+  await page.locator(".put-away li").filter({ hasText: "Confirm you can come on Saturday" }).getByRole("button", { name: "Bring back" }).click();
+  await expect(need).toBeVisible();
+});
+
+test("the school's mail is asked for, and waits for the PC", async ({ page }) => {
+  await page.goto("/work");
+  await page.getByRole("button", { name: "Read school mail now" }).click();
+  await expect(page.getByTestId("needs-status")).toContainText("it's read as soon as the PC is on");
+});
+
 test("Save has nothing to send till something's changed", async ({ page }) => {
   await settingsPage(page, /^Felix/);
   const save = page.getByRole("button", { name: "Save", exact: true });

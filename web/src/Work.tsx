@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 import { api, saying } from "./api";
 import { ago, useLive } from "./live";
+import { Needs } from "./Needs";
 import { NewTask } from "./NewTask";
 import { PhotoTasks } from "./PhotoTasks";
 import { TaskSheet } from "./TaskSheet";
@@ -172,6 +173,7 @@ export function WorkPage() {
         <p className="fresh">{view.asOf ? `From the phone ${ago(view.asOf)}` : "The phone hasn't sent anything yet: pair it on the Phone page."}</p>
       </header>
       {adding && view.form ? <NewTask form={view.form} close={() => setAdding(false)} /> : null}
+      {view.needs ? <Needs needs={view.needs} /> : null}
       {shown ? (
         <div className="columns">
           {groups.map((group) => (
