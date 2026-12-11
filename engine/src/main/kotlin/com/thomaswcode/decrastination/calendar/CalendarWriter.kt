@@ -110,10 +110,14 @@ class CalendarWriter(
         val versions = calendar.value.written.toSet()
         val wrote = try {
             withContext(Dispatchers.IO) {
-                val copies = provider.unmarked(id).filter { AppEvents.isCopy(id, it.title, it.description, it.start, it.end, versions) }.map { it.id }
+                val unmarked = provider.unmarked(id)
+                val copies = unmarked.filter { AppEvents.isCopy(id, it.title, it.description, it.start, it.end, versions) }.map { it.id }
+                // An event of yours with a wanted one's very title and times, there before the app wrote that version: the
+                // version isn't remembered while it's there, so no later write takes it for a copy (D-43).
+                val yours = AppEvents.yours(id, desired.map { it.desired }, unmarked, versions)
                 val diff = DeadlineEvents.diff(desired, provider.existing(id), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
                 provider.apply(id, zone, diff.inserts, diff.updates, diff.deletes + copies)
-                diff.inserts + diff.updates.map { it.second }
+                (diff.inserts + diff.updates.map { it.second }).map { AppEvents.version(id, it.title, it.start, it.end) }.filterNot { it in yours }
             }
         } catch (e: Throwable) {
             // Not written: the calendar's read again at the next write.
@@ -122,7 +126,7 @@ class CalendarWriter(
         }
         if (wrote.isNotEmpty() || was != id) {
             calendar.update { state ->
-                state.copy(written = AppEvents.remembered(state.written, wrote.map { AppEvents.version(id, it.title, it.start, it.end) }), deadlinesIn = id)
+                state.copy(written = AppEvents.remembered(state.written, wrote), deadlinesIn = id)
             }
         }
         lastWritten = id to desired

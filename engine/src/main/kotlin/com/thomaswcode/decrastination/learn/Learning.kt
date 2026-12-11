@@ -43,7 +43,7 @@ class Learning(
     /** Whether the server makes the week's record, the phone keeping in step by commands (D-142). */
     private val byServer: () -> Boolean = { false },
     /** Felix's note on the week, once its record is kept (D-176, [com.thomaswcode.decrastination.felix.Looks.week]). */
-    private val noteWeek: suspend (now: Long) -> Unit = {},
+    private val noteWeek: suspend (week: LocalDate, now: Long) -> Unit = { _, _ -> },
 ) {
     /** Held through a week's record, whoever started it: what's said to have had one is only known at its end, and the tidy is a paid call. */
     private val reviewing = Mutex()
@@ -96,7 +96,7 @@ class Learning(
             return
         }
         // His note on it (D-176): changes no setting and learns nothing.
-        runCatching { noteWeek(now) }.onFailure { Log.w(Log.TAG, "Felix's note on the week failed", it) }
+        runCatching { noteWeek(LocalDate.parse(week), now) }.onFailure { Log.w(Log.TAG, "Felix's note on the week failed", it) }
     }
 
     /**

@@ -118,6 +118,14 @@ class DailyTest {
         assertEquals("due soon: 2 things", title)
         assertEquals(listOf("Late sheet, overdue since Thu 8 Oct, 09:00", "Moments Prep, due Fri 9 Oct, 21:00"), lines)
         assertEquals("nothing due today or tomorrow", Briefing.summary(emptyList(), now, LONDON).first)
+        // Six hours of work due next Wednesday, untouched: past its start-by day, Thursday, and named (D-173).
+        val project = task("Project", "2026-10-14T09:00").copy(sourceEffortMin = 360)
+        assertEquals(
+            "nothing due today or tomorrow; 1 to start" to listOf("not started: Project, due Wed 14 Oct, 09:00, start by Thu 8 Oct"),
+            Briefing.summary(listOf(project), now, LONDON),
+        )
+        // Due soon as well: named once, as due soon.
+        assertEquals("due soon: 1 thing", Briefing.summary(listOf(project.copy(dueAt = Fixtures.at("2026-10-10T09:00"))), now, LONDON).first)
     }
 
     @Test

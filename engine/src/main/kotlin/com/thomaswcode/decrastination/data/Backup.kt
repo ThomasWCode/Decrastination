@@ -530,5 +530,6 @@ object Backups {
         checkIns = (current.checkIns + imported.checkIns).distinctBy { it.weekOf }.sortedBy { it.at },
         reviews = (current.reviews + imported.reviews).distinctBy { it.at }.sortedBy { it.at },
         weeks = (current.weeks + imported.weeks).distinctBy { it.week }.sortedBy { it.week },
+        sessions = (current.sessions + imported.sessions).distinctBy { it.taskId to it.startedAt }.sortedBy { it.startedAt },
     ).trimmed(now)
 }

@@ -282,8 +282,8 @@ class Looks(
     /**
      * The morning's message (LR-04): his sentence or two on what's due, whole, as the briefing,
      * with no list beside it (D-65), so it has [FelixAnswers.MAX_MORNING]
-     * characters. False, the list going instead in the app's words, with nothing due today or tomorrow and
-     * nothing overdue, Claude off or resting, no answer within [MORNING_MS], or an empty one. It sets no check.
+     * characters. False, the list going instead in the app's words, with nothing due today or tomorrow,
+     * nothing overdue and nothing past its start-by day untouched (D-173), Claude off or resting, no answer within [MORNING_MS], or an empty one. It sets no check.
      */
     suspend fun morning(now: Long = clock.now()): Boolean {
         if (byServer()) return false
@@ -292,13 +292,14 @@ class Looks(
 
     private suspend fun writingMorning(now: Long): Boolean = writing.withLock {
         val open = tasks.value.tasks
-        if (FelixPrompts.dueSoon(open, now, clock.zone()).isEmpty()) return@withLock false
+        val late = WeekNote.lateStarts(open, calibration(), now, clock.zone())
+        if (FelixPrompts.dueSoon(open, now, clock.zone()).isEmpty() && late.isEmpty()) return@withLock false
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock false
         val settings = this.settings.value
         val profile = this.profile(now)
         val user = FelixPrompts.describe(
             FelixPrompts.Reason.Morning, null, chat.value.messages, null, now, clock.zone(), reminders = remindersToday(now), tasks = open,
-            lateStarts = WeekNote.lateStarts(open, calibration(), now, clock.zone()), timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now),
+            lateStarts = late, timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now),
         )
         // Asked in the app's scope, not the briefing's: past [MORNING_MS] the briefing goes without
         // it, and the call, paid for, comes back and is counted all the same.
@@ -314,24 +315,25 @@ class Looks(
     }
 
     /**
-     * His note on the week (D-176), at its record on Sunday evening (or one made midweek, of the week so far, D-123): what was
-     * finished against its due day, then what's due next week with the day to start each by. Where he can't write it (Claude
+     * His note on the week from [monday] (D-176), at its record on Sunday evening (or one made midweek, of the week so far, or
+     * after midnight, of the week before, D-123): what was finished in it against its due day, then what's due the week after
+     * with the day to start each by. Where he can't write it (Claude
      * off, no answer), the same in the app's words ([WeekNote.appWords]), so every week has one. Not on the phone while the
      * server writes his messages (D-142).
      */
-    suspend fun week(now: Long = clock.now()) {
+    suspend fun week(monday: LocalDate, now: Long = clock.now()) {
         if (byServer()) return
-        val written = runCatching { writingWeek(now) }.onFailure { Log.w(Log.TAG, "Felix's note on the week failed", it) }.getOrDefault(false)
-        if (!written) outbox.send(ChatMessage(Ids.next(), Speaker.Felix, WeekNote.appWords(log.value.completions, tasks.value.tasks, calibration(), now, clock.zone()), now, kind = MessageKind.Week, byApp = true))
+        val written = runCatching { writingWeek(monday, now) }.onFailure { Log.w(Log.TAG, "Felix's note on the week failed", it) }.getOrDefault(false)
+        if (!written) outbox.send(ChatMessage(Ids.next(), Speaker.Felix, WeekNote.appWords(log.value.completions, tasks.value.tasks, calibration(), monday, now, clock.zone()), now, kind = MessageKind.Week, byApp = true))
     }
 
-    private suspend fun writingWeek(now: Long): Boolean = writing.withLock {
+    private suspend fun writingWeek(monday: LocalDate, now: Long): Boolean = writing.withLock {
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock false
         val zone = clock.zone()
         val open = tasks.value.tasks
         val user = FelixPrompts.describe(
             FelixPrompts.Reason.Week, null, chat.value.messages, null, now, zone, tasks = open,
-            finished = WeekNote.finished(log.value.completions, now, zone), ahead = WeekNote.ahead(open, calibration(), now, zone),
+            finished = WeekNote.finished(log.value.completions, monday, zone), ahead = WeekNote.ahead(open, calibration(), monday, now, zone),
             timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now),
         )
         val settings = this.settings.value

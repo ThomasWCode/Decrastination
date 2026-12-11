@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.core.SourceValues
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.CompletionRecord
+import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -17,6 +18,7 @@ import kotlin.test.assertTrue
 class WeekNoteTest {
     /** Sunday 25 Oct 2026, 21:00: the week is Monday 19 to Sunday 25, the next Monday 26 to Sunday 1 Nov. */
     private val now = Fixtures.at("2026-10-25T21:00")
+    private val monday = LocalDate.parse("2026-10-19")
 
     private fun done(title: String, due: String?, at: String, hard: Boolean = true) = CompletionRecord(
         taskId = "teams:$title", title = title, source = Source.Teams, kind = Kind.Homework, estimateMin = 30, workedMin = 0,
@@ -43,8 +45,17 @@ class WeekNoteTest {
                 "Reading, no deadline, done Wed 21 Oct",
                 "Essay, due Fri 23 Oct, 09:00, done Thu 22 Oct: on time",
             ),
-            WeekNote.finished(completions, now, LONDON),
+            WeekNote.finished(completions, monday, LONDON),
         )
+    }
+
+    @Test
+    fun `a record made after midnight, or on the Monday, is of the week before, and looks to the week just begun`() {
+        val late = Fixtures.at("2026-10-26T00:30")
+        val tasks = listOf(task("Quiz", "2026-10-27T08:30"), task("Later", "2026-11-03T09:00"))
+        assertEquals(3, WeekNote.finished(completions + done("Monday's", null, "2026-10-26T00:10", hard = false), monday, LONDON).size)
+        assertEquals(listOf("Quiz, due Tue 27 Oct, 08:30, start by Mon 26 Oct"), WeekNote.ahead(tasks, Calibration(), monday, late, LONDON))
+        assertEquals("the week: 3 finished, 1 of 2 by their deadline", WeekNote.appWords(completions, tasks, Calibration(), monday, late, LONDON).lines().first())
     }
 
     @Test
@@ -55,7 +66,7 @@ class WeekNoteTest {
         )
         assertEquals(
             listOf("Quiz, due Tue 27 Oct, 08:30, start by Mon 26 Oct", "Project, due Fri 30 Oct, 23:59, start by Mon 26 Oct"),
-            WeekNote.ahead(tasks, Calibration(), now, LONDON),
+            WeekNote.ahead(tasks, Calibration(), monday, now, LONDON),
         )
     }
 
@@ -71,7 +82,7 @@ class WeekNoteTest {
 
     @Test
     fun `his week's message is told both lists, and nothing of them on another reason`() {
-        val week = FelixPrompts.describe(FelixPrompts.Reason.Week, null, emptyList(), null, now, LONDON, finished = WeekNote.finished(completions, now, LONDON), ahead = emptyList())
+        val week = FelixPrompts.describe(FelixPrompts.Reason.Week, null, emptyList(), null, now, LONDON, finished = WeekNote.finished(completions, monday, LONDON), ahead = emptyList())
         assertTrue("Reason: Week" in week, week)
         assertTrue("Finished this week: Sheet, due Tue 20 Oct, 08:30, done Wed 21 Oct: late; " in week, week)
         assertTrue("Due next week: nothing" in week, week)
@@ -82,11 +93,11 @@ class WeekNoteTest {
     @Test
     fun `in the app's words, the week in a line and what's due next, five lines at most`() {
         val tasks = (1..6).map { task("Sheet $it", "2026-10-2${6 + it % 3}T09:00") }
-        val words = WeekNote.appWords(completions, tasks, Calibration(), now, LONDON).lines()
+        val words = WeekNote.appWords(completions, tasks, Calibration(), monday, now, LONDON).lines()
         assertEquals("the week: 3 finished, 1 of 2 by their deadline", words.first())
         assertEquals(WeekNote.LINES, words.size)
         assertEquals("due next week:", words[1])
         assertEquals("and 4 more", words.last())
-        assertEquals(listOf("the week: 0 finished", "nothing due next week"), WeekNote.appWords(emptyList(), emptyList(), Calibration(), now, LONDON).lines())
+        assertEquals(listOf("the week: 0 finished", "nothing due next week"), WeekNote.appWords(emptyList(), emptyList(), Calibration(), monday, now, LONDON).lines())
     }
 }

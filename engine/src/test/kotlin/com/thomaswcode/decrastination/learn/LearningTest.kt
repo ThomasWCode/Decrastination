@@ -84,11 +84,11 @@ class LearningTest {
             stores.memory.update { Memories.expired(it, stores.tasks.value.tasks.associateBy { t -> t.id }, now) }
         },
         byServer = { byServer },
-        noteWeek = { notes += it },
+        noteWeek = { week, now -> notes += week to now },
     )
 
-    /** When Felix's note on the week was asked for. */
-    private val notes: MutableList<Long> = Collections.synchronizedList(mutableListOf())
+    /** Felix's note on the week as it was asked for: the week's Monday, and when. */
+    private val notes: MutableList<Pair<LocalDate, Long>> = Collections.synchronizedList(mutableListOf())
 
     private val week = Daily.checkInWeek(clock.now(), LONDON, stores.settings.value.checkInMin)
 
@@ -117,7 +117,7 @@ class LearningTest {
         assertTrue(stores.chat.value.messages.isEmpty())
         assertTrue(stores.log.value.weeks.any { it.week == week }, "the week's totals kept")
         // Felix's note on it asked for once it's kept (D-176), by the stand-in here.
-        assertEquals(listOf(clock.now()), notes)
+        assertEquals(listOf(LocalDate.parse(week) to clock.now()), notes)
         // Had its review: the evening's, if due, makes no second, nor a second note.
         learning.review(ifDue = true)
         assertEquals(1, stores.log.value.reviews.size)

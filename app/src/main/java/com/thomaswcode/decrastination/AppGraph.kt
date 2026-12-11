@@ -391,7 +391,7 @@ class AppGraph private constructor(context: Context) : Owners {
     )
 
     /** The morning: what the night held back, and his message on the day ([Briefing]). */
-    val briefing: Briefing = Briefing(tasks, runtime, clock, notifier, { sync.refreshCalendar() }, looks, conversation, byServer = sendsCommands)
+    val briefing: Briefing = Briefing(tasks, runtime, clock, notifier, { sync.refreshCalendar() }, looks, conversation, byServer = sendsCommands, calibration = { stores.learning.value.calibration })
 
     /**
      * Your instructions ([Instructions]): written and read by Claude, or quick changes of yours; applied,
@@ -480,7 +480,7 @@ class AppGraph private constructor(context: Context) : Owners {
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
         byServer = sendsCommands,
-        noteWeek = { now -> looks.week(now) },
+        noteWeek = { week, now -> looks.week(week, now) },
     )
 
     init {

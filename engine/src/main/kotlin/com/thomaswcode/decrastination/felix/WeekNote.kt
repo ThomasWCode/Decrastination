@@ -30,10 +30,9 @@ object WeekNote {
     /** The Monday of the week [now] is in. */
     fun monday(now: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
-    /** The work finished this week to [now], the latest [MOST]: each with its due day and whether it was in by it. */
-    fun finished(completions: List<CompletionRecord>, now: Long, zone: ZoneId): List<String> {
-        val from = monday(now, zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        return completions.filter { it.doneAt in from..now }.sortedBy { it.doneAt }.takeLast(MOST).map { c ->
+    /** The work finished in the week from [monday], the latest [MOST]: each with its due day and whether it was in by it. */
+    fun finished(completions: List<CompletionRecord>, monday: LocalDate, zone: ZoneId): List<String> =
+        inWeek(completions, monday, zone).sortedBy { it.doneAt }.takeLast(MOST).map { c ->
             val done = Instant.ofEpochMilli(c.doneAt).atZone(zone).format(DAY)
             val due = c.dueAt
             c.title + when {
@@ -42,11 +41,17 @@ object WeekNote {
                 else -> ", due ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}, done $done: late"
             }
         }
+
+    /** Of [completions], those of the week from [monday]: the week a record is of, whenever it's made (D-123). */
+    private fun inWeek(completions: List<CompletionRecord>, monday: LocalDate, zone: ZoneId): List<CompletionRecord> {
+        val from = monday.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = monday.plusWeeks(1).atStartOfDay(zone).toInstant().toEpochMilli()
+        return completions.filter { it.doneAt in from until to }
     }
 
-    /** The open work due next week (its Monday to its Sunday), the soonest [MOST]: each with when it's due and its start-by day. */
-    fun ahead(tasks: List<TaskItem>, calibration: Calibration, now: Long, zone: ZoneId): List<String> {
-        val next = monday(now, zone).plusWeeks(1)
+    /** The open work due the week after the one from [monday] (its Monday to its Sunday), the soonest [MOST]: each with when it's due and its start-by day. */
+    fun ahead(tasks: List<TaskItem>, calibration: Calibration, monday: LocalDate, now: Long, zone: ZoneId): List<String> {
+        val next = monday.plusWeeks(1)
         return tasks.filter { it.isOpen && !it.hidden }.mapNotNull { t -> (t.deadlineAt(now) ?: t.dueAt)?.let { t to it } }
             .filter { (_, due) -> Instant.ofEpochMilli(due).atZone(zone).toLocalDate().let { !it.isBefore(next) && it.isBefore(next.plusWeeks(1)) } }
             .sortedBy { it.second }.take(MOST)
@@ -63,16 +68,15 @@ object WeekNote {
         }
 
     /**
-     * The note in the app's words where he can't write it (Claude off, no answer): the week's work finished and how much of it
-     * was in by its deadline, then what's due next week with its start-by days, [LINES] lines at most.
+     * The note in the app's words where he can't write it (Claude off, no answer): the work finished in the week from [monday]
+     * and how much of it was in by its deadline, then what's due the week after with its start-by days, [LINES] lines at most.
      */
-    fun appWords(completions: List<CompletionRecord>, tasks: List<TaskItem>, calibration: Calibration, now: Long, zone: ZoneId): String {
-        val from = monday(now, zone).atStartOfDay(zone).toInstant().toEpochMilli()
-        val done = completions.filter { it.doneAt in from..now }
+    fun appWords(completions: List<CompletionRecord>, tasks: List<TaskItem>, calibration: Calibration, monday: LocalDate, now: Long, zone: ZoneId): String {
+        val done = inWeek(completions, monday, zone)
         val dated = done.filter { it.dueAt != null && it.hardDeadline }
         val onTime = dated.count { it.doneAt <= it.dueAt!! }
         val head = "the week: ${done.size} finished" + if (dated.isNotEmpty()) ", $onTime of ${dated.size} by their deadline" else ""
-        val ahead = ahead(tasks, calibration, now, zone)
+        val ahead = ahead(tasks, calibration, monday, now, zone)
         if (ahead.isEmpty()) return "$head\nnothing due next week"
         // Its head and "due next week:", then what fits of the rest, the last line saying how many more there are where they don't.
         val room = LINES - 2

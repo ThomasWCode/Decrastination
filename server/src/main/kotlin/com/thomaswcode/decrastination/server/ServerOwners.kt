@@ -278,7 +278,7 @@ class ServerOwners(
         resets = { backups.resets.get() },
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
-        noteWeek = { now -> looks.week(now) },
+        noteWeek = { week, now -> looks.week(week, now) },
     )
 
     /**
@@ -339,7 +339,7 @@ class ServerOwners(
     override suspend fun eventAsked(key: String) = Unit
 
     /** The morning, its calendar what the phone last sent. */
-    val briefing: Briefing = Briefing(stores.tasks, stores.runtime, clock, NoNotices, readCalendar = {}, looks, conversation)
+    val briefing: Briefing = Briefing(stores.tasks, stores.runtime, clock, NoNotices, readCalendar = {}, looks, conversation, calibration = { stores.learning.value.calibration })
 
     override val sources: Syncer get() = syncer
 

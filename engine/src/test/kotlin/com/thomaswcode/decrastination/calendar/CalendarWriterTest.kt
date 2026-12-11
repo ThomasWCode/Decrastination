@@ -132,6 +132,21 @@ class CalendarWriterTest {
     }
 
     @Test
+    fun `an event of yours with a deadline's very title and times, there first, is never taken for a copy`() = runBlocking {
+        settings.value = Settings(calendarWriteId = 7)
+        val day = Instant.parse("2026-10-21T00:00:00Z").toEpochMilli()
+        val yours = calendar.add(null, Desired("", "DUE TODAY: Essay", "Teams. Due Wed 21 Oct.", day, day + 86_400_000L, allDay = true))
+        tasks.value = TaskState(listOf(task("a", "2026-10-21T23:59")))
+        writer.writeDeadlines()
+        assertEquals(3, deadlines().size)
+        // Written again, its task renamed: yours is still there, its version never remembered.
+        tasks.value = TaskState(listOf(task("a", "2026-10-21T23:59", title = "Essay on energy")))
+        writer.writeDeadlines()
+        assertEquals(listOf(yours), calendar.events.filter { it.uri == null }.map { it.id })
+        assertTrue(AppEvents.version(7, "DUE TODAY: Essay", day, day + 86_400_000L) !in versions.value.written)
+    }
+
+    @Test
     fun `another calendar picked has the events taken out of the one before and written to it, and none picked writes nothing`() = runBlocking {
         settings.value = Settings(calendarWriteId = 7)
         tasks.value = TaskState(listOf(task("a", "2026-10-21T23:59")))

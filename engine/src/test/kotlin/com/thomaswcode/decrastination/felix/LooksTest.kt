@@ -19,6 +19,7 @@ import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.learn.CheckIn
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.test.AfterTest
@@ -117,7 +118,7 @@ class LooksTest {
             it.copy(tasks = listOf(TaskItem(id = "teams:quiz", source = Source.Teams, sourceId = "quiz", title = "Quiz", dueAt = Fixtures.at("2026-10-27T08:30"), kind = Kind.Homework, sourceEffortMin = 60, firstSeenAt = now, lastSeenAt = now)))
         }
         felix.answers("""{"texts":["essay in late but in","quiz tuesday, start it monday"],"send":2,"replies":[],"nextCheckMin":null,"memories":[]}""")
-        felix.looks.week()
+        felix.looks.week(LocalDate.parse("2026-10-19"))
         val asked = felix.server.takeRequest().body.readUtf8()
         assertTrue("Reason: Week" in asked, asked)
         assertTrue("Finished this week: Essay, due Mon 19 Oct, 09:00, done Mon 19 Oct: late" in asked, asked)
@@ -128,14 +129,27 @@ class LooksTest {
     }
 
     @Test
+    fun `the morning is written for work past its start-by day untouched, with nothing due soon (D-173)`() = runBlocking {
+        // Due next Monday, ten hours of it: its start-by day was Friday, and nothing's done.
+        stores.tasks.update {
+            it.copy(tasks = listOf(TaskItem(id = "teams:project", source = Source.Teams, sourceId = "project", title = "Project", dueAt = Fixtures.at("2026-10-26T09:00"), kind = Kind.Homework, sourceEffortMin = 600, firstSeenAt = now, lastSeenAt = now)))
+        }
+        felix.answers("""{"texts":["morning","the project wants starting"],"send":2,"replies":[],"nextCheckMin":null,"memories":[]}""")
+        assertTrue(felix.looks.morning())
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Past the day to start by, nothing done yet: Project, due Mon 26 Oct, 09:00, start by Fri 16 Oct" in asked, asked)
+        assertEquals(MessageKind.Morning, stores.chat.value.messages.single().kind)
+    }
+
+    @Test
     fun `with Claude off, his note on the week is in the app's words, and none on the phone while the server writes it`() = runBlocking {
         felix.byServer = true
         felix.failFast()
-        felix.looks.week()
+        felix.looks.week(LocalDate.parse("2026-10-19"))
         assertTrue(stores.chat.value.messages.isEmpty())
         felix.byServer = false
         stores.settings.update { it.copy(aiEnabled = false) }
-        felix.looks.week()
+        felix.looks.week(LocalDate.parse("2026-10-19"))
         val message = stores.chat.value.messages.single()
         assertEquals(MessageKind.Week to true, message.kind to message.byApp)
         assertEquals("the week: 0 finished\nnothing due next week", message.text)
