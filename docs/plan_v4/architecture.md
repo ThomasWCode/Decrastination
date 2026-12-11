@@ -87,7 +87,7 @@ Makes the stores (through `Stores`), the gateway, the notifier, the services, th
 
 `model.json` (Claude's month) is the gateway's; `runtime.json` has no owner of its own: the notifier, the graph's start, the focus service, the briefing and the daily alarms each write their part.
 
-Each service is a class in the package that holds its concern; `AnkiWatch` and `Briefing`, smaller, are built the same way. All are in `:engine`. Felix's has a package of its own, `felix/`: the service (`Conversation`), his looks (`Looks`), his rules, how he feels (`Mood`, D-119), prompts and caller, the check-in's flow, the chat's prompts, answers, rounds and reader, the outbox and his words (`FelixWords`), the replies' routing (`Replies`), his notification and his port to Android (`FelixPorts`), and the receiver and workers that carry a reply or a look.
+Each service is a class in the package that holds its concern; `AnkiWatch` and `Briefing`, smaller, are built the same way. All are in `:engine`. Felix's has a package of its own, `felix/`: the service (`Conversation`), his looks (`Looks`), his rules, prompts and caller, the check-in's flow, the chat's prompts, answers, rounds and reader, the outbox and his words (`FelixWords`), the replies' routing (`Replies`), his notification and his port to Android (`FelixPorts`), and the receiver and workers that carry a reply or a look.
 
 ## The platform
 
@@ -187,7 +187,7 @@ A cleanup PR claims to keep behaviour, and shows it three ways: every test passe
 | `docs/plan_v4/` | the 4.x plan's record: this file, the plan's README, the stores and migrations, the questions answered |
 | `docs/plan_web/README.md` | the website's plan's record: what was built otherwise than planned, its W-numbers and questions, what's still open |
 | `docs/astra-review-4.3.13/`, `docs/astra-review-29-10-26/` | the reviews of 4.3.13 and 4.9.1, and what became of each finding |
-| `docs/felix-feedback/` | Felix's rated messages, as the app stores them, read to tune his prompts (D-119) |
+| `docs/felix-feedback/` | Felix's rated messages, as the app stores them, read to tune his prompts (D-120) |
 
 Nothing else: the old plans, reviews, findings and per-release notes were deleted once their decisions and still-true facts had moved, and there's no change log or history folder; git's tags and the PR descriptions hold what changed when.
 
