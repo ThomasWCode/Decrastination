@@ -349,6 +349,27 @@ fun TaskItem.remaining(multiplier: Double): Double {
     return minOf(bySource, started - workedMin)
 }
 
+/**
+ * Of the minutes worked on [this] ([TaskItem.workedMin]), those no done step has taken yet, at the steps' pace
+ * ([stepMultiplier]): a step ticked by hand took what it kept ([SubStep.timedMin]), one done otherwise its own length; the
+ * source's own steps' minutes ([TaskItem.stepsWorkedMin]) are left out. Never below 0.
+ */
+fun TaskItem.unspentMin(stepMultiplier: Double): Double {
+    val taken = subSteps.filter { it.done }.sumOf { if (it.byHand) it.timedMin.toDouble() else it.minutes * stepMultiplier }
+    return (workedMin - stepsWorkedMin - taken).coerceAtLeast(0.0)
+}
+
+/**
+ * What's left of [this] in minutes, as the widget shows it and a timer on the whole task runs: with steps, the smaller of
+ * [remaining] and its steps still to do at their pace ([TaskItem.plannedStepMinutes]) less the minutes worked that no done
+ * step has taken ([unspentMin]); with none, [remaining].
+ */
+fun TaskItem.left(multiplier: Double, stepMultiplier: Double): Double {
+    if (subSteps.isEmpty()) return remaining(multiplier)
+    val open = plannedStepMinutes(stepMultiplier).filterIndexed { i, _ -> !subSteps[i].done }.sum()
+    return minOf(remaining(multiplier), open - unspentMin(stepMultiplier))
+}
+
 /** Whether it was finished more than [Merge.KEEP_FINISHED_MS] ago: kept then as its record alone ([trimmed]). */
 fun TaskItem.longFinished(now: Long): Boolean = !isOpen && now - (doneAt ?: lastSeenAt) >= Merge.KEEP_FINISHED_MS
 

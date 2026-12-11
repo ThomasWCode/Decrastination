@@ -237,6 +237,17 @@ class SqliteBackendTest {
     }
 
     @Test
+    fun `a store no build keeps is let go at the first start, and a start after takes no revision for it`() {
+        backend.write("protection.json", 1, """{"armedAt":5}""")
+        val dir = Files.createTempDirectory("server").toFile()
+        Stores(backend, SecretStore(File(dir, "secrets.bin"), Plain))
+        assertEquals("{}", backend.read("protection.json"))
+        val revision = db.currentRevision()
+        Stores(backend, SecretStore(File(dir, "secrets.bin"), Plain))
+        assertEquals(revision, db.currentRevision())
+    }
+
+    @Test
     fun `a store emptied already takes no new revision for being emptied again`() {
         val db = Database(":memory:")
         val backend = SqliteBackend(db)

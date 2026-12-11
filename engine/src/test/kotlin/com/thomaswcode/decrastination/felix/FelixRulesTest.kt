@@ -2,12 +2,14 @@ package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
+import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.AssessLater
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.FelixQuestion
 import com.thomaswcode.decrastination.core.FelixRetry
 import com.thomaswcode.decrastination.core.FelixState
 import com.thomaswcode.decrastination.core.MessageKind
+import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.felix.FelixPrompts.Reason
 import kotlin.test.Test
@@ -56,10 +58,23 @@ class FelixRulesTest {
     }
 
     @Test
-    fun `he looks again at his check while something waits, at the evening's minute with completions waiting, at a retry, and soon while what he could say is held`() {
-        // Held by quiet hours or a busy event, his check gone by: a look in a while, not none.
-        assertEquals(afternoon + FelixRules.WAITING_MS, FelixRules.next(FelixState(nextCheckAt = afternoon - 1, questions = listOf(question)), afternoon, LONDON))
-        assertEquals(evening + FelixRules.WAITING_MS, FelixRules.next(FelixState(assessLater = listOf(ask)), evening, LONDON))
+    fun `quiet hours end the next morning from before midnight, that morning after it, and not at all outside them`() {
+        val settings = Settings()
+        assertEquals(Fixtures.at("2026-10-21T07:00"), QuietHours.endsAt(Fixtures.at("2026-10-20T23:00"), LONDON, settings))
+        assertEquals(Fixtures.at("2026-10-21T07:00"), QuietHours.endsAt(Fixtures.at("2026-10-21T03:00"), LONDON, settings))
+        assertNull(QuietHours.endsAt(afternoon, LONDON, settings))
+    }
+
+    @Test
+    fun `he looks again at his check while something waits, at the evening's minute with completions waiting, at a retry, and as what holds him back lifts`() {
+        // Held by quiet hours or a busy event, his check gone by: a look as it lifts, not none.
+        val lifts = afternoon + 3_600_000
+        assertEquals(lifts, FelixRules.next(FelixState(nextCheckAt = afternoon - 1, questions = listOf(question)), afternoon, LONDON, heldUntil = lifts))
+        assertNull(FelixRules.next(FelixState(nextCheckAt = afternoon - 1, questions = listOf(question)), afternoon, LONDON))
+        assertEquals(evening + 3_600_000, FelixRules.next(FelixState(assessLater = listOf(ask)), evening, LONDON, heldUntil = evening + 3_600_000))
+        // The evening's completions asked about today: nothing to say now, so the next evening's minute, not the lifting.
+        val asked = listOf(FelixRules.Sent(Reason.Completions.name, evening - 60_000))
+        assertEquals(Fixtures.at("2026-10-21T19:00"), FelixRules.next(FelixState(assessLater = listOf(ask)), evening, LONDON, sent = asked, heldUntil = evening + 3_600_000))
         assertNull(FelixRules.next(FelixState(nextCheckAt = afternoon + 600_000), afternoon, LONDON))
         assertEquals(afternoon + 600_000, FelixRules.next(FelixState(nextCheckAt = afternoon + 600_000, questions = listOf(question)), afternoon, LONDON))
         assertEquals(Fixtures.at("2026-10-20T19:00"), FelixRules.next(FelixState(assessLater = listOf(ask)), afternoon, LONDON))

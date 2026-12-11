@@ -604,6 +604,16 @@ class Looks(
         return ask(caller, FelixRules.Trigger(FelixPrompts.Reason.Reminder), moment, interactive = false, task = task, reminder = r.text, notes = notes)
     }
 
-    /** His next look, by alarm: the phone may be asleep through the service's ticks. */
-    private fun arm(now: Long) = ports.armLook(FelixRules.next(chat.value.felix, now, clock.zone()))
+    /**
+     * His next look, by alarm: the phone may be asleep through the service's ticks. What holds him back now lifts at quiet
+     * hours' end, else the busy event's; nothing does while Claude's off, as he has no voice then.
+     */
+    private fun arm(now: Long) {
+        val zone = clock.zone()
+        val conversation = chat.value
+        val held = QuietHours.endsAt(now, zone, settings.value) ?: calendarTime().busy.filter { now >= it.start && now < it.end }.maxOfOrNull { it.end }
+        ports.armLook(
+            FelixRules.next(conversation.felix, now, zone, sent = FelixRules.sent(conversation.messages, dayStart(now)), heldUntil = held.takeIf { gateway.claudeKey() != null }),
+        )
+    }
 }

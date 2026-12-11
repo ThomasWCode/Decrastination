@@ -7,7 +7,8 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WallClock
-import com.thomaswcode.decrastination.core.remaining
+import com.thomaswcode.decrastination.core.left
+import com.thomaswcode.decrastination.core.unspentMin
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.JsonStore
@@ -79,6 +80,8 @@ class Focus(
         if (step != null && !step.done && step.title == title) {
             session.value.timer?.takeIf { it.running && it.taskId == taskId && it.stepIndex == index && it.step == title }?.let { stopTimer() }
         }
+        // A timer running on the whole task: what it's run so far, as its count will have it.
+        val onTask = session.value.timer?.takeIf { it.running && it.taskId == taskId && it.stepIndex == null }?.let { minOf(it.ranMin(clock.now()), 2 * it.minutes) } ?: 0
         var ticked = false
         tasks.update { state ->
             state.copy(
@@ -88,11 +91,11 @@ class Focus(
                     if (step == null || step.done || step.title != title) return@map t
                     ticked = true
                     // The timed minutes not yet taken up by its other steps were worked on this one
-                    // (the timer stopped, then the step ticked): it keeps them, up to its length, so they
-                    // aren't taken off the next step as well.
+                    // (the timer stopped, then the step ticked), with those of a timer running on the whole
+                    // task so far, which are counted on it later: it keeps them, up to its length, so they
+                    // aren't taken off the next step as well, nor counted again as the step's own.
                     val multiplier = learning.value.calibration.stepMultiplierFor(t)
-                    val taken = t.subSteps.filter { it.done }.sumOf { if (it.byHand) it.timedMin.toDouble() else it.minutes * multiplier }
-                    val spare = (t.workedMin - t.stepsWorkedMin - taken).roundToInt().coerceAtLeast(0)
+                    val spare = (t.unspentMin(multiplier) + onTask).roundToInt()
                     val kept = minOf(spare, (step.minutes * multiplier).roundToInt())
                     t.copy(subSteps = t.subSteps.mapIndexed { j, s -> if (j == index) s.copy(done = true, byHand = true, timedMin = kept) else s })
                 },
@@ -206,7 +209,7 @@ class Focus(
         val task = tasks.value.tasks.firstOrNull { it.id == taskId && it.isOpen && !it.hidden } ?: return null
         val step = stepIndex?.let { i -> task.subSteps.getOrNull(i)?.takeIf { !it.done } ?: return null }
         val minutes = stepIndex?.let { task.plannedStepMinutes(learning.value.calibration.stepMultiplierFor(task)).getOrNull(it) }
-            ?: task.remaining(learning.value.calibration.multiplierFor(task)).roundToInt()
+            ?: task.left(learning.value.calibration.multiplierFor(task), learning.value.calibration.stepMultiplierFor(task)).roundToInt()
         val made = TaskTimer(
             taskId = taskId,
             stepIndex = stepIndex,
@@ -217,15 +220,19 @@ class Focus(
         )
         val was = session.value.timer
         if (was?.let { it.running && it.taskId == taskId && it.stepIndex == stepIndex } == true) return was
-        was?.takeIf { it.running }?.let { count(it, now) }
-        return session.update { it.copy(timer = made) }.timer
+        // The one it replaces claimed in the write that replaces it, then counted, so nothing at the same moment counts it too.
+        var replaced: TaskTimer? = null
+        val started = session.update { state -> replaced = state.timer?.takeIf { it.running }; state.copy(timer = made) }.timer
+        replaced?.let { count(it, now) }
+        return started
     }
 
     /** The running timer stopped by hand at [now], its minutes counted on its task, kept with its stop till the next Start; false where none runs. */
     suspend fun stopTimer(now: Long = clock.now()): Boolean {
-        val running = session.value.timer?.takeIf { it.running } ?: return false
-        count(running, now)
-        session.update { state -> state.timer?.takeIf { it.running && it.startedAt == running.startedAt }?.let { state.copy(timer = it.copy(stoppedAt = now)) } ?: state }
+        // Claimed in the write that stops it, then counted, so a settle or a Start at the same moment can't count it too.
+        var stopped: TaskTimer? = null
+        session.update { state -> state.timer?.takeIf { it.running }?.let { stopped = it; state.copy(timer = it.copy(stoppedAt = now)) } ?: state.also { stopped = null } }
+        count(stopped ?: return false, now)
         return true
     }
 
@@ -241,9 +248,11 @@ class Focus(
      * minutes counted first. Whether it ended one.
      */
     suspend fun settleTimer(): Boolean {
-        val done = session.value.timer?.takeIf(::timerDone) ?: return false
+        // Claimed in the write that clears it, then a running one counted, so a stop at the same moment can't count it too.
+        var ended: TaskTimer? = null
+        session.update { state -> state.timer?.takeIf(::timerDone)?.let { ended = it; state.copy(timer = null) } ?: state.also { ended = null } }
+        val done = ended ?: return false
         if (done.running) count(done, clock.now())
-        session.update { state -> if (state.timer?.startedAt == done.startedAt) state.copy(timer = null) else state }
         return true
     }
 

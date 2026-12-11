@@ -104,7 +104,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         openSetupIfAsked(intent)
-        if (intent.hasExtra(EXTRA_TAB)) askedTab.value = intent.getIntExtra(EXTRA_TAB, 0)
+        if (intent.hasExtra(EXTRA_TAB)) askedTab.value = intent.getIntExtra(EXTRA_TAB, 0).coerceIn(TABS.indices)
         intent.getStringExtra(EXTRA_TASK)?.let { askedTask.value = it }
     }
 

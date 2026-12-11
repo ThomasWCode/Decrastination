@@ -110,9 +110,11 @@ class Stores(
     private val json = listOf(tasks, settings, runtime, session, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites)
 
     init {
-        // The stores no build keeps now let go, with their copies, at every start: nothing reads them (docs/plan_assistant, stage 1).
-        GONE.forEach { if (backend.holds(it)) backend.delete(it, "{}") }
-        backend.letGoOfCopies { it in GONE }
+        // The stores no build keeps now let go, with their copies, at the start that finds one holding anything: nothing reads
+        // them (docs/plan_assistant, stage 1). The server keeps a deleted store as "{}", so a start after finds nothing to let go.
+        val held = GONE.filter { backend.holds(it) && backend.read(it) != "{}" }
+        held.forEach { backend.delete(it, "{}") }
+        if (held.isNotEmpty()) backend.letGoOfCopies { it in GONE }
     }
 
     /**

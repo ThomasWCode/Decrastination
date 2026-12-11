@@ -48,10 +48,11 @@ import androidx.glance.text.TextStyle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TimerAlarms
-import com.thomaswcode.decrastination.core.remaining
+import com.thomaswcode.decrastination.core.left
 import com.thomaswcode.decrastination.ui.Colours
 import com.thomaswcode.decrastination.ui.MainActivity
 import com.thomaswcode.decrastination.ui.OpenTaskActivity
+import kotlin.math.roundToInt
 
 /**
  * What's due, on the home screen (stage 1 of docs/plan_assistant, Q182): the open tasks by their due day, the overdue first
@@ -81,7 +82,7 @@ class NextWidget : GlanceAppWidget() {
             val tasks by graph.tasks.state.collectAsState()
             val session by graph.stores.session.state.collectAsState()
             val learning by graph.stores.learning.state.collectAsState()
-            val model = WidgetModel.from(tasks, graph.clock.now(), graph.clock.zone(), session.timer) { it.remaining(learning.calibration.multiplierFor(it)).toInt() }
+            val model = WidgetModel.from(tasks, graph.clock.now(), graph.clock.zone(), session.timer) { it.left(learning.calibration.multiplierFor(it), learning.calibration.stepMultiplierFor(it)).roundToInt() }
             // The app's lilac ([com.thomaswcode.decrastination.ui.Colours], D-150), as the app has it.
             GlanceTheme(colors = ColorProviders(light = Colours.Light, dark = Colours.Dark)) { Content(model) }
         }

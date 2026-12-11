@@ -12,6 +12,7 @@ import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
+import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.ChatMigration
@@ -43,6 +44,8 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 
 /** What's blocked, steps ticked, completions recorded and the timer on a task or a step (D-112), on temporary stores. */
@@ -193,6 +196,40 @@ class FocusTest {
         focus.onCompleted(listOf(done))
         assertEquals(20, stored("teams:essay").workedMin)
         assertEquals(20, log.value.completions.single().workedMin)
+        assertNull(focus.timer)
+    }
+
+    @Test
+    fun `a step ticked while a timer runs on its whole task keeps what it's run so far, so the week counts it once`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 90, steps = listOf(SubStep("Q1-5", 30), SubStep("Q6-10", 60))))) }
+        focus.startTimer("teams:sheet", null)
+        clock.time += 30 * 60_000L
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        assertEquals(30, stored("teams:sheet").subSteps[0].timedMin)
+        clock.time += 60 * 60_000L
+        focus.stopTimer()
+        assertEquals(90, stored("teams:sheet").workedMin)
+        assertEquals(90, WeeklyRules.doneMin(stored("teams:sheet")))
+    }
+
+    @Test
+    fun `a timer on a task with steps runs what its steps still to do leave, less the minutes no tick has taken`() = runTest {
+        val steps = listOf(SubStep("Q1-5", 30, done = true, byHand = true), SubStep("Q6-10", 30, done = true, byHand = true), SubStep("Q11-15", 30))
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 90, steps = steps).copy(workedMin = 10))) }
+        assertEquals(20, focus.startTimer("teams:sheet", null)?.minutes)
+    }
+
+    @Test
+    fun `a stop and a settle at the same moment count the run once`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("essay", effort = 60))) }
+        focus.startTimer("teams:essay", null)
+        clock.time += 20 * 60_000L
+        tasks.update { it.copy(tasks = it.tasks.map { t -> t.copy(status = Status.Done, doneAt = clock.time) }) }
+        coroutineScope {
+            launch { focus.stopTimer() }
+            launch { focus.settleTimer() }
+        }
+        assertEquals(20, stored("teams:essay").workedMin)
         assertNull(focus.timer)
     }
 
