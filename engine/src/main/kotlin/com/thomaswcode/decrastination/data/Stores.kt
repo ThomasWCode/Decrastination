@@ -42,7 +42,7 @@ class Stores(
 
     val tasks = store("tasks.json", TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS), onWrite = TaskState::withStepIds)
 
-    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
+    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS))
     val runtime = store("runtime.json", RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
 
     /** What the phone keeps from moment to moment: the timer (Focus's). */
@@ -102,7 +102,7 @@ class Stores(
     val sync = store("sync.json", SyncState.serializer(), ::SyncState, migrations = listOf(SyncState.V2, SyncState.V3, SyncState.V4, SyncState.V5, SyncState.V6))
 
     /** The commands the server hasn't answered yet: none till the two keep in step by commands (docs/spec/sync.md). */
-    val outbox = store("outbox.json", OutboxState.serializer(), ::OutboxState, migrations = listOf(NoPlanMigration.OUTBOX))
+    val outbox = store("outbox.json", OutboxState.serializer(), ::OutboxState, migrations = listOf(NoPlanMigration.OUTBOX, DeadlinesMigration.OUTBOX))
 
     /** The writes to Gmail a finished email makes, journaled before they're made, and their receipts while their Undo stands. */
     val gmailWrites = store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore)

@@ -33,7 +33,6 @@ object FelixSettings {
         time("briefingWeekdayMin", "Morning briefing, school days", { it.briefingWeekdayMin }) { s, v -> s.copy(briefingWeekdayMin = v) },
         time("briefingWeekendMin", "Morning briefing, weekends and days off", { it.briefingWeekendMin }) { s, v -> s.copy(briefingWeekendMin = v) },
         time("checkInMin", "Sunday check-in", { it.checkInMin }) { s, v -> s.copy(checkInMin = v) },
-        time("ankiDeadlineMin", "Anki deadline", { it.ankiDeadlineMin }) { s, v -> s.copy(ankiDeadlineMin = v) },
         number("ankiTextbook", "Current German textbook", SettingsLimits.TEXTBOOK, { it.ankiTextbook }) { s, v -> s.copy(ankiTextbook = v) },
     )
 
