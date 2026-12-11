@@ -633,12 +633,12 @@ class Conversation(
         val today = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
         // Today's story and his diary, as his messages are told them (D-120): the chat's own exchanges are its turns.
         val story = Story.today(log.value.completions, messages, today.atStartOfDay(clock.zone()).toInstant().toEpochMilli(), clock.zone(), chat = true)
-        val diary = log.value.let { Story.diary(it.completions, it.checkIns, messages, today, clock.zone()) }
+        val diary = log.value.let { Story.diary(it.completions, it.checkIns, today, clock.zone()) }
         val lessons = lessons(state, now)
         val waiting = waiting(now, messages)
         return ChatPrompts.Context(
             known = ChatPrompts.context(state.tasks, time.events, applied, now, clock.zone(), settings.value.classMap, state.notSame, settings.value, learning.value.calibration, kept.notes, kept.reminders, moments, lessons, waiting),
-            today = ChatPrompts.today(now, clock.zone(), focus.timer, Mood.line(Mood.NEUTRAL), story, diary),
+            today = ChatPrompts.today(now, clock.zone(), focus.timer, story, diary),
             lessons = lessons,
             waiting = waiting.mapTo(HashSet()) { it.id },
             weekly = WeeklyRules.inForce(applied),
@@ -893,8 +893,6 @@ class Conversation(
                 from = Speaker.Felix,
                 text = reading.reply,
                 at = clock.now(),
-                // His note on how he felt, kept with it (D-119): read beside your rating of it.
-                feeling = reading.feeling,
                 // Everything on a card made as it comes (D-60), each with its Undo.
                 proposals = ChatAnswers.cards(reading, tasks.value.tasks.associateBy { it.id }, clock.zone()),
                 suggestedReplies = reading.suggestedReplies,

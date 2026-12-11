@@ -179,7 +179,6 @@ data class ChatRow(
     val rating: String = "",
     val feedback: String = "",
     val preferred: String = "",
-    val feeling: String = "",
     val unsent: List<String> = emptyList(),
     /** What he did in a line, and what went wrong, in red; whether there's more folded under it, and something wrong in that. */
     val did: String = "",
@@ -296,7 +295,6 @@ object ChatViews {
                 rating = message.rating,
                 feedback = message.feedback,
                 preferred = message.preferred,
-                feeling = message.feeling,
                 unsent = message.unsent,
                 did = line.did,
                 wrong = line.wrong,

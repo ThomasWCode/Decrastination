@@ -35,8 +35,7 @@ object Story {
 
     /**
      * Today's story from [since] (the day's start): each task finished, when, from [finished], and each message with words
-     * in [messages], his with his note on how he felt ([ChatMessage.feeling], D-119), theirs as a reply, an answer or
-     * something said in the chat; [chat] leaves the chat's own exchanges out, which its turns carry. Oldest first, the
+     * in [messages], his as he texted it, theirs as a reply, an answer or something said in the chat; [chat] leaves the chat's own exchanges out, which its turns carry. Oldest first, the
      * newest [LINES] of it.
      */
     fun today(finished: List<CompletionRecord>, messages: List<ChatMessage>, since: Long, zone: ZoneId, chat: Boolean = false): List<String> {
@@ -53,27 +52,23 @@ object Story {
                 m.replyTo != null || said.any { his -> his.from == Speaker.Felix && ChatHistory.replyOf(his, said)?.id == m.id } -> "they replied: $text"
                 m.kind == MessageKind.Chat -> "they said in the chat: $text"
                 else -> "they answered: $text"
-            } + m.feeling.takeIf { m.from == Speaker.Felix && it.isNotBlank() }?.let { " (you felt: “${cut(it)}”)" }.orEmpty()
+            }
         }
         return (done + words).sortedBy { it.first }.map { it.second }.takeLast(LINES)
     }
 
     /**
-     * His diary as of [today]: a line for each of the [DAYS] days before it with work finished in [finished] or a feeling
-     * of his, what was finished, and how he felt in his messages of that day by the levels kept on them
-     * ([ChatMessage.mood], Q103); the week before in a line; and the newest of [checkIns] from the week, in their words.
-     * Facts, for him to say his way or not at all.
+     * His diary as of [today]: a line for each of the [DAYS] days before it with work finished in [finished], what was
+     * finished; the week before in a line; and the newest of [checkIns] from the week, in their words. Facts, for him to
+     * say his way or not at all.
      */
-    fun diary(finished: List<CompletionRecord>, checkIns: List<CheckIn>, messages: List<ChatMessage>, today: LocalDate, zone: ZoneId): List<String> {
+    fun diary(finished: List<CompletionRecord>, checkIns: List<CheckIn>, today: LocalDate, zone: ZoneId): List<String> {
         fun dayOf(at: Long) = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
         val lines = mutableListOf<String>()
         for (back in DAYS downTo 1) {
             val day = today.minusDays(back.toLong())
-            val parts = listOfNotNull(
-                finished.filter { dayOf(it.doneAt) == day }.map { it.title }.distinct().takeIf { it.isNotEmpty() }?.let { "finished: " + it.joinToString(", ") },
-                felt(messages, day, zone),
-            )
-            if (parts.isNotEmpty()) lines += "${day.format(DAY).lowercase(Locale.UK)}: " + parts.joinToString("; ")
+            finished.filter { dayOf(it.doneAt) == day }.map { it.title }.distinct().takeIf { it.isNotEmpty() }
+                ?.let { lines += "${day.format(DAY).lowercase(Locale.UK)}: finished: " + it.joinToString(", ") }
         }
         val before = finished.count { dayOf(it.doneAt) >= today.minusDays(2L * DAYS) && dayOf(it.doneAt) < today.minusDays(DAYS.toLong()) }
         if (before > 0) lines += "the week before: $before finished"
@@ -89,20 +84,6 @@ object Story {
             if (said.isNotEmpty()) lines += "their check-in, ${Instant.ofEpochMilli(c.at).atZone(zone).format(DAY).lowercase(Locale.UK)}, in their words: " + said.joinToString("; ")
         }
         return lines
-    }
-
-    /** How he felt in his messages of [day], by the levels kept on them: "you were not impressed twice", none where he was neutral. */
-    private fun felt(messages: List<ChatMessage>, day: LocalDate, zone: ZoneId): String? {
-        val levels = messages.filter { it.from == Speaker.Felix && it.mood.isNotEmpty() && Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate() == day }
-            .mapNotNull { m -> Mood.Level.entries.firstOrNull { it.name == m.mood } }
-        if (levels.isEmpty()) return null
-        return "you were " + levels.groupingBy { it }.eachCount().entries.sortedBy { it.key.ordinal }.joinToString(", ") { (level, n) ->
-            Mood.words(level) + when (n) {
-                1 -> " once"
-                2 -> " twice"
-                else -> " $n times"
-            }
-        }
     }
 
     /** [text] on one line, at most [TEXT] characters, cut at a word with an ellipsis. */

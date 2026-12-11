@@ -187,12 +187,6 @@ function Rate({ row, up, max, close }: { row: ChatRow; up: boolean; max: number;
         rated(up, words, preferred);
       }}
     >
-      {row.feeling ? (
-        <div>
-          <p className="heading">His note as he wrote it</p>
-          <p className="feeling">{row.feeling}</p>
-        </div>
-      ) : null}
       {row.unsent.length > 0 ? (
         <div>
           <p className="heading">He also wrote: tap one you'd rather have had</p>

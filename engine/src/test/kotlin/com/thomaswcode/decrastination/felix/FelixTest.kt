@@ -46,20 +46,16 @@ class FelixTest {
         // About their age, and no year of theirs said anywhere (D-120).
         assertTrue("about your age" in text && "Year" !in text, text)
         assertTrue("give three empty texts" in text)
-        // His voice in his own register, then the pairs, then the app's rules.
-        assertTrue(text.indexOf("how you text\n- one thought a text") < text.indexOf("how you feel\n") && text.indexOf("how you feel\n") < text.indexOf("the difference (made up"), text)
+        // His voice in his own register, then the pairs, then the app's rules; nothing of a mood.
+        assertTrue(text.indexOf("how you text\n- one thought a text") in 0 until text.indexOf("the difference (made up"), text)
+        assertTrue("how you feel" !in text && "fed up" !in text && "feeling" !in text, text)
     }
 
     @Test
-    fun `how he feels is said under today's story, and nothing at neutral (D-119)`() {
-        val strong = Mood.Feeling(Mood.Level.Strong, listOf("3 things gone overdue"))
-        val lines = FelixPrompts.describe(FelixPrompts.Reason.Question, null, emptyList(), "Which?", now, LONDON, feeling = strong, diary = listOf("sun 11 oct: finished: Essay")).lines()
-        // Under the story, in a person's words, with nothing of what it rests on (D-120); then the diary.
-        assertEquals(listOf("- nothing yet", "How you feel, at most: properly fed up"), lines.subList(1, 3))
+    fun `today's story comes first, then his diary (D-120)`() {
+        val lines = FelixPrompts.describe(FelixPrompts.Reason.Question, null, emptyList(), "Which?", now, LONDON, diary = listOf("sun 11 oct: finished: Essay")).lines()
+        assertEquals("- nothing yet", lines[1])
         assertEquals(listOf("Your diary:", "- sun 11 oct: finished: Essay"), lines.dropWhile { it != "Your diary:" }.take(2))
-        assertTrue(lines.none { "overdue" in it })
-        val neutral = FelixPrompts.describe(FelixPrompts.Reason.Question, null, emptyList(), "Which?", now, LONDON, feeling = Mood.NEUTRAL)
-        assertEquals(FelixPrompts.describe(FelixPrompts.Reason.Question, null, emptyList(), "Which?", now, LONDON), neutral)
     }
 
     @Test
@@ -170,11 +166,8 @@ class FelixTest {
         // No next check given: the default is the caller's (20 minutes, Q-31); three empty texts, his silence.
         assertEquals(FelixAnswer(), FelixAnswers.parse("""{"texts":["","",""],"send":1,"replies":[],"nextCheckMin":null,"memories":[]}"""))
         assertNull(FelixAnswers.parse("not JSON"))
-        // His note to himself comes first (D-119), read with the answer and kept with it, held to its room; none, empty.
-        val noted = """{"feeling":" irritated: that's two ","texts":["physics went by too"],"send":1,"replies":[],"nextCheckMin":null,"memories":[]}"""
-        assertEquals(FelixAnswer("physics went by too", feeling = "irritated: that's two"), FelixAnswers.parse(noted))
-        assertEquals(FelixAnswers.MAX_FEELING, FelixAnswers.parse("""{"feeling":"${"x".repeat(900)}","texts":["hey"],"send":1,"replies":[]}""")?.feeling?.length)
-        assertEquals("", FelixAnswers.parse("""{"texts":["hey"],"send":1,"replies":[]}""")?.feeling)
+        // A note on how he felt, from an answer of before, is read past.
+        assertEquals(FelixAnswer("physics went by too"), FelixAnswers.parse("""{"feeling":"irritated","texts":["physics went by too"],"send":1,"replies":[],"nextCheckMin":null,"memories":[]}"""))
     }
 
     @Test
@@ -203,13 +196,13 @@ class FelixTest {
     }
 
     @Test
-    fun `today's story is told in order, with what was said and his notes, and his diary a line a day (D-120)`() {
+    fun `today's story is told in order, with what was said, and his diary a line a day (D-120)`() {
         fun finished(id: String, title: String, at: String) = CompletionRecord("teams:$id", title, Source.Teams, Kind.Homework, null, 30, 0, null, 0, Fixtures.at(at))
         val today = listOf(finished("a", "Physics sheet", "2026-10-12T16:30"))
         val start = Fixtures.at("2026-10-12T00:00")
         val messages = listOf(
             ChatMessage("old", Speaker.Felix, "yesterday's", start - 3_600_000L, kind = MessageKind.Question),
-            ChatMessage("f1", Speaker.Felix, "physics done?\nhow was it", Fixtures.at("2026-10-12T16:36"), About(taskId = "teams:a", taskTitle = "Physics sheet"), kind = MessageKind.Completions, feeling = "bit puzzled"),
+            ChatMessage("f1", Speaker.Felix, "physics done?\nhow was it", Fixtures.at("2026-10-12T16:36"), About(taskId = "teams:a", taskTitle = "Physics sheet"), kind = MessageKind.Completions),
             ChatMessage("y1", Speaker.You, "about right", Fixtures.at("2026-10-12T16:40"), replyTo = "f1"),
             ChatMessage("y2", Speaker.You, "what's left for maths", Fixtures.at("2026-10-12T16:50")),
             ChatMessage("c2", Speaker.Felix, "the vectors, due friday", Fixtures.at("2026-10-12T16:51")),
@@ -218,7 +211,7 @@ class FelixTest {
         assertEquals(
             listOf(
                 "16:30 Physics sheet: finished",
-                "16:36, you texted about Physics sheet: “physics done? / how was it” (you felt: “bit puzzled”)",
+                "16:36, you texted about Physics sheet: “physics done? / how was it”",
                 "16:40, they replied: “about right”",
                 "16:50, they said in the chat: “what's left for maths”",
                 "16:51, you answered in the chat: “the vectors, due friday”",
@@ -227,23 +220,22 @@ class FelixTest {
         )
         // For the chat, its own exchanges are its turns.
         assertEquals(2, Story.today(today, messages, start, LONDON, chat = true).size)
-        // The diary: a line a day with work finished or his levels, the week before in a line, the week's check-in.
+        // The diary: a line a day with work finished, the week before in a line, the week's check-in.
         val finishes = listOf(
             finished("a", "Physics sheet", "2026-10-10T18:00"),
             finished("b", "Essay", "2026-10-11T18:00"),
             finished("c", "Maths", "2026-10-11T19:00"),
             finished("d", "Old", "2026-10-02T18:00"),
         )
-        val moods = listOf(ChatMessage("m", Speaker.Felix, "essay's late", Fixtures.at("2026-10-11T19:00"), kind = MessageKind.Question, mood = "Firm"))
         val checkIn = CheckIn("2026-10-05", Fixtures.at("2026-10-11T18:00"), 3, "the essay", "", "", "low")
         assertEquals(
             listOf(
                 "sat 10 oct: finished: Physics sheet",
-                "sun 11 oct: finished: Essay, Maths; you were not impressed once",
+                "sun 11 oct: finished: Essay, Maths",
                 "the week before: 1 finished",
                 "their check-in, sun 11 oct, in their words: the week felt 3 of 5; put off: “the essay”; energy: “low”",
             ),
-            Story.diary(finishes, listOf(checkIn), moods, monday, LONDON),
+            Story.diary(finishes, listOf(checkIn), monday, LONDON),
         )
     }
 

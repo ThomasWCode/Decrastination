@@ -42,7 +42,6 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WebSource
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
-import com.thomaswcode.decrastination.felix.Mood
 import com.thomaswcode.decrastination.felix.Story
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.data.CompletionRecord
@@ -147,14 +146,13 @@ class FelixInputsDocTest {
         val byId = tasks.associateBy { it.id }
         // His calls' (D-120): the year out of its first line.
         out["profile"] = Profile.block(settings, tasks, null, school, memory, now, LONDON, year = false)
-        // His diary as of the 13th (D-120): yesterday's finished work, his let-down kept on his message, the week's check-in.
+        // His diary as of the 13th (D-120): yesterday's finished work and the week's check-in.
         val yesterday = listOf(
             CompletionRecord(returned.id, returned.title, Source.Own, Kind.Admin, null, 10, 0, null, seen, Fixtures.at("2026-10-12T18:10")),
         )
         val checkIn = CheckIn("2026-10-05", Fixtures.at("2026-10-11T18:00"), 3, "the statement", "football ran late", "start straight after school", "ok")
-        val letDown = ChatMessage("f0", Speaker.Felix, "form's still not back. tonight then", Fixtures.at("2026-10-12T17:40"), About(taskId = form.id, taskTitle = form.title), kind = MessageKind.Question, mood = "Firm")
         val dayStart = Fixtures.at("2026-10-13T00:00")
-        val diary = Story.diary(yesterday, listOf(checkIn), listOf(letDown), LocalDate.parse("2026-10-13"), LONDON)
+        val diary = Story.diary(yesterday, listOf(checkIn), LocalDate.parse("2026-10-13"), LONDON)
         // The chat: a message about a task, after an earlier exchange.
         val earlier = ChatMessage("m1", Speaker.You, "What's due this week?", Fixtures.at("2026-10-12T19:02"))
         val reply = ChatMessage(
@@ -203,9 +201,9 @@ class FelixInputsDocTest {
             ChatMessage("f1", Speaker.Felix, "the vectors are due friday. started?", Fixtures.at("2026-10-12T17:00"), kind = MessageKind.Question, suggestedReplies = listOf("Starting now", "Give me 10 minutes")),
             ChatMessage("f1-reply", Speaker.You, "Starting now", Fixtures.at("2026-10-12T17:02"), replyTo = "f1", answeredAt = Fixtures.at("2026-10-12T17:02")),
         )
-        // Today so far (D-120): his question, with his note on it, and your reply to it.
+        // Today so far (D-120): his question, and your reply to it.
         val asking = recent + listOf(
-            ChatMessage("f2", Speaker.Felix, "question 5\nmonday's table or the textbook?", at, About(taskId = worksheet.id, taskTitle = worksheet.title), kind = MessageKind.Question, feeling = "easy, just asking"),
+            ChatMessage("f2", Speaker.Felix, "question 5\nmonday's table or the textbook?", at, About(taskId = worksheet.id, taskTitle = worksheet.title), kind = MessageKind.Question),
             ChatMessage("f2-reply", Speaker.You, "monday's table", at + 60_000L, replyTo = "f2", answeredAt = at + 60_000L),
         )
         val finishedToday = listOf(CompletionRecord(worksheet.id, worksheet.title, Source.Teams, Kind.Homework, worksheet.className, 45, 50, worksheet.dueAt, seen, Fixtures.at("2026-10-13T18:30")))

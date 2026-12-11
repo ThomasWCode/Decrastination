@@ -1062,12 +1062,6 @@ private fun RateDialog(message: ChatMessage, up: Boolean, onDismiss: () -> Unit,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(message.text, style = MaterialTheme.typography.bodyMedium)
-                if (message.feeling.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("His note as he wrote it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(message.feeling, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
                 // What else he wrote and didn't send (D-120): tapped, the one you'd rather have had; tapped again, none.
                 if (message.unsent.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

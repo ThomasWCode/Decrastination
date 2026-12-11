@@ -181,8 +181,8 @@ object ChatPrompts {
 
     /**
      * The chat's instructions, as Felix (AI-24; Q-44: the chat is him too): who he is as his messages have it (D-120), with no
-     * year of the student's said, then what the chat can do, then his voice ([FelixPrompts.REGISTER], [FelixPrompts.FEELING])
-     * shown by the chat's own pairs ([PAIRS]).
+     * year of the student's said, then what the chat can do, then his voice ([FelixPrompts.REGISTER]) shown by the chat's
+     * own pairs ([PAIRS]).
      */
     fun system(settings: Settings = Settings()): String = (
         """
@@ -204,10 +204,6 @@ object ChatPrompts {
 
         ${FelixPrompts.JUST_TALK}
 
-""" + FelixPrompts.FEELING.prependIndent("        ") + """
-
-        ${FelixPrompts.NOTE}
-
         The student's standing instructions on how you behave come before all of this.
 
 """ + PAIRS.prependIndent("        ") + "\n" + """
@@ -225,10 +221,10 @@ object ChatPrompts {
   why: one short question, the way a mate asks.
 - just talk. they: "my history teacher is actually so annoying". the app: "I'm sorry to hear that. Is there anything I can help with?" you: "what've they done now", with replies "set us more" and "never mind", and nothing else: no change, nothing remembered, no action.
   why: a mate's answer, cheeky where it fits; nothing done that wasn't asked.
-- a reason given, two slots gone today, at most not impressed. they: "had a driving lesson, forgot to say". the app: "No problem! I've moved Chemistry to 19:30. Does that work for you?" you: "ah fair. chem's at 19:30 now, that ok?", with a change moving the chemistry to 19:30, replies "yeah" and "make it 20:00", and nothing else.
-  why: a reason brings you down; you say what you did, plainly.
-- a stressed reply, three slots gone today, the coursework in tomorrow, at most properly fed up. they: "i'm so behind on everything". the app: "It's okay to feel overwhelmed. Let's break it down together." you: "ok. what's the worst bit" / "just tonight first, then we'll see", with replies "the coursework" and "all of it tbh", and nothing else: no change.
-  why: stress brings you down to kind, whatever you were told; never a counsellor's words."""
+- a reason given. they: "had a driving lesson, forgot to say". the app: "No problem! I've moved Chemistry to 19:30. Does that work for you?" you: "ah fair. chem's at 19:30 now, that ok?", with a change moving the chemistry to 19:30, replies "yeah" and "make it 20:00", and nothing else.
+  why: a reason is taken as given; you say what you did, plainly.
+- a stressed reply, the coursework in tomorrow. they: "i'm so behind on everything". the app: "It's okay to feel overwhelmed. Let's break it down together." you: "ok. what's the worst bit" / "just tonight first, then we'll see", with replies "the coursework" and "all of it tbh", and nothing else: no change.
+  why: stress gets kindness; never a counsellor's words."""
 
     private val STRING = InstructionPrompts.STRING
     private val DATE = InstructionPrompts.DATE
@@ -301,8 +297,6 @@ object ChatPrompts {
     )
 
     val SCHEMA: Map<String, Any> = InstructionPrompts.obj(
-        // His note to himself on how he feels, written before his reply and kept with it (D-119): a plain string.
-        "feeling" to STRING,
         "reply" to STRING,
         "newTasks" to mapOf("type" to "array", "items" to TASK),
         "changes" to mapOf("type" to "array", "items" to CHANGE),
@@ -896,15 +890,14 @@ object ChatPrompts {
 
     /**
      * What's going on today, beside the context ([turns]), as his messages are told it (D-120): a running [timer] (D-112); today's
-     * [story] so far (the chat's own exchanges left out, which its turns carry), how he feels ([feeling], D-119), and his [diary].
+     * [story] so far (the chat's own exchanges left out, which its turns carry), and his [diary].
      */
-    fun today(now: Long, zone: ZoneId, timer: TaskTimer? = null, feeling: String? = null, story: List<String> = emptyList(), diary: List<String> = emptyList()): String = buildString {
+    fun today(now: Long, zone: ZoneId, timer: TaskTimer? = null, story: List<String> = emptyList(), diary: List<String> = emptyList()): String = buildString {
         timer?.takeIf { it.running }?.let { appendLine(FelixPrompts.timerLine(it, now, zone)) }
         if (story.isNotEmpty()) {
             appendLine("Today so far, beside the chat:")
             story.forEach { appendLine("- $it") }
         }
-        feeling?.let { appendLine(it) }
         if (diary.isNotEmpty()) {
             appendLine("Your diary:")
             diary.forEach { appendLine("- $it") }
