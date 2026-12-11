@@ -167,7 +167,7 @@ function Under({ row, form, go }: { row: ChatRow; form: OwnTaskFormView | null; 
   );
 }
 
-/** Your rating of one of his (D-119): your thumb, what you'd say of it, and which of the texts he didn't send you'd rather have had (D-120). */
+/** Your rating of one of his (D-120): your thumb, what you'd say of it, and which of the texts he didn't send you'd rather have had. */
 function Rate({ row, up, max, close }: { row: ChatRow; up: boolean; max: number; close: () => void }) {
   const [words, setWords] = useState(row.feedback);
   const [preferred, setPreferred] = useState(row.preferred);

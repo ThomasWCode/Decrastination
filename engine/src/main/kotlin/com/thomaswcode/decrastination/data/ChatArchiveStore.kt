@@ -147,7 +147,7 @@ class ChatArchiveStore(private val backend: StoreBackend, private val clock: () 
         }
     }
 
-    /** Message [id] as [change] makes it, where it's there (your rating of it, D-119): the months read back from the newest till it's found. */
+    /** Message [id] as [change] makes it, where it's there (your rating of it, D-120): the months read back from the newest till it's found. */
     suspend fun change(id: String, change: (ChatMessage) -> ChatMessage): Unit = writing.withLock {
         withContext(Dispatchers.IO) {
             for (file in files().asReversed()) {

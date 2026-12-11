@@ -357,7 +357,7 @@ class Conversation(
     }
 
     /**
-     * His message [id] rated by you, held in the chat (D-119): [up] a thumb up or down with what you wrote of it
+     * His message [id] rated by you, held in the chat (D-120): [up] a thumb up or down with what you wrote of it
      * ([feedback]) and the text of those he didn't send you'd rather he had ([preferred], D-120: one of its own, else
      * none), or null to take the rating off, the pick with it. In the live chat, or else in the archive's months; one of
      * yours is left as it is. Nothing else follows: it isn't a turn of the chat, nor sent to him.
@@ -1607,7 +1607,7 @@ class Conversation(
     }
 
     companion object {
-        /** A message of his rated, held ([rate], D-119): its [ChatMessage.rating]. */
+        /** A message of his rated, held ([rate], D-120): its [ChatMessage.rating]. */
         const val RATED_UP = "Up"
         const val RATED_DOWN = "Down"
 

@@ -35,8 +35,8 @@ object Story {
 
     /**
      * Today's story from [since] (the day's start): each task finished, when, from [finished], and each message with words
-     * in [messages], his as he texted it, theirs as a reply, an answer or something said in the chat; [chat] leaves the chat's own exchanges out, which its turns carry. Oldest first, the
-     * newest [LINES] of it.
+     * in [messages], his as he texted it, theirs as a reply, an answer or something said in the chat; [chat] leaves
+     * the chat's own exchanges out, which its turns carry. Oldest first, the newest [LINES] of it.
      */
     fun today(finished: List<CompletionRecord>, messages: List<ChatMessage>, since: Long, zone: ZoneId, chat: Boolean = false): List<String> {
         fun clock(at: Long) = Instant.ofEpochMilli(at).atZone(zone).format(CLOCK)

@@ -47,8 +47,8 @@ object FelixPrompts {
 - no praise for nothing, and no promise the app can't keep ("it stays there", "it won't move")."""
 
     /**
-     * The difference his texts make (D-120): the app's line beside his, and why his is his, set where no case of the
-     * mood set is, to show what it's about rather than words to reuse.
+     * The difference his texts make (D-120): the app's line beside his, and why his is his, to show what it's about
+     * rather than words to reuse.
      */
     const val PAIRS = """the difference (made up, to show what it's about; never words to reuse)
 - the app: "biology worksheet done right on 18:00, even starting 10 min late." you: "bio done already?"
