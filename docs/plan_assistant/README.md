@@ -231,6 +231,14 @@ Measured on this PC, with Claude Code 2.1.346:
 - `--bare` can't be used: it never reads the subscription's sign-in, only an API key.
 - The worker leaves `ANTHROPIC_API_KEY` out of what it starts, so a job never bills the API, whatever the PC's environment holds.
 
+Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image before the merge (D-138):
+
+- **An item appearing**: the first read of Gmail judged twelve conversations and listed two; the phone pulled them, and Work showed them on the phone and the website. The server ran those two readings itself through the API, as no worker was paired yet.
+- **A draft in Gmail**: *Draft a reply* was written by the PC's worker in about five seconds and appended to Gmail's drafts, in its conversation, flagged a draft, unsent. With *How you write emails* filled in, a second came out in that voice.
+- **An item closing**: *Not waiting on me* put one away and *Bring back* brought it back, on the website, the phone following. Closing by a reply seen and by an archive is left to use.
+- **The school's mail**: *Read school mail now* was read by the PC through Chrome in a little over two minutes and listed one item; a draft asked for it was typed into Outlook's own reply and left in its drafts in two minutes, nothing sent.
+- Not checked: TalkBack; Felix's `sync` of Outlook from the chat; the tray icon's look.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
@@ -239,7 +247,7 @@ Measured on this PC, with Claude Code 2.1.346:
 - **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps every message, with none aged out (Q184): the whole history on the phone on 10 Dec 2026 was 22 MB as WhatsApp keeps it, against the box's 200 GB, so it costs nothing. They're kept out of the server's copies all the same, for their size there: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so each night's would hold the whole history again, against B2's free 10 GB. The messages are a copy of what the phone's backup holds, sent again whenever the server holds fewer than it should (above), so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
 - **The screen reader.** It reads another app's layout, which changes. It fails without a word, and it must never take the accessibility service down: Android drops a service that crashes as it connects.
 - **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small store on the phone for the provisional rows and the last backup read, which the backups take in; the resets clear both.
-- **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the worker fetches it.
+- **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the queue's job carries it to whichever runs it.
 
 ## The questions
 
