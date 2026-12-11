@@ -287,6 +287,23 @@ class FocusTest {
     }
 
     @Test
+    fun `a session blocks while its timer runs, past its zero too, and not once it's stopped or its task is done`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 30), task("essay"))) }
+        assertNull(focus.blocking(), "nothing blocks by itself")
+        focus.startTimer("teams:sheet", null)
+        assertEquals("teams:sheet", focus.blocking()?.taskId)
+        clock.time += 45 * 60_000L
+        assertEquals("teams:sheet", focus.blocking()?.taskId, "past its zero it blocks till it's stopped")
+        focus.stopTimer()
+        assertNull(focus.blocking())
+        focus.startTimer("teams:essay", null)
+        assertEquals("teams:essay", focus.blocking()?.taskId)
+        tasks.update { it.copy(tasks = it.tasks.map { t -> if (t.id == "teams:essay") t.copy(status = Status.Done, doneAt = clock.time) else t }) }
+        focus.settleTimer()
+        assertNull(focus.blocking())
+    }
+
+    @Test
     fun `a timer's zero is told once`() = runTest {
         tasks.update { it.copy(tasks = listOf(task("sheet", effort = 30))) }
         focus.startTimer("teams:sheet", null)

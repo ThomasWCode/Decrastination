@@ -19,9 +19,9 @@ import com.thomaswcode.decrastination.data.TaskTimer
 import kotlin.math.roundToInt
 
 /**
- * What the blocker covers (its lists, read for a focus session's blocking, stage 2 of docs/plan_assistant), and the
- * bookkeeping that follows from work being done: steps ticked, completions recorded, and the timer on a task or a step
- * (D-112), its minutes counted on the task.
+ * What the blocker covers (its lists) and when: only while a focus session runs, which is the timer on a task or a step
+ * (D-175, D-112); and the bookkeeping that follows from work being done: steps ticked, completions recorded, and the timer's
+ * minutes counted on its task.
  */
 class Focus(
     private val tasks: JsonStore<TaskState>,
@@ -199,6 +199,12 @@ class Focus(
 
     /** The timer on a task or a step (D-112): running, or stopped by hand and kept till the next Start; none once what it's on is done. */
     val timer: TaskTimer? get() = session.value.timer
+
+    /**
+     * The focus session that blocks now (D-175): the timer while it runs, past its zero too, till it's stopped or what it's on
+     * is done. Null while none runs, when nothing is blocked (D-171).
+     */
+    fun blocking(): TaskTimer? = session.value.timer?.takeIf { it.running }
 
     /**
      * A timer started on [taskId], or on its step [stepIndex] (D-112): for a step its own minutes as its sheet shows them,

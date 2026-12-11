@@ -94,13 +94,14 @@ object TimerAlarms {
     fun keepsTimeUp(timer: TaskTimer?): Boolean = timer != null && timer.running && timer.told
 
     /**
-     * The running timer's notification: its task or step, its minutes and *Stop*, counting down to its zero by Android's own
-     * chronometer, so nothing wakes the phone to keep it current; past its zero, "Over on", the same chronometer running
-     * on as −mm:ss (the owner's choice: Q68). Its tap opens the task's sheet.
+     * The running timer's notification, a focus session's (D-175): its task or step, its minutes, that blocked apps are
+     * covered till it's stopped, and *Stop*, counting down to its zero by Android's own chronometer, so nothing wakes the
+     * phone to keep it current; past its zero, "Over on", the same chronometer running on as −mm:ss (the owner's choice:
+     * Q68). Its tap opens the task's sheet.
      */
     private fun running(context: Context, timer: TaskTimer) = Notify.builder(context, Channels.TIMER)
         .setContentTitle(if (timer.told) "Over on: ${timer.label}" else timer.label)
-        .setContentText(if (timer.told) "Stop when you're done." else "${Format.minutes(timer.minutes)}. Stop when you're done.")
+        .setContentText(if (timer.told) "Blocked apps stay covered till you stop." else "${Format.minutes(timer.minutes)}. Blocked apps covered till you stop.")
         .setWhen(timer.endsAt)
         .setShowWhen(true)
         .setUsesChronometer(true)
@@ -128,7 +129,7 @@ object TimerAlarms {
     }
 
     /** The timer's task opened on its sheet in Tasks, as one of your own opens. */
-    private fun sheet(context: Context, timer: TaskTimer): Intent = Intent(context, MainActivity::class.java)
+    fun sheet(context: Context, timer: TaskTimer): Intent = Intent(context, MainActivity::class.java)
         .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TASKS)
         .putExtra(MainActivity.EXTRA_TASK, timer.taskId)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
