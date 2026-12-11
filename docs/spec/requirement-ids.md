@@ -43,7 +43,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - AR-06: Crashes are written down on the phone as they happen (the last few kept), the last shown in Settings with Copy; nothing leaves the phone.
 - AR-07: Once a day everything the app keeps that the sources can't give back is saved as a dated JSON file in the phone's Documents/Decrastination folder, a second run that day replacing it and the newest fortnight kept (one too big for Import to read back isn't written, nor older ones let go for it); a backup holds what the app keeps (memories, Felix's state and the chat included), never passwords or keys.
 - AR-08: A sync that changes nothing does no more than it must: an Anki deck isn't asked again until its counts or options change.
-- AR-09: There are no focus sessions: nothing blocks or is earned by starting work, and there's no box-length experiment. The timer (D-112) is a countdown and your word you're on a task or a step, not a session.
+- AR-09: A focus session is the timer (D-112): it blocks while it runs, till it's stopped or what it's on is done (D-175). Nothing is earned by starting work, and there's no box-length experiment.
 
 ## BL: blocking and free time
 

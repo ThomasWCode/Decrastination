@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan, not started, written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Nothing here is built. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 2 are built (7.0.0 to 7.1.0, 11 Dec 2026): what they built is D-170 to D-176, with the questions building them asked (Q187 to Q192); stages 3 to 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -237,8 +237,14 @@ Not tried: a group chat's rows (whose sender's name is on each message), a photo
 - **Q184, how long the server keeps a message**: asked first what it would cost in storage ("My worry is not about privacy if the box is hacked: it is about how much storage this will use"): nothing, at 22 MB for five years of them. Then *everything*, where the plan had 90 days. The phone keeps no history of its own to search: Felix searches the server's.
 - **Q185, the calendar's events**: the plan had one on the due day and a "start" one for work of two hours or more. Yours: "dont have all-day events on their start days. but for all events have all-day events for two days before due, one day before due and on the due day (as long as not completed by then). Start the event titles with 'DUE 2 DAYS: _' OR 'DUE TODAY: _' etc." And once the due day has passed: "the app should keep showing it as overdue. the calendar should show nothing unless the event's due date is resheduled for the future" (A-4).
 - **Q186, how the stages are used** (your word, unasked): "the app will not be used until all stages are complete, aside from any necessary testing, and stages do not need to leave the app tidy and ready-for-use." So what goes is deleted in stage 1, where the plan had it switched off there and deleted last; a stage is ordered by what's simplest to build; and the mail brief writes to you until the last.
+- **Q187, which timer is a session** (stage 2): *every timer blocks*: one Start everywhere, the timer you had becoming the session (D-175).
+- **Q188, a session at its zero** (stage 2): *it blocks till you stop it*, where the plan had a session end at its time: past its zero the timer runs on as −mm:ss and blocks on, ending only at Stop or with what it's on done (D-175).
+- **Q189, the start-by day's figure** (stage 2): asked first whether it's what you do in a day or for each task: for each task alone, not added up. Then *an hour a day*: a 40-minute homework starts the day before it's due, a 3-hour piece three days before (D-173).
+- **Q190, which tasks have the calendar's events** (stage 2): *every dated task*, where the plan had real deadlines and weekly work: a guessed email date and the daily cards too, the cards a "DUE TODAY" event every day (D-174).
+- **Q191, how the week's note is written** (stage 2): *Felix writes it*, a message of his at the week's record, one call a week; with Claude off, the same in the app's words (D-176).
+- **Q192, the daily cards' time** (stage 2, your word, unasked): "anki should be due per day now, not specifically before 21:30". Then *the day's end, the setting gone*: due at 23:59 of their Anki day, the time taken out of Settings, the website and Felix's settings (D-9).
 
 ## Still open
 
 - The monthly cap's figure, set before stage 5 from what stages 3 and 4 are recorded as spending: one chosen now would be a guess.
-- The plan's own defaults, each said where it stands and yours to change: a due time in an event's title, a finished task's events removed from days gone by too, weekly work's task in the calendar, and "longer" with no figure counted as a *harder*.
+- The plan's own defaults, each said where it stands and yours to change: a due time in an event's title, a finished task's events removed from days gone by too (both built in 7.1.0), and "longer" with no figure counted as a *harder*.

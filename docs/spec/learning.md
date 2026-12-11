@@ -80,16 +80,18 @@ It does four things:
 - what's run out of what Felix remembers let go of, and the facts with neither an until nor a task tidied once they're past 70 % of the room the rest leave them (AI-21, `MemoryTidy.due`, [felix.md](felix.md)), said in a line of its own ("Felix tidied what he remembers: 12 facts into 8.");
 - the week's totals kept (`Stats.rollup`, PL-10), those of the weeks the record still holds whole made again with them.
 
-It changes no setting and says nothing in the chat.
+It changes no setting. Once it's kept, Felix writes his note on the week (D-176, `Looks.week`): a message of his own (kind `Week`), told what was finished this week against its due day (`WeekNote.finished`: on time, late, or with no deadline) and what's due next week with the day to start each by (`WeekNote.ahead`), in two texts within 480 characters. Where he can't (Claude off, no answer), the same comes in the app's words, five lines at most (`WeekNote.appWords`). Once the phone sends commands, it's the server's.
 The Reviews page (LR-01) lists each week's record, newest first: its lines, its tidy with *Undo* while what's remembered is as the tidy left it (`Learning.undoTidy`), and the week's check-in in a sentence (`ReviewPage.cards`). The check-in's screen (*This week*) shows the newest record under its questions.
 
 ## Stats
 
 `learn/Stats.kt`, on the Stats tab, over two weeks, six, or this term (`Stats.termStart`: from the day after the last run of five or more days without school):
-- each day's completions, and two tiles (`StatsPage.tiles`): *Finished*, the period's total with the deadlines met, counting real deadlines only, and *Claude this month*;
+- each day's completions, and two tiles (`StatsPage.tiles`): *Finished*, the period's total with how many were on time and how many late, counting real deadlines only, and *Claude this month*;
 - by subject (PL-08, `Stats.bySubject`): work finished and deadlines met;
+- focus sessions by subject (D-175, `Stats.sessionsBySubject`): each subject's minutes and how many sessions, from the sessions' record (`ActivityLog.sessions`, kept as a session's minutes are counted, `Focus.count`);
+- Felix's messages by why he wrote (`Stats.felixByReason`, A-11): those with words, the chat's with the archive's newest 3,000;
 - each recorded week's totals (PL-10), read for what's older than the record's 120 days;
-- what's been learned, in words, a class's own figure with *Forget* (`Stats.calibrationRows`);
+- what's been learned, in words, each figure with the answers it came from as the record still holds them ("from your answers: 2 harder, 1 easier"), a class's own with *Forget* (`Stats.calibrationRows`);
 - *Export the record as CSV* (PL-11, `learn/Export.kt`): completions, Felix's messages (the archive's with the chat's) and the calibration, zipped to share.
 
 `Stats.weekLines` gives this week so far and last in figures (work finished and deadlines met), by subject, as Felix is told them when he asks (G6, [felix.md](felix.md)).
