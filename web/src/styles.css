@@ -1457,11 +1457,6 @@ section.waiting h2 {
   resize: vertical;
 }
 
-.chat-rate .feeling {
-  font-style: italic;
-  color: var(--quiet);
-}
-
 .chat-rate .unsent {
   display: block;
   width: 100%;

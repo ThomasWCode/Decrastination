@@ -783,7 +783,7 @@ private fun ColumnScope.Chat(
     val name = graph.settings.value.felixName
     val scope = rememberCoroutineScope()
     var lookup by remember { mutableStateOf<Job?>(null) }
-    // Your rating of one of his being written (D-119): its message and thumb, held here, not in the message's row,
+    // Your rating of one of his being written (D-120): its message and thumb, held here, not in the message's row,
     // so a turn of the phone, which makes the screen again, keeps the box and what's in it (U-03).
     var ratingId by rememberSaveable { mutableStateOf<String?>(null) }
     var ratingUp by rememberSaveable { mutableStateOf(true) }
@@ -968,7 +968,7 @@ private fun SwipeToReply(onReply: () -> Unit, content: @Composable () -> Unit) {
 
 /**
  * A message's bubble, [colour] in [shape]: held, Reply and Copy, Mark answered where it waits
- * for your answer ([onMarkAnswered], D-99), and a thumb up or down on one of his ([onRate], D-119); the
+ * for your answer ([onMarkAnswered], D-99), and a thumb up or down on one of his ([onRate], D-120); the
  * one his notification opened the chat at ([flash]) tinted for a moment.
  */
 @Composable
@@ -1019,7 +1019,7 @@ private fun Bubble(message: ChatMessage, colour: Color, shape: Shape, flash: Boo
 /**
  * When [message] was sent, in small type under its bubble; while it waits for your answer
  * ([waiting], D-99), saying so, a tap on it the message's Reply ([onAnswer]); and, rated, your thumb
- * after it (D-119), a tap on it your rating to change ([onRated]).
+ * after it (D-120), a tap on it your rating to change ([onRated]).
  */
 @Composable
 private fun Time(message: ChatMessage, zone: ZoneId, waiting: Boolean = false, onAnswer: () -> Unit = {}, onRated: () -> Unit = {}) {
@@ -1045,9 +1045,8 @@ private fun Time(message: ChatMessage, zone: ZoneId, waiting: Boolean = false, o
 }
 
 /**
- * Your rating of his [message] (D-119), from holding it: the thumb you chose ([up]), his message, his note
- * on how he felt as he wrote it where one was kept, the texts he didn't send where he wrote some (D-120), one of
- * which you may pick as the one you'd rather have had, and what you'd say of it, which may be nothing. Saved,
+ * Your rating of his [message] (D-120), from holding it: the thumb you chose ([up]), his message, the texts he
+ * didn't send where he wrote some, one of which you may pick as the one you'd rather have had, and what you'd say of it, which may be nothing. Saved,
  * [onSave] with your thumb, words and pick; Remove, on one already rated, with null, taking it off.
  */
 @Composable
@@ -1062,12 +1061,6 @@ private fun RateDialog(message: ChatMessage, up: Boolean, onDismiss: () -> Unit,
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(message.text, style = MaterialTheme.typography.bodyMedium)
-                if (message.feeling.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("His note as he wrote it", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(message.feeling, style = MaterialTheme.typography.bodyMedium, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
                 // What else he wrote and didn't send (D-120): tapped, the one you'd rather have had; tapped again, none.
                 if (message.unsent.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

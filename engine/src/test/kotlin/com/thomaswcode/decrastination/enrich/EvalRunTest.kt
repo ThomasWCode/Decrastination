@@ -27,7 +27,6 @@ import com.thomaswcode.decrastination.felix.FelixAnswers
 import com.thomaswcode.decrastination.felix.FelixCaller
 import com.thomaswcode.decrastination.felix.FelixHarness
 import com.thomaswcode.decrastination.felix.FelixPrompts
-import com.thomaswcode.decrastination.felix.Mood
 import com.thomaswcode.decrastination.felix.Story
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CalendarTime

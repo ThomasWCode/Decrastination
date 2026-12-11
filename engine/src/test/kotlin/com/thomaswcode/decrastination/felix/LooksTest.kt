@@ -132,18 +132,16 @@ class LooksTest {
     }
 
     @Test
-    fun `his note on how he felt is kept with his message, told him again that day, and your rating of one never (D-119, D-120)`() = runBlocking {
+    fun `your rating of his message is never told him, and the texts he wrote beside the one sent are kept (D-120)`() = runBlocking {
         questionWaiting()
-        // His message before, with his note on it, rated by you.
-        val rated = ChatMessage("n1", Speaker.Felix, "worksheet's due tomorrow", felix.clock.time - 60_000L, About(taskId = "teams:sheet"), kind = MessageKind.Question, feeling = "NOTE-MARKER", rating = Conversation.RATED_DOWN, feedback = "FEEDBACK-MARKER", ratedAt = 1)
+        // His message before, rated by you.
+        val rated = ChatMessage("n1", Speaker.Felix, "worksheet's due tomorrow", felix.clock.time - 60_000L, About(taskId = "teams:sheet"), kind = MessageKind.Question, rating = Conversation.RATED_DOWN, feedback = "FEEDBACK-MARKER", ratedAt = 1)
         stores.chat.update { it.copy(messages = listOf(rated)) }
-        felix.answers("""{"feeling":" curious: what's set ","texts":["which ones are set?","what's on the sheet?",""],"send":2,"replies":[],"nextCheckMin":10,"memories":[]}""")
+        felix.answers("""{"texts":["which ones are set?","what's on the sheet?",""],"send":2,"replies":[],"nextCheckMin":10,"memories":[]}""")
         felix.looks.check()
         val asked = felix.server.takeRequest().body.readUtf8()
         assertTrue("worksheet's due tomorrow" in asked)
-        assertTrue("(you felt: “NOTE-MARKER”)" in asked, asked)
         assertFalse("FEEDBACK-MARKER" in asked)
-        assertEquals("curious: what's set", stores.chat.value.messages.last().feeling)
         // The one he chose sent, the text he wrote beside it kept with it (D-120), the empty one not.
         assertEquals("what's on the sheet?" to listOf("which ones are set?"), stores.chat.value.messages.last().let { it.text to it.unsent })
     }
@@ -154,7 +152,7 @@ class LooksTest {
         val now = felix.clock.time
         val yesterday = Instant.ofEpochMilli(now).atZone(Fixtures.LONDON).toLocalDate().minusDays(1)
         val at = yesterday.atTime(17, 0).atZone(Fixtures.LONDON).toInstant().toEpochMilli()
-        // Yesterday's essay finished, his let-down about the sheet kept on his message, and the week's check-in.
+        // Yesterday's essay finished, his message about the sheet, and the week's check-in.
         stores.log.update {
             it.copy(
                 completions = it.completions + CompletionRecord("teams:essay", "Essay", Source.Teams, Kind.Homework, null, 30, 0, null, 0, at),
@@ -164,8 +162,8 @@ class LooksTest {
         stores.chat.update {
             it.copy(
                 messages = listOf(
-                    ChatMessage("y1", Speaker.Felix, "sheet's still not started", at + 40 * 60_000L, About(taskId = "teams:sheet"), kind = MessageKind.Question, mood = "Firm"),
-                    ChatMessage("t1", Speaker.Felix, "sheet's due tomorrow", now - 5 * 60_000L, About(taskId = "teams:sheet", taskTitle = "Forces worksheet"), kind = MessageKind.Question, feeling = "just a nudge"),
+                    ChatMessage("y1", Speaker.Felix, "sheet's still not started", at + 40 * 60_000L, About(taskId = "teams:sheet"), kind = MessageKind.Question),
+                    ChatMessage("t1", Speaker.Felix, "sheet's due tomorrow", now - 5 * 60_000L, About(taskId = "teams:sheet", taskTitle = "Forces worksheet"), kind = MessageKind.Question),
                 ),
             )
         }
@@ -173,10 +171,10 @@ class LooksTest {
         felix.looks.check()
         val asked = felix.server.takeRequest().body.readUtf8()
         val day = yesterday.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)).lowercase(Locale.UK)
-        assertTrue("- $day: finished: Essay; you were not impressed once" in asked, asked)
+        assertTrue("- $day: finished: Essay" in asked, asked)
         assertTrue("in their words: the week felt 2 of 5; put off: “the sheet”; energy: “low”" in asked, asked)
-        // Today's message in the story, with his note; yesterday's among his texts before today.
-        assertTrue("you texted about Forces worksheet: “sheet's due tomorrow” (you felt: “just a nudge”)" in asked, asked)
+        // Today's message in the story; yesterday's among his texts before today.
+        assertTrue("you texted about Forces worksheet: “sheet's due tomorrow”" in asked, asked)
         assertTrue("you texted: sheet's still not started" in asked, asked)
     }
 

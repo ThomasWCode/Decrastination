@@ -185,8 +185,7 @@ class Looks(
         val message = ChatMessage(
             "reminder-${r.id}-$moment", Speaker.Felix, if (late) "$words ${FelixWords.late(time)}" else words, now, About(taskId = r.taskId, taskTitle = task?.title),
             kind = MessageKind.Reminder, byApp = draft == null, reminderId = r.id, suggestedReplies = FelixWords.REMINDER_REPLIES,
-            // His note on how he felt, where his words go (D-119), and the texts he wrote beside them (D-120): read beside your rating of it.
-            feeling = draft?.feeling.orEmpty(),
+            // The texts he wrote beside his words, where they go (D-120): read beside your rating of it.
             unsent = draft?.unsent.orEmpty(),
         )
         outbox.send(message)
@@ -303,7 +302,7 @@ class Looks(
         val called = withTimeoutOrNull(MORNING_MS) { call.await() }
         val answer = (called as? Called.Answered)?.value?.answer?.takeIf { it.message.isNotBlank() } ?: return@withLock false
         // His message whole, with no list beside it (D-65): the room is his.
-        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, answer.message, now, kind = MessageKind.Morning, suggestedReplies = answer.replies, feeling = answer.feeling, unsent = answer.unsent))
+        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, answer.message, now, kind = MessageKind.Morning, suggestedReplies = answer.replies, unsent = answer.unsent))
         answer.memories.takeIf { it.isNotEmpty() }?.let { remember(it) }
         true
     }
@@ -318,7 +317,7 @@ class Looks(
     private fun story(now: Long): List<String> = Story.today(log.value.completions, chat.value.messages, dayStart(now), clock.zone())
 
     /** His diary as of [now] (D-120): the week's days, the week before, and the week's check-in. */
-    private fun diary(now: Long): List<String> = log.value.let { Story.diary(it.completions, it.checkIns, chat.value.messages, today(now), clock.zone()) }
+    private fun diary(now: Long): List<String> = log.value.let { Story.diary(it.completions, it.checkIns, today(now), clock.zone()) }
 
     private fun due(now: Long): FelixRules.Trigger? {
         // Claude off: he has no voice, nothing's asked of the model, and nothing's put in the chat, so
@@ -351,9 +350,7 @@ class Looks(
         val settings = this.settings.value
         val zone = clock.zone()
         val task = trigger.taskId?.let { id -> tasks.value.tasks.firstOrNull { it.id == id } }
-        // How he feels writing it (D-119), as he's told it: kept on the message as told (Q103).
-        val mood = Mood.NEUTRAL
-        val called = ask(caller, trigger, now, interactive = true, mood = mood)
+        val called = ask(caller, trigger, now, interactive = true)
         val answer = (called as? Called.Answered)?.value?.answer
         val text = answer?.message.orEmpty()
         val next = now + (answer?.nextCheckMin ?: settings.felixDefaultCheckMin).coerceAtLeast(FelixAnswers.MIN_CHECK_MIN) * 60_000L
@@ -368,10 +365,7 @@ class Looks(
             Ids.next(), Speaker.Felix, text, now, About(taskId = trigger.taskId, taskTitle = task?.title),
             // Why he wrote it, its kind (his answer, the chat's).
             kind = MessageKind.entries.firstOrNull { it.name == trigger.reason.name } ?: MessageKind.Chat, nextCheckAt = next, asks = trigger.asks, suggestedReplies = replies,
-            // How he felt as he wrote it (D-119), kept (Q103).
-            mood = Mood.kept(mood, text),
-            // His note on how he felt, kept with it (D-119), and the texts he wrote beside it (D-120): read beside your rating of it.
-            feeling = answer?.feeling.orEmpty(),
+            // The texts he wrote beside it (D-120): read beside your rating of it.
             unsent = answer?.unsent.orEmpty(),
         )
         // Held or failed, or a question or completions with no answer it could read: nothing written,
@@ -525,11 +519,10 @@ class Looks(
         task: TaskItem? = trigger.taskId?.let { id -> this.tasks.value.tasks.firstOrNull { it.id == id } },
         reminder: String? = null,
         notes: List<String> = task?.let(::notesOf).orEmpty(),
-        mood: Mood.Feeling = Mood.NEUTRAL,
     ): Called<FelixCaller.Result> {
         val settings = this.settings.value
         val profile = this.profile(at)
-        val user = FelixPrompts.describe(trigger.reason, task, chat.value.messages, trigger.question?.question, at, clock.zone(), trigger.asks.map { it.title }, reminder = reminder, notes = notes, tasks = tasks.value.tasks, timer = focus.timer, feeling = mood, story = story(at), diary = diary(at), since = dayStart(at))
+        val user = FelixPrompts.describe(trigger.reason, task, chat.value.messages, trigger.question?.question, at, clock.zone(), trigger.asks.map { it.title }, reminder = reminder, notes = notes, tasks = tasks.value.tasks, timer = focus.timer, story = story(at), diary = diary(at), since = dayStart(at))
         val called = gateway.call(interactive = interactive, record = ModelCalls.OnRecord(ModelEffort.Job.Felix, trigger.reason.name) { r: FelixCaller.Result -> r.usage to ModelCalls.outcome(r.refused, r.answer == null) }, cost = { r: FelixCaller.Result -> r.costUsd to r.refused }) { caller.say(FelixPrompts.system(settings), profile.felix, user) }
         if (called is Called.Failed) Log.w(Log.TAG, "Felix's message failed", called.error)
         return called

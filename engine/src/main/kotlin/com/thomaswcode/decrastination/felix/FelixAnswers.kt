@@ -20,17 +20,14 @@ object FelixAnswers {
     private const val MAX_CHECK_MIN = 24 * 60
     private const val MAX_MEMORIES = 5
 
-    /** His note on how he felt (D-119), kept with his message: a few words asked for, this many characters at most. */
-    const val MAX_FEELING = 400
-
     private val json = Json { ignoreUnknownKeys = true }
 
     /**
-     * His answer as the model gives it ([FelixPrompts.SCHEMA], D-120): his note, three texts he might send and which
-     * he'd send ([send], from 1), and the rest as kept.
+     * His answer as the model gives it ([FelixPrompts.SCHEMA], D-120): three texts he might send and which he'd send
+     * ([send], from 1), and the rest as kept.
      */
     @Serializable
-    private data class Written(val feeling: String = "", val texts: List<String> = emptyList(), val send: Int = 1, val replies: List<String> = emptyList(), val nextCheckMin: Int? = null, val memories: List<Given> = emptyList())
+    private data class Written(val texts: List<String> = emptyList(), val send: Int = 1, val replies: List<String> = emptyList(), val nextCheckMin: Int? = null, val memories: List<Given> = emptyList())
 
     /**
      * [text] as his answer, within bounds; null when it isn't one. His message is the text he chose to send ([chosen]); the
@@ -40,7 +37,7 @@ object FelixAnswers {
         val given = runCatching { json.decodeFromString(Written.serializer(), text) }.getOrNull() ?: return null
         val chosen = chosen(given)
         val answer = FelixAnswer(
-            message = given.texts.getOrNull(chosen).orEmpty(), replies = given.replies, nextCheckMin = given.nextCheckMin, memories = given.memories, feeling = given.feeling,
+            message = given.texts.getOrNull(chosen).orEmpty(), replies = given.replies, nextCheckMin = given.nextCheckMin, memories = given.memories,
             unsent = given.texts.filterIndexed { i, _ -> i != chosen },
         )
         return bounded(answer, maxMessage)
@@ -70,7 +67,6 @@ object FelixAnswers {
             replies = answer.replies.map { cut(it.trim(), MAX_REPLY) }.filter { it.isNotEmpty() }.distinct().take(MAX_REPLIES),
             nextCheckMin = answer.nextCheckMin?.coerceIn(MIN_CHECK_MIN, MAX_CHECK_MIN),
             memories = answer.memories.take(MAX_MEMORIES),
-            feeling = answer.feeling.trim().take(MAX_FEELING),
             unsent = answer.unsent.map { message(lines(it), maxMessage) }.filter { it.isNotEmpty() }.take(MAX_UNSENT),
         )
     }

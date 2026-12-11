@@ -321,10 +321,10 @@ class BackupTest {
 
     @Test
     fun `format 7's chat with Felix's state and its earlier messages are kept, and a newer format is refused`() {
-        // A message of his with the level he wrote it at (D-119, Q103), his note on how he felt, and your rating of it, kept with it.
-        val firm = ChatMessage("m2", Speaker.Felix, "that's two today.", 6, kind = MessageKind.Note, mood = "Firm", feeling = "annoyed: two gone", rating = "Down", feedback = "too sharp", ratedAt = 7)
+        // A message of his with your rating of it, kept with it.
+        val firm = ChatMessage("m2", Speaker.Felix, "that's two today.", 6, kind = MessageKind.Note, rating = "Down", feedback = "too sharp", ratedAt = 7)
         val chat = ChatState(listOf(ChatMessage("m1", Speaker.You, "move the physics to Thursday", 5), firm), felix = FelixState(nextCheckAt = 42))
-        val archive = ChatArchive(listOf(ChatMessage("m0", Speaker.You, "what's due?", 1), ChatMessage("m00", Speaker.Felix, "all of it today. really proud of you.", 2, kind = MessageKind.Note, mood = "Proud")))
+        val archive = ChatArchive(listOf(ChatMessage("m0", Speaker.You, "what's due?", 1), ChatMessage("m00", Speaker.Felix, "all of it today. really proud of you.", 2, kind = MessageKind.Note)))
         val backup = Backup(exportedAt = 1, settings = Settings(), log = ActivityLog(), chat = chat, archive = archive)
         val back = Backups.decode(Backups.encode(backup), emptyMap())!!
         assertEquals(Backup.FORMAT, back.format)

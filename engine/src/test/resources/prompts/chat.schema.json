@@ -1,9 +1,6 @@
 {
     "type": "object",
     "properties": {
-        "feeling": {
-            "type": "string"
-        },
         "reply": {
             "type": "string"
         },
@@ -329,7 +326,6 @@
         }
     },
     "required": [
-        "feeling",
         "reply",
         "newTasks",
         "changes",

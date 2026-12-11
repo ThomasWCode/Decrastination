@@ -30,7 +30,6 @@ function chatFrom(fixture: string, now: number) {
       yours("seed-reply", 40, "An answer to something long ago", { replyTo: "seed-old-asked" }),
       yours("seed-week", 39, "How's the week looking?"),
       his("seed-his", 38, "Busy, but it fits.", {
-        feeling: "Glad to have good news",
         unsent: ["Full, but fine."],
         searched: ["made-up words"],
         sources: [

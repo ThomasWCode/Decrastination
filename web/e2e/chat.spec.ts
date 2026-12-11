@@ -150,7 +150,6 @@ test("a rating's kept, with the text he didn't send you'd rather have had, and c
   await his.hover();
   await his.getByRole("button", { name: "Thumbs up" }).click();
   const box = his.getByRole("form", { name: "Thumbs up" });
-  await expect(box.getByText("Glad to have good news")).toBeVisible();
   await box.getByRole("button", { name: "Full, but fine." }).click();
   await box.getByLabel("What was good?").fill("Straight to it");
   await box.getByRole("button", { name: "Save" }).click();

@@ -357,7 +357,7 @@ class Conversation(
     }
 
     /**
-     * His message [id] rated by you, held in the chat (D-119): [up] a thumb up or down with what you wrote of it
+     * His message [id] rated by you, held in the chat (D-120): [up] a thumb up or down with what you wrote of it
      * ([feedback]) and the text of those he didn't send you'd rather he had ([preferred], D-120: one of its own, else
      * none), or null to take the rating off, the pick with it. In the live chat, or else in the archive's months; one of
      * yours is left as it is. Nothing else follows: it isn't a turn of the chat, nor sent to him.
@@ -633,12 +633,12 @@ class Conversation(
         val today = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
         // Today's story and his diary, as his messages are told them (D-120): the chat's own exchanges are its turns.
         val story = Story.today(log.value.completions, messages, today.atStartOfDay(clock.zone()).toInstant().toEpochMilli(), clock.zone(), chat = true)
-        val diary = log.value.let { Story.diary(it.completions, it.checkIns, messages, today, clock.zone()) }
+        val diary = log.value.let { Story.diary(it.completions, it.checkIns, today, clock.zone()) }
         val lessons = lessons(state, now)
         val waiting = waiting(now, messages)
         return ChatPrompts.Context(
             known = ChatPrompts.context(state.tasks, time.events, applied, now, clock.zone(), settings.value.classMap, state.notSame, settings.value, learning.value.calibration, kept.notes, kept.reminders, moments, lessons, waiting),
-            today = ChatPrompts.today(now, clock.zone(), focus.timer, Mood.line(Mood.NEUTRAL), story, diary),
+            today = ChatPrompts.today(now, clock.zone(), focus.timer, story, diary),
             lessons = lessons,
             waiting = waiting.mapTo(HashSet()) { it.id },
             weekly = WeeklyRules.inForce(applied),
@@ -893,8 +893,6 @@ class Conversation(
                 from = Speaker.Felix,
                 text = reading.reply,
                 at = clock.now(),
-                // His note on how he felt, kept with it (D-119): read beside your rating of it.
-                feeling = reading.feeling,
                 // Everything on a card made as it comes (D-60), each with its Undo.
                 proposals = ChatAnswers.cards(reading, tasks.value.tasks.associateBy { it.id }, clock.zone()),
                 suggestedReplies = reading.suggestedReplies,
@@ -1609,7 +1607,7 @@ class Conversation(
     }
 
     companion object {
-        /** A message of his rated, held ([rate], D-119): its [ChatMessage.rating]. */
+        /** A message of his rated, held ([rate], D-120): its [ChatMessage.rating]. */
         const val RATED_UP = "Up"
         const val RATED_DOWN = "Down"
 

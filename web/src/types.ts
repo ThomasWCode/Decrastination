@@ -386,7 +386,6 @@ export interface ChatRow {
   rating: string;
   feedback: string;
   preferred: string;
-  feeling: string;
   unsent: string[];
   did: string;
   wrong: string;
