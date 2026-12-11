@@ -98,7 +98,8 @@ fun carryMarks(steps: List<SubStep>, before: List<SubStep>): List<SubStep> {
             was[step.title]?.getOrNull(place)
         }
         val same = if (step.id.isEmpty() && old != null) step.copy(id = old.id) else step
-        if (old?.done == true) same.copy(done = true, byHand = old.byHand, timedMin = old.timedMin) else same
+        // A step to do keeps its own timer's minutes, read again as it is.
+        if (old?.done == true) same.copy(done = true, byHand = old.byHand, timedMin = old.timedMin) else if (old != null) same.copy(timedMin = old.timedMin) else same
     }
 }
 

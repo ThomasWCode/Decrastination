@@ -90,13 +90,13 @@ class Focus(
                     val step = t.subSteps.getOrNull(index)
                     if (step == null || step.done || step.title != title) return@map t
                     ticked = true
-                    // The timed minutes not yet taken up by its other steps were worked on this one
-                    // (the timer stopped, then the step ticked), with those of a timer running on the whole
-                    // task so far, which are counted on it later: it keeps them, up to its length, so they
-                    // aren't taken off the next step as well, nor counted again as the step's own.
+                    // Its own timer's minutes, counted on it as they ran, are all its, over its length too. To them, the
+                    // task's timed minutes not yet taken up by its other steps (a timer on the whole task, stopped, or still
+                    // running and counted on it later), up to its length: they were worked on this one, so they aren't taken
+                    // off the next step as well, nor counted again as the step's own.
                     val multiplier = learning.value.calibration.stepMultiplierFor(t)
                     val spare = (t.unspentMin(multiplier) + onTask).roundToInt()
-                    val kept = minOf(spare, (step.minutes * multiplier).roundToInt())
+                    val kept = step.timedMin + minOf(spare, ((step.minutes * multiplier).roundToInt() - step.timedMin).coerceAtLeast(0))
                     t.copy(subSteps = t.subSteps.mapIndexed { j, s -> if (j == index) s.copy(done = true, byHand = true, timedMin = kept) else s })
                 },
             )
@@ -259,7 +259,8 @@ class Focus(
     /**
      * The minutes [t] ran by [end] counted on its task (weekly work's are counted so, D-124), at most twice its own, so one
      * left running overnight doesn't count the night. A task closed while it ran (finished with the timer going) has them
-     * up to its close, for its completion ([onCompleted]); one closed before it started is left as it was.
+     * up to its close, for its completion ([onCompleted]); one closed before it started is left as it was. On a step still to
+     * do, they're the step's own too ([SubStep.timedMin]).
      */
     private suspend fun count(t: TaskTimer, end: Long) {
         tasks.update { state ->
@@ -268,7 +269,12 @@ class Focus(
                     if (task.id != t.taskId) return@map task
                     val until = if (task.isOpen) end else task.doneAt?.takeIf { it >= t.startedAt }?.let { minOf(it, end) } ?: return@map task
                     val ran = minOf(t.ranMin(until), 2 * t.minutes)
-                    if (ran <= 0) task else task.copy(workedMin = task.workedMin + ran)
+                    if (ran <= 0) return@map task
+                    // On a step still to do, as it was named: kept on the step too, as its own, so its tick keeps them all.
+                    val steps = t.stepIndex?.let { i ->
+                        task.subSteps.getOrNull(i)?.takeIf { !it.done && it.title == t.step }?.let { s -> task.subSteps.mapIndexed { j, o -> if (j == i) s.copy(timedMin = s.timedMin + ran) else o } }
+                    } ?: task.subSteps
+                    task.copy(workedMin = task.workedMin + ran, subSteps = steps)
                 },
             )
         }

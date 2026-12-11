@@ -214,10 +214,12 @@ class ReadingAnswersTest {
     fun `a step done before keeps its tick, read again`() {
         // Read by older prompts as a two-hour step, done; read again, it's given as it was.
         val given = assignment("Revise for the test.").let { t -> t.withEnrichment(Enrichment(Enrichments.inputHash(t), "claude-opus-5-5", NOW, effortMin = 210, subSteps = listOf(SubStep("Revise", 120), SubStep("Practice paper", 90)), promptVersion = 4)) }
-        val task = given.copy(subSteps = given.subSteps.mapIndexed { i, s -> if (i == 0) s.copy(done = true) else s })
+        val task = given.copy(subSteps = given.subSteps.mapIndexed { i, s -> if (i == 0) s.copy(done = true) else s.copy(timedMin = 25) })
         val e = parse(Enrichments.Job.Assignment, """{"subSteps":[{"title":"Revise","minutes":120,"ankiSections":[],"from":null,"due":null},{"title":"Practice paper","minutes":90,"ankiSections":[],"from":null,"due":null}],"effortMin":210,"ankiSections":[],"testDate":null}""", task)!!
         assertEquals(listOf("Revise" to 120, "Practice paper" to 90), e.subSteps!!.map { it.title to it.minutes })
         assertEquals(listOf(true, false), task.withEnrichment(e).subSteps.map { it.done })
+        // One to do keeps its own timer's minutes too.
+        assertEquals(25, task.withEnrichment(e).subSteps[1].timedMin)
     }
 
     @Test

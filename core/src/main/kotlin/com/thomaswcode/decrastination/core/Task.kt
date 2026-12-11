@@ -70,7 +70,10 @@ data class SubStep(
     val dueAt: Long? = null,
     /** Ticked off by hand in Tasks, not by keeping its slot or a photo check: done, but earning nothing. */
     val byHand: Boolean = false,
-    /** Ticked by hand: the task's timed minutes not yet taken up by its other steps that it kept then, worked on it before the tick. */
+    /**
+     * The minutes timed on it: while it's to do, its own timer's, counted as that runs; once ticked by hand, those and the
+     * task's other timed minutes not yet taken up by its other steps that it kept then, up to its length.
+     */
     val timedMin: Int = 0,
     /** Where it can be done (PL-15): "home" or "anywhere", as Claude read it; null, as its task's. */
     val where: String? = null,
@@ -350,23 +353,24 @@ fun TaskItem.remaining(multiplier: Double): Double {
 }
 
 /**
- * Of the minutes worked on [this] ([TaskItem.workedMin]), those no done step has taken yet, at the steps' pace
- * ([stepMultiplier]): a step ticked by hand took what it kept ([SubStep.timedMin]), one done otherwise its own length; the
- * source's own steps' minutes ([TaskItem.stepsWorkedMin]) are left out. Never below 0.
+ * Of the minutes worked on [this] ([TaskItem.workedMin]), those no step has taken yet, at the steps' pace
+ * ([stepMultiplier]): a step to do, or ticked by hand, took its timed minutes ([SubStep.timedMin]), one done otherwise its
+ * own length, or its timed minutes where more; the source's own steps' minutes ([TaskItem.stepsWorkedMin]) are left out.
+ * Never below 0.
  */
 fun TaskItem.unspentMin(stepMultiplier: Double): Double {
-    val taken = subSteps.filter { it.done }.sumOf { if (it.byHand) it.timedMin.toDouble() else it.minutes * stepMultiplier }
+    val taken = subSteps.sumOf { if (!it.done || it.byHand) it.timedMin.toDouble() else maxOf(it.minutes * stepMultiplier, it.timedMin.toDouble()) }
     return (workedMin - stepsWorkedMin - taken).coerceAtLeast(0.0)
 }
 
 /**
  * What's left of [this] in minutes, as the widget shows it and a timer on the whole task runs: with steps, the smaller of
- * [remaining] and its steps still to do at their pace ([TaskItem.plannedStepMinutes]) less the minutes worked that no done
- * step has taken ([unspentMin]); with none, [remaining].
+ * [remaining] and its steps still to do at their pace ([TaskItem.plannedStepMinutes]), each less its own timer's minutes so
+ * far, less the minutes worked that no step has taken ([unspentMin]); with none, [remaining].
  */
 fun TaskItem.left(multiplier: Double, stepMultiplier: Double): Double {
     if (subSteps.isEmpty()) return remaining(multiplier)
-    val open = plannedStepMinutes(stepMultiplier).filterIndexed { i, _ -> !subSteps[i].done }.sum()
+    val open = plannedStepMinutes(stepMultiplier).withIndex().filter { !subSteps[it.index].done }.sumOf { (i, m) -> (m - subSteps[i].timedMin).coerceAtLeast(0) }
     return minOf(remaining(multiplier), open - unspentMin(stepMultiplier))
 }
 
