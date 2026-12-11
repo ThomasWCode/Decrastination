@@ -75,9 +75,9 @@ data class DeviceClaim(val code: String, val name: String)
 @Serializable
 data class DeviceToken(val id: String, val token: String)
 
-/** A device, as the website lists it. */
+/** A device, as the website lists it: a phone, or the PC's worker ([kind], `phone` or `worker`, D-177). */
 @Serializable
-data class DeviceLine(val id: String, val name: String, val createdAt: Long, val lastSeenAt: Long? = null)
+data class DeviceLine(val id: String, val name: String, val createdAt: Long, val lastSeenAt: Long? = null, val kind: String = "phone")
 
 /** The code the website shows, to type into the phone. */
 @Serializable

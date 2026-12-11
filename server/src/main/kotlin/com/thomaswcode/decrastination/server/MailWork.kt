@@ -1,0 +1,358 @@
+package com.thomaswcode.decrastination.server
+
+import com.thomaswcode.decrastination.block.QuietHours
+import com.thomaswcode.decrastination.core.MailThread
+import com.thomaswcode.decrastination.core.Need
+import com.thomaswcode.decrastination.core.NeedDraft
+import com.thomaswcode.decrastination.core.NeedRules
+import com.thomaswcode.decrastination.core.Place
+import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.WallClock
+import com.thomaswcode.decrastination.data.Secret
+import com.thomaswcode.decrastination.data.Stores
+import com.thomaswcode.decrastination.enrich.Called
+import com.thomaswcode.decrastination.enrich.ModelCalls
+import com.thomaswcode.decrastination.enrich.ModelEffort
+import com.thomaswcode.decrastination.enrich.ModelGateway
+import com.thomaswcode.decrastination.enrich.WorkReader
+import com.thomaswcode.decrastination.needs.Needs
+import com.thomaswcode.decrastination.needs.NeedsAnswers
+import com.thomaswcode.decrastination.needs.NeedsPrompts
+import com.thomaswcode.decrastination.ports.Log
+import com.thomaswcode.decrastination.sources.SourceUnavailable
+import com.thomaswcode.decrastination.sources.gmail.MailDrafts
+import com.thomaswcode.decrastination.sources.gmail.MailReader
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.longOrNull
+
+/** What the PC's worker says of a job it ran: its answer's text where it [ok], else [why]; and how long it took. */
+@Serializable
+data class WorkAnswer(val ok: Boolean, val answer: String = "", val seconds: Int = 0, val why: String = "")
+
+/**
+ * The mail's work on the server (docs/spec/needs.md, D-177 to D-179): Gmail's inbox read for what's waiting on you, the
+ * readings and drafts queued, each run by the PC's worker while it's there and here otherwise, and what comes of each taken in,
+ * the same way whoever ran it. The school's mail is the PC's alone to read, so its jobs wait for it. Nothing here is inside a
+ * command: a read or a call can take a minute.
+ */
+class MailWork(
+    private val db: Database,
+    private val stores: Stores,
+    private val needs: Needs,
+    private val queue: WorkQueue,
+    private val gateway: ModelGateway,
+    private val clock: WallClock,
+    private val scope: CoroutineScope,
+    private val reader: MailReader,
+    private val drafts: MailDrafts,
+    /** What every call's told of you, as the readings' are. */
+    private val profile: () -> String,
+    /** Whether a PC's worker is paired, and when one was last heard from. */
+    private val hasWorker: () -> Boolean,
+    private val workerSeen: () -> Long?,
+) {
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    /** A conversation a reading was asked of, kept with its job: what its answer is laid on. */
+    @Serializable
+    private data class ThreadRef(val key: String, val version: String, val who: String, val subject: String, val receivedAt: Long)
+
+    /** Whether the PC's worker is there: heard from within the last few minutes, as it says so each minute. */
+    fun pcThere(now: Long = clock.now()): Boolean = workerSeen()?.let { it > now - PC_AWAY_MS } == true
+
+    /** Whether the PC's there, kept for the phone and the website to show: written as it changes. */
+    suspend fun presence() = needs.pc(pcThere())
+
+    /**
+     * Gmail read for what's waiting on you (D-178): every conversation of the last weeks by its flags, what's open settled by
+     * them, and those that may be waiting, not judged as they are nor in a job already, queued for a reading, a few a job.
+     * Their text is fetched only while something can read it, Claude here or a worker paired: otherwise the jobs would only pile up.
+     */
+    suspend fun readGmail() {
+        val present = stores.secrets.present.value
+        if (Secret.GmailAddress !in present || Secret.GmailAppPassword !in present) return needs.readFailed(Place.Gmail, "Gmail's inbox isn't read: no sign-in is saved on the website")
+        val now = clock.now()
+        val zone = clock.zone()
+        val taskKeys = stores.tasks.value.tasks.filter { it.source == Source.Gmail && it.isOpen }.mapTo(HashSet()) { NeedRules.key(Place.Gmail, it.sourceId) }
+        val judged = stores.needs.value.judged
+        val pending = queue.pending(TRIAGE)
+        val readable = gateway.claudeKey() != null || hasWorker()
+        val threads = try {
+            reader.read(MailReader.Ask(now - WINDOW_MS, zone, wanted = { readable && it.key !in pending && NeedRules.candidate(it, judged, taskKeys) }))
+        } catch (unavailable: SourceUnavailable) {
+            return needs.readFailed(Place.Gmail, "Gmail's inbox isn't read: ${unavailable.message}")
+        }
+        val toJudge = needs.observed(Place.Gmail, threads, taskKeys).filter { it.key !in pending }
+        toJudge.chunked(BATCH).forEach { batch ->
+            val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt) }
+            queue.add(
+                TRIAGE,
+                WorkPayload(NeedsPrompts.TRIAGE, profile(), NeedsPrompts.triage(batch, now, zone), schema(NeedsPrompts.TRIAGE_SCHEMA), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
+                needsPc = false, keys = batch.map { it.key }, now = now,
+            )
+        }
+    }
+
+    /**
+     * The school's mail queued to be read by the PC (D-177), where a worker's paired and no read is waiting already: at once
+     * where one's been asked for, else every few hours, outside quiet hours, as a read has the PC's browser for some minutes.
+     */
+    suspend fun schoolDue() {
+        if (!hasWorker() || queue.any(SCHOOL_MAIL)) return
+        val now = clock.now()
+        val asked = stores.needs.value.school.askedAt != null
+        val last = db.meta(SCHOOL_QUEUED)?.toLongOrNull() ?: 0
+        if (!asked && (now - last < SCHOOL_EVERY_MS || QuietHours.isQuiet(now, clock.zone(), stores.settings.value))) return
+        val zone = clock.zone()
+        val state = stores.needs.value
+        // What's judged already, so the PC doesn't open those again as they are: the open items, by what the list shows of each.
+        val known = state.needs.filter { it.place == Place.School && it.open }.map { NeedsPrompts.SchoolKnown(it.who, it.subject, it.version.substringBefore('|'), waiting = true, it.what) }
+        queue.add(
+            SCHOOL_MAIL,
+            WorkPayload(NeedsPrompts.SCHOOL_READ, "", NeedsPrompts.schoolRead(known, now, zone), schema(NeedsPrompts.SCHOOL_READ_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES),
+            needsPc = true, keys = emptyList(), now = now,
+        )
+        db.setMeta(SCHOOL_QUEUED, now.toString())
+    }
+
+    /** What the stores set going here ([Needs.Ports]): each once what asked for it stands, on its own time, as a read or a call can take a minute. */
+    val ports = object : Needs.Ports {
+        override fun draft(need: Need) = db.afterCommit { later("Queuing a draft") { queueDraft(need.key) } }
+
+        override fun readSchool() = db.afterCommit { later("Queuing a read of the school's mail") { schoolDue() } }
+    }
+
+    /** The drafts asked for with no job of theirs to finish, queued: what a stop between the asking and the queuing left. */
+    suspend fun rearm() {
+        stores.needs.value.needs.filter { it.open && it.draft?.state == NeedDraft.State.Asked }.forEach { queueDraft(it.key) }
+    }
+
+    /**
+     * [key]'s draft queued (D-179). Gmail's: its conversation read now, and the writing a job anyone can run, its answer put into
+     * Gmail's drafts here. The school's: the PC's alone, which finds the conversation in Outlook, writes the reply and leaves it there.
+     */
+    private suspend fun queueDraft(key: String) {
+        val need = stores.needs.value.needs.firstOrNull { it.key == key && it.open && it.draft?.state == NeedDraft.State.Asked } ?: return
+        val now = clock.now()
+        val zone = clock.zone()
+        val voice = NeedsPrompts.voice(stores.settings.value.mailVoice)
+        if (need.place == Place.School) {
+            if (key in queue.pending(SCHOOL_DRAFT)) return
+            queue.add(
+                SCHOOL_DRAFT,
+                WorkPayload(NeedsPrompts.SCHOOL_DRAFT, voice, NeedsPrompts.schoolDraft(need, now, zone), schema(NeedsPrompts.SCHOOL_DRAFT_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES, about = mapOf(KEY to key)),
+                needsPc = true, keys = listOf(key), now = now,
+            )
+            return
+        }
+        if (key in queue.pending(DRAFT)) return
+        val conversation = try {
+            reader.conversation(key.substringAfter(':'), zone)
+        } catch (failed: IOException) {
+            null
+        } catch (unavailable: SourceUnavailable) {
+            null
+        } ?: return needs.draftFailed(key, "its conversation couldn't be read in Gmail")
+        queue.add(
+            DRAFT,
+            WorkPayload(NeedsPrompts.DRAFT, listOf(profile(), voice).filter { it.isNotBlank() }.joinToString("\n\n"), NeedsPrompts.draft(need, conversation, now, zone), schema(NeedsPrompts.DRAFT_SCHEMA), about = mapOf(KEY to key)),
+            needsPc = false, keys = listOf(key), now = now,
+        )
+    }
+
+    /** The oldest job waiting, for the PC's worker [worker] to run: what to run, never what it's about. */
+    fun forPc(worker: String): WorkJob? = queue.takeForPc(worker, clock.now())?.let { WorkJob(it.id, it.kind, it.payload.system, it.payload.second, it.payload.prompt, it.payload.schema, it.payload.chrome, it.payload.maxTurns, it.payload.minutes) }
+
+    /**
+     * The worker [worker]'s [answer] for job [id], taken in as the server's own would be, and put on record beside Claude's
+     * calls, as it cost none (D-177). Whether the job was theirs to answer: one given back for running late isn't.
+     */
+    suspend fun answered(id: String, worker: String, answer: WorkAnswer): Boolean {
+        val work = queue.taken(id, worker) ?: return false
+        val outcome = when {
+            !answer.ok -> failed(work, answer.why.ifBlank { "The PC couldn't run it" })
+            taken(work, answer.answer) -> "used".also { queue.done(work.id, it, clock.now()) }
+            else -> failed(work, "Its answer couldn't be read")
+        }
+        gateway.pcJob(TITLES[work.kind] ?: work.kind, answer.seconds.coerceIn(0, MAX_SECONDS), outcome)
+        return true
+    }
+
+    /**
+     * What the server does of the queue each minute: a job the PC took and never answered given back; and the jobs it can run
+     * itself run here, through the API and under the cap, a few a turn: at once with the PC away, and once one's waited a few
+     * minutes with it there, so nothing waits for the PC but what only it can do. With Claude off or resting they wait, for the
+     * PC or for Claude.
+     */
+    suspend fun runHere() {
+        queue.overdue(clock.now()).forEach { gaveUp(it, "the PC didn't answer in time") }
+        repeat(MAX_A_TURN) {
+            if (gateway.claudeKey() == null || !gateway.available()) return
+            val now = clock.now()
+            // With the PC there a job is left to it for a few minutes: past that it's busy (the school's mail has it a quarter of an hour) or paused.
+            val work = queue.takeForServer(now, queuedBy = if (pcThere(now)) now - LEFT_TO_PC_MS else now) ?: return
+            run(work)
+        }
+    }
+
+    private suspend fun run(work: Work) {
+        val job = if (work.kind == DRAFT) ModelEffort.Job.Draft else ModelEffort.Job.Mail
+        val client = gateway.client(job) ?: return queue.release(work.id)
+        val reader = WorkReader(client)
+        val called = try {
+            gateway.call(
+                interactive = false,
+                record = ModelCalls.OnRecord(job, TITLES[work.kind]) { r: WorkReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.text == null) },
+                cost = { r: WorkReader.Result -> r.costUsd to r.refused },
+            ) { reader.ask(job, work.payload.system, work.payload.second, work.payload.prompt, plain(work.payload.schema)) }
+        } catch (cancelled: CancellationException) {
+            queue.release(work.id)
+            throw cancelled
+        }
+        when (called) {
+            is Called.Held -> queue.release(work.id)
+            is Called.Failed -> failed(work, "Claude couldn't be asked")
+            is Called.Answered -> {
+                val text = called.value.text
+                if (text != null && taken(work, text)) queue.done(work.id, "used", clock.now()) else failed(work, if (called.value.refused) "Claude declined it" else "Its answer couldn't be read")
+            }
+        }
+    }
+
+    /** [work] failed, [why]: tried once more by whoever takes it next, or given up, and what it was for told. How it went, for the record. */
+    private suspend fun failed(work: Work, why: String): String {
+        if (queue.failed(work.id, why, clock.now())) gaveUp(work, why.replaceFirstChar(Char::lowercase))
+        return "failed"
+    }
+
+    /** [work] given up, [why]: a draft's item says so, a read of the school's mail too, and a reading's conversations aren't asked of again as they are, what's listed left alone. */
+    private suspend fun gaveUp(work: Work, why: String) {
+        Log.w(Log.TAG, "A job of the queue was given up (${work.kind})")
+        when (work.kind) {
+            DRAFT, SCHOOL_DRAFT -> work.payload.about[KEY]?.let { needs.draftFailed(it, why) }
+            SCHOOL_MAIL -> needs.readFailed(Place.School, "The school's mail couldn't be read: $why")
+            TRIAGE -> needs.unjudged(threads(work))
+        }
+    }
+
+    /** [text], [work]'s answer, taken in: whether it could be read as one. */
+    private suspend fun taken(work: Work, text: String): Boolean {
+        when (work.kind) {
+            TRIAGE -> {
+                val asked = threads(work)
+                needs.judged(asked, NeedsAnswers.triage(text, asked) ?: return false)
+            }
+            DRAFT -> {
+                val key = work.payload.about[KEY] ?: return false
+                val body = NeedsAnswers.draft(text) ?: return false
+                try {
+                    drafts.reply(key.substringAfter(':'), body)
+                    needs.drafted(key, body)
+                } catch (failed: IOException) {
+                    Log.w(Log.TAG, "A draft couldn't be put into Gmail: ${failed::class.simpleName}")
+                    needs.draftFailed(key, "Gmail didn't take it")
+                } catch (unavailable: SourceUnavailable) {
+                    needs.draftFailed(key, unavailable.message.orEmpty())
+                }
+            }
+            SCHOOL_MAIL -> {
+                val read = NeedsAnswers.school(text, clock.now(), clock.zone()) ?: return false
+                if (read.failed != null) needs.readFailed(Place.School, read.failed!!) else needs.schoolRead(read.threads, read.judged)
+            }
+            SCHOOL_DRAFT -> {
+                val key = work.payload.about[KEY] ?: return false
+                val drafted = NeedsAnswers.schoolDraft(text) ?: return false
+                drafted.text?.let { needs.drafted(key, it) } ?: needs.draftFailed(key, drafted.why)
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    /** The conversations [work], a reading, was asked of. */
+    private fun threads(work: Work): List<MailThread> =
+        work.payload.about[THREADS]?.let { runCatching { json.decodeFromString(ListSerializer(ThreadRef.serializer()), it) }.getOrNull() }.orEmpty()
+            .map { MailThread(it.key, Place.Gmail, it.version, it.who, null, it.subject, it.receivedAt, newestMine = false, inInbox = true, starred = false) }
+
+    /** The jobs long finished let go. */
+    fun tidy() = queue.tidy(clock.now() - KEEP_DONE_MS)
+
+    private fun later(what: String, work: suspend () -> Unit) {
+        scope.launch {
+            try {
+                work()
+            } catch (failed: IOException) {
+                Log.w(Log.TAG, "$what failed: ${failed::class.simpleName}")
+            }
+        }
+    }
+
+    companion object {
+        const val TRIAGE = "mail-triage"
+        const val DRAFT = "mail-draft"
+        const val SCHOOL_MAIL = "school-mail"
+        const val SCHOOL_DRAFT = "school-draft"
+
+        /** What each kind is called on the record of calls. */
+        private val TITLES = mapOf(TRIAGE to "what's waiting on you", DRAFT to "a reply's draft", SCHOOL_MAIL to "the school's mail read", SCHOOL_DRAFT to "a draft in the school's mail")
+        private const val THREADS = "threads"
+        private const val KEY = "key"
+        private const val SCHOOL_QUEUED = "school-queued"
+
+        /** How far back the mail is read: three weeks, as a conversation older than that is no longer waiting on anything. */
+        const val WINDOW_MS = 21 * 24 * 3_600_000L
+
+        /** Conversations a reading's asked of at once. */
+        private const val BATCH = 8
+
+        /** How often the PC reads the school's mail while it's on (D-177). */
+        const val SCHOOL_EVERY_MS = 3 * 3_600_000L
+        private const val SCHOOL_TURNS = 120
+        private const val SCHOOL_MINUTES = 15
+
+        /** The PC's away once it's said nothing for this long: it says it's there each minute. */
+        const val PC_AWAY_MS = 3 * 60_000L
+
+        /** How long a job's left for a PC that's there before the server runs it itself. */
+        const val LEFT_TO_PC_MS = 3 * 60_000L
+
+        /** The most jobs the server runs itself in a minute's turn. */
+        private const val MAX_A_TURN = 3
+        private const val MAX_SECONDS = 3_600
+        private const val KEEP_DONE_MS = 7 * 24 * 3_600_000L
+
+        /** [schema], one of the prompts', as a job holds it. */
+        fun schema(schema: Map<String, Any>): JsonObject = element(schema) as JsonObject
+
+        private fun element(value: Any?): JsonElement = when (value) {
+            null -> JsonNull
+            is Map<*, *> -> JsonObject(value.entries.associate { (k, v) -> k.toString() to element(v) })
+            is List<*> -> JsonArray(value.map(::element))
+            is Boolean -> JsonPrimitive(value)
+            is Number -> JsonPrimitive(value)
+            else -> JsonPrimitive(value.toString())
+        }
+
+        /** A job's schema as a call's own takes it. */
+        fun plain(schema: JsonObject): Map<String, Any> = schema.mapValues { (_, v) -> plainOf(v) ?: "" }
+
+        private fun plainOf(element: JsonElement): Any? = when (element) {
+            is JsonNull -> null
+            is JsonObject -> element.mapValues { (_, v) -> plainOf(v) }
+            is JsonArray -> element.map(::plainOf)
+            is JsonPrimitive -> if (element.isString) element.content else element.booleanOrNull ?: element.longOrNull ?: element.content
+        }
+    }
+}

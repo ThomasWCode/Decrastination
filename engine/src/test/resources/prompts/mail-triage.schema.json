@@ -1,0 +1,40 @@
+{
+    "type": "object",
+    "properties": {
+        "conversations": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "n": {
+                        "type": "integer"
+                    },
+                    "waiting": {
+                        "type": "boolean"
+                    },
+                    "what": {
+                        "type": "string"
+                    },
+                    "by": {
+                        "type": "string"
+                    },
+                    "quote": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "n",
+                    "waiting",
+                    "what",
+                    "by",
+                    "quote"
+                ],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": [
+        "conversations"
+    ],
+    "additionalProperties": false
+}

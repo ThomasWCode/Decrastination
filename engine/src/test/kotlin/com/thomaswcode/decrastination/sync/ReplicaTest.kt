@@ -164,6 +164,8 @@ class ReplicaTest {
         for (own in listOf("runtime.json", "device.json", "calendar.json", "sync.json", "secrets.bin")) assertFalse(own in names, own)
         // Gmail's journal is the server's to carry on from 5.15.0, its writes still to come among it.
         assertTrue("gmail-writes.json" in names)
+        // What's waiting on you is the server's to make (D-178): what a phone holds of it goes up with the rest.
+        assertTrue("needs.json" in names)
     }
 
     @Test

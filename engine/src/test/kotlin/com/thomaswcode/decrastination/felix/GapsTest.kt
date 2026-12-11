@@ -85,6 +85,22 @@ class GapsTest {
     }
 
     @Test
+    fun `asked to check the school's email, the PC is asked to read it now, and told where it isn't on`() = runBlocking {
+        felix.pcThere = true
+        val his = asked("check my school email", answer("Reading it.", listOf(sync("Outlook"))))
+        assertEquals(1, felix.schoolReads)
+        assertEquals(FelixWords.SCHOOL_READING, his.acts.single().line)
+        assertFalse(his.acts.single().problem)
+        assertTrue(felix.synced.isEmpty(), "no source of tasks is read for it")
+        // By another name of it, and with the PC off: asked for all the same, and said to be waiting.
+        felix.pcThere = false
+        val waits = asked("and again", answer("Reading it.", listOf(sync("school mail"))))
+        assertEquals(2, felix.schoolReads)
+        assertEquals(Act.NOT_MADE + FelixWords.SCHOOL_WAITS, waits.acts.single().line)
+        assertTrue(waits.acts.single().problem)
+    }
+
+    @Test
     fun `asked to check Teams on the server, it's the phone's to read, and its widget's sync the phone's to start`() = runBlocking {
         stores.tasks.update { it.copy(tasks = listOf(sheet)) }
         felix.teamsOnPhone = true

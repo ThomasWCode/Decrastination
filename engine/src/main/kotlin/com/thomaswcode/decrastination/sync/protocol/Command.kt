@@ -15,6 +15,7 @@ import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.Learning
+import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.settings.SettingsChanges
@@ -119,6 +120,9 @@ interface Owners {
      * and the writes are, the phone's while mirroring, the server's once the phone sends commands.
      */
     val gmail: GmailFinishes
+
+    /** What's waiting on you ([DismissNeed], [AskDraft]): the server's to make, a phone's copy changed by its own run of a command. */
+    val needs: Needs
 
     /** The calendar as the phone last read it ([ObserveCalendar]): kept where it's planned by from it, the server; nothing on the phone, whose it is. */
     suspend fun calendarSeen(read: CalendarRead)

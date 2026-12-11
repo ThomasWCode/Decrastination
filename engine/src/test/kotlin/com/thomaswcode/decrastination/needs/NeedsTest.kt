@@ -1,0 +1,197 @@
+package com.thomaswcode.decrastination.needs
+
+import com.thomaswcode.decrastination.Fixtures
+import com.thomaswcode.decrastination.core.FixedClock
+import com.thomaswcode.decrastination.core.Judged
+import com.thomaswcode.decrastination.core.MailThread
+import com.thomaswcode.decrastination.core.Need
+import com.thomaswcode.decrastination.core.NeedDraft
+import com.thomaswcode.decrastination.core.NeedRules
+import com.thomaswcode.decrastination.core.Place
+import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.NeedsState
+import java.io.File
+import java.nio.file.Files
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.runBlocking
+
+/** What's waiting on you through [Needs] (docs/spec/needs.md, D-178, D-179), on a temporary store: reads, readings, your word and drafts. */
+class NeedsTest {
+    private val dir: File = Files.createTempDirectory("needs").toFile()
+    private val clock = FixedClock(Fixtures.at("2026-12-11T17:00"))
+    private val store = JsonStore(File(dir, "needs.json"), NeedsState.serializer(), ::NeedsState)
+    private val drafts = mutableListOf<String>()
+    private var schoolReads = 0
+    private val needs = Needs(
+        store, clock,
+        object : Needs.Ports {
+            override fun draft(need: Need) { drafts += need.key }
+            override fun readSchool() { schoolReads++ }
+        },
+    )
+
+    @AfterTest
+    fun tidy() {
+        dir.deleteRecursively()
+    }
+
+    private fun thread(id: String = "1", version: String = "m1", mine: Boolean = false, inbox: Boolean = true, automated: Boolean? = false, text: String? = "Can you make it?", place: Place = Place.Gmail) =
+        MailThread(NeedRules.key(place, id), place, version, "A club organiser", "organiser@example.org", "Saturday's session", clock.time - 3_600_000, mine, inbox, starred = false, automated = automated, text = text)
+
+    private fun waiting(id: String = "1", version: String = "m1", place: Place = Place.Gmail) = Judged(NeedRules.key(place, id), version, true, "Confirm you can come", "2026-12-18", "Can you make it?")
+
+    /** An open item for each of [ids], as a read and its reading make them. */
+    private fun made(vararg ids: String = arrayOf("1")) = runBlocking {
+        val threads = ids.map { thread(it) }
+        needs.observed(Place.Gmail, threads, emptySet())
+        needs.judged(threads, ids.map { waiting(it) })
+    }
+
+    @Test
+    fun `a read gives back what's to be read, judges a machine's mail itself, and a reading's answer makes the item`() = runBlocking {
+        val person = thread("1")
+        val machine = thread("2", automated = true)
+        val unread = thread("3", text = null)
+        val mine = thread("4", mine = true)
+        assertEquals(listOf(person), needs.observed(Place.Gmail, listOf(person, machine, unread, mine), emptySet()))
+        // The machine's is judged, so not looked at again; the one with no text fetched waits for a read that fetches it.
+        assertEquals(mapOf("gmail:2" to "m1"), store.value.judged)
+        assertEquals(clock.time, store.value.gmail.readAt)
+        needs.judged(listOf(person), listOf(waiting()))
+        assertEquals("Confirm you can come", store.value.needs.single().what)
+        assertEquals(mapOf("gmail:2" to "m1", "gmail:1" to "m1"), store.value.judged)
+        // Read again as it is: nothing to judge.
+        assertEquals(listOf(unread.copy(text = "now fetched")), needs.observed(Place.Gmail, listOf(person, machine, unread.copy(text = "now fetched"), mine), emptySet()))
+        // An answer for messages it wasn't asked of is dropped.
+        needs.judged(listOf(thread("5")), listOf(waiting("5", "m9")))
+        assertEquals(1, store.value.needs.size)
+    }
+
+    @Test
+    fun `a read that changes nothing writes nothing, but its time once an hour`() = runBlocking {
+        val threads = listOf(thread(automated = true))
+        needs.observed(Place.Gmail, threads, emptySet())
+        val first = store.value
+        clock.time += 15 * 60_000
+        needs.observed(Place.Gmail, threads, emptySet())
+        assertEquals(first, store.value)
+        clock.time += 50 * 60_000
+        needs.observed(Place.Gmail, threads, emptySet())
+        assertEquals(clock.time, store.value.gmail.readAt)
+        // A failed read's note is said, and goes with the next that works.
+        needs.readFailed(Place.Gmail, "Gmail's inbox isn't read: it refused the sign-in")
+        assertEquals("Gmail's inbox isn't read: it refused the sign-in", store.value.gmail.note)
+        needs.observed(Place.Gmail, threads, emptySet())
+        assertNull(store.value.gmail.note)
+    }
+
+    @Test
+    fun `your reply, an archive or a task closes it, and a conversation no longer read is forgotten as judged`() = runBlocking {
+        made("1", "2", "3")
+        val read = listOf(thread("1", version = "m2", mine = true), thread("2", inbox = false), thread("3"))
+        needs.observed(Place.Gmail, read, setOf("gmail:3"))
+        assertEquals(mapOf("gmail:1" to Need.Closed.Replied, "gmail:2" to Need.Closed.Archived, "gmail:3" to Need.Closed.Task), store.value.needs.associate { it.key to it.closed })
+        // Out of the read's reach, its judgement goes: if it comes back, it's read afresh.
+        needs.observed(Place.Gmail, listOf(thread("3")), setOf("gmail:3"))
+        assertEquals(setOf("gmail:3"), store.value.judged.keys)
+        // The school's judgements aren't Gmail's read's to forget.
+        needs.schoolRead(listOf(thread("9", place = Place.School)), listOf(waiting("9", place = Place.School)))
+        needs.observed(Place.Gmail, emptyList(), emptySet())
+        assertEquals(setOf("school:9"), store.value.judged.keys)
+    }
+
+    @Test
+    fun `put away by hand it stays put away till a new message, and can be brought back`() = runBlocking {
+        made()
+        assertTrue(needs.dismiss("gmail:1"))
+        assertFalse(needs.dismiss("gmail:1"))
+        assertEquals(Need.Closed.Dismissed, store.value.needs.single().closed)
+        // The same messages read again: not a candidate, so it stays put away.
+        assertTrue(needs.observed(Place.Gmail, listOf(thread()), emptySet()).isEmpty())
+        assertTrue(needs.reopen("gmail:1"))
+        assertTrue(store.value.needs.single().open)
+        assertFalse(needs.reopen("gmail:1"))
+        // Closed by your reply, it isn't one to bring back.
+        needs.observed(Place.Gmail, listOf(thread(version = "m2", mine = true)), emptySet())
+        assertFalse(needs.reopen("gmail:1"))
+        // They write again: read again, and open again.
+        val again = listOf(thread(version = "m3"))
+        assertEquals(again, needs.observed(Place.Gmail, again, emptySet()))
+        needs.judged(again, listOf(waiting(version = "m3")))
+        assertTrue(store.value.needs.single().open)
+    }
+
+    @Test
+    fun `a draft is asked for once, saved with its words, or failed and asked again`() = runBlocking {
+        made()
+        assertTrue(needs.askDraft("gmail:1"))
+        assertFalse(needs.askDraft("gmail:1"))
+        assertEquals(listOf("gmail:1"), drafts)
+        assertEquals(NeedDraft.State.Asked, store.value.needs.single().draft?.state)
+        needs.draftFailed("gmail:1", "Gmail didn't take it")
+        assertEquals("Gmail didn't take it", store.value.needs.single().draft?.why)
+        assertTrue(needs.askDraft("gmail:1"))
+        needs.drafted("gmail:1", "Yes, I can come.")
+        assertEquals(NeedDraft(NeedDraft.State.Saved, clock.time, "Yes, I can come."), store.value.needs.single().draft)
+        // Saved, another isn't written over it; an answer for one not asked for changes nothing.
+        assertFalse(needs.askDraft("gmail:1"))
+        needs.draftFailed("gmail:1", "late")
+        assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
+        // None for one that's closed, or that isn't there.
+        needs.dismiss("gmail:1")
+        assertFalse(needs.askDraft("gmail:1"))
+        assertFalse(needs.askDraft("gmail:none"))
+        assertEquals(2, drafts.size)
+    }
+
+    @Test
+    fun `the school's mail is asked for, read by the PC, and what's put away isn't made again by the same messages`() = runBlocking {
+        needs.askSchoolRead()
+        val asked = store.value.school.askedAt
+        assertEquals(clock.time, asked)
+        clock.time += 1000
+        needs.askSchoolRead()
+        assertEquals(asked, store.value.school.askedAt)
+        assertEquals(2, schoolReads)
+        val one = thread("a", place = Place.School, version = "2026-12-10 09:00|false")
+        val two = thread("b", place = Place.School, version = "2026-12-10 10:00|false")
+        needs.schoolRead(listOf(one, two), listOf(waiting("a", one.version, Place.School), Judged(two.key, two.version, false)))
+        assertEquals(listOf("school:a"), store.value.needs.map { it.key })
+        assertNull(store.value.school.askedAt)
+        assertEquals(clock.time, store.value.school.readAt)
+        needs.dismiss("school:a")
+        // The PC judges it waiting again from the same messages: it stays put away.
+        needs.schoolRead(listOf(one, two), listOf(waiting("a", one.version, Place.School), Judged(two.key, two.version, false)))
+        assertEquals(Need.Closed.Dismissed, store.value.needs.single().closed)
+        // A new message in it: open again. Gone from the inbox: archived.
+        val newer = one.copy(version = "2026-12-11 08:00|false")
+        needs.schoolRead(listOf(newer), listOf(waiting("a", newer.version, Place.School)))
+        assertTrue(store.value.needs.single().open)
+        needs.schoolRead(emptyList(), emptyList())
+        assertEquals(Need.Closed.Archived, store.value.needs.single().closed)
+        // A read that failed keeps what's listed, says why, and is no longer waiting.
+        needs.askSchoolRead()
+        needs.readFailed(Place.School, "Outlook is signed out in Chrome on the PC: sign in there")
+        assertNull(store.value.school.askedAt)
+        assertEquals("Outlook is signed out in Chrome on the PC: sign in there", store.value.school.note)
+    }
+
+    @Test
+    fun `whether the PC's there is written as it changes`() = runBlocking {
+        needs.pc(false)
+        assertEquals(NeedsState(), store.value)
+        needs.pc(true)
+        val since = store.value.pc.since
+        clock.time += 60_000
+        needs.pc(true)
+        assertEquals(since, store.value.pc.since)
+        needs.pc(false)
+        assertEquals(clock.time, store.value.pc.since)
+        assertFalse(store.value.pc.there)
+    }
+}

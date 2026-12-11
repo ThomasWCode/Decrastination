@@ -79,6 +79,7 @@ class StoresDecodeTest {
         store("sync.json", SyncState.serializer(), ::SyncState, since = "2026-10-31-5.0.0"),
         store("outbox.json", OutboxState.serializer(), ::OutboxState, since = "2026-10-31-5.2.0"),
         store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore, since = "2026-10-21-4.3.0"),
+        store("needs.json", NeedsState.serializer(), ::NeedsState, since = "2026-12-11-7.2.0"),
     )
 
     /** The stores there are in the shape of [dir]. */
@@ -105,7 +106,7 @@ class StoresDecodeTest {
             val stores = Stores(copy, Reverse)
             // The chat's archive, a month a file: all of it read, then what couldn't be.
             if (store.file == stores.chatArchive.name) return stores.chatArchive.value.let { it to stores.chatArchive.problems.firstOrNull() }
-            val read = stores.let { s -> listOf(s.tasks, s.settings, s.runtime, s.session, s.model, s.anki, s.learning, s.log, s.instructions, s.chat, s.school, s.memory, s.felix, s.calendar, s.sync, s.outbox, s.gmailWrites) }.single { it.name == store.file }
+            val read = stores.let { s -> listOf(s.tasks, s.settings, s.runtime, s.session, s.model, s.anki, s.learning, s.log, s.instructions, s.chat, s.school, s.memory, s.felix, s.calendar, s.sync, s.outbox, s.gmailWrites, s.needs) }.single { it.name == store.file }
             return read.value to read.problem
         } finally {
             copy.deleteRecursively()

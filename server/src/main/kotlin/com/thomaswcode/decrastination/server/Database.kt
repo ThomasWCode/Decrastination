@@ -66,6 +66,10 @@ class Database(path: String) : AutoCloseable {
             // Added likewise: where Firebase reaches a phone ([PhonePushes]), with the device, so a phone revoked is told nothing.
             val device = s.executeQuery("PRAGMA table_info(devices)").use { r -> buildList { while (r.next()) add(r.getString("name")) } }
             if ("fid" !in device) s.execute("ALTER TABLE devices ADD COLUMN fid TEXT")
+            // Added likewise: what a device is, a phone or the PC's worker ([Devices]), and which a pairing code is for. One from before is a phone.
+            if ("kind" !in device) s.execute("ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'")
+            val codes = s.executeQuery("PRAGMA table_info(pairing_codes)").use { r -> buildList { while (r.next()) add(r.getString("name")) } }
+            if ("kind" !in codes) s.execute("ALTER TABLE pairing_codes ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'")
         }
         connection.autoCommit = true
         if (reader !== connection) {
@@ -344,6 +348,9 @@ class Database(path: String) : AutoCloseable {
                 received_at INTEGER NOT NULL, at INTEGER NOT NULL, outcome TEXT NOT NULL, why TEXT, revision INTEGER NOT NULL)""",
             "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS push_subscriptions(endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, channels TEXT NOT NULL, created_at INTEGER NOT NULL)",
+            """CREATE TABLE IF NOT EXISTS work(
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL, payload TEXT NOT NULL, keys TEXT NOT NULL, needs_pc INTEGER NOT NULL, created_at INTEGER NOT NULL,
+                state TEXT NOT NULL, attempts INTEGER NOT NULL, taken_by TEXT, taken_at INTEGER, done_at INTEGER, outcome TEXT)""",
         )
     }
 }

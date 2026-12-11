@@ -34,6 +34,7 @@ import com.thomaswcode.decrastination.learn.Briefing
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Learning
+import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.NoticeId
@@ -144,6 +145,8 @@ class ServerOwners(
     private val committed: suspend (suspend () -> Boolean) -> Boolean = { it() },
     /** What only a phone reads (Teams, AnkiDroid) read now by each paired phone, through Firebase ([PhonePushes.askToRead]): whether any could be asked. */
     private val askPhoneToRead: (Set<Source>) -> Boolean = { false },
+    /** What a draft asked for and a read of the school's mail asked for set going: the queue's jobs ([MailWork.ports]). */
+    needsPorts: Needs.Ports = Needs.Ports.None,
 ) : Owners {
     override val tasks: JsonStore<TaskState> = stores.tasks
 
@@ -253,6 +256,11 @@ class ServerOwners(
         answered = { record, words -> looks.answered(record, words) },
         draftReminders = { now -> looks.draftReminders(now) },
         requestSync = { sources -> readNow(sources) },
+        // The school's mail read now, at his `sync`: queued for the PC, which reads it at once if it's there.
+        readSchoolMail = {
+            needs.askSchoolRead()
+            stores.needs.value.pc.there
+        },
         teamsOnPhone = { true },
         settled = afterCommands,
     )
@@ -384,6 +392,9 @@ class ServerOwners(
     )
 
     override val gmail: GmailFinishes get() = gmailFinishes
+
+    /** What's waiting on you (D-178): made here, as the mail's read here and its jobs are the queue's, and pulled by the phone. */
+    override val needs: Needs = Needs(stores.needs, clock, needsPorts)
 
     /** The sources that need no phone (D-133): read here, merged as the phone merges them. */
     val syncer: Syncer = Syncer(

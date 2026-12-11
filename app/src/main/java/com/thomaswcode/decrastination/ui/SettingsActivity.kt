@@ -185,6 +185,16 @@ class SettingsActivity : ComponentActivity() {
                             )
                         }
                         Note("Sent to Claude with every call, with your school days and what's remembered.")
+                        // How you write (D-179): what a reply drafted for you is written by.
+                        OutlinedTextField(
+                            value = draft.mailVoice,
+                            onValueChange = { draft = draft.copy(mailVoice = it.take(SettingsLimits.MAX_VOICE)) },
+                            label = { Text(NeedsPage.VOICE) },
+                            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                            minLines = 4,
+                            maxLines = 16,
+                        )
+                        Note(NeedsPage.VOICE_NOTE)
                     }
 
                     HOURS -> item {

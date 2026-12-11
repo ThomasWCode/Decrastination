@@ -36,6 +36,7 @@ import com.thomaswcode.decrastination.learn.AnkiReading
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.DeckCount
 import com.thomaswcode.decrastination.learn.Learning
+import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.sources.SourceRead
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.settings.Preferences
@@ -92,6 +93,7 @@ class CommandsTest {
         AnkiCame(5L, AnkiReading(5L, mapOf(1L to DeckCount(1, 2, 3)), entering = true)), AnkiWent(6L), AnkiReset, TimerOver,
         AttachPhoto("t", TaskPhoto("photos/t.jpg", "abcd", 5L)),
         FinishGmail("t"), UnfinishGmail("t", "w"), SortGmail("t"), ConfirmGmail(confirmed = false),
+        DismissNeed("gmail:1"), ReopenNeed("gmail:1"), AskDraft("gmail:1"), ReadSchoolMail,
     )
 
     @Test
@@ -182,6 +184,7 @@ class CommandsTest {
                 override val ankiWatch: AnkiWatch get() = error("not here")
                 override val photos: Photos get() = error("not here")
                 override val gmail: GmailFinishes get() = error("not here")
+                override val needs: Needs get() = error("not here")
 
                 override suspend fun calendarSeen(read: CalendarRead) = error("not here")
 
@@ -218,6 +221,7 @@ class CommandsTest {
                 override val ankiWatch: AnkiWatch get() = error("not here")
                 override val photos: Photos get() = error("not here")
                 override val gmail: GmailFinishes get() = error("not here")
+                override val needs: Needs get() = error("not here")
 
                 // The one under way as the switch begins is held there, then makes another inside it.
                 override suspend fun calendarSeen(read: CalendarRead) {
@@ -273,6 +277,7 @@ class CommandsTest {
                 override val ankiWatch: AnkiWatch get() = error("not here")
                 override val photos: Photos get() = error("not here")
                 override val gmail: GmailFinishes get() = error("not here")
+                override val needs: Needs get() = error("not here")
 
                 override suspend fun calendarSeen(read: CalendarRead) = error("not here")
 

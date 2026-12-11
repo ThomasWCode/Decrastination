@@ -46,6 +46,15 @@ object FelixWords {
     /** His line under an answer that asked [source] to read (G2): no Undo, as a read takes nothing back. */
     fun reading(source: String): String = "Asked $source to read"
 
+    /** What a `sync` act names for the school's mail (D-177): no source of tasks, so not one of `Source`'s names. */
+    const val SCHOOL_MAIL = "SchoolMail"
+
+    /** The school's mail's, with the PC there: it reads it now. */
+    const val SCHOOL_READING = "Asked the PC to read the school's mail"
+
+    /** The school's mail's, with the PC away: a not-made line's, after its start. */
+    const val SCHOOL_WAITS = "reading the school's mail now: the PC isn't on, so it's read as soon as it is."
+
     /** Teams's, with the chat on screen (D-11): its widget asked to sync it, as a tap on its refresh asks it. */
     const val TEAMS_SYNCING = "Asked Teams to read, the Teams widget syncing it now"
 

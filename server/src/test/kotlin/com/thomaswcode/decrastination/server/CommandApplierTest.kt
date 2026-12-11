@@ -249,7 +249,7 @@ class CommandApplierTest {
             }
         }
         inside.await()
-        val told = sessions.check(session) to graph.devices.check(phone.token)
+        val told = sessions.check(session) to graph.devices.check(phone.token)?.id
         letGo.complete(Unit)
         command.join()
         assertEquals(true to phone.id, told)

@@ -206,8 +206,8 @@ data class Examined(val exists: Int, val uidValidity: Long?)
  * Just enough IMAP4rev1 to read a mailbox, plus Gmail's `X-GM-` extensions. Its own commands only
  * read: it opens mailboxes with EXAMINE and fetches bodies with BODY.PEEK, so nothing is marked as
  * read or changed, and it has no command that writes, moves or sends anything. The two writes a
- * finished email needs are [ImapWriter]'s, sent over this connection ([send]); a sync never makes
- * one. Each command sent is passed to [log], the login's address and password left out.
+ * finished email needs, and a draft's, are [ImapWriter]'s, sent over this connection ([send], [sendLiteral]);
+ * a sync never makes one. Each command sent is passed to [log], the login's address and password left out.
  */
 class ImapClient(input: InputStream, private val output: OutputStream, private val log: (String) -> Unit = {}) : Closeable {
     private val reader = ImapReader(input)
@@ -275,6 +275,39 @@ class ImapClient(input: InputStream, private val output: OutputStream, private v
 
     /** [command], one of [ImapWriter]'s, sent as this class's own are, with this connection's tags: its untagged responses. */
     internal fun send(command: String, name: String): List<ImapLine> = run(command, name)
+
+    /**
+     * [command] ending in [literal], one of [ImapWriter]'s (a draft's message): the command with the literal's length, then, once the
+     * server says to go on (`+`), the literal itself. [log] is told its length, never what it holds.
+     */
+    internal fun sendLiteral(command: String, literal: ByteArray, name: String): List<ImapLine> {
+        val tag = "d${++counter}"
+        log("$tag $command {${literal.size}}")
+        output.write("$tag $command {${literal.size}}\r\n".encodeToByteArray())
+        output.flush()
+        val untagged = mutableListOf<ImapLine>()
+        var sent = false
+        while (true) {
+            val line = reader.readLine()
+            when (line.tag) {
+                "+" -> if (!sent) {
+                    output.write(literal)
+                    output.write("\r\n".encodeToByteArray())
+                    output.flush()
+                    sent = true
+                }
+                tag -> {
+                    if (line.status != "OK") throw CommandFailed(name, line)
+                    return untagged
+                }
+                "*" -> {
+                    if (line.status == "BYE") throw CommandFailed(name, line)
+                    untagged += line
+                }
+                else -> Unit
+            }
+        }
+    }
 
     /** Sends one command and collects its untagged responses until its tagged completion. [shown]: what [log] is told it was. */
     private fun run(command: String, name: String, shown: String = command): List<ImapLine> {

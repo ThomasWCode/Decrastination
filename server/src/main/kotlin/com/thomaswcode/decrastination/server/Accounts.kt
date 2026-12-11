@@ -144,17 +144,25 @@ class Sessions(private val db: Database, private val allowed: Long, private val 
     }
 }
 
-/** The phone's pairing and its token (docs/spec/server.md §Devices): a one-time code, then 256 random bits held by their hash. */
+/** A device that's paired, by its token: which it is, and whether it's a phone or the PC's worker. */
+data class Device(val id: String, val kind: String)
+
+/**
+ * A device's pairing and its token (docs/spec/server.md §Devices): a one-time code, then 256 random bits held by their hash. A
+ * device is a phone or the PC's worker ([PHONE], [WORKER], D-177), as the website asked for its code: a worker's token passes
+ * for nothing a phone alone may do, and its being there says nothing of how lately a phone was.
+ */
 class Devices(private val db: Database, private val clock: () -> Long = System::currentTimeMillis) {
-    /** A code for the website to show: the only one live. */
-    fun pair(): PairingCode {
+    /** A code for the website to show, for a device of [kind]: the only one live. */
+    fun pair(kind: String = PHONE): PairingCode {
         val code = Tokens.code()
         val expires = clock() + CODE_MS
         db.transaction { c ->
             c.createStatement().use { it.executeUpdate("DELETE FROM pairing_codes") }
-            c.prepareStatement("INSERT INTO pairing_codes(code_hash, expires_at) VALUES(?, ?)").use {
+            c.prepareStatement("INSERT INTO pairing_codes(code_hash, expires_at, kind) VALUES(?, ?, ?)").use {
                 it.setString(1, Tokens.hash(code))
                 it.setLong(2, expires)
+                it.setString(3, if (kind == WORKER) WORKER else PHONE)
                 it.executeUpdate()
             }
         }
@@ -165,19 +173,19 @@ class Devices(private val db: Database, private val clock: () -> Long = System::
     fun claim(claim: DeviceClaim): DeviceToken? {
         val now = clock()
         return db.transaction { c ->
-            val live = c.prepareStatement("SELECT expires_at FROM pairing_codes WHERE code_hash = ?").use { q ->
+            val kind = c.prepareStatement("SELECT expires_at, kind FROM pairing_codes WHERE code_hash = ?").use { q ->
                 q.setString(1, Tokens.hash(claim.code.trim()))
-                q.executeQuery().use { it.next() && it.getLong(1) > now }
-            }
-            if (!live) return@transaction null
+                q.executeQuery().use { if (it.next() && it.getLong(1) > now) it.getString(2) else null }
+            } ?: return@transaction null
             c.createStatement().use { it.executeUpdate("DELETE FROM pairing_codes") }
             val id = UUID.randomUUID().toString()
             val token = Tokens.random()
-            c.prepareStatement("INSERT INTO devices(id, name, token_hash, created_at) VALUES(?, ?, ?, ?)").use {
+            c.prepareStatement("INSERT INTO devices(id, name, token_hash, created_at, kind) VALUES(?, ?, ?, ?, ?)").use {
                 it.setString(1, id)
-                it.setString(2, claim.name.take(NAME_MAX).ifBlank { "Phone" })
+                it.setString(2, claim.name.take(NAME_MAX).ifBlank { if (kind == WORKER) "PC" else "Phone" })
                 it.setString(3, Tokens.hash(token))
                 it.setLong(4, now)
+                it.setString(5, kind)
                 it.executeUpdate()
             }
             DeviceToken(id, token)
@@ -185,15 +193,16 @@ class Devices(private val db: Database, private val clock: () -> Long = System::
     }
 
     /** The device [token] is, if it's one not revoked: told as a session's is, no request waiting for an open command to hear it. */
-    fun check(token: String?): String? {
+    fun check(token: String?): Device? {
         if (token.isNullOrEmpty()) return null
         val hash = Tokens.hash(token)
-        val id = db.read { c ->
-            c.prepareStatement("SELECT id FROM devices WHERE token_hash = ? AND revoked_at IS NULL").use { q ->
+        val device = db.read { c ->
+            c.prepareStatement("SELECT id, kind FROM devices WHERE token_hash = ? AND revoked_at IS NULL").use { q ->
                 q.setString(1, hash)
-                q.executeQuery().use { if (it.next()) it.getString(1) else null }
+                q.executeQuery().use { if (it.next()) Device(it.getString(1), it.getString(2)) else null }
             }
         }
+        val id = device?.id
         if (id != null) {
             db.ifFree {
                 db.transaction { c ->
@@ -205,13 +214,13 @@ class Devices(private val db: Database, private val clock: () -> Long = System::
                 }
             }
         }
-        return id
+        return device
     }
 
     fun list(): List<DeviceLine> = db.transactionless { c ->
-        c.prepareStatement("SELECT id, name, created_at, last_seen_at FROM devices WHERE revoked_at IS NULL ORDER BY created_at").use { q ->
+        c.prepareStatement("SELECT id, name, created_at, last_seen_at, kind FROM devices WHERE revoked_at IS NULL ORDER BY created_at").use { q ->
             q.executeQuery().use { r ->
-                buildList { while (r.next()) add(DeviceLine(r.getString(1), r.getString(2), r.getLong(3), r.getLong(4).takeIf { !r.wasNull() })) }
+                buildList { while (r.next()) add(DeviceLine(r.getString(1), r.getString(2), r.getLong(3), r.getLong(4).takeIf { !r.wasNull() }, r.getString(5))) }
             }
         }
     }
@@ -226,12 +235,22 @@ class Devices(private val db: Database, private val clock: () -> Long = System::
         }
     }
 
-    /** The most recent time a device was seen: how fresh the mirror is. */
-    fun lastSeen(): Long? = list().mapNotNull { it.lastSeenAt }.maxOrNull()
+    /** The most recent time a phone was seen: how fresh the mirror is. Not a worker's: it says it's there each minute, whatever the phone does. */
+    fun lastSeen(): Long? = list().filter { it.kind != WORKER }.mapNotNull { it.lastSeenAt }.maxOrNull()
+
+    /** The most recent time a PC's worker was seen, if one's paired. */
+    fun workerSeen(): Long? = list().filter { it.kind == WORKER }.mapNotNull { it.lastSeenAt }.maxOrNull()
+
+    /** Whether a PC's worker is paired. */
+    fun hasWorker(): Boolean = list().any { it.kind == WORKER }
 
     companion object {
         /** A pairing code's life. */
         const val CODE_MS = 5 * 60_000L
+
+        /** What a device is: a phone, or the PC's worker. */
+        const val PHONE = "phone"
+        const val WORKER = "worker"
         private const val NAME_MAX = 60
     }
 }

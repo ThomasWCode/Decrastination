@@ -52,6 +52,7 @@ import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
 import com.thomaswcode.decrastination.learn.Learning
+import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.notify.AndroidTray
 import com.thomaswcode.decrastination.notify.NoticeId
@@ -76,9 +77,11 @@ import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.Answers
 import com.thomaswcode.decrastination.sync.protocol.AskAboutEvent
+import com.thomaswcode.decrastination.sync.protocol.AskDraft
 import com.thomaswcode.decrastination.sync.protocol.AttachPhoto
 import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.ConfirmGmail
+import com.thomaswcode.decrastination.sync.protocol.DismissNeed
 import com.thomaswcode.decrastination.sync.protocol.FinishGmail
 import com.thomaswcode.decrastination.sync.protocol.SortGmail
 import com.thomaswcode.decrastination.sync.protocol.UnfinishGmail
@@ -86,6 +89,8 @@ import com.thomaswcode.decrastination.sync.protocol.NoteSource
 import com.thomaswcode.decrastination.sync.protocol.ObserveCalendar
 import com.thomaswcode.decrastination.sync.protocol.ObserveSources
 import com.thomaswcode.decrastination.sync.protocol.Owners
+import com.thomaswcode.decrastination.sync.protocol.ReadSchoolMail
+import com.thomaswcode.decrastination.sync.protocol.ReopenNeed
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SettleEvent
 import com.thomaswcode.decrastination.sync.protocol.TimerOver
@@ -278,6 +283,9 @@ class AppGraph private constructor(context: Context) : Owners {
 
     override val gmail: GmailFinishes get() = gmailFinishes
 
+    /** What's waiting on you (D-178): the server's to make, pulled here; this phone's own run of a command changes its copy alone. */
+    override val needs: Needs = Needs(stores.needs, clock)
+
     /**
      * Whether this phone makes the journal's writes to Gmail, and keeps the journal itself (settled after a read, set going again
      * at a start, emptied of what's not started when finishing's switched off): while it mirrors. Once it sends commands, the server
@@ -413,6 +421,18 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /** [action] applied as a command, its answer the owner's. */
     suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = commands.act(action)
+
+    /**
+     * One of the actions on what's waiting on you (D-178), as a command: what's said where it's refused (the item closed or
+     * changed meanwhile), else nothing.
+     */
+    suspend fun needAct(action: Action): String? = when (action) {
+        is DismissNeed -> action.refused(act(action))
+        is ReopenNeed -> action.refused(act(action))
+        is AskDraft -> action.refused(act(action))
+        is ReadSchoolMail -> null.also { act(action) }
+        else -> null
+    }
 
     /** The timer's zero reached and not yet told: told, as a command (W-24), mirroring or not, so the switch waits for one under way, at its moment. Whether it was. */
     suspend fun timerOver(): Boolean = commands.act(TimerOver)

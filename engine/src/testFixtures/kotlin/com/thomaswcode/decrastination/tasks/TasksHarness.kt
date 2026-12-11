@@ -23,6 +23,7 @@ import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Learning
+import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.sync.Syncer
@@ -125,6 +126,8 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     )
 
     override val photos: Photos = Photos(stores.tasks, stores.settings, stores.chat, owners, scope, gateway, File(dir, "photos"), shrink = { null }, profile = { Profile.Block.NONE }, read = {})
+
+    override val needs: Needs = Needs(stores.needs, owners)
 
     /** When the journal last asked for its writes to be made, in order: nothing's written here. */
     val gmailWakes: MutableList<Long> = Collections.synchronizedList(mutableListOf())

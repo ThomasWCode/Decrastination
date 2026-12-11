@@ -26,7 +26,7 @@ data class ModelState(
 )
 
 /**
- * One model call as it went (AC-07): when, its job and what it was about, how hard it thought, its
+ * One model call as it went (AC-07), or a job the PC's worker ran in place of one (D-177, [PC_JOB]): when, its job and what it was about, how hard it thought, its
  * tokens (in, out, and read from the cache), how long it took, why it stopped, how it went (used,
  * repaired, salvaged, dropped:<why>, refused, failed:<why>, empty), and what it cost.
  */
@@ -49,6 +49,12 @@ data class CallRecord(
         append(Instant.ofEpochMilli(at).atZone(zone).toLocalDateTime().withNano(0).toString().replace('T', ' '))
         append(" · ").append(job)
         title?.let { append(" · “").append(it).append('”') }
+        // A job the PC ran made no call: no effort, tokens or cost to say.
+        if (effort == ON_PC) {
+            append('\n').append("Run on the PC, under Claude Code · ").append("%.0f s".format(Locale.UK, latencyMs / 1000.0))
+            append('\n').append(outcome).append(" · no call to the API")
+            return@buildString
+        }
         append('\n').append("Effort ").append(effort).append(" · ").append(inTokens).append(" in")
         if (cacheRead > 0) append(" (").append(cacheRead).append(" from the cache)")
         append(", ").append(outTokens).append(" out · ").append("%.1f s".format(Locale.UK, latencyMs / 1000.0))
@@ -59,6 +65,10 @@ data class CallRecord(
     companion object {
         /** The most kept: the last hundred. */
         const val MAX = 100
+
+        /** What a job the PC's worker ran is recorded as (D-177): its [job], and its [effort], as it had none of Claude's API. */
+        const val PC_JOB = "PC"
+        const val ON_PC = "on the PC"
     }
 }
 

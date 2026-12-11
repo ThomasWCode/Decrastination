@@ -19,6 +19,7 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteHalfDay
 import com.thomaswcode.decrastination.sync.protocol.DeleteNoSchool
 import com.thomaswcode.decrastination.sync.protocol.DeleteRule
 import com.thomaswcode.decrastination.ui.Format
+import com.thomaswcode.decrastination.ui.NeedsPage
 import com.thomaswcode.decrastination.ui.SetupPage
 import java.time.Instant
 import java.time.LocalDate
@@ -100,6 +101,9 @@ data class SettingField(
         const val TEXT = "text"
         const val OPTIONAL_TEXT = "optionalText"
         const val LINES = "lines"
+
+        /** Words of many lines, kept as one text: how you write. */
+        const val LONG_TEXT = "longText"
         const val CLASSES = "classes"
     }
 }
@@ -145,6 +149,7 @@ object SettingsViews {
                     number("ankiTextbook", "Current German textbook", SettingsLimits.TEXTBOOK),
                     field("profileLines", "What you'd have Claude know, a line each", SettingField.LINES, max = SettingsLimits.MAX_PROFILE_LINE),
                     field("classMap", "Each class: its subject, or the Power Planner class it is, so its lessons go with it", SettingField.CLASSES, max = SettingsLimits.MAX_NAME, codes = classCodes(asked, tasks)),
+                    field("mailVoice", "${NeedsPage.VOICE}. ${NeedsPage.VOICE_NOTE}", SettingField.LONG_TEXT, max = SettingsLimits.MAX_VOICE),
                 ),
                 "Sent to Claude with every call, with your school days and what's remembered.",
             ),

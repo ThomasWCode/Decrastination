@@ -406,6 +406,9 @@ object ChatAnswers {
     private const val YEAR_MS = 366 * DAY_MS
     private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
 
+    /** What Felix may call the school's mail, asking for it to be read now. */
+    private val SCHOOL_MAIL_NAMES = setOf("Outlook", "School mail", "SchoolMail", "School email")
+
     /**
      * [a] as an action the app can take, checked against the tasks there are ([byId]), the [settings], [felix]'s
      * reminders and notes, and what the [context] listed; null, and why in [leftOut], if it can't be.
@@ -416,6 +419,8 @@ object ChatAnswers {
         // A source read now (G2): one the app reads, by its name; about a listed task, or none.
         if (a.type == "sync") {
             val name = a.setting.trim()
+            // The school's mail, which the PC reads (D-177): no source of tasks, so by its own name, and about no task.
+            if (SCHOOL_MAIL_NAMES.any { it.equals(name, ignoreCase = true) }) return ChatAction(ChatAction.Type.Sync, "", setting = FelixWords.SCHOOL_MAIL)
             val source = Source.SYNCED.firstOrNull { it.name.equals(name.replace(" ", ""), ignoreCase = true) || it.label.equals(name, ignoreCase = true) }
                 ?: return no("a source to read that the app doesn't (${name.take(20)})")
             val about = a.taskId.trim().takeIf { it.isNotEmpty() }?.let { id -> byId[id] ?: return no("a read about a task that isn't listed") }

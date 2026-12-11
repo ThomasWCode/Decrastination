@@ -79,6 +79,13 @@ object EmailRules {
     private val BY = Regex("""\bby\b""", RegexOption.IGNORE_CASE)
 
 
+    /**
+     * Whether a message is a machine's (D-178): sent to a list or in bulk by what its headers say ([bulk]), or from an address no
+     * person answers at. Nobody is waiting on a reply to one.
+     */
+    fun automated(fromAddress: String?, bulk: Boolean): Boolean =
+        bulk || NO_REPLY.containsMatchIn(fromAddress.orEmpty()) || NOISE_DOMAINS.containsMatchIn(fromAddress.orEmpty())
+
     fun triage(email: Email, now: Long, zone: ZoneId): Triage {
         val address = email.fromAddress.orEmpty()
         val text = email.subject + "\n" + email.body

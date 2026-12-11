@@ -71,6 +71,10 @@ class FelixHarness(
     val ports = Ports()
     val owners = Owners()
 
+    /** The school's mail asked to be read now (D-177): how often, and whether the PC's there to read it. */
+    @Volatile var schoolReads = 0
+    @Volatile var pcThere = false
+
     /** Whether the chat is on screen, as its screen says so. */
     @Volatile var chatOnScreen = false
 
@@ -93,6 +97,7 @@ class FelixHarness(
         answered = { message, words -> looks.answered(message, words) },
         draftReminders = { now -> looks.draftReminders(now) },
         requestSync = { synced += it; syncAsked },
+        readSchoolMail = { schoolReads++; pcThere },
         requestTeamsSync = { teamsSyncs++; teamsRefusal },
         teamsOnPhone = { teamsOnPhone },
         byServer = { byServer },

@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
+import com.thomaswcode.decrastination.needs.NeedsPrompts
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -58,6 +59,11 @@ class GoldenPromptsTest {
         prompt("felix", FelixPrompts.system(SETTINGS), FelixPrompts.SCHEMA)
         prompt("photo-tasks", PhotoTasks.SYSTEM, PhotoTasks.SCHEMA)
         prompt("memory-tidy", MemoryTidy.system(YEAR, 10), MemoryTidy.SCHEMA)
+        // The mail's jobs (D-177 to D-179): the same words whether the PC's worker runs one or the server does.
+        prompt("mail-triage", NeedsPrompts.TRIAGE, NeedsPrompts.TRIAGE_SCHEMA)
+        prompt("mail-draft", NeedsPrompts.DRAFT, NeedsPrompts.DRAFT_SCHEMA)
+        prompt("school-mail", NeedsPrompts.SCHOOL_READ, NeedsPrompts.SCHOOL_READ_SCHEMA)
+        prompt("school-draft", NeedsPrompts.SCHOOL_DRAFT, NeedsPrompts.SCHOOL_DRAFT_SCHEMA)
     }
 
     @Test

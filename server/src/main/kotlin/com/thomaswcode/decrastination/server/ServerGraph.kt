@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.GmailWrites
+import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.ReplayClock
 import com.thomaswcode.decrastination.core.Source
@@ -27,11 +28,16 @@ import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Export
 import com.thomaswcode.decrastination.learn.Stats
+import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.ports.Log
+import com.thomaswcode.decrastination.sources.gmail.GmailDrafts
+import com.thomaswcode.decrastination.sources.gmail.GmailInbox
 import com.thomaswcode.decrastination.sources.gmail.GmailWriter
 import com.thomaswcode.decrastination.sources.gmail.ImapGmailWriter
+import com.thomaswcode.decrastination.sources.gmail.MailDrafts
+import com.thomaswcode.decrastination.sources.gmail.MailReader
 import com.thomaswcode.decrastination.sync.Protocol
 import com.thomaswcode.decrastination.sync.SeedAnswer
 import com.thomaswcode.decrastination.sync.SeedBatch
@@ -165,6 +171,9 @@ class ServerGraph(
     storageR2: CloudflareR2? = null,
     /** What makes the journal's writes to Gmail, by the sign-ins held here: IMAP's, but for a test's stand-in. */
     private val gmailWriter: (SecretStore) -> GmailWriter = { ImapGmailWriter(it) },
+    /** What reads Gmail for what's waiting on you, and what puts a draft into it, by the sign-ins held here: IMAP's, but for a test's stand-ins. */
+    mailReader: (SecretStore) -> MailReader = { GmailInbox(it) },
+    mailDrafts: (SecretStore) -> MailDrafts = { GmailDrafts(it) },
 ) {
     /** The clock the phone's zone is told to. */
     val serverClock = ServerClock(db)
@@ -239,6 +248,23 @@ class ServerGraph(
         seenCalendar = { read -> calendarRead.update { read } },
         committed = { block -> db.betweenCommands(block) },
         askPhoneToRead = { sources -> phones.askToRead(sources) },
+        // The queue's, made after the owners it works through: reached only once something's asked.
+        needsPorts = object : Needs.Ports {
+            override fun draft(need: Need) = mail.ports.draft(need)
+
+            override fun readSchool() = mail.ports.readSchool()
+        },
+    )
+
+    /** The queue of jobs the PC's worker runs while it's there, and this server otherwise (D-177). */
+    val queue = WorkQueue(db)
+
+    /** The mail's work: Gmail read for what's waiting on you, the readings and drafts queued, and their answers taken in (D-178, D-179). */
+    val mail: MailWork = MailWork(
+        db, stores, owners.needs, queue, gateway, clock, scope, mailReader(stores.secrets), mailDrafts(stores.secrets),
+        profile = { owners.conversation.profile().text },
+        hasWorker = { devices.hasWorker() },
+        workerSeen = { devices.workerSeen() },
     )
 
     /** Whether a nightly file has somewhere to go. */
@@ -282,6 +308,8 @@ class ServerGraph(
                 // The tasks' photos no task holds let go, as the phone's are (D-148), but a day's: a phone's photo comes ahead of the
                 // command that keeps it, which a stop between the two can hold back till its next try.
                 runCatching { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }.onFailure { Log.w(Log.TAG, "The photos couldn't be swept: ${it::class.simpleName}") }
+                // The queue's finished jobs let go.
+                runCatching { mail.tidy() }.onFailure { Log.w(Log.TAG, "The queue couldn't be tidied: ${it::class.simpleName}") }
                 delay(TIDY_EVERY_MS)
             }
         }
@@ -379,6 +407,31 @@ class ServerGraph(
         mode = COMMANDS
         owners.start()
         changes.start()
+        startQueue()
+    }
+
+    /** The queue as a start finds it: what this server had taken itself waits again, and a draft asked for with no job gets one. */
+    private fun startQueue() {
+        scope.launch(Dispatchers.IO) {
+            try {
+                queue.releaseServers()
+                // Whether the PC's there now, not as the store was left: a stop may have been long.
+                mail.presence()
+                mail.rearm()
+            } catch (failed: Exception) {
+                Log.w(Log.TAG, "The queue couldn't be set going: ${failed::class.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * The PC's worker [worker] saying it's there (D-177), and, unless it's [busy], the oldest job waiting, taken: none while the
+     * server mirrors, as nothing's queued then.
+     */
+    suspend fun polled(worker: String, busy: Boolean): WorkJob? {
+        if (mode != COMMANDS) return null
+        mail.presence()
+        return if (busy) null else mail.forPc(worker)
     }
 
     /** Commands applied as they arrive, one at a time. */
@@ -398,6 +451,14 @@ class ServerGraph(
             ServerJob.every("pushes", MINUTE_MS) { pushDue() },
             ServerJob.every("gmail", MINUTE_MS) { gmailDue() },
             ServerJob.every("sources", SOURCES_EVERY_MS) { owners.syncer.sync(setOf(Source.PowerPlanner, Source.Gmail)) },
+            // All of Gmail read for what's waiting on you (D-178), after the sources' read, so a conversation starred since is a task first.
+            ServerJob.every("mail", SOURCES_EVERY_MS) { mail.readGmail() },
+            // The queue (D-177): whether the PC's there, the school's mail queued for it, and what the server runs itself while it's away.
+            ServerJob.every("work", MINUTE_MS) {
+                mail.presence()
+                mail.schoolDue()
+                mail.runHere()
+            },
             ServerJob("morning", due = { last, now -> morningDue(last, now) }) {
                 morning({ owners.conversation.forgetExpired() }, { owners.ownTasks.rollWeeks() }, { owners.briefing.run() }, { owners.conversation.pruneFelix() })
             },
@@ -507,6 +568,7 @@ class ServerGraph(
         if (mode == COMMANDS) {
             owners.start()
             changes.start()
+            startQueue()
         }
         jobs.start(scope)
     }
@@ -606,7 +668,7 @@ class ServerGraph(
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
     }
 
-    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration)
+    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration, needs = stores.needs.value)
 
     /** Whether a photo can be read into tasks here: tasks can be saved, Claude's on, and its key's on the box. */
     private val readsPhotos: Boolean get() = mode == COMMANDS && stores.settings.value.aiEnabled && claudeKey != null
