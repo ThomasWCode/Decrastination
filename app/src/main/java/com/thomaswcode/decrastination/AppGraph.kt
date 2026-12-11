@@ -317,7 +317,7 @@ class AppGraph private constructor(context: Context) : Owners {
      * calendar watched for changes, and your answers about its events.
      */
     val calendarWriter = CalendarWriter(
-        stores.calendar, clock, scope, PhoneCalendar(app),
+        stores.calendar, clock, scope, PhoneCalendar(app), stores.tasks.state, stores.settings.state,
         // An answer here (an event's chips in the chat): his questions on it settled on the server too.
         settleEvent = { key -> settleEvent(key) },
         reread = { sync.refreshCalendar() },
@@ -529,7 +529,7 @@ class AppGraph private constructor(context: Context) : Owners {
         }
         // What's read again as it changes: the calendar, the calendars picked, Anki's settings, the Teams widget's list ([Sync.start]).
         sync.start(calendarWriter.calendarChanged)
-        // The slots written before 7.0.0 taken out of the calendar, at once and at each change of the calendars ([CalendarWriter.start]).
+        // The deadlines written to the calendar (D-174), at once and as the tasks, the calendar picked or the calendar change, what's still to clear taken out first ([CalendarWriter.start]).
         calendarWriter.start()
         // Switched off: the rules go over what the model read, as its reading goes with it.
         scope.launch {

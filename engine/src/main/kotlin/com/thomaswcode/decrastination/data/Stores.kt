@@ -96,7 +96,7 @@ class Stores(
     val felix = store("felix.json", FelixStore.serializer(), ::FelixStore, migrations = listOf(MoodMigration.FELIX, SpeechMigration.FELIX, NoPlanMigration.FELIX, NoMoodMigration.FELIX))
 
     /** The versions of its events the app has written to calendars, so a copy of one is known; the calendars still to clear of them; your answers about events. */
-    val calendar = store("calendar.json", CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR))
+    val calendar = store("calendar.json", CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR, DeadlinesMigration.CALENDAR))
 
     /** This phone's pairing with the server, and what's been sent it. */
     val sync = store("sync.json", SyncState.serializer(), ::SyncState, migrations = listOf(SyncState.V2, SyncState.V3, SyncState.V4, SyncState.V5, SyncState.V6))

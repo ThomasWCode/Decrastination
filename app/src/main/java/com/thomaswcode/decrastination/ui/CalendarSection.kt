@@ -34,7 +34,8 @@ import kotlinx.coroutines.launch
 
 /** How to make the calendar the app's events are written to: one the app made itself wouldn't leave the phone. */
 private const val HOW =
-    "Create a calendar called Decrastination at calendar.google.com (Settings → Add calendar → Create new calendar), wait a minute for it to appear below, then pick it. " +
+    "Each task's deadline goes there as three all-day events: two days before it's due, the day before and the day (D-174). " +
+        "Create a calendar called Decrastination at calendar.google.com (Settings → Add calendar → Create new calendar), wait a minute for it to appear below, then pick it. " +
         "If Google Calendar gives it default notifications, turn them off there: the app's events carry none."
 
 /**
@@ -71,7 +72,7 @@ fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = tru
         }
         if (!canRead) return@Column
         if (choosing) {
-            Text("The app's events in Google Calendar", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+            Text("Deadlines in Google Calendar", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
             Note(HOW)
             Choice("None: not written", settings.calendarWriteId == null) { change { it.copy(calendarWriteId = null) } }
             calendars.filter { it.writable }.forEach { calendar ->

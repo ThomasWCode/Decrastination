@@ -10,10 +10,11 @@ import java.security.MessageDigest
  * like one (D-43, [isCopy]). Pure.
  */
 object AppEvents {
-    const val URI_PREFIX = "decrastination://slot/"
-
-    /** An event as the app writes it: its URI, its words, its times; shown busy in your calendar ([busy]) or free. */
-    data class Desired(val uri: String, val title: String, val description: String, val start: Long, val end: Long, val busy: Boolean = false)
+    /**
+     * An event as the app writes it: its URI, its words, its times; shown busy in your calendar ([busy]) or free; [allDay], its
+     * times a day's midnights in UTC, as the calendar keeps an all-day event's.
+     */
+    data class Desired(val uri: String, val title: String, val description: String, val start: Long, val end: Long, val busy: Boolean = false, val allDay: Boolean = false)
 
     /**
      * One of the app's events, as the calendar has it now. Not [marked]: a copy of one that's lost the
