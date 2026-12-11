@@ -68,18 +68,18 @@ object TeamsAutoSync {
         val delayed = state.delayedUntil
         if (delayed != null) {
             if (now < delayed) return null
-            if (!readSince(state.delayedOfferAt, teamsSyncedAt)) return if (!BlockPolicy.isQuiet(now, zone, settings)) Trigger.Delayed else null
+            if (!readSince(state.delayedOfferAt, teamsSyncedAt)) return if (!QuietHours.isQuiet(now, zone, settings)) Trigger.Delayed else null
         }
         // The morning briefing's sync: at the next unlock in its hour and a half, school day or not.
         val morning = state.morningUntil
-        if (unlocked && morning != null && now < morning && !recent && !BlockPolicy.isQuiet(now, zone, settings)) return Trigger.Morning
+        if (unlocked && morning != null && now < morning && !recent && !QuietHours.isQuiet(now, zone, settings)) return Trigger.Morning
         if (!allowed(now, zone, settings)) return null
         // Teams notified you of assignments since it was last read, and nothing's been offered since: once a notice, so
         // a sync that fails isn't offered again and again (D-169).
         if (noticedAt != null && (teamsSyncedAt == null || noticedAt > teamsSyncedAt) && (state.lastOfferedAt == null || noticedAt > state.lastOfferedAt)) {
             return Trigger.Noticed
         }
-        val minute = BlockPolicy.minuteOfDay(now, zone)
+        val minute = QuietHours.minuteOfDay(now, zone)
         if (unlocked && state.firstUnlockDay != today && minute >= settings.teamsFirstUnlockMin && !recent) return Trigger.FirstUnlock
         val notLately = state.lastOfferedAt == null || now - state.lastOfferedAt >= every
         return if (!recent && notLately) Trigger.Every3Hours else null
@@ -91,7 +91,7 @@ object TeamsAutoSync {
      * notice newer than that read.
      */
     fun stillWanted(now: Long, zone: ZoneId, settings: Settings, offeredAt: Long, teamsSyncedAt: Long?, noticedAt: Long?): Boolean {
-        if (!settings.teamsAutoSync || BlockPolicy.isQuiet(now, zone, settings)) return false
+        if (!settings.teamsAutoSync || QuietHours.isQuiet(now, zone, settings)) return false
         return !readSince(offeredAt, teamsSyncedAt) || (noticedAt != null && teamsSyncedAt != null && noticedAt > teamsSyncedAt)
     }
 
@@ -99,7 +99,7 @@ object TeamsAutoSync {
     private fun readSince(offeredAt: Long?, teamsSyncedAt: Long?): Boolean = offeredAt != null && teamsSyncedAt != null && teamsSyncedAt > offeredAt
 
     /** Within the hours automatic syncs may happen: outside quiet hours, a school day's as any other's (D-105). */
-    fun allowed(now: Long, zone: ZoneId, settings: Settings): Boolean = !BlockPolicy.isQuiet(now, zone, settings)
+    fun allowed(now: Long, zone: ZoneId, settings: Settings): Boolean = !QuietHours.isQuiet(now, zone, settings)
 
     /**
      * What offering one at [now] does to the state, whatever the answer. One offered after the
@@ -107,7 +107,7 @@ object TeamsAutoSync {
      */
     fun offered(state: State, now: Long, zone: ZoneId, settings: Settings): State {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString()
-        val afterFirstUnlockTime = BlockPolicy.minuteOfDay(now, zone) >= settings.teamsFirstUnlockMin
+        val afterFirstUnlockTime = QuietHours.minuteOfDay(now, zone) >= settings.teamsFirstUnlockMin
         return state.copy(
             lastOfferedAt = now,
             delayedUntil = null,

@@ -4,7 +4,6 @@ import com.thomaswcode.decrastination.core.AnkiRules
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.Sittings
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Where
@@ -83,7 +82,7 @@ object ReadingAnswers {
      */
     internal const val MAX_BLOCKS_EFFORT = 1_200
 
-    /** The most steps an assignment's reading gives: past it, the rest are folded ([fold]). Its sittings may be more. */
+    /** The most steps an assignment's reading gives: past it, the rest are folded ([fold]). */
     internal const val MAX_STEPS = 12
     private const val MAX_TITLE = 80
     private const val MAX_NEXT_STEP = 120
@@ -101,34 +100,6 @@ object ReadingAnswers {
 
     /** [minutes] in hours, for a reason given: "21 hours", "20.8 hours". */
     private fun hours(minutes: Int): String = if (minutes % 60 == 0) "${minutes / 60} hours" else "%.1f hours".format(Locale.UK, minutes / 60.0)
-
-    /**
-     * The longest a step is planned in one sitting (D-21: an hour): a
-     * longer one is cut into even sittings, as the app can't know which part of the work takes how
-     * long, so they're split by time, never by what's in them ([fitParts]).
-     */
-    const val MAX_PART_MIN = Sittings.MAX_MIN
-
-    /**
-     * [step] in even sittings no longer than [MAX_PART_MIN]: the first the step itself, then
-     * "Continue: …", and the last "Continue and finish: …" ([Sittings], which the planner cuts by too).
-     */
-    fun fitParts(step: SubStep): List<SubStep> {
-        val parts = Sittings.count(step.minutes)
-        if (parts <= 1) return listOf(step)
-        val minutes = Sittings.even(step.minutes, parts)
-        // Only its first part may be free of the steps before it (D-109): the rest follow it.
-        return Sittings.titles(step.title, parts, finishes = true).mapIndexed { i, title -> step.copy(title = title.take(MAX_TITLE), minutes = minutes[i], anyOrder = step.anyOrder && i == 0) }
-    }
-
-    /**
-     * [steps] in sittings ([fitParts]), each part keeping its step's dates, so ticking a piece never
-     * ticks off more than it did; but not one that takes the mark of a step of [before] done
-     * ([com.thomaswcode.decrastination.core.carryMarks]): done, it isn't planned, and cut, the parts
-     * after its first would lose the mark.
-     */
-    internal fun sittings(steps: List<SubStep>, before: List<SubStep>): List<SubStep> =
-        carryMarks(steps, before).zip(steps).flatMap { (marked, step) -> if (marked.done) listOf(step) else fitParts(step) }
 
     /** A test's day: work must be done before school that morning. */
     private val SCHOOL_STARTS: LocalTime = LocalTime.of(8, 30)
@@ -167,7 +138,7 @@ object ReadingAnswers {
                 // Blocks of work, each perhaps with its own dates (Q12): not trusted, the triage stands
                 // without them, and the task says why.
                 val checked = trusted(steps(t.blocks, now, zone, vocabulary = false, maxMinutes = MAX_EFFORT, dueBy = deadline ?: sourceDue(task), opens = opens, noun = "block", salvage = salvage), t.effortMin, t.blocks.size)
-                val blocks = checked.steps?.let { sittings(it, task.subSteps) }
+                val blocks = checked.steps
                 base.copy(
                     // Blocks of work make it something to do, whatever else it says: the ones given,
                     // trusted or not. Dropped, its whole estimate is planned instead, and its warning
@@ -196,7 +167,7 @@ object ReadingAnswers {
                 val usable = read.steps != null
                 val valid = read.steps.orEmpty()
                 // More steps than the model may give: the rest folded, so none of the work goes (see
-                // [fold]); cut into sittings only after, a fold too ([sittings]).
+                // [fold]).
                 val steps = if (valid.size <= MAX_STEPS) valid else valid.take(MAX_STEPS - 1) + fold(valid.drop(MAX_STEPS - 1))
                 val sections = sections(s.ankiSections + steps.flatMap { it.ankiSections })
                 // All vocabulary (no steps, its sections named): a step for it all the same, at the
@@ -227,7 +198,7 @@ object ReadingAnswers {
                 }
                 base.copy(
                     effortMin = total ?: sum.takeIf { agree && it > 0 },
-                    subSteps = planned.takeIf { agree }?.let { sittings(it, task.subSteps) }.orEmpty().ifEmpty { null },
+                    subSteps = planned.takeIf { agree }.orEmpty().ifEmpty { null },
                     dropped = dropped,
                     adjusted = read.adjusted,
                     // A split not trusted hands no vocabulary to a deck either: its total, planned
@@ -243,7 +214,7 @@ object ReadingAnswers {
                 val total = effort(e.effortMin)
                 // Big enough to do in parts: its blocks, each perhaps with its own dates (Q12).
                 val checked = trusted(steps(e.blocks, now, zone, vocabulary = false, maxMinutes = MAX_EFFORT, dueBy = sourceDue(task), noun = "block", salvage = salvage), e.effortMin, e.blocks.size)
-                val blocks = checked.steps?.let { sittings(it, task.subSteps) }
+                val blocks = checked.steps
                 base.copy(effortMin = blocks?.sumOf { it.minutes } ?: total, subSteps = blocks, dropped = checked.dropped, adjusted = checked.adjusted, summary = summary(e.summary))
             }
         }
@@ -257,8 +228,7 @@ object ReadingAnswers {
      * listed later is due). Dates that can't be (a start after its own deadline, a start or a
      * deadline after its task's, [dueBy]) fail it too, unless it's to [salvage]: then the step keeps
      * its place and minutes with no dates, planned by its task's, and a line in [Checked.adjusted]
-     * says so. Each keeps its own dates; one over [MAX_PART_MIN] is cut into sittings after, once
-     * folded or trusted ([sittings]). A step tagged as vocabulary
+     * says so. Each keeps its own dates. A step tagged as vocabulary
      * ([vocabulary] jobs only) that asks for anything else too stays planned whole.
      */
     private fun steps(given: List<Step>, now: Long, zone: ZoneId, vocabulary: Boolean, maxMinutes: Int, dueBy: Long?, opens: Long? = null, noun: String = "step", salvage: Boolean = true): Checked {
@@ -302,7 +272,7 @@ object ReadingAnswers {
 
     /**
      * An email's or planner item's blocks ([checked]), if they can be planned: some, no more than
-     * [ReadingPrompts.MAX_BLOCKS] as [given] (before a long one was cut into parts that fit a sitting),
+     * [ReadingPrompts.MAX_BLOCKS] as [given],
      * within the most a task in blocks is taken to be ([MAX_BLOCKS_EFFORT]), and adding up to its
      * [total] (within a tenth, or ten minutes), which has to be within it too. Otherwise none, and
      * why: its estimate is planned whole. None given, there's nothing to drop.

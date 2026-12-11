@@ -33,8 +33,8 @@ class StoresTest {
     @Test
     fun `a store saves and loads its state`() = runTest {
         val file = File(dir, "settings.json")
-        JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS)).update { it.copy(ankiTextbook = 2) }
-        assertEquals(2, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS)).value.ankiTextbook)
+        JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)).update { it.copy(ankiTextbook = 2) }
+        assertEquals(2, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)).value.ankiTextbook)
         assertFalse(File(dir, "settings.json.tmp").exists())
     }
 
@@ -55,7 +55,7 @@ class StoresTest {
             }
         }
         val file = File(dir, "settings.json")
-        val store = JsonStore(file, paused, ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+        val store = JsonStore(file, paused, ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
         pause.set(true)
         val saving = launch(Dispatchers.Default) { store.update { it.copy(felixName = "A saved name") } }
         check(entered.await(10, TimeUnit.SECONDS))
@@ -63,13 +63,13 @@ class StoresTest {
         release.countDown()
         saving.join()
         assertEquals("A saved name", store.value.felixName)
-        store.update { it.copy(boxMin = 45) }
+        store.update { it.copy(felixDefaultCheckMin = 45) }
         assertEquals("A saved name", JsonStore.json.decodeFromString(plain, file.readText()).felixName)
     }
 
     @Test
     fun `a store's copies are let go, deleted or, where that fails, emptied, and another file is left`() = runTest {
-        val store = JsonStore(File(dir, "felix.json"), FelixStore.serializer(), ::FelixStore, migrations = listOf(MoodMigration.FELIX, SpeechMigration.FELIX))
+        val store = JsonStore(File(dir, "felix.json"), FelixStore.serializer(), ::FelixStore, migrations = listOf(MoodMigration.FELIX, SpeechMigration.FELIX, NoPlanMigration.FELIX))
         val copies = listOf("felix.json.v1", "felix.json.unreadable-20261021-010000").map { File(dir, it).apply { writeText("{\"notes\":[]}") } }
         val others = listOf("felix.json.tmp", "tasks.json.v2").map { File(dir, it).apply { writeText("{}") } }
         // The folder closed to deletes, where the system allows it (not Windows, where a folder's read-only mark doesn't): each copy emptied instead.
@@ -89,53 +89,53 @@ class StoresTest {
     fun `the tasks keep the timetable they were last read with`() = runTest {
         val file = File(dir, "tasks.json")
         val timetable = Timetable("2026-08-24T00:00:00", listOf(PpClass("c", "Study Period", listOf(PpSchedule("2026-09-05T08:50:00", "2026-09-05T09:45:00", dayOfWeek = 2)))))
-        JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS)).update { it.copy(timetable = timetable) }
-        assertEquals(timetable, JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS)).value.timetable)
+        JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS)).update { it.copy(timetable = timetable) }
+        assertEquals(timetable, JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS)).value.timetable)
     }
 
     @Test
     fun `an unreadable file is set aside and the state starts afresh`() = runTest {
         val file = File(dir, "tasks.json").apply { writeText("{not json") }
-        val store = JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS))
+        val store = JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS))
         assertEquals(TaskState(), store.value)
         val problem = store.problem!!
         assertEquals("tasks.json.unreadable-20261011-083000", problem.copy)
         assertEquals("{not json", File(dir, problem.copy!!).readText())
         assertFalse(problem.kept)
         // Not replaced till it's on record: a start cut short before then finds it again, with the same copy.
-        assertEquals(problem.copy, JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 1000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS)).problem?.copy)
+        assertEquals(problem.copy, JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 1000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS)).problem?.copy)
         // On record: what it started from is the file now, and the next start reads it, with nothing to say.
         store.keepRecovered()
-        assertNull(JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 2000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS)).problem)
+        assertNull(JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 2000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS)).problem)
         assertEquals(1, dir.listFiles { f -> f.name.startsWith("tasks.json.unreadable-") }!!.size)
         // A file that reads is no problem.
-        assertNull(JsonStore(File(dir, "other.json").apply { writeText("{}") }, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS)).problem)
+        assertNull(JsonStore(File(dir, "other.json").apply { writeText("{}") }, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS)).problem)
     }
 
     @Test
     fun `of a file that doesn't read whole, each field that reads on its own is kept`() = runTest {
         // An app update that can no longer read one field (here, a list that isn't one) loses only it:
-        // protection stays armed, the textbook stays 3.
-        val file = File(dir, "settings.json").apply { writeText("""{"armed": true, "ankiTextbook": 3, "blockedApps": "not a list"}""") }
-        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS), clock = { AT })
-        assertTrue(store.value.armed)
+        // Teams' syncs stay off, the textbook stays 3.
+        val file = File(dir, "settings.json").apply { writeText("""{"teamsAutoSync": false, "ankiTextbook": 3, "blockedApps": "not a list"}""") }
+        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), clock = { AT })
+        assertFalse(store.value.teamsAutoSync)
         assertEquals(3, store.value.ankiTextbook)
         assertEquals(Settings().blockedApps, store.value.blockedApps)
         assertTrue(store.problem!!.kept)
-        // Kept, and written back once on record: still armed at the next start, and nothing more to say.
+        // Kept, and written back once on record: still so at the next start, and nothing more to say.
         store.keepRecovered()
-        val again = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS), clock = { AT + 1000 })
-        assertTrue(again.value.armed)
+        val again = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), clock = { AT + 1000 })
+        assertFalse(again.value.teamsAutoSync)
         assertNull(again.problem)
     }
 
     @Test
     fun `a file that can't be read at all starts from what's safer, where that's given`() {
         val file = File(dir, "settings.json").apply { writeText("garbage") }
-        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS), unreadable = { Settings(armed = true) }, clock = { AT })
-        assertTrue(store.value.armed)
+        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), unreadable = { Settings(teamsAutoSync = false) }, clock = { AT })
+        assertFalse(store.value.teamsAutoSync)
         // A file that's simply not there yet is the default, as ever.
-        assertFalse(JsonStore(File(dir, "new.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS), unreadable = { Settings(armed = true) }).value.armed)
+        assertFalse(JsonStore(File(dir, "new.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), unreadable = { Settings(teamsAutoSync = false) }).value.teamsAutoSync.not())
     }
 
     @Test
@@ -143,7 +143,7 @@ class StoresTest {
         val file = File(dir, "log.json")
         for (i in 0 until 5) {
             file.writeText("bad $i")
-            JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT + i * 1000L }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG))
+            JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT + i * 1000L }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
         }
         val copies = dir.listFiles { f -> f.name.startsWith("log.json.unreadable-") }.orEmpty().map { it.name }.sorted()
         assertEquals(JsonStore.COPIES_KEPT, copies.size)
@@ -155,7 +155,7 @@ class StoresTest {
         val file = File(dir, "log.json").apply { writeText("bad now") }
         // Three from a clock that was ahead: by name, each newer than this one.
         listOf("20270101-000000", "20270102-000000", "20270103-000000").forEach { File(dir, "log.json.unreadable-$it").writeText("bad then") }
-        val store = JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG))
+        val store = JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
         assertEquals("bad now", File(dir, store.problem!!.copy!!).readText())
         assertEquals(JsonStore.COPIES_KEPT, dir.listFiles { f -> f.name.startsWith("log.json.unreadable-") }!!.size)
     }
@@ -163,7 +163,7 @@ class StoresTest {
     @Test
     fun `unknown keys from another version are ignored`() {
         val file = File(dir, "settings.json").apply { writeText("""{"ankiTextbook": 3, "fromTheFuture": true}""") }
-        assertEquals(3, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS)).value.ankiTextbook)
+        assertEquals(3, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)).value.ankiTextbook)
     }
 
     @Test
@@ -176,19 +176,21 @@ class StoresTest {
                    "finishing": [{"session": {"taskId": "teams:t", "label": "t", "step": null, "minutes": 30, "startedAt": 1}, "workedMin": 30, "completed": true, "endedAt": 2}]}""",
             )
         }
-        // Read as at a start, through the moves: the credit is the session's now, the override protection's.
+        // Read as at a start, through the moves: the credit and the override, gone since, let go.
         val stores = Stores(dir, Reverse)
         assertNull(stores.runtime.problem)
-        assertEquals(600_000L to 5L, stores.session.value.credit.earnedMs to stores.protection.value.overrideUntil)
+        assertNull(stores.session.problem)
+        assertNull(stores.session.value.timer)
+        assertFalse(File(dir, "protection.json").exists())
         val log = File(dir, "log.json").apply {
             writeText(
                 """{"sessions": [{"taskId": "teams:t", "kind": "Homework", "label": "t", "plannedMin": 30, "workedMin": 30, "startedAt": 1, "endedAt": 2, "completed": true}],
                    "blocks": [{"at": 3, "target": "com.google.android.youtube", "reason": "Session"}]}""",
             )
         }
-        val history = JsonStore(log, ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG))
+        val history = JsonStore(log, ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
         assertNull(history.problem)
-        assertEquals(listOf("Session"), history.value.blocks.map { it.reason })
+        assertTrue(history.value.completions.isEmpty())
     }
 
     /** Stands in for the Keystore: reverses the bytes, so the file is at least not the plain JSON. */
@@ -209,7 +211,7 @@ class StoresTest {
         assertEquals(stores.all.size, stores.all.map { it.file }.toSet().size)
         // Every JSON store's shape is known to a backup, at the version its state says, each with a migration from every one before.
         assertEquals(made - "secrets.bin", stores.shapes.keys)
-        assertEquals(mapOf("calendar.json" to 2, "chat.json" to 14, "chat-archive.json" to 13, "felix.json" to 3, "instructions.json" to 6, "log.json" to 4, "memory.json" to 2, "protection.json" to 2, "runtime.json" to 6, "session.json" to 5, "settings.json" to 4, "sync.json" to 6, "tasks.json" to 6), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
+        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 3, "chat.json" to 15, "chat-archive.json" to 14, "felix.json" to 4, "instructions.json" to 7, "learning.json" to 2, "log.json" to 5, "memory.json" to 2, "model.json" to 2, "outbox.json" to 2, "runtime.json" to 6, "session.json" to 6, "settings.json" to 5, "sync.json" to 6, "tasks.json" to 7), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
         assertTrue(stores.shapes.values.all { Migration.complete(it.version, it.migrations) })
         // And each is said in words when it can't be read, not by its file's name.
         for (file in made) assertTrue(!JsonStore.Unreadable(file, null, kept = false, at = 0).says.startsWith(file), file)
@@ -271,9 +273,9 @@ class StoresTest {
         // ties together are a source's task's, which a backup doesn't hold; TasksMigrationTest); the runtime's
         // split moves a backup's parts by where Backups.PARTS puts them (RuntimeSplitTest); another move
         // must be taught to it as well, and this test changed with it (D-94). The archive's split into months
-        // (4.0.4) moves no field: a backup holds the archive whole, as before. Nor do 4.13.0's two: a backup has
-        // no part of protection.json or runtime.json, and held no pairs before they moved.
-        assertEquals(listOf(ChatMigration.MOVE, ChatArchiveStore.SPLIT, TasksMigration.MOVE, RuntimeSplit.MOVE, ProtectionSplit.MOVE, NotSameMigration.MOVE), Stores.MOVES, "A new move between stores: apply it to a backup's parts in Backups.upgraded too")
+        // (4.0.4) moves no field: a backup holds the archive whole, as before. Nor does 4.13.0's: a backup held no
+        // pairs before they moved.
+        assertEquals(listOf(ChatMigration.MOVE, ChatArchiveStore.SPLIT, TasksMigration.MOVE, RuntimeSplit.MOVE, NotSameMigration.MOVE), Stores.MOVES, "A new move between stores: apply it to a backup's parts in Backups.upgraded too")
     }
 
     @Test
@@ -341,7 +343,7 @@ class StoresTest {
     fun `a file that can't be read at all, rather than decoded, isn't written over`() {
         // A directory where the file should be: reading it fails, as an I/O error would.
         val file = File(dir, "runtime.json").apply { mkdirs() }
-        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS), clock = { AT })
+        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), clock = { AT })
         assertEquals(Settings(), store.value)
         assertTrue(file.isDirectory)
     }

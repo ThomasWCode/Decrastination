@@ -1,11 +1,9 @@
 package com.thomaswcode.decrastination.core
 
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
 import java.util.Locale
 import kotlinx.serialization.Serializable
 
@@ -13,7 +11,7 @@ import kotlinx.serialization.Serializable
  * One instruction you've written, in your words, about a task, a calendar event, a day, or
  * nothing in particular ("I can't do anything on Saturday", "this email is just an email"). Claude
  * reads it into [changes] (enrich/InstructionReader.kt), applied as soon as they're read (D-67) or
- * refused saying why, and laid over the plan until you take it back.
+ * refused saying why, and laid over the tasks until you take it back.
  */
 @Serializable
 data class Instruction(
@@ -74,7 +72,7 @@ data class About(
 
 @Serializable
 enum class ChangeType {
-    /** The task isn't work to plan: off the plan and the list, like an email that's only to read. */
+    /** The task isn't work to do: off the list, like an email that's only to read. */
     NotATask,
 
     /** The task can't be started before [Change.time]. */
@@ -92,23 +90,11 @@ enum class ChangeType {
     /** Every event named [Change.eventKey] takes [Change.eventAnswer] of your time ("free", "busy", "load:<minutes>"). */
     EventTime,
 
-    /** At most [Change.freeMin] minutes of work on [Change.date], or every [Change.weekday]. */
-    DayLimit,
-
-    /** No work from [Change.startMin] to [Change.endMin] on [Change.date], or every [Change.weekday]. */
-    BusyTime,
-
     /** No school from [Change.date] to [Change.endDate] (PL-16): kept in the school calendar, not the instruction. */
     NoSchool,
 
     /** School on [Change.date] ends at [Change.endMin] (PL-16): kept in the school calendar too. */
     HalfDay,
-
-    /** All of the task's remaining work on [Change.date] (PL-04). */
-    OnDay,
-
-    /** The task's next piece starts at [Change.time]: [Change.date] at [Change.startMin] (PL-04). */
-    AtTime,
 
     /**
      * A task's steps replaced with [Change.steps] (AI-19; any task's, but Anki's, which
@@ -122,21 +108,6 @@ enum class ChangeType {
     /** The task's name in the app is [Change.title]: made on one of your own; over another's, its source keeping its own. */
     Rename,
 
-    /**
-     * Only the tasks given a [DayOnly] for [Change.date] are planned on it, [Change.taskId] among them; [Change.alsoAllow]
-     * what else may come in (D-115).
-     */
-    DayOnly,
-
-    /** [Change.date]'s break outside of [Change.outsideMin] (its own time) at [Change.startMin] (D-116). */
-    OutsideAt,
-
-    /** [Change.date]'s break outside of [Change.outsideMin] (its own time) not laid; -1, none of the day's (D-116). */
-    NoOutside,
-
-    /** A break outside at [Change.startMin] on [Change.date], whatever kind of day it is (D-116). */
-    OutsideAdded,
-
     /** Work every week, as [Change.weekly] says (D-124): a rule of that id already there is replaced. */
     Weekly,
 
@@ -149,7 +120,7 @@ enum class ChangeType {
 data class Change(
     val type: ChangeType,
     val taskId: String? = null,
-    /** [ChangeType.StartFrom]'s start, [ChangeType.DueBy]'s deadline, or [ChangeType.AtTime]'s start. */
+    /** [ChangeType.StartFrom]'s start, or [ChangeType.DueBy]'s deadline. */
     val time: Long? = null,
     val afterTaskId: String? = null,
     val eventKey: String? = null,
@@ -160,13 +131,9 @@ data class Change(
     val date: String? = null,
     /** [ChangeType.NoSchool]'s last day, as YYYY-MM-DD. */
     val endDate: String? = null,
-    /** Every such day, 1 (Monday) to 7 (Sunday). */
-    val weekday: Int? = null,
-    val freeMin: Int? = null,
     /** [ChangeType.Minutes]'s estimate of the whole task. */
     val minutes: Int? = null,
-    /** Minutes after midnight. */
-    val startMin: Int? = null,
+    /** [ChangeType.HalfDay]'s end, in minutes after midnight. */
     val endMin: Int? = null,
     /** [ChangeType.Steps]'s steps, in order (AI-19). */
     val steps: List<OwnStep>? = null,
@@ -181,13 +148,6 @@ data class Change(
     val pacedFrom: Int? = null,
     /** The task's content when it was paced ([Enrichments.inputHash]): read again for newer prompts alone, it's the same. */
     val pacedHash: String? = null,
-    /**
-     * [ChangeType.DayOnly]'s day also takes Anki's cards ([InstructionRules.ALSO_ANKI]), or those and work that would
-     * otherwise miss its real deadline ([InstructionRules.ALSO_DEADLINES]); else nothing.
-     */
-    val alsoAllow: String? = null,
-    /** [ChangeType.OutsideAt]'s and [ChangeType.NoOutside]'s break, by its own time (its `outsideTimes` minute); -1, none, or all of a NoOutside's day. */
-    val outsideMin: Int = -1,
     /** [ChangeType.Weekly]'s rule, or the one [ChangeType.WeeklyEnd] ends, as it was (D-124). */
     val weekly: WeeklyRule? = null,
 )
@@ -197,7 +157,7 @@ data class Change(
 data class InstructionState(
     val instructions: List<Instruction> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 6,
+    val version: Int = 7,
 ) {
     /** Every step a change holds with an id ([withIds]): given as it's first stored, so the task steps it's laid as keep it. */
     fun withStepIds(): InstructionState {
@@ -214,18 +174,9 @@ data class InstructionState(
 /**
  * Your instructions' changes, as the rest of the app takes them: a task's on the task itself (so a
  * sync keeps them, and every screen sees them), an event's with the calendar's answers, and a day's
- * with the planner's capacity. Pure.
+ * with the school calendar. Pure.
  */
 object InstructionRules {
-
-    /** What a [ChangeType.DayOnly]'s day also takes ([Change.alsoAllow]): Anki's cards. */
-    const val ALSO_ANKI = "anki"
-
-    /** Anki's cards, and work that would otherwise miss its real deadline. */
-    const val ALSO_DEADLINES = "anki-deadlines"
-
-    /** The most of a busy time's name ([Change.title]) that's kept: a word or two (D-117). */
-    const val MAX_BUSY_TITLE = 40
 
     /**
      * Whether what's in force for [taskId]'s [type] comes from a quick change ([Instruction.quick]):
@@ -237,7 +188,7 @@ object InstructionRules {
     /**
      * Whether [task] waits, as you said, for another still open ([byId]: every task). Never for one
      * that, along its own waits, comes back to it: tasks waiting on each other in a circle would
-     * never be planned, so neither waits.
+     * never be started, so neither waits.
      */
     fun waiting(task: TaskItem, byId: Map<String, TaskItem>): Boolean {
         val first = task.mine.after?.value ?: return false
@@ -272,29 +223,9 @@ object InstructionRules {
         return false
     }
 
-    /**
-     * Today's slots [changes] move on purpose (LR-09), each recorded moved: a time, its task's next
-     * piece's; a day other than today, all of its task's today; a start, those before it. The rest
-     * stay to be kept or missed.
-     */
-    fun movedSlots(changes: List<Change>, plan: Plan): List<Slot> {
-        val work = plan.todaySlots.filter { it.kind == SlotKind.Work }
-        return changes.flatMap { change ->
-            val mine = work.filter { it.chunk?.taskId == change.taskId }
-            when (change.type) {
-                ChangeType.AtTime -> plan.chunksOf(change.taskId.orEmpty()).firstOrNull()?.let { next -> mine.filter { it.chunk?.key == next.key } }.orEmpty()
-                ChangeType.OnDay -> if (change.date != plan.today.toString()) mine else emptyList()
-                ChangeType.StartFrom -> mine.filter { slot -> change.time?.let { slot.start < it } == true }
-                else -> emptyList()
-            }
-        }.distinct()
-    }
-
     /** Each task's values of yours from [applied] (in order: a later one's wins), each with who set it ([Instruction.by]). */
     fun taskOverrides(applied: List<Instruction>): Map<String, Mine> {
         val out = HashMap<String, Mine>()
-        // The day of each task's time in force: a day given after it keeps it where it's that day.
-        val timeOn = HashMap<String, String?>()
         for (instruction in applied) for (change in instruction.changes) {
             val id = change.taskId ?: continue
             val by = instruction.by
@@ -306,10 +237,6 @@ object InstructionRules {
                 ChangeType.After -> o.copy(after = set(change.afterTaskId))
                 ChangeType.DueBy -> o.copy(dueAt = set(change.time))
                 ChangeType.Minutes -> o.copy(minutes = change.minutes?.let { SetMinutes(it, by, change.pacedFrom?.let { from -> Paced(from, change.pacedHash) }) })
-                // The later of a day for all of it and a time for its next piece wins, but a time on the day
-                // it's kept to stays, whichever came first.
-                ChangeType.OnDay -> o.copy(onDay = set(change.date), atTime = o.atTime?.takeIf { timeOn[id] == change.date })
-                ChangeType.AtTime -> o.copy(atTime = set(change.time), onDay = o.onDay?.takeIf { it.value == change.date }).also { timeOn[id] = change.date }
                 ChangeType.SameAs -> o.copy(sameAs = set(change.afterTaskId))
                 ChangeType.Steps -> o.copy(steps = change.steps?.let { SetSteps(it, by) })
                 ChangeType.Rename -> o.copy(title = set(change.title))
@@ -317,7 +244,7 @@ object InstructionRules {
             }
         }
         // The same as one that's itself the same as another (or as this): not hidden, so no two
-        // said the same as each other are both off the plan.
+        // said the same as each other are both off the list.
         val laid = out.toMap()
         for ((id, o) in laid) {
             val kept = o.sameAs?.value ?: continue
@@ -331,149 +258,6 @@ object InstructionRules {
         applied.flatMap { it.changes }.filter { it.type == ChangeType.EventTime && it.eventKey != null && it.eventAnswer != null }
             .associate { it.eventKey!! to it.eventAnswer!! }
 
-    /**
-     * The most minutes of work each day from [from] to [to] holds, where [applied] limits it: a date's
-     * own limit over a weekday's, and a later instruction's over an earlier's.
-     */
-    fun dayCaps(applied: List<Instruction>, from: LocalDate, to: LocalDate): Map<LocalDate, Int> {
-        val limits = applied.flatMap { it.changes }.filter { it.type == ChangeType.DayLimit && it.freeMin != null }
-        val byDate = limits.filter { it.date != null }.mapNotNull { c -> date(c.date)?.let { it to c.freeMin!! } }.toMap()
-        val byWeekday = limits.filter { it.date == null && it.weekday in 1..7 }.associate { DayOfWeek.of(it.weekday!!) to it.freeMin!! }
-        if (byDate.isEmpty() && byWeekday.isEmpty()) return emptyMap()
-        val out = HashMap<LocalDate, Int>()
-        var day = from
-        while (day <= to) {
-            (byDate[day] ?: byWeekday[day.dayOfWeek])?.let { out[day] = it.coerceIn(0, 24 * 60) }
-            day = day.plusDays(1)
-        }
-        return out
-    }
-
-    /**
-     * The days from [from] to [to] kept for only some tasks (D-115), by [applied] (in the order applied): each date's tasks,
-     * those of its [ChangeType.DayOnly] changes, with those a move put on it since its first (an OnDay for it, or an AtTime
-     * on it: a later move wins, Q83, the move in force for it, its latest); and what its latest DayOnly lets in besides. A task finished stays among them, so a day
-     * whose tasks are all done holds no work.
-     */
-    fun onlyDays(applied: List<Instruction>, from: LocalDate, to: LocalDate): Map<LocalDate, OnlyDay> {
-        val changes = applied.flatMap { it.changes }
-        val first = HashMap<LocalDate, Int>()
-        val last = HashMap<LocalDate, Int>()
-        changes.forEachIndexed { i, c ->
-            if (c.type != ChangeType.DayOnly || c.taskId == null) return@forEachIndexed
-            val day = date(c.date)?.takeIf { it in from..to } ?: return@forEachIndexed
-            first.putIfAbsent(day, i)
-            last[day] = i
-        }
-        // Each task's move in force, its latest OnDay or AtTime: one moved on since doesn't stay where it was.
-        val moves = changes.withIndex().filter { (_, c) -> (c.type == ChangeType.OnDay || c.type == ChangeType.AtTime) && c.taskId != null }.associateBy { it.value.taskId!! }
-        return first.keys.sorted().associateWith { day ->
-            val named = changes.filter { it.type == ChangeType.DayOnly && date(it.date) == day }.mapNotNull { it.taskId }.toSet()
-            val moved = moves.filterValues { (i, c) -> i > first.getValue(day) && date(c.date) == day }.keys
-            val allow = changes[last.getValue(day)].alsoAllow
-            OnlyDay(named + moved, anki = allow == ALSO_ANKI || allow == ALSO_DEADLINES, deadlines = allow == ALSO_DEADLINES, joined = moved - named)
-        }
-    }
-
-    /**
-     * What a move of [taskId] onto [day] says, the day kept for only [named] (D-115): "Thu 29 Oct was only for “Essay”:
-     * “Maths” joins it" ([tasks]: to name them).
-     */
-    fun joinLine(day: LocalDate, named: Collection<String>, taskId: String, tasks: Map<String, TaskItem>): String {
-        fun title(id: String) = "“" + (tasks[id]?.title ?: "a task no longer listed") + "”"
-        return "${day.format(DAY)} was only for ${named.joinToString(", ") { title(it) }}: ${title(taskId)} joins it"
-    }
-
-    /**
-     * The breaks outside you or Felix gave the days from [from] to [to] (D-116), by [applied] (in the order applied): each
-     * date's moved, off and added, the latest change for a break winning (a NoOutside for all of a day taking every break
-     * given it before).
-     */
-    fun outsideDays(applied: List<Instruction>, from: LocalDate, to: LocalDate): Map<LocalDate, OutsideDay> {
-        val out = HashMap<LocalDate, OutsideDay>()
-        for (c in applied.flatMap { it.changes }) {
-            if (c.type != ChangeType.OutsideAt && c.type != ChangeType.NoOutside && c.type != ChangeType.OutsideAdded) continue
-            val day = date(c.date)?.takeIf { it in from..to } ?: continue
-            val was = out[day] ?: OutsideDay.NONE
-            out[day] = when (c.type) {
-                ChangeType.OutsideAt -> c.startMin?.takeIf { c.outsideMin >= 0 }?.let { at -> was.copy(moved = was.moved + (c.outsideMin to at), off = was.off - c.outsideMin) } ?: was
-                ChangeType.NoOutside -> if (c.outsideMin < 0) OutsideDay(noneAtAll = true) else was.copy(moved = was.moved - c.outsideMin, off = was.off + c.outsideMin, added = was.added - c.outsideMin)
-                else -> c.startMin?.let { at -> was.copy(added = (was.added - at) + at) } ?: was
-            }
-        }
-        return out
-    }
-
-    /**
-     * Who placed each break outside [applied] moves or adds, from [from] to [to] (D-116), by `<date>/<key>` as the plan keys its
-     * slots: the latest change for a break wins, and one taken off has none.
-     */
-    fun outsideBy(applied: List<Instruction>, from: LocalDate, to: LocalDate): Map<String, By> {
-        val out = HashMap<String, By>()
-        for (i in applied) for (c in i.changes) {
-            val day = date(c.date)?.takeIf { it in from..to } ?: continue
-            when (c.type) {
-                // A move names a settings break, or one added that day before it, by its own time.
-                ChangeType.OutsideAt -> if (c.outsideMin >= 0 && c.startMin != null) {
-                    val added = "$day/${Slot.ADDED}${c.outsideMin}"
-                    out[if (added in out) added else "$day/${Slot.OUTSIDE}${c.outsideMin}"] = i.by
-                }
-                ChangeType.OutsideAdded -> c.startMin?.let { out["$day/${Slot.ADDED}$it"] = i.by }
-                ChangeType.NoOutside -> if (c.outsideMin < 0) {
-                    out.keys.removeAll { it.startsWith("$day/") }
-                } else {
-                    out -= "$day/${Slot.OUTSIDE}${c.outsideMin}"
-                    out -= "$day/${Slot.ADDED}${c.outsideMin}"
-                }
-                else -> {}
-            }
-        }
-        return out
-    }
-
-    /**
-     * [day]'s breaks outside as [applied] leaves them (D-116): the settings' own times where the day has them ([withBreaks]: a
-     * weekend or a day off school), each at its time or where it was moved, but those taken off; and those added, each at its
-     * minute or where it was moved.
-     */
-    fun dayBreaks(day: LocalDate, settings: Settings, withBreaks: Boolean, applied: List<Instruction>): DayBreaks {
-        val given = outsideDays(applied, day, day)[day] ?: OutsideDay.NONE
-        val reserved = if (withBreaks) settings.outsideTimes.toSet() else emptySet()
-        val own = reserved.filter { it !in given.off && (!given.noneAtAll || it in given.moved) }.associateWith { given.moved[it] ?: it }
-        // An added one at a time the day's own are named by isn't laid, as the planner has it.
-        val added = given.added.filterNot { it in reserved }.associateWith { given.moved[it] ?: it }
-        return DayBreaks(own + added, settings.outsideBreakMin, reserved = reserved)
-    }
-
-    /** The times [applied] says you can't work, from [from] to [to], where you are. */
-    fun busy(applied: List<Instruction>, zone: ZoneId, from: LocalDate, to: LocalDate): List<Busy> = busyBlocks(applied, from, to).map { b ->
-        // The day's times as the calendar's events have them (D-117), so the time kept clear is what they block out.
-        val midnight = b.date.atStartOfDay()
-        Busy(midnight.plusMinutes(b.startMin.toLong()).atZone(zone).toInstant().toEpochMilli(), midnight.plusMinutes(b.endMin.toLong()).atZone(zone).toInstant().toEpochMilli())
-    }
-
-    /**
-     * The busy times [applied] gives from [from] to [to], each day's as it's written to your calendar (D-117): one a day for
-     * each start and end, named by the title of the latest change that gives it one.
-     */
-    fun busyBlocks(applied: List<Instruction>, from: LocalDate, to: LocalDate): List<BusyBlock> {
-        val times = applied.flatMap { it.changes }.filter { it.type == ChangeType.BusyTime && it.startMin != null && it.endMin != null && it.endMin > it.startMin }
-        if (times.isEmpty()) return emptyList()
-        val out = LinkedHashMap<String, BusyBlock>()
-        var day = from
-        while (day <= to) {
-            for (t in times) {
-                val on = if (t.date != null) date(t.date) == day else t.weekday == day.dayOfWeek.value
-                if (!on) continue
-                val block = BusyBlock(day, t.startMin!!, t.endMin!!, t.title?.trim()?.takeIf { it.isNotEmpty() })
-                val was = out["$day/${block.key}"]
-                out["$day/${block.key}"] = if (block.title == null && was != null) was else block
-            }
-            day = day.plusDays(1)
-        }
-        return out.values.sortedWith(compareBy({ it.date }, { it.startMin }, { it.endMin }))
-    }
-
     private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
     private val DAY_TIME = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.UK)
 
@@ -484,11 +268,9 @@ object InstructionRules {
     fun describe(change: Change, tasks: Map<String, TaskItem>, zone: ZoneId): String {
         fun title(id: String?) = "“" + (id?.let { tasks[it]?.title } ?: "a task no longer listed") + "”"
         fun at(time: Long?) = time?.let { Instant.ofEpochMilli(it).atZone(zone) }
-        fun day(c: Change) = c.date?.let { d -> date(d)?.format(DAY) ?: d }
-            ?: c.weekday?.takeIf { it in 1..7 }?.let { "Every " + DayOfWeek.of(it).getDisplayName(TextStyle.FULL, Locale.UK) }
-            ?: "A day"
+        fun day(c: Change) = c.date?.let { d -> date(d)?.format(DAY) ?: d } ?: "A day"
         return when (change.type) {
-            ChangeType.NotATask -> "${title(change.taskId)}: not a task, so off the plan and the list"
+            ChangeType.NotATask -> "${title(change.taskId)}: not a task, so off the list"
             ChangeType.StartFrom -> {
                 val start = at(change.time)
                 val shown = start?.let { if (it.hour == 0 && it.minute == 0) it.format(DAY) else it.format(DAY_TIME) } ?: "a date"
@@ -528,8 +310,6 @@ object InstructionRules {
                     else -> "$name: ${change.eventAnswer}"
                 }
             }
-            ChangeType.DayLimit -> if ((change.freeMin ?: 0) == 0) "${day(change)}: no work" else "${day(change)}: at most ${hours(change.freeMin!!)} of work"
-            ChangeType.BusyTime -> "${day(change)}, ${clock(change.startMin)}–${clock(change.endMin)}: busy" + (change.title?.takeIf { it.isNotBlank() }?.let { " ($it)" } ?: "") + ", no work"
             ChangeType.NoSchool -> {
                 val first = date(change.date)
                 val last = date(change.endDate) ?: first
@@ -540,41 +320,16 @@ object InstructionRules {
                 }
             }
             ChangeType.HalfDay -> "Half-day on ${day(change)}, ends ${clock(change.endMin)}"
-            ChangeType.OnDay -> "All of ${title(change.taskId)} on ${day(change)}"
-            ChangeType.AtTime -> "${title(change.taskId)} at ${clock(change.startMin)} on ${day(change)}"
             ChangeType.Steps -> "${title(change.taskId)} in steps: " + change.steps.orEmpty().joinToString(", ") { "${it.title} (${it.minutes} min${if (it.anyOrder) ", in any order" else ""})" }
-            ChangeType.SameAs -> "${title(change.taskId)} is the same work as ${title(change.afterTaskId)}: only that one is planned"
+            ChangeType.SameAs -> "${title(change.taskId)} is the same work as ${title(change.afterTaskId)}: only that one is listed"
             ChangeType.Rename -> {
                 val task = change.taskId?.let { tasks[it] }
                 // Against its name as it is now; once this is the name in use, against its source's.
                 val was = task?.let { t -> t.sourceValues?.title?.takeIf { t.mine.title != null && t.mine.title.value == change.title } ?: t.title } ?: "a task no longer listed"
                 "“$was” renamed “${change.title}”"
             }
-            ChangeType.DayOnly -> "${day(change)}: only ${title(change.taskId)}" + when (change.alsoAllow) {
-                ALSO_ANKI -> "; Anki too"
-                ALSO_DEADLINES -> "; Anki, and work that would miss its deadline, too"
-                else -> ""
-            }
-            ChangeType.OutsideAt -> "${day(change)}: the ${clock(change.outsideMin)} break outside at ${clock(change.startMin)}"
-            ChangeType.NoOutside -> if (change.outsideMin < 0) "${day(change)}: no breaks outside" else "${day(change)}: no ${clock(change.outsideMin)} break outside"
-            ChangeType.OutsideAdded -> "${day(change)}: a break outside at ${clock(change.startMin)}"
             ChangeType.Weekly -> change.weekly?.let(::weeklyLine) ?: "Work every week"
             ChangeType.WeeklyEnd -> "“${change.weekly?.title ?: "A weekly rule"}” no longer comes round every week"
-        }
-    }
-
-    /**
-     * Whether [change] puts [task]'s work after its real deadline (PL-04): all of it on a day after
-     * the deadline's, or its next piece at or after the deadline. Then it isn't applied: it's due
-     * before then. Not once the deadline has gone by at [now]: overdue work can't be put before it,
-     * and any time from now is as soon as it can be (an overdue task's card wouldn't apply).
-     */
-    fun latePin(change: Change, task: TaskItem, zone: ZoneId, now: Long): Boolean {
-        val real = task.realDeadline?.takeIf { it > now } ?: return false
-        return when (change.type) {
-            ChangeType.OnDay -> date(change.date)?.let { it > Instant.ofEpochMilli(real).atZone(zone).toLocalDate() } == true
-            ChangeType.AtTime -> change.time?.let { it >= real } == true
-            else -> false
         }
     }
 
@@ -585,11 +340,9 @@ object InstructionRules {
         else -> null
     }
 
-    /** [rule] in a line: what, how much a week, on which days or in what sessions, and where. */
+    /** [rule] in a line: what, how much a week, and where. */
     fun weeklyLine(rule: WeeklyRule): String = buildString {
         append("“${rule.title}”: ${hours(rule.minutes)} a week")
-        if (rule.days.isNotEmpty()) append(", " + rule.days.joinToString(", ") { DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, Locale.UK) })
-        else if (rule.sessionMin > 0) append(", in ${hours(rule.sessionMin)} sessions")
         if (rule.where == "home") append(", at home")
     }
 

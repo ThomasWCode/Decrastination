@@ -1,39 +1,27 @@
 package com.thomaswcode.decrastination.felix
 
-import com.thomaswcode.decrastination.block.BlockPolicy
 import com.thomaswcode.decrastination.block.Focus
+import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.About
-import com.thomaswcode.decrastination.core.Change
-import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
-import com.thomaswcode.decrastination.core.DueKind
 import com.thomaswcode.decrastination.core.FelixAnswer
-import com.thomaswcode.decrastination.core.FelixDraft
 import com.thomaswcode.decrastination.core.FelixRetry
 import com.thomaswcode.decrastination.core.Given
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.Instruction
-import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MemoryEdit
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Notes
-import com.thomaswcode.decrastination.core.Plan
-import com.thomaswcode.decrastination.core.Proposal
-import com.thomaswcode.decrastination.core.Rebalance
 import com.thomaswcode.decrastination.core.Reminder
 import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.SlotKind
-import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.data.ModelState
-import com.thomaswcode.decrastination.data.SlotRecord
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
@@ -43,9 +31,9 @@ import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.learn.EventJudge
-import com.thomaswcode.decrastination.plan.Planning
 import com.thomaswcode.decrastination.ports.Log
 import java.time.Instant
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
@@ -58,8 +46,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Felix (LR-03): looks for a reason to write ([FelixRules]) at each slot alarm, at the check he set
- * and on the focus service's half-minute tick; writes through the model (AI-22) when there is one,
+ * Felix (LR-03): looks for a reason to write ([FelixRules]) at the check he set, at his look's alarm and on the focus
+ * service's half-minute tick; writes through the model (AI-22) when there is one,
  * and sends it with its replies (AI-24) through his [outbox], so it's in the chat first and his
  * notification after. Cheap when there's none: the rules are pure, and the model is asked only for a
  * message. Its looks write nothing while Claude is off; your reminders still go, in your words
@@ -69,7 +57,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 class Looks(
     private val tasks: JsonStore<TaskState>,
     private val settings: JsonStore<Settings>,
-    private val model: JsonStore<ModelState>,
     private val log: JsonStore<ActivityLog>,
     /** The chat: his messages, and his state between looks ([ChatState.felix]). */
     private val chat: JsonStore<ChatState>,
@@ -79,7 +66,6 @@ class Looks(
     private val scope: CoroutineScope,
     private val gateway: ModelGateway,
     private val focus: Focus,
-    private val planning: Planning,
     private val ports: FelixPorts,
     private val outbox: Outbox,
     /** The calendar's busy time, as last read and judged: he doesn't write while you're in something on it. */
@@ -111,10 +97,7 @@ class Looks(
         chat.update { it.copy(felix = it.felix.withActivity(taskIds, now)) }
     }
 
-    /**
-     * Writes if there's a reason to now, or else his next message ahead if it's time to ([draft]);
-     * then sets his next look. Writing already (a draft), he looks again in a minute.
-     */
+    /** Writes if there's a reason to now, then sets his next look. Writing already, he looks again in a minute. */
     suspend fun check(now: Long = clock.now()) {
         if (byServer()) return
         if (!writing.tryLock()) {
@@ -124,9 +107,8 @@ class Looks(
         try {
             // Reminders gone by first, Claude on or off: they're yours, and never nothing.
             sweepReminders(now)
-            val trigger = due(now)
-            if (trigger != null) write(trigger, now) else draft(focus.plan(now), now)
-            writeReminders(focus.plan(now), now)
+            due(now)?.let { write(it, now) }
+            writeReminders(now)
             arm(now)
         } finally {
             writing.unlock()
@@ -146,11 +128,10 @@ class Looks(
      * goes once they're kept: a call can take longer than an alarm's receiver or a plan's hooks are given,
      * so this makes none. Else yours as you set them, the app's ([FelixWords.reminder]). One whose task
      * closed before it came is let go first, said in a note of his in the app's words. At its alarm, at each
-     * of his looks, and at a start; and with each plan, [plan] the one just made, so a slot's reminder goes
-     * by where it laid the slot. Whether one waits for his words so; [askLater] false where the caller asks for them
+     * of his looks, and at a start. Whether one waits for his words so; [askLater] false where the caller asks for them
      * itself ([remindNow]).
      */
-    suspend fun sweepReminders(now: Long = clock.now(), plan: Plan? = null, askLater: Boolean = true): Boolean = sweeping.withLock {
+    suspend fun sweepReminders(now: Long = clock.now(), askLater: Boolean = true): Boolean = sweeping.withLock {
         if (felix.value.reminders.none { Reminders.pending(it) || it.letGoAt != null }) return@withLock false
         val tasks = this.tasks.value.tasks.associateBy { it.id }
         // What was said before this sweep: what it says itself (a let-go, another reminder) doesn't make a reminder's words out of date.
@@ -160,7 +141,6 @@ class Looks(
             val why = when {
                 task == null -> "is no longer listed"
                 !task.isOpen -> "is done"
-                r.due.kind == DueKind.SlotStart -> if (task.kind == Kind.Event) "is an event, with no slots of work" else "is off the plan"
                 else -> "has no due date now"
             }
             // Said first, under an id of its own, then marked: a failure between leaves it to be let go again, its
@@ -173,13 +153,12 @@ class Looks(
         // under its let-go's id, so the chat holds one note for it as it now is; said first, then marked, as a let-go is.
         for (r in Reminders.back(felix.value.reminders, tasks, now) { s -> this.tasks.value.status(s).lastSuccessAt }) {
             val task = r.taskId?.let(tasks::get)
-            val why = if (r.due.kind == DueKind.BeforeDue) "is due again" else "is on the plan again"
+            val why = "is due again"
             outbox.send(ChatMessage("letgo-${r.id}", Speaker.Felix, FelixWords.back(r.text, task?.title ?: "its task", why), now, About(taskId = r.taskId, taskTitle = task?.title), kind = MessageKind.Note, byApp = true))
             felix.update { s -> s.copy(reminders = s.reminders.map { if (it == r) it.copy(letGoAt = null) else it }) }
         }
-        val laid = plan ?: focus.plan(now)
         var asking = false
-        for ((r, moment) in Reminders.due(felix.value.reminders, laid, tasks, now)) if (!deliver(r, moment, now, tasks, said)) asking = true
+        for ((r, moment) in Reminders.due(felix.value.reminders, tasks, now)) if (!deliver(r, moment, now, tasks, said)) asking = true
         if (asking && askLater && remindQueued.compareAndSet(false, true)) ports.remindLater()
         asking
     }
@@ -264,9 +243,8 @@ class Looks(
         remindQueued.set(false)
         reminding.withLock {
             val tasks = this.tasks.value.tasks.associateBy { it.id }
-            val plan = focus.plan(now)
             val said = lastSaid()
-            val due = Reminders.due(felix.value.reminders, plan, tasks, now).filter { (r, moment) ->
+            val due = Reminders.due(felix.value.reminders, tasks, now).filter { (r, moment) ->
                 now - moment <= Reminders.LATE_MS && toAsk(r, moment, said)
             }
             if (due.isEmpty()) return@withLock
@@ -284,7 +262,7 @@ class Looks(
                     continue
                 }
                 val askedAt = clock.now()
-                val answer = caller?.let { (askReminder(it, r, moment, plan, tasks) as? Called.Answered)?.value?.answer }
+                val answer = caller?.let { (askReminder(it, r, moment, tasks) as? Called.Answered)?.value?.answer }
                 felix.update { s -> s.copy(reminders = s.reminders.map { if (it.id == r.id && it.undrafted() == r.undrafted()) it.copy(draft = answer, draftedAt = askedAt, draftFor = moment) else it }) }
                 if (answer == null) Log.w(Log.TAG, "Felix's words for a reminder at its moment came back with none: yours go")
                 // Sent as soon as its words are kept, as it now is, not after the others' calls, which could make it late;
@@ -296,23 +274,14 @@ class Looks(
         sweepReminders(now = clock.now())
     }
 
-    /**
-     * A message for [reason] now, whatever the rules say (a PC's `felix-say`, to try his prompt):
-     * about the slot under way or next, or the last on record. Null while Claude is off.
-     */
-    suspend fun say(reason: FelixPrompts.Reason, now: Long = clock.now()): ChatMessage? = writing.withLock {
-        val plan = planning.plan(now = now)
-        val record = today(now).maxByOrNull { it.at }
-        val slot = (plan.slotAt(now) ?: plan.nextSlot(now)).takeIf { reason == FelixPrompts.Reason.SlotStart || record == null }
-        write(FelixRules.Trigger(reason, slot = slot, record = record.takeIf { slot == null }), now)
-    }
+    /** A message for [reason] now, whatever the rules say (a PC's `felix-say`, to try his prompt). Null while Claude is off. */
+    suspend fun say(reason: FelixPrompts.Reason, now: Long = clock.now()): ChatMessage? = writing.withLock { write(FelixRules.Trigger(reason), now) }
 
     /**
-     * The morning's message (LR-04): his sentence or two on the day's shape, whole, as the briefing,
-     * with no list of the day beside it (D-65), so it has [FelixAnswers.MAX_MORNING]
-     * characters. False, the day's list going instead in the app's words, with no slot today, Claude
-     * off or resting, no answer within [MORNING_MS], or an empty one. It sets no check: the day's slots
-     * do that.
+     * The morning's message (LR-04): his sentence or two on what's due, whole, as the briefing,
+     * with no list beside it (D-65), so it has [FelixAnswers.MAX_MORNING]
+     * characters. False, the list going instead in the app's words, with nothing due today or tomorrow and
+     * nothing overdue, Claude off or resting, no answer within [MORNING_MS], or an empty one. It sets no check.
      */
     suspend fun morning(now: Long = clock.now()): Boolean {
         if (byServer()) return false
@@ -320,74 +289,36 @@ class Looks(
     }
 
     private suspend fun writingMorning(now: Long): Boolean = writing.withLock {
-        val plan = planning.plan(now = now)
-        if (plan.todaySlots.none { it.kind == SlotKind.Work }) return@withLock false
+        val open = tasks.value.tasks
+        if (FelixPrompts.dueSoon(open, now, clock.zone()).isEmpty()) return@withLock false
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock false
         val settings = this.settings.value
         val profile = this.profile(now)
-        // Two steps, his or the reading's, he may rebalance to fit a free time at school today (D-110), at their minutes as
-        // planned, none of a task he's had one taken back on.
-        val rebalance = Rebalance.candidates(plan, tasks.value.tasks, Rebalance.declined(chat.value.messages), now, planning.calibration())
-        val user = FelixPrompts.describe(FelixPrompts.Reason.Morning, plan, null, null, today(now), chat.value.messages, null, settings, now, clock.zone(), reminders = remindersToday(plan, now), rebalance = rebalance, tasks = planning.asPlanned(), timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now))
+        val user = FelixPrompts.describe(FelixPrompts.Reason.Morning, null, chat.value.messages, null, now, clock.zone(), reminders = remindersToday(now), tasks = open, timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now))
         // Asked in the app's scope, not the briefing's: past [MORNING_MS] the briefing goes without
         // it, and the call, paid for, comes back and is counted all the same.
         val call = scope.async {
             gateway.call(interactive = false, record = ModelCalls.OnRecord(ModelEffort.Job.Felix, "Morning") { r: FelixCaller.Result -> r.usage to ModelCalls.outcome(r.refused, r.answer == null) }, cost = { r: FelixCaller.Result -> r.costUsd to r.refused }) { caller.say(FelixPrompts.system(settings), profile.felix, user, maxMessage = FelixAnswers.MAX_MORNING) }
         }
         val called = withTimeoutOrNull(MORNING_MS) { call.await() }
-        val result = (called as? Called.Answered)?.value
-        val answer = result?.answer?.takeIf { it.message.isNotBlank() } ?: return@withLock false
-        // Each rebalance he gave for steps he was asked about, as his Steps change on its task, under his message (D-110);
-        // only where they're one still, the call back: in it a task can be finished or begun, or its free time gone.
-        val back = clock.now()
-        // The settings as they are now, for the plans tried and the rests checked alike: they may have changed in the call.
-        val settingsBack = this.settings.value
-        val current = Rebalance.candidates(planning.plan(now = back, settings = settingsBack), tasks.value.tasks, Rebalance.declined(chat.value.messages), back, planning.calibration())
-        val known = tasks.value.tasks.associateBy { it.id }
-        // Each tried on the plan with those made before it, made only where its first step is laid in the free
-        // time he was shown, its rests kept: one he leaves out can leave an earlier one free for another's.
-        val made = mutableListOf<Instruction>()
-        val proposals = result.rebalances.sortedBy { given -> rebalance.firstOrNull { it.taskId == given.taskId && it.index == given.stepIndex }?.gap?.start ?: Long.MAX_VALUE }.mapNotNull { given ->
-            val asked = rebalance.firstOrNull { it.taskId == given.taskId && it.index == given.stepIndex } ?: return@mapNotNull null
-            // The same free time too, by its end (one under way starts later as the clock moves on): his
-            // message names the one he was shown, and his minutes are checked against what's left of it.
-            val candidate = current.firstOrNull { it.taskId == asked.taskId && it.index == asked.index && it.first == asked.first && it.second == asked.second && it.gap.end == asked.gap.end } ?: return@mapNotNull null
-            if (made.any { it.changes.any { c -> c.taskId == candidate.taskId } }) return@mapNotNull null
-            val task = known[candidate.taskId] ?: return@mapNotNull null
-            val steps = Rebalance.steps(task, candidate, given) ?: return@mapNotNull null
-            val tried = Rebalance.instruction(task, candidate, steps, back)
-            if (!Rebalance.laidAsOffered(planning.plan(now = back, trying = made + tried, settings = settingsBack), candidate, settingsBack)) return@mapNotNull null
-            made += tried
-            Proposal(Ids.next(), changes = tried.changes, lines = listOf(Rebalance.line(candidate, given)), instant = true)
-        }
-        // One he gave that isn't made, his message would still say it was: the day's list in the app's words
-        // instead ([Briefing]), what he remembered kept all the same.
-        if (proposals.size < result.rebalances.size) {
-            answer.memories.takeIf { it.isNotEmpty() }?.let { remember(it) }
-            return@withLock false
-        }
-        // His message whole, with no list of the day beside it (D-65): the room is his.
-        val message = ChatMessage(Ids.next(), Speaker.Felix, answer.message, now, kind = MessageKind.Morning, suggestedReplies = answer.replies, proposals = proposals, feeling = answer.feeling, unsent = answer.unsent)
-        outbox.send(message)
-        // Made at once, each with its Undo, as his changes in the chat are.
-        proposals.forEach { applyProposal(message.id, it.id) }
+        val answer = (called as? Called.Answered)?.value?.answer?.takeIf { it.message.isNotBlank() } ?: return@withLock false
+        // His message whole, with no list beside it (D-65): the room is his.
+        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, answer.message, now, kind = MessageKind.Morning, suggestedReplies = answer.replies, feeling = answer.feeling, unsent = answer.unsent))
         answer.memories.takeIf { it.isNotEmpty() }?.let { remember(it) }
         true
     }
 
-    private fun today(now: Long): List<SlotRecord> {
-        val date = focus.today(now).toString()
-        return log.value.slots.filter { it.date == date }
-    }
+    /** The day [now] is in, where you are. */
+    private fun today(now: Long): LocalDate = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
 
-    /** When the day of [now] began, as the slots on record have it: today's story is from then (D-120). */
-    private fun dayStart(now: Long): Long = focus.today(now).atStartOfDay(clock.zone()).toInstant().toEpochMilli()
+    /** When the day of [now] began: today's story is from then (D-120). */
+    private fun dayStart(now: Long): Long = today(now).atStartOfDay(clock.zone()).toInstant().toEpochMilli()
 
-    /** Today's story as of [now] (D-120): today's slots on record and what's been said, his notes with his. */
-    private fun story(now: Long): List<String> = Story.today(today(now), chat.value.messages, dayStart(now), clock.zone())
+    /** Today's story as of [now] (D-120): what's been finished and said today, his notes with his. */
+    private fun story(now: Long): List<String> = Story.today(log.value.completions, chat.value.messages, dayStart(now), clock.zone())
 
     /** His diary as of [now] (D-120): the week's days, the week before, and the week's check-in. */
-    private fun diary(now: Long): List<String> = log.value.let { Story.diary(it.slots, it.checkIns, chat.value.messages, focus.today(now), clock.zone()) }
+    private fun diary(now: Long): List<String> = log.value.let { Story.diary(it.completions, it.checkIns, chat.value.messages, today(now), clock.zone()) }
 
     private fun due(now: Long): FelixRules.Trigger? {
         // Claude off: he has no voice, nothing's asked of the model, and nothing's put in the chat, so
@@ -395,30 +326,16 @@ class Looks(
         if (gateway.claudeKey() == null) return null
         val settings = this.settings.value
         val zone = clock.zone()
-        val dayStart = focus.today(now).atStartOfDay(zone).toInstant().toEpochMilli()
-        val tasks = this.tasks.value.tasks.associateBy { it.id }
-        // The completions waiting to be asked about whose work no slot kept that day saw (LR-05):
-        // today's, and any kept from a day he couldn't ask (Claude off).
         val conversation = chat.value
-        val toAsk = FelixRules.toAsk(conversation.felix.assessLater, log.value.slots, now, zone)
         return FelixRules.due(
-            // The blocker's, kept for the minute: this runs every half minute.
-            plan = focus.plan(now),
             state = conversation.felix,
-            today = today(now),
-            sent = FelixRules.sent(conversation.messages, dayStart),
-            settings = settings,
+            sent = FelixRules.sent(conversation.messages, dayStart(now)),
             now = now,
-            quiet = BlockPolicy.isQuiet(now, zone, settings),
+            quiet = QuietHours.isQuiet(now, zone, settings),
             busyNow = calendarTime().busy.any { now >= it.start && now < it.end },
-            // Written work that needs its photo to earn (BL-08): what he asks for at its slot's end.
-            needsPhoto = { r -> r.kind == Kind.Homework && tasks[r.taskId]?.source != Source.Anki && r.plannedMin >= settings.photoFromMin },
-            toAsk = toAsk,
+            // The completions waiting to be asked about (LR-05): today's, and any kept from a day he couldn't ask (Claude off).
+            toAsk = conversation.felix.assessLater,
             zone = zone,
-            // A timer on a piece holds his slot-start and slot-over messages about its task (D-112).
-            timer = focus.timer,
-            // A slot kept of a task he was let down about today is always answered (Q102).
-            letDown = { taskId, keptAt -> Mood.letDown(taskId, conversation.messages, now, zone, keptAt) },
         )
     }
 
@@ -433,32 +350,13 @@ class Looks(
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return null
         val settings = this.settings.value
         val zone = clock.zone()
-        // Written ahead and still fitting (AC-10): sent as it is, at once.
-        val state = chat.value.felix
-        // Written from the plan as it is now, its slot where it laid it: one moved since says what isn't so.
-        val drafted = state.draft?.takeIf { FelixRules.fits(it, trigger, now, lastSaid(), laidOf(it), FelixRules.laid(focus.plan(now), trigger, today(now))) }
-        if (state.draft != null) chat.update { it.copy(felix = it.felix.copy(draft = null)) }
         val task = trigger.taskId?.let { id -> tasks.value.tasks.firstOrNull { it.id == id } }
-        // How he feels writing it (D-119), as he's told it: kept on the message as told (Q103), not worked out again once
-        // he's answered, as a piece kept during the call changes the records it rests on.
-        val mood = feeling(trigger, now, task)
-        val called = if (drafted != null) null else ask(caller, trigger, now, interactive = true, mood = mood)
-        // A timer started on its task while he was asked (D-112): held now, so not sent; a slot's miss is said once
-        // the hold lifts, asked afresh then.
-        if (called != null && FelixRules.held(trigger, focus.timer, clock.now())) {
-            Log.i(Log.TAG, "Felix, ${trigger.reason} about ${trigger.key}: held by a timer started while he was asked")
-            return null
-        }
-        val answer = drafted?.answer ?: (called as? Called.Answered)?.value?.answer
+        // How he feels writing it (D-119), as he's told it: kept on the message as told (Q103).
+        val mood = Mood.NEUTRAL
+        val called = ask(caller, trigger, now, interactive = true, mood = mood)
+        val answer = (called as? Called.Answered)?.value?.answer
         val text = answer?.message.orEmpty()
         val next = now + (answer?.nextCheckMin ?: settings.felixDefaultCheckMin).coerceAtLeast(FelixAnswers.MIN_CHECK_MIN) * 60_000L
-        // Its work begun while he was asked (a piece kept from Day or the widget, a step ticked, the task opened): a nudge
-        // to start it isn't sent after (D-119), its look settled as one sent would be, so it isn't asked again.
-        if (called != null && !FelixRules.stillDue(trigger, chat.value.felix, today(clock.now()))) {
-            Log.i(Log.TAG, "Felix, ${trigger.reason} about ${trigger.key}: its work began while he was asked, not sent")
-            chat.update { s -> s.copy(felix = s.felix.copy(nextCheckAt = next, retry = s.felix.retry?.takeUnless { it.reason == trigger.reason.name && it.key == trigger.key })) }
-            return null
-        }
         // Asking how the completions went, the replies are the three answers (LR-05).
         val replies = when (trigger.reason) {
             FelixPrompts.Reason.Completions -> FelixWords.HOW_IT_WENT_REPLIES
@@ -469,22 +367,21 @@ class Looks(
         val message = ChatMessage(
             Ids.next(), Speaker.Felix, text, now, About(taskId = trigger.taskId, taskTitle = task?.title),
             // Why he wrote it, its kind (his answer, the chat's).
-            kind = MessageKind.entries.firstOrNull { it.name == trigger.reason.name } ?: MessageKind.Chat, pieceKey = trigger.key, nextCheckAt = next, asks = trigger.asks, suggestedReplies = replies,
-            // How he felt as he wrote it (D-119), kept (Q103): what a kept slot after a let-down is known by. Written ahead,
-            // the level he was told then; a draft from before that was kept, as it is now.
-            mood = drafted?.mood ?: Mood.kept(mood, text),
+            kind = MessageKind.entries.firstOrNull { it.name == trigger.reason.name } ?: MessageKind.Chat, nextCheckAt = next, asks = trigger.asks, suggestedReplies = replies,
+            // How he felt as he wrote it (D-119), kept (Q103).
+            mood = Mood.kept(mood, text),
             // His note on how he felt, kept with it (D-119), and the texts he wrote beside it (D-120): read beside your rating of it.
             feeling = answer?.feeling.orEmpty(),
             unsent = answer?.unsent.orEmpty(),
         )
         // Held or failed, or a question or completions with no answer it could read: nothing written,
         // tried again from his next look past the wait.
-        if ((drafted == null && called !is Called.Answered) || (answer == null && (trigger.question != null || trigger.asks.isNotEmpty()))) {
-            val retry = FelixRetry(trigger.reason.name, trigger.key, now + FelixRules.RETRY_MS)
+        if (called !is Called.Answered || (answer == null && (trigger.question != null || trigger.asks.isNotEmpty()))) {
+            val retry = FelixRetry(trigger.reason.name, null, now + FelixRules.RETRY_MS)
             chat.update { it.copy(felix = it.felix.copy(nextCheckAt = next, retry = retry)) }
             return null
         }
-        val dayStart = focus.today(now).atStartOfDay(zone).toInstant().toEpochMilli()
+        val dayStart = dayStart(now)
         // In the chat with what it settles of his state: the question put, the completions asked (with
         // any older than today's), off their lists; his next check; the retry it was, done.
         outbox.send(message) { s ->
@@ -493,11 +390,11 @@ class Looks(
                 assessLater = if (trigger.asks.isEmpty()) s.assessLater else s.assessLater.filter { a -> a !in trigger.asks && (a.doneAt ?: 0L) >= dayStart },
                 nextCheckAt = next,
                 lastSentAt = if (text.isNotBlank()) now else s.lastSentAt,
-                retry = s.retry?.takeUnless { it.reason == trigger.reason.name && it.key == trigger.key },
+                retry = s.retry?.takeUnless { it.reason == trigger.reason.name },
             )
         }
         answer?.memories?.takeIf { it.isNotEmpty() }?.let { remember(it) }
-        Log.i(Log.TAG, "Felix, ${trigger.reason} about ${trigger.key}: ${if (text.isBlank()) "nothing" else "a message"}, next look in ${(next - now) / 60_000L} min")
+        Log.i(Log.TAG, "Felix, ${trigger.reason}: ${if (text.isBlank()) "nothing" else "a message"}, next look in ${(next - now) / 60_000L} min")
         return message
     }
 
@@ -615,7 +512,7 @@ class Looks(
     }
 
     /**
-     * His answer for [trigger] as it stands at [at] (now, or when a draft's for), as the call went;
+     * His answer for [trigger] as it stands at [at] (now, or when a reminder's words are for), as the call went;
      * [interactive], due now, it goes through a rest (AC-04: as the chat does, but for a key that
      * failed or the cap). About [task] (its trigger's, or a reminder's), with your [reminder]'s words
      * and the task's [notes] where there are any.
@@ -626,94 +523,55 @@ class Looks(
         at: Long,
         interactive: Boolean,
         task: TaskItem? = trigger.taskId?.let { id -> this.tasks.value.tasks.firstOrNull { it.id == id } },
-        reminder: String? = slotReminder(trigger),
+        reminder: String? = null,
         notes: List<String> = task?.let(::notesOf).orEmpty(),
-        mood: Mood.Feeling = feeling(trigger, at, task),
+        mood: Mood.Feeling = Mood.NEUTRAL,
     ): Called<FelixCaller.Result> {
         val settings = this.settings.value
         val profile = this.profile(at)
-        val free = (focus.creditLeftMs(at) / 60_000L).toInt().takeIf { trigger.reason == FelixPrompts.Reason.DayDone || trigger.reason == FelixPrompts.Reason.SlotKept }
-        val user = FelixPrompts.describe(trigger.reason, planning.plan(), trigger.slot, task, today(at), chat.value.messages, trigger.question?.question, settings, at, clock.zone(), free, trigger.record, trigger.asks.map { it.title }, firstAction = trigger.slot?.chunk?.key?.let { model.value.microPlans[it] }?.first?.takeIf { it.isNotEmpty() }, reminder = reminder, notes = notes, tasks = planning.asPlanned(), timer = focus.timer, feeling = mood, story = story(at), diary = diary(at), since = dayStart(at))
+        val user = FelixPrompts.describe(trigger.reason, task, chat.value.messages, trigger.question?.question, at, clock.zone(), trigger.asks.map { it.title }, reminder = reminder, notes = notes, tasks = tasks.value.tasks, timer = focus.timer, feeling = mood, story = story(at), diary = diary(at), since = dayStart(at))
         val called = gateway.call(interactive = interactive, record = ModelCalls.OnRecord(ModelEffort.Job.Felix, trigger.reason.name) { r: FelixCaller.Result -> r.usage to ModelCalls.outcome(r.refused, r.answer == null) }, cost = { r: FelixCaller.Result -> r.costUsd to r.refused }) { caller.say(FelixPrompts.system(settings), profile.felix, user) }
         if (called is Called.Failed) Log.w(Log.TAG, "Felix's message failed", called.error)
         return called
     }
 
-    /**
-     * How he feels writing [trigger]'s message at [at] (D-119), about [task]: by today's slots on record, the one it's about,
-     * and his nudges already sent on its piece, from the chat as it is.
-     */
-    private fun feeling(trigger: FelixRules.Trigger, at: Long, task: TaskItem?): Mood.Feeling {
-        val messages = chat.value.messages
-        return Mood.of(trigger.reason, today(at), trigger.record, Mood.nudges(messages, trigger.key, at, clock.zone()), task, messages, at, clock.zone())
-    }
-
     /** [task]'s notes, its own and the standing ones it matches, as he's told them. */
     private fun notesOf(task: TaskItem): List<String> = Notes.forTask(task, felix.value.notes, settings.value.classMap).map { it.text }
 
-    /**
-     * Your reminder at [trigger]'s slot's start, for his SlotStart: sent at it, or still to come with it
-     * its next, so he doesn't say it twice.
-     */
-    private fun slotReminder(trigger: FelixRules.Trigger): String? {
-        val slot = trigger.slot?.takeIf { trigger.reason == FelixPrompts.Reason.SlotStart } ?: return null
-        val taskId = slot.chunk?.taskId ?: return null
-        return felix.value.reminders.firstOrNull { r ->
-            r.taskId == taskId && r.due.kind == DueKind.SlotStart && r.cancelledAt == null &&
-                (r.sentAt?.let { it >= slot.start && it < slot.end } == true || (Reminders.unsent(r) && (r.due.at ?: r.at) <= slot.start))
-        }?.text
-    }
-
     /** Your reminders that come today, as his morning's told them: "16:00 dentist". */
-    private fun remindersToday(plan: Plan, now: Long): List<String> {
+    private fun remindersToday(now: Long): List<String> {
         val zone = clock.zone()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val tasks = this.tasks.value.tasks.associateBy { it.id }
-        return felix.value.reminders.filter(Reminders::pending).mapNotNull { r -> Reminders.moment(r, plan, tasks, now)?.let { r to it } }
+        return felix.value.reminders.filter(Reminders::pending).mapNotNull { r -> Reminders.moment(r, tasks, now)?.let { r to it } }
             .filter { (_, at) -> Instant.ofEpochMilli(at).atZone(zone).toLocalDate() == today }.sortedBy { it.second }
             .map { (r, at) -> "${Instant.ofEpochMilli(at).atZone(zone).format(CLOCK)} ${r.text}" }
     }
 
     /**
-     * His next message written ahead (AC-10), after a plan: a slot's "starting?" due within
-     * [FelixRules.AHEAD_MS], written as of that moment, so it's sent the moment it's due. Not again
-     * while one fits; not with Claude off; not while he's writing. His looks do it too ([check]), one
-     * of them when it's time to with a grace longer than that ([FelixRules.next]).
-     */
-    suspend fun draftAhead(plan: Plan, now: Long = clock.now()) {
-        if (byServer() || !writing.tryLock()) return
-        try {
-            draft(plan, now)
-            writeReminders(plan, now)
-        } finally {
-            writing.unlock()
-        }
-    }
-
-    /**
      * His words for the reminders due within [FelixRules.AHEAD_MS]: at once after one's set,
-     * moved or brought back, so one due inside the window has them without waiting for a plan or a look. Set off by a command,
+     * moved or brought back, so one due inside the window has them without waiting for a look. Set off by a command,
      * it waits for that to close ([settled]), so a reminder rolled back with it isn't written for.
      */
     suspend fun draftReminders(now: Long = clock.now()) {
         if (byServer()) return
         settled()
-        writeReminders(planning.plan(now = now), now)
+        writeReminders(now)
     }
 
     /** Held while his words for reminders are written, so each is asked for once. */
     private val drafting = Mutex()
 
     /**
-     * His words for each reminder of yours due within [FelixRules.AHEAD_MS] of [now] by [plan] and not
+     * His words for each reminder of yours due within [FelixRules.AHEAD_MS] of [now] and not
      * asked for its moment yet ([Reminders.asked]): one call each (D-100), written as of its
      * moment, kept on it unless it changed meanwhile; one that came back with none isn't asked again for
      * that moment. None with Claude off, resting or over the cap: the sweep sends your words then.
      */
-    private suspend fun writeReminders(plan: Plan, now: Long): Unit = drafting.withLock {
+    private suspend fun writeReminders(now: Long): Unit = drafting.withLock {
         val tasks = this.tasks.value.tasks.associateBy { it.id }
         val due = felix.value.reminders.filter(Reminders::pending).mapNotNull { r ->
-            Reminders.moment(r, plan, tasks, now)?.takeIf { it > now && it - now <= FelixRules.AHEAD_MS && !Reminders.asked(r, it) }?.let { r to it }
+            Reminders.moment(r, tasks, now)?.takeIf { it > now && it - now <= FelixRules.AHEAD_MS && !Reminders.asked(r, it) }?.let { r to it }
         }
         if (due.isEmpty() || !gateway.available()) return@withLock
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock
@@ -725,7 +583,7 @@ class Looks(
             try {
                 // Its moment come by now (a batch's later one): it's asked for at its moment ([remindNow]), not ahead.
                 if (clock.now() >= moment) continue
-                val called = askReminder(caller, r, moment, plan, tasks) as? Called.Answered ?: continue
+                val called = askReminder(caller, r, moment, tasks) as? Called.Answered ?: continue
                 // Refused, or none that could be read, it's paid for all the same: its moment's kept as asked for, so the next look doesn't ask again.
                 val answer = called.value.answer
                 // Kept only on the reminder as it was asked for: moved, snoozed, sent or cancelled meanwhile, it's another moment's.
@@ -739,51 +597,23 @@ class Looks(
         }
     }
 
-    /** His call for [r] as of its [moment] (D-100): your words, the slot then under way or next by [plan], and its task's text and notes. */
-    private suspend fun askReminder(caller: FelixCaller, r: Reminder, moment: Long, plan: Plan, tasks: Map<String, TaskItem>): Called<FelixCaller.Result> {
+    /** His call for [r] as of its [moment] (D-100): your words, and its task's text and notes. */
+    private suspend fun askReminder(caller: FelixCaller, r: Reminder, moment: Long, tasks: Map<String, TaskItem>): Called<FelixCaller.Result> {
         val task = r.taskId?.let(tasks::get)
         val notes = task?.let { Notes.forTask(it, felix.value.notes, settings.value.classMap).map { n -> n.text } }.orEmpty()
-        val trigger = FelixRules.Trigger(FelixPrompts.Reason.Reminder, slot = plan.slotAt(moment) ?: plan.nextSlot(moment))
-        return ask(caller, trigger, moment, interactive = false, task = task, reminder = r.text, notes = notes)
+        return ask(caller, FelixRules.Trigger(FelixPrompts.Reason.Reminder), moment, interactive = false, task = task, reminder = r.text, notes = notes)
     }
 
-    /** The trigger and moment his words were last asked for ahead ([draft]): not asked again ahead, whatever came back. */
-    private var draftAsked: Pair<String?, Long>? = null
-
     /**
-     * What the draft written when (its [FelixDraft.at]) was written from of the plan ([FelixRules.laid]): one from before a
-     * start isn't known, so it's written again (ahead where there's still time, else at its moment) rather than sent as it is.
+     * His next look, by alarm: the phone may be asleep through the service's ticks. What holds him back now lifts at quiet
+     * hours' end, else the busy event's; nothing does while Claude's off, as he has no voice then.
      */
-    private var draftLaid: Pair<Long, String>? = null
-
-    /** What [draft] was written from, where it's known ([draftLaid]). */
-    private fun laidOf(draft: FelixDraft?): String? = draftLaid?.takeIf { draft != null && it.first == draft.at }?.second
-
-    /**
-     * [draftAhead]'s writing, under [writing]: the cheap checks first, as his looks come every half minute. Asked
-     * once a trigger's moment, whatever came back: one with none (refused, unreadable) was paid for, and one made
-     * stale since by something said is written again at its time, not at each look, so a chat before it costs no
-     * call an exchange.
-     */
-    private suspend fun draft(plan: Plan, now: Long) {
-        // Not one the timer's hold would keep unsent: no call's paid for it.
-        val (trigger, at) = FelixRules.upcoming(plan, this.settings.value, now, focus.timer) ?: return
-        if (at - now > FelixRules.AHEAD_MS) return
-        val draft = chat.value.felix.draft
-        if (FelixRules.fits(draft, trigger, now, lastSaid(), laidOf(draft), FelixRules.laid(plan, trigger, today(at)))) return
-        if (draftAsked == trigger.key to at) return
-        if (!gateway.available()) return
-        val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return
-        val mood = feeling(trigger, at, trigger.taskId?.let { id -> tasks.value.tasks.firstOrNull { it.id == id } })
-        val called = ask(caller, trigger, at, interactive = false, mood = mood) as? Called.Answered ?: return
-        // Once a moment: made stale since, it's written again at its moment ([write]), not again ahead.
-        draftAsked = trigger.key to at
-        val answer = called.value.answer ?: return
-        chat.update { it.copy(felix = it.felix.copy(draft = FelixDraft(trigger.reason.name, trigger.key, answer, now, Mood.kept(mood, answer.message)))) }
-        draftLaid = now to FelixRules.laid(plan, trigger, today(at))
-        Log.i(Log.TAG, "Felix wrote ahead for ${trigger.key}, due at ${Instant.ofEpochMilli(at).atZone(clock.zone()).toLocalTime()}")
+    private fun arm(now: Long) {
+        val zone = clock.zone()
+        val conversation = chat.value
+        val held = QuietHours.endsAt(now, zone, settings.value) ?: calendarTime().busy.filter { now >= it.start && now < it.end }.maxOfOrNull { it.end }
+        ports.armLook(
+            FelixRules.next(conversation.felix, now, zone, sent = FelixRules.sent(conversation.messages, dayStart(now)), heldUntil = held.takeIf { gateway.claudeKey() != null }),
+        )
     }
-
-    /** His next look, by alarm: the phone may be asleep through the service's ticks. */
-    private fun arm(now: Long) = ports.armLook(FelixRules.next(focus.plan(now), chat.value.felix, this.settings.value, now, focus.timer))
 }

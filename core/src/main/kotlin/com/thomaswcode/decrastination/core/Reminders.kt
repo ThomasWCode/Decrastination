@@ -40,15 +40,14 @@ data class Reminder(
 }
 
 /**
- * When a reminder comes ([kind]): [at] a moment (At); at the start of its task's first work slot from
- * [at] on, the day it was asked for or the moment it was set (SlotStart); or [minutesBefore] its task's
- * deadline in force (BeforeDue), following the deadline as it moves.
+ * When a reminder comes ([kind]): [at] a moment (At); or [minutesBefore] its task's deadline in force
+ * (BeforeDue), following the deadline as it moves.
  */
 @Serializable
 data class Due(val kind: DueKind, val at: Long? = null, val minutesBefore: Int? = null)
 
 @Serializable
-enum class DueKind { At, SlotStart, BeforeDue }
+enum class DueKind { At, BeforeDue }
 
 /** The reminders (docs/spec/felix.md §His messages): when each comes, which are due, which are kept. Pure. */
 object Reminders {
@@ -75,24 +74,20 @@ object Reminders {
     fun unsent(r: Reminder): Boolean = pending(r) && r.sentAt == null && r.snoozedTo == null
 
     /**
-     * When [r] comes, by [plan] and the [tasks] as they are at [now]: its snooze; else an At's time; a
-     * SlotStart's task's first work slot starting at or after its [Due.at]; a BeforeDue's task's deadline
-     * in force, less its minutes. Null where that isn't known (no slot for its task yet, no deadline).
+     * When [r] comes, by the [tasks] as they are at [now]: its snooze; else an At's time; a BeforeDue's
+     * task's deadline in force, less its minutes. Null where that isn't known (no deadline).
      */
-    fun moment(r: Reminder, plan: Plan, tasks: Map<String, TaskItem>, now: Long): Long? {
+    fun moment(r: Reminder, tasks: Map<String, TaskItem>, now: Long): Long? {
         r.snoozedTo?.let { return it }
         return when (r.due.kind) {
             DueKind.At -> r.due.at
-            DueKind.SlotStart -> plan.buckets.asSequence().flatMap { it.slots }
-                .filter { it.kind == SlotKind.Work && it.chunk?.taskId == r.taskId && it.start >= (r.due.at ?: r.at) }
-                .minOfOrNull { it.start }
             DueKind.BeforeDue -> r.taskId?.let(tasks::get)?.deadlineAt(now)?.minus((r.due.minutesBefore ?: 0) * 60_000L)
         }
     }
 
     /** The earliest moment any of [reminders] still to come is due ([moment]): what the alarm is set to; null, none. */
-    fun next(reminders: List<Reminder>, plan: Plan, tasks: Map<String, TaskItem>, now: Long): Long? =
-        reminders.filter(::pending).mapNotNull { moment(it, plan, tasks, now) }.minOrNull()
+    fun next(reminders: List<Reminder>, tasks: Map<String, TaskItem>, now: Long): Long? =
+        reminders.filter(::pending).mapNotNull { moment(it, tasks, now) }.minOrNull()
 
     /**
      * When the app is to wake for [reminders]: the earliest of each still to come's [moment] and, for one not
@@ -101,21 +96,20 @@ object Reminders {
      * one waiting for his words). A moment gone by rings at once: one brought back due (an Undo, a restore) is
      * swept then. Null with none to come.
      */
-    fun nextWake(reminders: List<Reminder>, plan: Plan, tasks: Map<String, TaskItem>, now: Long, ahead: Long, notBefore: Long? = null): Long? =
+    fun nextWake(reminders: List<Reminder>, tasks: Map<String, TaskItem>, now: Long, ahead: Long, notBefore: Long? = null): Long? =
         reminders.filter(::pending).flatMap { r ->
-            val at = moment(r, plan, tasks, now) ?: return@flatMap emptyList()
+            val at = moment(r, tasks, now) ?: return@flatMap emptyList()
             listOfNotNull(at, (at - ahead).takeIf { it > now && !asked(r, at) })
         }.minOrNull()?.let { at -> notBefore?.let { maxOf(at, it) } ?: at }
 
     /** Those of [reminders] still to come whose moment has come by [now], each with it, the earliest first. */
-    fun due(reminders: List<Reminder>, plan: Plan, tasks: Map<String, TaskItem>, now: Long): List<Pair<Reminder, Long>> =
-        reminders.filter(::pending).mapNotNull { r -> moment(r, plan, tasks, now)?.takeIf { it <= now }?.let { r to it } }.sortedBy { it.second }
+    fun due(reminders: List<Reminder>, tasks: Map<String, TaskItem>, now: Long): List<Pair<Reminder, Long>> =
+        reminders.filter(::pending).mapNotNull { r -> moment(r, tasks, now)?.takeIf { it <= now }?.let { r to it } }.sortedBy { it.second }
 
     /**
-     * Those of [reminders] to let go, never sent, as what they wait on is gone: a SlotStart's or a
-     * BeforeDue's task closed, or not listed and gone ([TaskItem.goneSince], by its source's last read,
-     * [readAt]: one not listed before its source is read again is waited for), a SlotStart's off the plan
-     * ([offPlan]), or a BeforeDue's with no deadline. An At comes at its time whatever becomes of its task,
+     * Those of [reminders] to let go, never sent, as what they wait on is gone: a BeforeDue's task closed,
+     * or not listed and gone ([TaskItem.goneSince], by its source's last read, [readAt]: one not listed
+     * before its source is read again is waited for), or with no deadline. An At comes at its time whatever becomes of its task,
      * as an alarm would.
      */
     fun letGo(reminders: List<Reminder>, tasks: Map<String, TaskItem>, now: Long, readAt: (Source) -> Long? = { null }): List<Reminder> = reminders.filter { r ->
@@ -124,14 +118,14 @@ object Reminders {
             when {
                 id == null -> true
                 task == null -> TaskItem.goneSince(id, r.at, readAt)
-                else -> !task.isOpen || (r.due.kind == DueKind.SlotStart && offPlan(task)) || (r.due.kind == DueKind.BeforeDue && task.deadlineAt(now) == null)
+                else -> !task.isOpen || task.deadlineAt(now) == null
             }
         }
     }
 
     /**
      * Those of [reminders] let go ([letGo]) that what they waited on has come back to while they're kept: their task
-     * open and listed again, on the plan, with a deadline (a tick undone, a source's read that took it away a while), so
+     * open and listed again, with a deadline (a tick undone, a source's read that took it away a while), so
      * a let-go doesn't lose what you set. Each comes as it was set; as many as there's room for among those still to come
      * ([MAX_PENDING]), the first let go first, the rest staying let go till there's room (a restore's among them).
      */
@@ -139,18 +133,12 @@ object Reminders {
         reminders.filter { r -> r.letGoAt != null && r.copy(letGoAt = null).let { was -> unsent(was) && letGo(listOf(was), tasks, now, readAt).isEmpty() } }
             .sortedBy { it.letGoAt }.take((MAX_PENDING - reminders.count(::pending)).coerceAtLeast(0))
 
-    /**
-     * Whether [task] never has a work slot, so a SlotStart on it never comes: an event, or one you said isn't a
-     * task or is the same as another ([TaskItem.hidden]), as the planner leaves them out of the work it lays.
-     */
-    fun offPlan(task: TaskItem): Boolean = task.kind == Kind.Event || task.hidden
-
     /** [r] snoozed [minutes] from [now]: it comes again then, its draft for before let go. */
     fun snoozed(r: Reminder, now: Long, minutes: Int): Reminder = r.copy(snoozedTo = now + minutes * 60_000L).undrafted()
 
     /**
      * Whether [r]'s draft is written for its [moment]: the moment it was written for ([Reminder.draftFor]), so one
-     * whose slot or deadline has moved since, even within the window, is written for again.
+     * whose deadline has moved since, even within the window, is written for again.
      */
     fun drafted(r: Reminder, moment: Long): Boolean = r.draft != null && r.draftFor == moment
 
@@ -165,8 +153,7 @@ object Reminders {
 
     /**
      * When [r] comes, in words, [moment] its time ([Reminders.moment]) and [title] its task's: "Tue 20 Oct 19:00";
-     * "at the start of “Vectors”'s next slot, Tue 20 Oct 17:00" (or "none planned yet"); "1 h before “Essay”
-     * is due, Wed 21 Oct 08:00"; a snooze's, "snoozed to Tue 20 Oct 19:15".
+     * "1 h before “Essay” is due, Wed 21 Oct 08:00"; a snooze's, "snoozed to Tue 20 Oct 19:15".
      */
     fun whenLine(r: Reminder, moment: Long?, title: String?, zone: ZoneId): String {
         fun at(time: Long?) = time?.let { Instant.ofEpochMilli(it).atZone(zone).format(WHEN) }
@@ -174,7 +161,6 @@ object Reminders {
         if (r.snoozedTo != null) return "snoozed to ${at(r.snoozedTo)}"
         return when (r.due.kind) {
             DueKind.At -> at(r.due.at ?: moment) ?: "no time"
-            DueKind.SlotStart -> "at the start of $task's next slot, ${at(moment) ?: "none planned yet"}"
             DueKind.BeforeDue -> "${minutes(r.due.minutesBefore ?: 0)} before $task is due, ${at(moment) ?: "no deadline"}"
         }
     }

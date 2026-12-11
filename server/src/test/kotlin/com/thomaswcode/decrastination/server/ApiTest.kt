@@ -12,7 +12,6 @@ import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceToken
 import com.thomaswcode.decrastination.sync.PairingCode
@@ -26,9 +25,6 @@ import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.views.Asked
-import com.thomaswcode.decrastination.views.DayView
-import com.thomaswcode.decrastination.views.PhotoCheckAsk
-import com.thomaswcode.decrastination.views.PhotoChecked
 import com.thomaswcode.decrastination.views.SettingsView
 import com.thomaswcode.decrastination.views.TaskView
 import com.thomaswcode.decrastination.views.WorkView
@@ -63,7 +59,6 @@ import io.ktor.utils.io.writeStringUtf8
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
-import java.util.Base64
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -199,15 +194,15 @@ class ApiTest {
     @Test
     fun `a store of an older shape stays as the phone sent it, read up to date, and costs one write`() = server {
         val phone = paired()
-        val old = Fixtures.file("stores").resolve("2026-10-30-4.10.0/protection.json").readText()
-        val store = StoreText("protection.json", versionOf(old), old)
-        assertTrue(store.version < graph.stores.protection.value.version, "this fixture should be of an older shape")
+        val old = Fixtures.file("stores").resolve("2026-10-30-4.10.0/learning.json").readText()
+        val store = StoreText("learning.json", versionOf(old), old)
+        assertTrue(store.version < graph.stores.learning.value.version, "this fixture should be of an older shape")
         val answer = json.decodeFromString<SeedAnswer>(seed(phone.token, listOf(store)).bodyAsText())
-        assertEquals(Protocol.hash(old), answer.holds["protection.json"], "the hash is of what was sent, or the phone sends it again")
+        assertEquals(Protocol.hash(old), answer.holds["learning.json"], "the hash is of what was sent, or the phone sends it again")
         assertEquals(1L, answer.revision)
         val again = json.decodeFromString<SeedAnswer>(seed(phone.token, listOf(store)).bodyAsText())
         assertEquals(1L, again.revision)
-        assertEquals(1, db.transactionless { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM store_history WHERE name = 'protection.json'").use { it.next(); it.getInt(1) } } })
+        assertEquals(1, db.transactionless { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM store_history WHERE name = 'learning.json'").use { it.next(); it.getInt(1) } } })
     }
 
     @Test
@@ -300,7 +295,7 @@ class ApiTest {
         assertEquals(Protocol.VERSION, version.protocol)
         assertEquals("mirror", version.mode)
         assertTrue("tasks.json" in version.stores)
-        for (path in listOf("/api/views/day", "/api/views/work", "/api/state", "/api/devices")) {
+        for (path in listOf("/api/views/work", "/api/state", "/api/devices")) {
             assertEquals(HttpStatusCode.Unauthorized, plain().get(path).status, path)
         }
     }
@@ -544,48 +539,6 @@ class ApiTest {
     }
 
     @Test
-    fun `a photo check is a phone's sending commands, its pages JPEGs, its piece the one the server plans by its key`() = server {
-        val cookie = signIn()
-        val phone = paired()
-        suspend fun check(ask: PhotoCheckAsk, signed: HttpRequestBuilder.() -> Unit) = plain().post("/api/photos/check") {
-            signed()
-            contentType(ContentType.Application.Json)
-            setBody(json.encodeToString(PhotoCheckAsk.serializer(), ask))
-        }
-        val byPhone: HttpRequestBuilder.() -> Unit = {
-            bearerAuth(phone.token)
-            header(Protocol.HEADER, Protocol.VERSION.toString())
-        }
-        val website: HttpRequestBuilder.() -> Unit = {
-            header(HttpHeaders.Cookie, cookie)
-            header("X-Requested-With", "test")
-        }
-        val page = Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0))
-        fun ask(key: String, pages: List<String> = listOf(page), step: String? = null) = PhotoCheckAsk("own:s-Essay", key, 1L, pages, step)
-        assertEquals(HttpStatusCode.Conflict, check(ask("k"), byPhone).status, "not while mirroring")
-        graph.commandsForATest()
-        // The website's too, once the server applies commands (6.7.0): the same judge, the piece found the same way.
-        assertEquals(Photos.PIECE_CHANGED, json.decodeFromString(PhotoChecked.serializer(), check(ask("k"), website).bodyAsText()).said)
-        assertEquals(HttpStatusCode.UnsupportedMediaType, check(ask("k", listOf(Base64.getEncoder().encodeToString("not a photo".toByteArray()))), byPhone).status)
-        assertEquals(HttpStatusCode.UnsupportedMediaType, check(ask("k", List(11) { page }), byPhone).status, "past its most pages")
-        // Ten are a check's (6.4.0), each no bigger than a page shrunk to what's sent ever comes to.
-        assertEquals(Photos.PIECE_CHANGED, json.decodeFromString(PhotoChecked.serializer(), check(ask("k", List(10) { page }), byPhone).bodyAsText()).said)
-        val big = Base64.getEncoder().encodeToString(byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte()) + ByteArray(2 * 1024 * 1024))
-        assertEquals(HttpStatusCode.PayloadTooLarge, check(ask("k", listOf(big)), byPhone).status)
-        // A piece this server doesn't plan, its task planned or not: said as the phone says it.
-        assertEquals(Photos.PIECE_CHANGED, json.decodeFromString(PhotoChecked.serializer(), check(ask("own:s-Essay#0"), byPhone).bodyAsText()).said)
-        graph.stores.tasks.update { it.copy(tasks = listOf(TaskItem(id = "own:s-Essay", source = Source.Own, sourceId = "s-Essay", title = "A made-up essay", dueAt = null, kind = Kind.Homework, firstSeenAt = 1, lastSeenAt = 1))) }
-        assertEquals(Photos.PIECE_CHANGED, json.decodeFromString(PhotoChecked.serializer(), check(ask("own:s-Essay#99"), byPhone).bodyAsText()).said)
-        // A kept slot's, by the slot its sheet named (6.5.0): one not in this server's record isn't checked.
-        assertEquals(Photos.SLOT_GONE, json.decodeFromString(PhotoChecked.serializer(), check(ask("own:s-Essay#0").copy(record = SlotRef("own:s-Essay#0", 1L, 2L)), byPhone).bodyAsText()).said)
-        // One it does, checked here: with no key on this box, it says so.
-        val piece = graph.planning.plan().chunksOf("own:s-Essay").first()
-        assertEquals("Claude is off: the timer or the source will have to do.", json.decodeFromString(PhotoChecked.serializer(), check(ask(piece.key, step = piece.step), byPhone).bodyAsText()).said)
-        // Its key, but not its step: another's in its place here since, so it isn't the one photographed.
-        assertEquals(Photos.PIECE_CHANGED, json.decodeFromString(PhotoChecked.serializer(), check(ask(piece.key, step = "A step since"), byPhone).bodyAsText()).said)
-    }
-
-    @Test
     fun `a task's photo is a phone's, kept here by its hash, only where the hash is the photo's`() = server {
         val cookie = signIn()
         val phone = paired()
@@ -688,32 +641,6 @@ class ApiTest {
         graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("y", Speaker.You, "Well?", 1L, note = "Unreadable", stuck = true))) }
         assertEquals(HttpStatusCode.NoContent, again().status)
         withTimeout(5_000) { graph.stores.chat.state.first { chat -> !chat.messages.single().stuck } }
-    }
-
-    @Test
-    fun `a drop's the website's, and not while mirroring`() = server {
-        val cookie = signIn()
-        val phone = paired()
-        val body = """{"key":"nothing","date":"2026-11-02"}"""
-        suspend fun drop(signed: HttpRequestBuilder.() -> Unit) = plain().post("/api/day/drop") {
-            signed()
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        val website: HttpRequestBuilder.() -> Unit = {
-            header(HttpHeaders.Cookie, cookie)
-            header("X-Requested-With", "test")
-        }
-        assertEquals(HttpStatusCode.Conflict, drop(website).status)
-        graph.commandsForATest()
-        assertEquals(
-            HttpStatusCode.Forbidden,
-            drop {
-                bearerAuth(phone.token)
-                header(Protocol.HEADER, Protocol.VERSION.toString())
-            }.status,
-        )
-        assertEquals(HttpStatusCode.OK, drop(website).status)
     }
 
     @Test
@@ -912,29 +839,6 @@ class ApiTest {
     }
 
     @Test
-    fun `the parent code's secret comes from the phone alone, and it's taken away the same way`() = server {
-        val phone = paired()
-        suspend fun fromPhone(body: String) = plain().post("/api/parent-code") {
-            bearerAuth(phone.token)
-            header(Protocol.HEADER, Protocol.VERSION.toString())
-            contentType(ContentType.Application.Json)
-            setBody(body)
-        }
-        val website = plain().post("/api/parent-code") {
-            header(HttpHeaders.Cookie, signIn())
-            header("X-Requested-With", "test")
-            contentType(ContentType.Application.Json)
-            setBody("""{"secret":"MADEUP"}""")
-        }
-        assertEquals(HttpStatusCode.Forbidden, website.status)
-        assertFalse(graph.stores.secrets.has(Secret.TotpSecret), "a code set from the website would prove nothing")
-        assertEquals(HttpStatusCode.NoContent, fromPhone("""{"secret":"MADEUP"}""").status)
-        assertTrue(graph.stores.secrets.has(Secret.TotpSecret))
-        assertEquals(HttpStatusCode.NoContent, fromPhone("""{"secret":null}""").status)
-        assertFalse(graph.stores.secrets.has(Secret.TotpSecret))
-    }
-
-    @Test
     fun `a task's sheet and Settings are there to read in mirror mode, and what's asked of a task is turned away`() = server {
         val phone = paired()
         seed(phone.token, shape().map { it.copy(version = versionOf(it.text)) })
@@ -964,7 +868,7 @@ class ApiTest {
     }
 
     @Test
-    fun `the Day and Work show what the phone sent, in the phone's words`() = server {
+    fun `Work shows what the phone sent, in the phone's words`() = server {
         val phone = paired()
         val answer = json.decodeFromString<SeedAnswer>(seed(phone.token, shape().map { it.copy(version = versionOf(it.text)) }).bodyAsText())
         assertEquals(emptyList(), answer.refused)
@@ -972,9 +876,6 @@ class ApiTest {
         val work = json.decodeFromString<WorkView>(plain().get("/api/views/work") { header(HttpHeaders.Cookie, cookie) }.bodyAsText())
         assertTrue(work.byDue.flatMap { it.tasks }.isNotEmpty() || work.finished.isNotEmpty())
         assertNotNull(work.asOf)
-        val day = json.decodeFromString<DayView>(plain().get("/api/views/day?date=2026-10-20") { header(HttpHeaders.Cookie, cookie) }.bodyAsText())
-        assertEquals("2026-10-20", day.date)
-        assertEquals(7, day.week.size)
     }
 
     private fun versionOf(text: String): Int = (JsonStore.json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject)["version"]?.toString()?.toIntOrNull() ?: 1

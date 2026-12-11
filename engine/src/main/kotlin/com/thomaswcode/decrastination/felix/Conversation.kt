@@ -1,7 +1,7 @@
 package com.thomaswcode.decrastination.felix
 
-import com.thomaswcode.decrastination.block.BlockPolicy
 import com.thomaswcode.decrastination.block.Focus
+import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Act
@@ -13,7 +13,6 @@ import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatPhoto
 import com.thomaswcode.decrastination.core.ChatState
 import com.thomaswcode.decrastination.core.CheckInDraft
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.DueKind
 import com.thomaswcode.decrastination.core.Duplicates
 import com.thomaswcode.decrastination.core.Fact
@@ -51,8 +50,6 @@ import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
-import com.thomaswcode.decrastination.data.SlotRecord
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.Found
@@ -60,7 +57,6 @@ import com.thomaswcode.decrastination.enrich.ModelCalls
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.ModelHold
-import com.thomaswcode.decrastination.enrich.PhotoChecker
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.enrich.WebResearcher
 import com.thomaswcode.decrastination.learn.Assessment
@@ -71,10 +67,8 @@ import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Stats
 import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.Notices
-import com.thomaswcode.decrastination.plan.Planning
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.GmailFinishes
-import com.thomaswcode.decrastination.ui.KeptActions
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Collections
@@ -101,7 +95,7 @@ import kotlinx.serialization.Serializable
  * by what it answers ([ask], [Replies]); the week's
  * check-in as he asks it ([remindCheckIn]); and what the app says in his name, each through his
  * [outbox] (docs/spec/felix.md §His messages): the morning's list, a calendar event's question, how work
- * went, the week's review and summary. Built like [com.thomaswcode.decrastination.block.Focus]: its
+ * went. Built like [com.thomaswcode.decrastination.block.Focus]: its
  * stores, the clock and small interfaces in its constructor, for what others own ([Owners]: your own
  * tasks, your instructions, the settings, the calendar's answers, the week's check-in on record, and
  * Gmail's finishes) and what Android does
@@ -123,7 +117,6 @@ class Conversation(
     private val gateway: ModelGateway,
     private val notices: Notices,
     private val focus: Focus,
-    private val planning: Planning,
     private val ports: FelixPorts,
     /** Where every message in his name is written, and his notification made from ([Outbox]). */
     val outbox: Outbox,
@@ -199,11 +192,6 @@ class Conversation(
         /** [photo] [taskId]'s photo again, or none: a chat photo kept with it taken back (6.8.0). */
         suspend fun restoreTaskPhoto(taskId: String, photo: TaskPhoto?) {}
 
-        /**
-         * [jpegs], photos from the chat, checked against [piece] by the photo check (6.9.0), [said] as the student's word, a kept slot's
-         * [record] where it's one ticked Done: what came of it, in its words. One check at a time, as each is a paid call.
-         */
-        suspend fun checkPhotos(jpegs: List<ByteArray>, piece: Chunk, takenAt: Long, record: SlotRef?, said: String): String = "The photo check isn't here."
     }
 
     /**
@@ -263,7 +251,7 @@ class Conversation(
         val week = Daily.checkInWeek(now, clock.zone(), settings.value.checkInMin)
         if (log.value.checkIns.any { it.weekOf == week }) return true
         // In quiet hours the form's reminder goes instead, held as the routine ones are till the morning.
-        if (BlockPolicy.isQuiet(now, clock.zone(), settings.value)) return false
+        if (QuietHours.isQuiet(now, clock.zone(), settings.value)) return false
         // Once the server says what he says his question's its own (D-142), reaching this phone as it's pulled: whether
         // his notification can show it is still this phone's to say, so the form's reminder goes from here where it can't.
         if (byServer()) return notices.shown(Channels.FELIX)
@@ -474,14 +462,6 @@ class Conversation(
         outbox.notify(now)
     }
 
-    /** The week's review written (LR-01): its note's [firstLine] as his message in the app's words, with the button that opens the review. */
-    suspend fun reviewed(firstLine: String) =
-        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, firstLine, clock.now(), kind = MessageKind.Review, byApp = true, opens = OPENS_REVIEW))
-
-    /** The [week]'s summary written (NF-02): his offer to send it, with the button that opens it in an email. */
-    suspend fun summaryReady(week: String) =
-        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, FelixWords.SUMMARY_READY, clock.now(), kind = MessageKind.Summary, byApp = true, opens = OPENS_SUMMARY + week))
-
     /** Held while the chat is answered, so each message is answered once. */
     private val answering = Mutex()
 
@@ -499,26 +479,6 @@ class Conversation(
     /** The message whose answer you let go while its call ran (AC-08): that answer, when it comes, goes unused. */
     @Volatile
     private var letGo: String? = null
-
-    /** The photo checks from the chat under way here (6.9.0), by their acts' tokens: one not among them after a stop part-way is settled. */
-    private val checksRunning: MutableSet<String> = Collections.synchronizedSet(HashSet())
-
-    /** [token]'s line under [replyId], his message, said as [done]. */
-    private suspend fun settleCheck(replyId: String, token: String, done: Act) {
-        chat.update { s -> s.copy(messages = s.messages.map { m -> if (m.id == replyId) m.copy(acts = m.acts.map { if (it.action?.type == ChatAction.Type.CheckPhotos && it.after == token) done else it }) else m }) }
-    }
-
-    /**
-     * His photo checks left saying they're being checked by a stop part-way (6.9.0): said not to have finished, so the photos are sent
-     * again, and he isn't told for good that they're being checked. Run after every sync, on the phone too, where this app answers the
-     * chat (the server's, once the phone sends commands); none under way here, and none newer than [CHECK_SETTLE_MS], is touched.
-     */
-    suspend fun settleChecks(now: Long = clock.now()) {
-        if (byServer()) return
-        fun stale(m: ChatMessage, act: Act) = act.action?.type == ChatAction.Type.CheckPhotos && act.line.startsWith(CHECKING) && act.after !in checksRunning && now - m.at > CHECK_SETTLE_MS
-        if (chat.value.messages.none { m -> m.acts.any { stale(m, it) } }) return
-        chat.update { s -> s.copy(messages = s.messages.map { m -> if (m.acts.none { stale(m, it) }) m else m.copy(acts = m.acts.map { if (stale(m, it)) Act(CHECK_UNFINISHED, it.action, after = it.after, problem = true) else it }) }) }
-    }
 
     /**
      * What a message's answer has been given beyond its context, by the message's [id], kept till
@@ -667,36 +627,20 @@ class Conversation(
         kept: FelixStore = felix.value,
         messages: List<ChatMessage> = chat.value.messages,
     ): ChatPrompts.Context {
-        val plan = planning.plan(state, now = now, applied = applied, time = time)
-        // His notes and reminders, each reminder with when it comes by this plan.
+        // His notes and reminders, each reminder with when it comes.
         val byId = state.tasks.associateBy { it.id }
-        val moments = kept.reminders.mapNotNull { r -> Reminders.moment(r, plan, byId, now)?.let { r.id to it } }.toMap()
-        // The pieces he may keep (G1): today's slots', and each task with no steps' next; and those kept today, to take back.
-        val keepable = (plan.todaySlots.mapNotNull { it.chunk } + plan.ordered.filter { it.stepIndex == null }.distinctBy { it.taskId }).associate { it.key to it.taskId }
-        val keptToday = keptToday(now)
-        // How he feels about today's work (D-119), as today's newest slot on record leans: what his messages are told, so the two agree.
-        val todays = log.value.slots.filter { it.date == focus.today(now).toString() }
-        val feeling = Mood.line(Mood.of(null, todays, null, 0, Mood.newest(todays)?.let { r -> state.tasks.firstOrNull { it.id == r.taskId } }, messages, now, clock.zone()))
+        val moments = kept.reminders.mapNotNull { r -> Reminders.moment(r, byId, now)?.let { r.id to it } }.toMap()
+        val today = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
         // Today's story and his diary, as his messages are told them (D-120): the chat's own exchanges are its turns.
-        val story = Story.today(todays, messages, focus.today(now).atStartOfDay(clock.zone()).toInstant().toEpochMilli(), clock.zone(), chat = true)
-        val diary = log.value.let { Story.diary(it.slots, it.checkIns, messages, focus.today(now), clock.zone()) }
+        val story = Story.today(log.value.completions, messages, today.atStartOfDay(clock.zone()).toInstant().toEpochMilli(), clock.zone(), chat = true)
+        val diary = log.value.let { Story.diary(it.completions, it.checkIns, messages, today, clock.zone()) }
         val lessons = lessons(state, now)
         val waiting = waiting(now, messages)
         return ChatPrompts.Context(
             known = ChatPrompts.context(state.tasks, time.events, applied, now, clock.zone(), settings.value.classMap, state.notSame, settings.value, learning.value.calibration, kept.notes, kept.reminders, moments, lessons, waiting),
-            plan = ChatPrompts.plan(
-                plan, clock.zone(), keptToday.map { it.key to it.label }, focus.blockingLine(plan, now), focus.timer,
-                InstructionRules.onlyDays(applied, plan.today, plan.today.plusDays(ChatPrompts.PLAN_DAYS.toLong())).mapValues { ChatPrompts.onlyLine(it.value, byId) },
-                InstructionRules.outsideBy(applied, plan.today, plan.today.plusDays(ChatPrompts.PLAN_DAYS.toLong())),
-                feeling,
-                story,
-                diary,
-            ),
-            keepable = keepable,
-            kept = keptToday.associate { it.key to it.taskId },
+            today = ChatPrompts.today(now, clock.zone(), focus.timer, Mood.line(Mood.NEUTRAL), story, diary),
             lessons = lessons,
             waiting = waiting.mapTo(HashSet()) { it.id },
-            breaksOn = { planning.breaksOn(it, applied) },
             weekly = WeeklyRules.inForce(applied),
             // The chat's photos still here (6.8.0): their messages need them, their files are here.
             photos = messages.flatMap { m -> m.photos.filter { it.live(m, now) } }.map { it.hash }.filterTo(HashSet(), owners::hasChatPhoto),
@@ -721,7 +665,7 @@ class Conversation(
     fun lessons(state: TaskState = tasks.value, now: Long = clock.now()): Lessons.Timetabled? {
         val timetable = state.timetable ?: return null
         val s = settings.value
-        val next = Lessons.next(timetable, now, clock.zone(), school.value, skip = setOf(s.studyPeriodName))
+        val next = Lessons.next(timetable, now, clock.zone(), school.value, skip = setOf(Lessons.FREE_PERIOD))
         // One kept over an empty read (D-165) is as old as the first read that brought none, however well the reads since went.
         val readAt = state.emptyTimetable?.since ?: state.status(Source.PowerPlanner).lastSuccessAt
         return Lessons.Timetabled(Lessons.groups(next, s.classMap), readAt, Lessons.stale(readAt, now))
@@ -777,21 +721,6 @@ class Conversation(
             name(was) != name(now) || was.detail != now.detail -> "has changed"
             else -> null
         }
-    }
-
-    /** Today's kept pieces by key, each with its newest record's time (G1): a keep's Undo takes back only the record it made, while it's that one. */
-    fun keptAt(now: Long = clock.now()): Map<String, Long> {
-        val today = focus.today(now)
-        return log.value.slots.filter { it.outcome.kept && focus.today(it.at) == today }.groupBy { it.key }.mapValues { (_, records) -> records.maxOf { it.at } }
-    }
-
-    /**
-     * The pieces kept today (G1), whatever day their slot was for (one done ahead of it too), each key's newest
-     * record, newest last: what unkeepPiece takes back, so the line he's shown names that one.
-     */
-    fun keptToday(now: Long = clock.now()): List<SlotRecord> {
-        val today = focus.today(now)
-        return log.value.slots.filter { it.outcome.kept && focus.today(it.at) == today }.groupBy { it.key }.map { (_, records) -> records.maxBy { it.at } }.sortedBy { it.at }
     }
 
     /**
@@ -988,13 +917,6 @@ class Conversation(
             )
             // The photos his actions keep with tasks, read now (6.8.0): a ticked one's let go once your message is answered, which comes first.
             val photosKept = reading.actions.filter { it.type == ChatAction.Type.KeepPhoto }.mapNotNull { a -> a.value?.let { hash -> owners.chatPhoto(hash)?.let { hash to it } } }.toMap()
-            // The photos his check of the work is given (6.9.0): those of the messages his answer answers, as this answer's call was shown them,
-            // not those seen again or kept from before, each message's four with the others' answered with it, within the check's pages;
-            // read now, as a ticked one's let go once your message is answered.
-            val own = upTo(chat.value.messages).takeLastWhile { it.from == Speaker.You }.flatMapTo(HashSet()) { m -> m.photos.map { it.hash } }
-            val proof = if (reading.actions.any { it.type == ChatAction.Type.CheckPhotos }) pictured.filter { it in own }.take(PhotoChecker.MAX_PAGES).mapNotNull { owners.chatPhoto(it) } else emptyList()
-            // His checks of the work, each its own call, made once his answer's in the chat ([act]).
-            val checks = mutableListOf<suspend () -> Unit>()
             // His line of each photo he was shown, in the order shown (6.8.0), kept on your message in its place.
             val photoNotes = pictured.zip(reading.photoNotes).filter { it.second.isNotBlank() }.toMap()
             var kept = false
@@ -1024,10 +946,8 @@ class Conversation(
             if (edits.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(memoryEdits = edits) else it }) }
             // Its actions (AI-14; D-60), said under it with their Undo: before its
             // changes, as its steps are the ones it was shown.
-            val acts = if (kept) act(reading.actions, shownAt, reply.id, photosKept, proof, checks) else emptyList()
+            val acts = if (kept) act(reading.actions, reply.id, photosKept) else emptyList()
             if (acts.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = acts + it.acts) else it }) }
-            // His photo checks (6.9.0), each a call of its own that can take a minute: after his answer, in the app's scope, as the chat waits for none.
-            checks.forEach { check -> scope.launch { runCatching { check() }.onFailure { Log.w(Log.TAG, "A photo check from the chat failed", it) } } }
             // Its cards, made now, as if Apply were tapped: Undo takes them back.
             if (kept) {
                 val instant = reply.proposals.filter { it.instant }
@@ -1039,15 +959,10 @@ class Conversation(
                 if (noted.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = it.acts + noted) else it }) }
                 // A reminder set or moved into his window is written for at once, not at the next plan or look.
                 if (noted.any { it.action?.type == ChatAction.Type.SetReminder || it.action?.type == ChatAction.Type.MoveReminder }) scope.launch { draftReminders(clock.now()) }
-                // A time the plan couldn't keep (PL-04): where the piece went, said under the answer,
-                // which names the time asked for.
-                val moved = ChatAnswers.movedPins(instant.flatMap { it.changes }, planning.plan().buckets, clock.zone()) +
-                    // A task put on a day kept for only others joins them (D-115), said as the move sheet says it.
-                    ChatAnswers.joined(instant.flatMap { it.changes }, instructions.value.applied, tasks.value.tasks.associateBy { it.id })
                 // One that couldn't be made after all, said under the answer that says it was.
                 val refused = chat.value.messages.firstOrNull { it.id == reply.id }?.proposals.orEmpty()
                     .filter { p -> p.instant && p.state != ProposalState.Applied && p.note != null }.map { Act(Act.NOT_MADE + "${it.note!!.replaceFirstChar(Char::lowercase)}.", problem = true) }
-                val lines = refused + moved.map { Act(it) }
+                val lines = refused
                 if (lines.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = it.acts + lines) else it }) }
                 // His messages still waiting that your words answered, at his word (D-99): marked as *Mark answered* marks them,
                 // and said under his answer, so one that stops waiting doesn't just vanish.
@@ -1074,13 +989,11 @@ class Conversation(
     /**
      * The chat's actions (AI-14; D-60), made at once, as it alters
      * what exists (AI-24), each said under the answer with what its Undo needs ([undoAct]): a step
-     * ticked (its piece kept where the plan has one, today or another day, earning as a tick does,
-     * else ticked as on its sheet) or to do again; a task of yours done, open again or deleted; a
-     * setting set. None for one that couldn't be. A piece kept as of the plan he was shown, made at
-     * [shownAt] (G1): one kept from Day meanwhile isn't kept twice. A task to open where it lives with
-     * the chat not on screen comes on a card on his message ([replyId]) instead (G3).
+     * ticked as on its sheet, or to do again; a task of yours done, open again or deleted; a setting
+     * set. None for one that couldn't be. A task to open where it lives with the chat not on screen
+     * comes on a card on his message ([replyId]) instead (G3).
      */
-    private suspend fun act(actions: List<ChatAction>, shownAt: Long, replyId: String, photos: Map<String, ByteArray> = emptyMap(), proof: List<ByteArray> = emptyList(), checks: MutableList<suspend () -> Unit> = mutableListOf()): List<Act> {
+    private suspend fun act(actions: List<ChatAction>, replyId: String, photos: Map<String, ByteArray> = emptyMap()): List<Act> {
         fun said(line: String, a: ChatAction) = Act(line, a)
         // A task's card on his message (G3), where it isn't, or mayn't have been, opened where it lives.
         suspend fun card(t: TaskItem) = chat.update { s -> s.copy(messages = s.messages.map { m -> if (m.id == replyId) m.copy(proposals = m.proposals + Proposal(Ids.next(), open = t.id)) else m }) }
@@ -1199,77 +1112,14 @@ class Conversation(
                     owners.keepPhotoFromChat(open.id, a.value.orEmpty(), jpeg)
                     Act("Kept the photo with “${open.title}”", a, was = open)
                 }
-                // Photos of yours handed to the photo check at his word (6.9.0), which alone says whether the work's done: the plan's
-                // piece he names by its key, else as a check finds it, a slot of it ticked Done today that can still earn, else in the
-                // plan; his line of what else you said as your word. Said under his answer as it's checked, and again with what it said.
-                ChatAction.Type.CheckPhotos -> {
-                    val now = clock.now()
-                    // Open, or finished by a piece of it ticked Done today whose slot can still earn by a photo (6.10.1: one of yours, its last
-                    // piece), as Day's sheet of that slot offers its check.
-                    val open = task?.takeIf { t -> t.isOpen || log.value.slots.any { it.taskId == t.id && KeptActions.of(it, t, focus.today(now).toString()).photo } }
-                        ?: return@mapNotNull Act(Act.NOT_MADE + "the photos weren't checked: “${task?.title ?: "its task"}” was finished, or went, while he answered.", problem = true)
-                    if (proof.isEmpty()) return@mapNotNull Act(Act.NOT_MADE + "the photos weren't checked: they went from the chat while he answered.", problem = true)
-                    // The step he named as it is now, found by its id or title as a tick's is: one reordered or replaced as he answered isn't
-                    // checked by its old place.
-                    val stepIndex = a.stepIndex?.let { ChatActs.stepOf(Act("", a), open) ?: return@mapNotNull Act(Act.NOT_MADE + "the photos weren't checked: “${open.title}”'s steps changed as he answered.", problem = true) }
-                    // The plan's piece he names, where your words or the photos made it plain (your answer of 20 Nov), so the next part's
-                    // photo isn't taken for the part before it, ticked with none. Only the plan's: a slot ticked is found by the step without
-                    // one, and a part kept short keeps its key in the plan, still to finish.
-                    val named = a.setting?.takeIf { it.isNotBlank() }
-                    // Else a slot of the step named ticked Done today that can still earn, first, as its earning ends with the day; else
-                    // the plan's piece of that step. Another step's is never checked in its place.
-                    val record = if (named != null) null else log.value.slots.filter { it.taskId == open.id && it.outcome.kept && focus.today(it.at) == focus.today(now) && KeptActions.of(it, open, focus.today(now).toString()).photo && Photos.pieceOf(it, open)?.stepIndex == stepIndex }.maxByOrNull { it.at }
-                    val piece = record?.let { Photos.pieceOf(it, open) } ?: planning.plan().chunksOf(open.id).firstOrNull { if (named != null) it.key == named else stepIndex == null || it.stepIndex == stepIndex }
-                        ?: return@mapNotNull Act(Act.NOT_MADE + if (named != null) "the photos weren't checked: the piece of “${open.title}” he named isn't planned now." else "the photos weren't checked: “${open.title}” has no piece to check now, planned or ticked Done today.", problem = true)
-                    // Found again by a token of its own, so two alike are each their own, and one left by a stop part-way is settled ([settleChecks]).
-                    val token = Ids.next()
-                    val under = Act(CHECKING + "${if (proof.size == 1) "" else "s"} against “${piece.label}”…", a, after = token)
-                    checks += {
-                        checksRunning += token
-                        try {
-                            val said = runCatching { owners.checkPhotos(proof, piece, now, record?.let(SlotRef::of), a.value.orEmpty()) }
-                                .getOrElse { failed -> "The check didn't go through (${failed.message ?: failed::class.simpleName}): send the photos again." }
-                            settleCheck(replyId, token, Act("Photo check: $said", a, after = token, problem = !said.startsWith("Done:")))
-                        } finally {
-                            checksRunning -= token
-                        }
-                    }
-                    under
-                }
-                // A piece done that has no step to tick (G1): kept as Day's Done keeps it, earning as that does; or taken back.
-                ChatAction.Type.KeepPiece -> {
-                    val label = planning.plan().let { p -> (p.todaySlots.mapNotNull { it.chunk } + p.ordered).firstOrNull { it.key == a.value } }?.label ?: task?.title
-                    // As of the plan he was shown: kept from Day meanwhile, it isn't kept again (a box's next has its key).
-                    if (!focus.keepSlot(a.value.orEmpty(), seenAt = shownAt)) return@mapNotNull null
-                    // Its record's time with it, so its Undo takes back that record only, while it's the piece's newest.
-                    Act("Kept: $label", a, after = keptAt()[a.value]?.toString())
-                }
-                ChatAction.Type.UnkeepPiece -> {
-                    // The record he was shown, its key's newest then: kept again since (taken back and kept from Day while he
-                    // answered), the newest is yours, not his to take back, and his answer says so.
-                    val at = keptAt()[a.value] ?: return@mapNotNull null
-                    val record = log.value.slots.lastOrNull { it.key == a.value && it.outcome.kept && it.at == at } ?: return@mapNotNull null
-                    if (at > shownAt) return@mapNotNull Act(Act.NOT_MADE + "“${record.label}” isn't taken back: it was kept again while he answered.", problem = true)
-                    // One of yours, or one done by its tick, that this record finished is open again with it, as a keep's Undo
-                    // opens one; finished another way since, it stays so, nothing's taken back, and his answer says so.
-                    val reopen = task != null && ChatActs.finishedBy(task, at)
-                    if (task != null && !task.isOpen && !reopen) return@mapNotNull Act(Act.NOT_MADE + "“${record.label}” isn't taken back: “${task.title}” was finished since, another way.", problem = true)
-                    if (!focus.unkeepSlot(record.key, at, reopen = reopen)) return@mapNotNull null
-                    // What it was kept with, so its Undo keeps it so again: its extra minutes past its piece as the plan lays it
-                    // again (its own and, a step's last sitting, its step's other sittings, to do again now, which a keep counts
-                    // again), its photo, its source's word; and that piece's minutes, so one laid otherwise since isn't kept for it.
-                    val (own, rest) = focus.pieceMinutes(record.key) ?: (record.plannedMin to 0)
-                    val with = "${(record.workedMin - own - rest).coerceAtLeast(0)}|${record.photo}|${record.earned}|$own|$rest"
-                    Act("Not kept after all: ${record.label}", a, before = with, after = record.at.toString())
-                }
             }
         }
     }
 
     /**
      * [reminders] set, or moved and reworded in place where one has a listed reminder's id, and [notes] kept:
-     * made at once, each said under his answer with its Undo ([undoAct]), when it'll come said as the
-     * plan has it now. A move of one sent since he was asked isn't made. One before a deadline the answer
+     * made at once, each said under his answer with its Undo ([undoAct]), when it'll come said as it
+     * stands now. A move of one sent since he was asked isn't made. One before a deadline the answer
      * sets goes by that one ([deadlines], by task id), its lay onto the task coming after.
      */
     private suspend fun keep(reminders: List<Reminder>, notes: List<Note>, deadlines: Map<String, Long> = emptyMap()): List<Act> {
@@ -1277,7 +1127,6 @@ class Conversation(
         val now = clock.now()
         val zone = clock.zone()
         val byId = tasks.value.tasks.associateBy { it.id }.mapValues { (id, t) -> deadlines[id]?.let { t.copy(dueAt = it) } ?: t }
-        val plan = planning.plan(now = now)
         fun title(id: String?) = id?.let(byId::get)?.title
         val acts = mutableListOf<Act>()
         felix.update { st ->
@@ -1287,9 +1136,9 @@ class Conversation(
             var room = Reminders.MAX_PENDING - kept.count(Reminders::pending)
             for (r in reminders) {
                 val was = kept.firstOrNull { it.id == r.id }
-                val at = Reminders.whenLine(r, Reminders.moment(r, plan, byId, now), title(r.taskId), zone)
+                val at = Reminders.whenLine(r, Reminders.moment(r, byId, now), title(r.taskId), zone)
                 when {
-                    // Its slot's or its deadline's task finished, gone or dateless while he answered: it would never come.
+                    // Its deadline's task finished, gone or dateless while he answered: it would never come.
                     r.due.kind != DueKind.At && Reminders.letGo(listOf(r), byId, now) { s -> tasks.value.status(s).lastSuccessAt }.isNotEmpty() ->
                         acts += Act(Act.NOT_MADE + "the reminder “${r.text}”: “${title(r.taskId) ?: "its task"}” is finished, gone or without a due date now.", problem = true)
                     was == null && room <= 0 -> acts += Act(Act.NOT_MADE + "the reminder “${r.text}”: ${Reminders.MAX_PENDING} are still to come.", problem = true)
@@ -1330,18 +1179,9 @@ class Conversation(
         return acts
     }
 
-    /**
-     * The chat's tick of [task]'s step [index], still [title]: its piece kept where the plan has one,
-     * today or another day (earning as a tick does; in sittings, its last, which ticks it), else
-     * ticked as on its sheet, where that can be.
-     */
-    private suspend fun tick(task: TaskItem, index: Int, title: String): String? {
-        val plan = planning.plan()
-        val piece = (plan.todaySlots.mapNotNull { it.chunk } + plan.ordered).firstOrNull { it.taskId == task.id && it.ticks == index }
-        // Kept as its piece, the record that made; else by hand. Null, nothing ticked.
-        if (piece != null) return if (focus.keepSlot(piece.key)) keptAt()[piece.key]?.toString() else null
-        return ChatActs.TICKED_BY_HAND.takeIf { runCatching { focus.tickBlock(task.id, index, title) }.getOrDefault(false) }
-    }
+    /** The chat's tick of [task]'s step [index], still [title], as on its sheet: how it was ticked, or null, nothing ticked. */
+    private suspend fun tick(task: TaskItem, index: Int, title: String): String? =
+        ChatActs.TICKED_BY_HAND.takeIf { runCatching { focus.tickBlock(task.id, index, title) }.getOrDefault(false) }
 
     /**
      * The [index]th of message [messageId]'s actions taken back ([act], its Undo): a step ticked to
@@ -1360,10 +1200,10 @@ class Conversation(
         val step = at?.let { task.subSteps[it] }
         fun open(id: String) = tasks.value.tasks.firstOrNull { it.id == id }?.isOpen
         val undone = when (a.type) {
-            // A task shown, a source read (G2), photos checked (6.9.0): nothing to take back.
-            ChatAction.Type.Open, ChatAction.Type.Sync, ChatAction.Type.CheckPhotos -> false
+            // A task shown, a source read (G2): nothing to take back.
+            ChatAction.Type.Open, ChatAction.Type.Sync -> false
             // The step that finished one of yours: open again with it to do.
-            ChatAction.Type.TickStep -> step?.done == true && ChatActs.tickedBy(act, task!!.id, at!!, step, keptAt()) && focus.untickBlock(task.id, at, step.title, reopen = true)
+            ChatAction.Type.TickStep -> step?.done == true && ChatActs.tickedBy(act, step) && focus.untickBlock(task!!.id, at!!, step.title, reopen = true)
             ChatAction.Type.UntickStep -> step?.done == false && task!!.isOpen && tick(task, at!!, step.title) != null
             // A starred email's, its task here or not (a backup restored: no read brings back an email unstarred).
             ChatAction.Type.Done -> if (task?.source == Source.Gmail || task == null && act.after != null) owners.unfinishGmail(a.taskId, act.after) else task?.isOpen == false && (task.source == Source.Own || task.tickDone) && run { owners.reopenOwnTask(task.id); open(task.id) == true }
@@ -1388,19 +1228,6 @@ class Conversation(
                 }
                 if (back) ports.scheduleReminders()
                 back
-            }
-            // A piece kept (G1): the record it made taken back, while it's the piece's newest; one taken back, kept again as the chat keeps one.
-            ChatAction.Type.KeepPiece -> act.after?.toLongOrNull()?.let { at ->
-                // Open again only where this keep finished it: one finished another way since stays so.
-                val reopen = task != null && ChatActs.finishedBy(task, at)
-                keptAt()[a.value] == at && (task?.isOpen == true || reopen) && focus.unkeepSlot(a.value.orEmpty(), at, reopen = reopen)
-            } == true
-            // As it was kept: its extra minutes, its photo, its source's word ([Act.before]); the day of the record it took back
-            // only, and while its piece is laid as it was then (its box's length, its task's minutes changed, it's another).
-            ChatAction.Type.UnkeepPiece -> act.after?.toLongOrNull()?.let { removed -> focus.today(removed) == focus.today() && keptAt()[a.value]?.let { it < removed } ?: true } == true && task?.isOpen == true && act.before.orEmpty().split('|').let { w ->
-                val photo = w.getOrNull(1) == "true"
-                val laid = w.getOrNull(3)?.toIntOrNull()?.let { own -> own to (w.getOrNull(4)?.toIntOrNull() ?: 0) }
-                laid != null && focus.pieceMinutes(a.value.orEmpty()) == laid && focus.keepSlot(a.value.orEmpty(), extraMin = w.getOrNull(0)?.toIntOrNull() ?: 0, photo = photo, verified = !photo && w.getOrNull(2) == "true")
             }
             // A photo kept with a task (6.8.0): the one it had before back, or none, while it has this one still.
             ChatAction.Type.KeepPhoto -> act.was.let { was ->
@@ -1499,7 +1326,6 @@ class Conversation(
     /** His notes and reminders as the debug page and the `felix` command show them: a line each, a reminder's with when it comes now. */
     fun notesAndReminders(now: Long = clock.now()): List<String> {
         val kept = felix.value
-        val plan = planning.plan(now = now)
         val byId = tasks.value.tasks.associateBy { it.id }
         val reminders = kept.reminders.map { r ->
             val state = when {
@@ -1510,7 +1336,7 @@ class Conversation(
                 r.sentAt != null -> "snoozed"
                 else -> "to come"
             }
-            "reminder ${r.id} ($state, ${r.by}): ${Reminders.whenLine(r, Reminders.moment(r, plan, byId, now), r.taskId?.let(byId::get)?.title, clock.zone())}, “${r.text}”" +
+            "reminder ${r.id} ($state, ${r.by}): ${Reminders.whenLine(r, Reminders.moment(r, byId, now), r.taskId?.let(byId::get)?.title, clock.zone())}, “${r.text}”" +
                 (r.draft?.let { " · written ahead: “${it.message}”" }.orEmpty())
         }
         val notes = kept.notes.map { n -> "note ${n.id} (${n.by}${if (n.deletedAt != null) ", deleted" else ""}) on ${n.taskId ?: n.scope?.let(Notes::scopeLine)}: ${n.text}" }
@@ -1656,7 +1482,7 @@ class Conversation(
         val message = messages.firstOrNull { it.id == messageId } ?: return
         val proposal = message.proposals.firstOrNull { it.id == proposalId && it.state != ProposalState.Applied } ?: return
         // The message of yours it answered: its words name the instruction. One of his own, a morning's
-        // rebalance (D-110), answered none: what it made names it.
+        // rebalance, answered none: what it made names it.
         val asked = messages.take(messages.indexOf(message)).lastOrNull { it.from == Speaker.You }?.takeIf { message.kind == MessageKind.Chat }
         var made: String? = null
         var note: String? = null
@@ -1783,21 +1609,6 @@ class Conversation(
     }
 
     companion object {
-        /** How his line of a photo check from the chat starts while it's checked (6.9.0). */
-        const val CHECKING = "Checking the photo"
-
-        /** His line of one a stop part-way left (6.9.0). */
-        const val CHECK_UNFINISHED = "Photo check: it was cut off before it finished: send the photos again."
-
-        /** How long a check's line is left before it's settled as unfinished, where none's under way: past a call's start. */
-        const val CHECK_SETTLE_MS = 60_000L
-
-        /** A message's button opening the week's review ([ChatMessage.opens]). */
-        const val OPENS_REVIEW = "review"
-
-        /** A message's button opening a week's summary to send, the week (its Monday) after it ([ChatMessage.opens]). */
-        const val OPENS_SUMMARY = "summary:"
-
         /** A message of his rated, held ([rate], D-119): its [ChatMessage.rating]. */
         const val RATED_UP = "Up"
         const val RATED_DOWN = "Down"

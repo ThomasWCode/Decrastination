@@ -112,8 +112,8 @@ object SetupPage {
     }
 
     /** What Setup would show in red, as a mark that opens it: a source failing, an empty timetable still asked about, what else is passed in; and, the first run, no source read yet. */
-    fun attention(tasks: TaskState, gmailGivenUp: Boolean, keyProblem: Boolean, watchdog: Boolean, unreadable: Boolean, adrift: Boolean = false): Boolean =
-        Source.SYNCED.any { tasks.status(it).error != null } || tasks.emptyTimetable?.kept == false || gmailGivenUp || keyProblem || watchdog || unreadable || adrift ||
+    fun attention(tasks: TaskState, gmailGivenUp: Boolean, keyProblem: Boolean, unreadable: Boolean, adrift: Boolean = false): Boolean =
+        Source.SYNCED.any { tasks.status(it).error != null } || tasks.emptyTimetable?.kept == false || gmailGivenUp || keyProblem || unreadable || adrift ||
             Source.SYNCED.all { tasks.status(it).lastSuccessAt == null && tasks.status(it).error == null }
 
     /** How long a change waits to reach the server before the Day says so: a fault, a release's bug, a command nothing can apply, the server gone. */

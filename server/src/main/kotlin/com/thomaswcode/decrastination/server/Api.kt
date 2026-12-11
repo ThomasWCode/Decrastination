@@ -2,10 +2,8 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.data.Backups
-import com.thomaswcode.decrastination.enrich.PhotoChecker
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceClaim
-import com.thomaswcode.decrastination.sync.ParentCode
 import com.thomaswcode.decrastination.sync.Protocol
 import com.thomaswcode.decrastination.sync.PushId
 import com.thomaswcode.decrastination.sync.SeedBatch
@@ -15,8 +13,6 @@ import com.thomaswcode.decrastination.ui.BackupPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.CheckInAsk
 import com.thomaswcode.decrastination.views.CopyAsk
-import com.thomaswcode.decrastination.views.DayDrop
-import com.thomaswcode.decrastination.views.PhotoCheckAsk
 import com.thomaswcode.decrastination.views.TaskAsk
 import io.ktor.http.ContentType
 import io.ktor.http.Cookie
@@ -60,8 +56,6 @@ import io.ktor.server.sse.sse
 import io.ktor.sse.ServerSentEvent
 import io.ktor.util.AttributeKey
 import io.ktor.util.cio.ChannelWriteException
-import java.time.LocalDate
-import java.util.Base64
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.onSubscription
@@ -109,15 +103,6 @@ private const val MAX_PHOTO_BYTES = 4 * 1024 * 1024L
 
 /** How long a browser keeps a chat photo it's fetched (6.8.0): a week, as its name is always the same photo. */
 private const val PHOTO_CACHE_S = 7 * 24 * 3_600
-
-/**
- * More than a check's page shrunk to what's sent ([PhotoChecker.MAX_SIDE] on its long side) ever comes to (6.4.0): a whole photo's
- * [MAX_PHOTO_BYTES] for each of ten pages would be 53 MB held at once.
- */
-private const val MAX_PAGE_BYTES = 2 * 1024 * 1024L
-
-/** A photo check's most pages, each in base64, a third bigger, with room for the rest of it: 27 MB at ten. */
-private const val MAX_CHECK_BYTES = MAX_PAGE_BYTES * PhotoChecker.MAX_PAGES * 4 / 3 + 64 * 1024
 
 /** More than the commands a client sends at once ever come to: what waits is each a few kilobytes, a calendar's read some tens. */
 private const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024L
@@ -358,15 +343,6 @@ private fun Route.signedInRoutes(web: Web) {
         call.respond(Credentials(graph.credentials()))
     }
 
-    get("/views/day") {
-        val date = call.request.queryParameters["date"]?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-        call.respond(graph.day(date))
-    }
-    post("/day/drop") {
-        if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("A drop's the website's"))
-        if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
-        call.respond(graph.drop(call.receive<DayDrop>()))
-    }
     get("/views/work") { call.respond(graph.work()) }
     get("/views/chat") {
         call.respond(graph.chat(call.request.queryParameters["earlier"]?.toIntOrNull() ?: 0, call.request.queryParameters["reach"]))
@@ -468,30 +444,7 @@ private fun Route.signedInRoutes(web: Web) {
         call.response.header(HttpHeaders.CacheControl, "private, max-age=$PHOTO_CACHE_S")
         call.respondBytes(jpeg, ContentType.Image.JPEG)
     }
-    // A phone's, once it sends commands, as Claude's the server's to ask then (D-148); the website's too (6.7.0), any picture it chooses,
-    // the same judge and the same earning (the owner's answer, 18 Nov).
-    post("/photos/check") {
-        if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
-        // By what it says it is first, as for a photo of homework.
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_CHECK_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("Those photos are too big"))
-        val ask = call.receive<PhotoCheckAsk>()
-        val jpegs = ask.pages.map { runCatching { Base64.getDecoder().decode(it) }.getOrNull() }
-        if (jpegs.isEmpty() || jpegs.size > PhotoChecker.MAX_PAGES || jpegs.any { it == null || !isJpeg(it) }) {
-            return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("Those aren't a check's pages"))
-        }
-        if (jpegs.any { it!!.size > MAX_PAGE_BYTES }) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("A page is too big"))
-        // The website's taken as of when it's received: its pictures can be any, and it's the server's clock either way.
-        val takenAt = if (call.client is Client.Phone) ask.takenAt else graph.clock.now()
-        graph.checkPhoto(ask.taskId, ask.key, ask.step, takenAt, jpegs.filterNotNull(), ask.keep, ask.record)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem("A photo is being checked already"))
-    }
     get("/views/settings") { call.respond(graph.settings()) }
-    post("/parent-code") {
-        // The phone's, as it's the phone that makes it: never set from the website, or the code would prove nothing.
-        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("The parent code is set on the phone"))
-        graph.setParentCode(call.receive<ParentCode>().secret)
-        call.respond(HttpStatusCode.NoContent)
-    }
     get("/views/task/{id}") {
         val view = graph.task(call.parameters["id"].orEmpty()) ?: return@get call.respond(HttpStatusCode.NotFound, Problem("That task isn't here"))
         call.respond(view)

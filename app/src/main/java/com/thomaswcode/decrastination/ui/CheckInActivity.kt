@@ -105,8 +105,6 @@ class CheckInActivity : ComponentActivity() {
                     HorizontalDivider()
                     Text("Review, ${Format.at(review.at, graph.clock.now(), graph.clock.zone())}", style = MaterialTheme.typography.titleSmall)
                     review.lines.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium) }
-                    // Why the rules wrote it, where that was kept (older reviews didn't keep it).
-                    Text(ReviewPage.byLine(review) + ".", style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

@@ -70,24 +70,6 @@ class ChatSummaryTest {
     }
 
     @Test
-    fun `a photo check's line and what was left out are said outside the fold, neither folded nor counted under it`() {
-        val check = ChatAction(ChatAction.Type.CheckPhotos, "own:essay")
-        val notYet = Act("Photo check: Not yet: Q5-8 aren't shown.", check, problem = true)
-        assertTrue(ChatSummary.outside(notYet))
-        assertFalse(ChatSummary.outside(Act("Ticked “Plan” on “Essay”.", tick)))
-        // A check alone, and what was left out alone: nothing folded, no chevron, no label.
-        val alone = his(acts = listOf(notYet), note = "Left out, as the app can't use it: a photo kept with a task that isn't listed")
-        assertFalse(ChatSummary.folds(alone))
-        assertEquals(0, ChatSummary.problems(alone))
-        assertTrue(ChatSummary.line(alone).isEmpty)
-        // Beside a tick, the tick alone is folded and counted.
-        val both = his(acts = listOf(notYet, Act("Ticked “Plan” on “Essay”.", tick), Act(Act.NOT_MADE + "the photos weren't checked: no piece.", check, problem = true)))
-        assertTrue(ChatSummary.folds(both))
-        assertEquals(0, ChatSummary.problems(both))
-        assertEquals(ChatSummary.Line("Changes: 1", ""), ChatSummary.line(both))
-    }
-
-    @Test
     fun `a card from before everything was made as it came, whose making failed, is a problem too`() {
         val failed = his(proposals = listOf(Proposal("p", changes = listOf(Change(ChangeType.Minutes, taskId = "a", minutes = 30)), note = "the task's gone")))
         assertEquals(1, ChatSummary.problems(failed))

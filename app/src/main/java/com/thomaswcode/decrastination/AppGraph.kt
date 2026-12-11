@@ -1,32 +1,23 @@
 package com.thomaswcode.decrastination
 
 import android.annotation.SuppressLint
-import android.app.admin.DevicePolicyManager
 import android.content.Context
 import android.util.Log
+import com.thomaswcode.decrastination.block.Alarms
 import com.thomaswcode.decrastination.block.AnkiWatch
-import com.thomaswcode.decrastination.block.BlockPolicy
 import com.thomaswcode.decrastination.block.Focus
-import com.thomaswcode.decrastination.block.PhotoChecks
+import com.thomaswcode.decrastination.block.PhotoFiles
 import com.thomaswcode.decrastination.block.Photos
-import com.thomaswcode.decrastination.block.SlotAlarms
-import com.thomaswcode.decrastination.block.Slots
 import com.thomaswcode.decrastination.block.TeamsAutoSync
 import com.thomaswcode.decrastination.block.TimerAlarms
 import com.thomaswcode.decrastination.calendar.CalendarWriter
-import com.thomaswcode.decrastination.calendar.SlotCalendar
-import com.thomaswcode.decrastination.core.Chunk
-import com.thomaswcode.decrastination.core.DayKind
+import com.thomaswcode.decrastination.calendar.PhoneCalendar
 import com.thomaswcode.decrastination.core.Enrichments
-import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.MessageKind
-import com.thomaswcode.decrastination.core.Notes
 import com.thomaswcode.decrastination.core.OwnTask
-import com.thomaswcode.decrastination.core.Plan
 import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.ReplayClock
-import com.thomaswcode.decrastination.core.SchoolDays
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskPhoto
@@ -39,7 +30,6 @@ import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.KeystoreCipher
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.Secret
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.enrich.AndroidModelAlerts
@@ -52,6 +42,7 @@ import com.thomaswcode.decrastination.felix.AndroidFelixPorts
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixNotifications
 import com.thomaswcode.decrastination.felix.FelixRules
+import com.thomaswcode.decrastination.felix.FelixWorker
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.learn.Assessment
@@ -65,9 +56,7 @@ import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.notify.AndroidTray
 import com.thomaswcode.decrastination.notify.NoticeId
 import com.thomaswcode.decrastination.notify.Notifier
-import com.thomaswcode.decrastination.plan.Planning
-import com.thomaswcode.decrastination.protect.Protection
-import com.thomaswcode.decrastination.protect.Watchdog
+import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sources.anki.AnkiProvider
 import com.thomaswcode.decrastination.sources.anki.AnkiSource
 import com.thomaswcode.decrastination.sources.gmail.GmailSource
@@ -85,7 +74,6 @@ import com.thomaswcode.decrastination.sync.Sync
 import com.thomaswcode.decrastination.sync.SyncWorker
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.sync.protocol.Action
-import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
 import com.thomaswcode.decrastination.sync.protocol.Answers
 import com.thomaswcode.decrastination.sync.protocol.AskAboutEvent
 import com.thomaswcode.decrastination.sync.protocol.AttachPhoto
@@ -98,17 +86,13 @@ import com.thomaswcode.decrastination.sync.protocol.NoteSource
 import com.thomaswcode.decrastination.sync.protocol.ObserveCalendar
 import com.thomaswcode.decrastination.sync.protocol.ObserveSources
 import com.thomaswcode.decrastination.sync.protocol.Owners
-import com.thomaswcode.decrastination.sync.protocol.ParentCodeSet
-import com.thomaswcode.decrastination.sync.protocol.RecordBlock
-import com.thomaswcode.decrastination.sync.protocol.RecordProtection
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SettleEvent
-import com.thomaswcode.decrastination.sync.protocol.SpendFreeTime
 import com.thomaswcode.decrastination.sync.protocol.TimerOver
+import com.thomaswcode.decrastination.tasks.ChangeWatcher
 import com.thomaswcode.decrastination.tasks.Instructions
+import com.thomaswcode.decrastination.tasks.Listed
 import com.thomaswcode.decrastination.tasks.OwnTasks
-import com.thomaswcode.decrastination.ui.Moves
-import com.thomaswcode.decrastination.ui.PieceSays
 import com.thomaswcode.decrastination.widget.WidgetUpdater
 import java.io.File
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -143,10 +127,9 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /**
      * Every store, made first, each with its version and its migrations ([Stores]): a file of an older
-     * shape brought to this one as it's read. A settings file that can't be read at all starts armed
-     * while the device admin is on, as only arming turns it on (IMP-P1-003).
+     * shape brought to this one as it's read.
      */
-    val stores = Stores(app.filesDir, KeystoreCipher(), armedIfUnreadable = { Watchdog.isAdminActive(app) })
+    val stores = Stores(app.filesDir, KeystoreCipher())
     override val tasks = stores.tasks
     val settings = stores.settings
     val secrets = stores.secrets
@@ -245,64 +228,46 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /**
      * What the app reads ([Sync]): the sources through the syncer, the Teams widget asked and watched,
-     * and the calendar as busy time. Made before the plan, which is made again as the calendar's read.
+     * and the calendar as busy time.
      */
     val sync: Sync = Sync(
         settings, stores.calendar, stores.instructions, clock, scope, syncer, AndroidSyncPorts(app),
-        forgetPlan = { focus.forgetPlan() },
         watchCalendar = { calendarWriter.watchCalendar() },
         // What this phone's calendar and what it's asked decide, as a command (W-24), mirroring or not, so the switch waits for one
         // under way. On record as asked once asked, as its command's applied here ([eventAsked]).
         askAboutEvent = { key, title, day, start, answers -> commands.send(AskAboutEvent(key, title, day, start, answers)) },
         settleEvent = { key -> settleEvent(key) },
-        replan = { planning.watcher.poke() },
         noteSource = { source, note -> commands.send(NoteSource(source, note)) },
     )
 
     /**
-     * The plan ([Planning]): made from the stores as they are, made again as they change, today's slot
-     * starts kept, and the work done ahead after each. A new plan's hooks are the app's: the blocker's
-     * plan let go, the slot alarms, your reminders and their alarm, the calendar, the widget.
+     * What follows a change of the tasks or of your reminders ([ChangeWatcher]), once they've been quiet a moment: the timer on
+     * a task or step finished, deleted or marked not a task anywhere (your own, a sync) ended with it; your reminders any change
+     * lets go (its task closed) or brings due said and sent, with no call (one whose words are to be asked for afresh left to
+     * work of its own), then their alarm set, as a deadline's moment moves with it: not at once for one waiting for his words,
+     * as its moment's gone by; and the widget.
      */
-    val planning: Planning = Planning(
-        tasks, settings, stores.session, stores.learning, stores.model, log, stores.instructions, school, clock, scope, gateway,
-        calendarTime = { sync.calendarTime },
-        calendarChanges = sync.calendarState,
-        sweep = { slots.sweep() },
+    val changes: ChangeWatcher = ChangeWatcher(
+        scope, merge(tasks.state, stores.felix.state.map { it.reminders }, stores.instructions.state.map { it.applied }),
         hooks = listOf(
-            // The blocker's plan kept for the minute let go: this one may come of what that isn't kept by (your pace, the
-            // session, the school calendar, your instructions), so his looks and a reminder's alarm don't go by the last.
-            { _ -> focus.forgetPlan() },
-            // The timer on a piece of a task finished, deleted or marked not a task anywhere (your own, a sync) ended with it.
-            { _ -> focus.settleTimer() },
-            { made -> SlotAlarms.arm(app, made, clock.now()) },
-            // Your reminders: any this plan lets go (its task closed) or brings due said and sent, with no call (one
-            // whose words are to be asked for afresh is left to work of its own), then their alarm set by it, as a
-            // slot's or a deadline's moment moves with it: not at once for one waiting for his words, as its moment's gone by.
-            { made ->
-                val asking = runCatching { looks.sweepReminders(plan = made) }.onFailure { Log.w(TAG, "Sending the reminders due failed", it) }.getOrNull() == true
-                armReminder(made, after = if (asking) clock.now() + SlotAlarms.REMINDER_RETRY_MS else null)
+            { focus.settleTimer() },
+            {
+                val asking = runCatching { looks.sweepReminders() }.onFailure { Log.w(TAG, "Sending the reminders due failed", it) }.getOrNull() == true
+                armReminder(after = if (asking) clock.now() + Alarms.REMINDER_RETRY_MS else null)
             },
-            // The calendar once plans have been quiet a while ([CalendarWriter.planned]).
-            // Only from slots the server's confirmed (W-15): with a change of the phone's still to reach it, this plan is the phone's
-            // alone, so the calendar waits; it's written once that's gone and the plan's made again.
-            { made -> if (!sendsCommands() || stores.outbox.value.commands.isEmpty()) calendarWriter.planned(made) },
-            { _ -> WidgetUpdater.update(app) },
+            { WidgetUpdater.update(app) },
         ),
-        profile = { conversation.profile(it) },
-        draftAhead = { made, now -> looks.draftAhead(made, now) },
-        onFailure = { Log.w(TAG, "Replanning failed", it) },
-        notes = { task -> Notes.forTask(task, stores.felix.value.notes, settings.value.classMap).map { it.text } },
+        onFailure = { Log.w(TAG, "What follows a change failed", it) },
     )
 
     /**
      * A starred email finished here (D-7 as amended): its write to Gmail journaled, made by its worker
-     * after the grace, taken back; the tasks as the plan takes them, and the Gmail read after a write asked of Sync.
+     * after the grace, taken back; the tasks as they're listed, and the Gmail read after a write asked of Sync.
      */
     val gmailFinishes = GmailFinishes(
         stores.gmailWrites,
         settings = { settings.value },
-        task = { id -> planning.asPlanned().firstOrNull { it.id == id } },
+        task = { id -> Listed.of(tasks.value.tasks, stores.instructions.value.applied).firstOrNull { it.id == id } },
         multiplier = { stores.learning.value.calibration.multiplierFor(it) },
         clock = clock,
         ports = AndroidGmailPorts(app, notifier, clock) { sources -> sync.syncNow(sources) },
@@ -337,50 +302,30 @@ class AppGraph private constructor(context: Context) : Owners {
         commands.act(ConfirmGmail(confirmed))
     }
 
-    /** The blocker's state and decisions (block/Focus.kt). */
+    /** The timer, a step ticked, and what finished work is kept as (block/Focus.kt). */
     override val focus: Focus = Focus(
-        tasks, settings, stores.session, stores.learning, stores.protection, log, clock,
-        onOwnTaskDone = { ownTasks.finishOwnTask(it) },
-        // An email's work all done by a keep or a tick is finished in Gmail; taken back, so is its finish, once its work isn't all done.
+        tasks, settings, stores.session, stores.learning, log, clock,
+        // An email's work all done by a tick is finished in Gmail; taken back, so is its finish, once its work isn't all done.
         // Journaled here as on the server, inside the command that does the work, once the phone sends them: the journal's the same on
         // both, and its writes to Gmail are the server's ([gmailWrites]).
         onWorked = { runCatching { gmailFinishes.finish(it, explicit = false) }.onFailure { e -> Log.w(TAG, "Finishing an email in Gmail failed", e) } },
         onUnworked = { runCatching { gmailFinishes.unworked(it) }.onFailure { e -> Log.w(TAG, "Taking back an email's finish failed", e) } },
-        // A school day by the school calendar (BL-02): a day off blocks from the weekend's time.
-        schoolDay = { SchoolDays.kindOf(it, school.value) == DayKind.Weekday },
-        forceActiveUntil = { stores.device.value.forceActiveUntil },
-        // Free time spent, as a command, mirroring or not, so the switch waits for one under way; once the two keep in step by
-        // commands, merged with the one before till it goes (W-24).
-        saveSpend = { ms, day -> commands.send(SpendFreeTime(day.toString(), ms)) },
-    ) { state, s, now -> planning.plan(state, s, now) }
-
-    /**
-     * The plan written to the calendar you picked ([CalendarWriter]): once plans have been quiet a
-     * while, a slot you've moved there taken as your time; a calendar no longer written to cleared; the
-     * calendar watched for changes; and your answers about its events.
-     */
-    val calendarWriter = CalendarWriter(
-        tasks, settings, stores.model, stores.calendar, clock, scope, SlotCalendar(app),
-        sayRefused = { move, zone, why -> SlotCalendar.sayRefused(app, move, zone, why) },
-        // A slot moved by hand in the calendar: what only this phone sees, as a command, mirroring or not, so the switch waits for one.
-        addOwnChange = { id, text, about, change -> commands.send(AddOwnChange(id, text, about, change)) },
-        replan = { planning.watcher.poke() },
-        // An answer here (the Day's event sheet, his question's chips): his questions on it settled on the server too.
-        settleEvent = { key -> settleEvent(key) },
-        reread = {
-            sync.refreshCalendar()
-            briefing.replanToday()
-        },
-        busyTimes = { from, to -> InstructionRules.busyBlocks(instructions.value.applied, from, to) },
-        sayPutBack = { want, deleted, why -> SlotCalendar.sayPutBack(app, want, deleted, why) },
     )
 
-    /** Today's slots as they pass: begun, or missed (PL-13). */
-    val slots = Slots(stores.session, settings, tasks, school, clock, planning, focus)
+    /**
+     * The calendar ([CalendarWriter]): the slots written before 7.0.0 taken out of the calendar they were written to (D-43), the
+     * calendar watched for changes, and your answers about its events.
+     */
+    val calendarWriter = CalendarWriter(
+        stores.calendar, clock, scope, PhoneCalendar(app),
+        // An answer here (an event's chips in the chat): his questions on it settled on the server too.
+        settleEvent = { key -> settleEvent(key) },
+        reread = { sync.refreshCalendar() },
+    )
 
     /** Time in AnkiDroid as work (NF-03, DX-11). */
     val anki = AnkiWatch(
-        stores.anki, stores.learning, tasks, clock, scope, focus, planning,
+        stores.anki, stores.learning, tasks, clock, scope,
         readAnki = { sync.sync(setOf(Source.Anki)) },
         ankiPackage = AnkiProvider.PACKAGE,
         decks = { if (AnkiProvider.hasPermission(app)) AnkiProvider.decks(app.contentResolver) else null },
@@ -399,7 +344,7 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /** The voice of the app's messages (LR-03). */
     override val looks: Looks = Looks(
-        tasks, settings, stores.model, log, chat, stores.felix, clock, scope, gateway, focus, planning, felixPorts, outbox,
+        tasks, settings, log, chat, stores.felix, clock, scope, gateway, focus, felixPorts, outbox,
         calendarTime = { sync.calendarTime },
         profile = { conversation.profile(it) },
         remember = { conversation.remember(it) },
@@ -414,23 +359,20 @@ class AppGraph private constructor(context: Context) : Owners {
      * remembers, the replies from his notification, the week's check-in, and what the app says in his name.
      */
     override val conversation: Conversation = Conversation(
-        tasks, settings, stores.learning, log, stores.instructions, chat, school, memory, stores.felix, clock, scope, gateway, notifier, focus, planning, felixPorts, outbox,
+        tasks, settings, stores.learning, log, stores.instructions, chat, school, memory, stores.felix, clock, scope, gateway, notifier, focus, felixPorts, outbox,
         owners = object : Conversation.Owners {
             override suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean = ownTasks.saveOwnTask(sourceId, task)
             override fun chatPhoto(hash: String): ByteArray? = photos.chatPhoto(hash)
             override fun hasChatPhoto(hash: String): Boolean = photos.chatPhotoFile(hash).isFile
             override suspend fun keepPhotoFromChat(taskId: String, hash: String, jpeg: ByteArray) { photos.keepFromChat(taskId, hash, jpeg) }
             override suspend fun restoreTaskPhoto(taskId: String, photo: TaskPhoto?) { photos.keep(taskId, photo) }
-            // Looked at again under the lock, as the switch holds it: one that waited for it is the server's to check (D-141).
-            override suspend fun checkPhotos(jpegs: List<ByteArray>, piece: Chunk, takenAt: Long, record: SlotRef?, said: String): String =
-                photos.quiet { if (sendsCommands()) "The server checks photos now: send them again in the chat." else photos.checkJpegs(jpegs, piece, takenAt, record = record, said = said) }
             override suspend fun finishOwnTask(taskId: String) { ownTasks.finishOwnTask(taskId) }
             override suspend fun reopenOwnTask(taskId: String) { ownTasks.reopenOwnTask(taskId) }
             override suspend fun deleteOwnTask(taskId: String) { ownTasks.deleteOwnTask(taskId) }
             override suspend fun applyInstruction(id: String) { instructions.applyInstruction(id) }
             override suspend fun deleteInstruction(id: String) { instructions.deleteInstruction(id) }
             override suspend fun layTaskOverrides() { instructions.layTaskOverrides() }
-            override suspend fun changeSettings(change: (Settings) -> Settings) { protection.changeSettings(change) }
+            override suspend fun changeSettings(change: (Settings) -> Settings) { preferences.change(change) }
             override suspend fun answerEvent(key: String, title: String?, answer: String) {
                 calendarWriter.answer(key, answer)
             }
@@ -447,21 +389,18 @@ class AppGraph private constructor(context: Context) : Owners {
         byServer = sendsCommands,
     )
 
-    /** The morning: the day's record, what the night held back, and his message on the day ([Briefing]). */
-    val briefing: Briefing = Briefing(planning, log, runtime, school, clock, notifier, { sync.refreshCalendar() }, looks, conversation, byServer = sendsCommands)
+    /** The morning: what the night held back, and his message on the day ([Briefing]). */
+    val briefing: Briefing = Briefing(tasks, runtime, clock, notifier, { sync.refreshCalendar() }, looks, conversation, byServer = sendsCommands)
 
     /**
      * Your instructions ([Instructions]): written and read by Claude, or quick changes of yours; applied,
-     * refused, taken back, and laid over everything they change. Made after the plan and the focus, which it uses.
+     * refused, taken back, and laid over everything they change.
      */
     override val instructions: Instructions = Instructions(
-        stores.instructions, tasks, settings, stores.session, school, chat, clock, scope, gateway, focus, planning,
+        stores.instructions, tasks, school, chat, clock, scope, gateway,
         calendarTime = { sync.calendarTime },
         profile = { conversation.profile() },
-        reread = {
-            sync.refreshCalendar()
-            briefing.replanToday()
-        },
+        reread = { sync.refreshCalendar() },
         redraw = { WidgetUpdater.update(app) },
         answerRead = { instruction, answers, changed -> looks.answerRead(instruction, answers, changed) },
         question = { looks.questionFor(it) },
@@ -474,20 +413,8 @@ class AppGraph private constructor(context: Context) : Owners {
     /** [action] applied as a command, its answer the owner's. */
     suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = commands.act(action)
 
-    /** A block as the blocker saw it, on record: as a command (W-24), mirroring or not, so the switch waits for one under way. */
-    suspend fun recordBlock(target: Focus.Target, reason: BlockPolicy.Reason) = commands.send(RecordBlock(target.name, reason.name))
-
-    /** The timer's zero reached and not yet told: told, as a command, likewise, at its moment. Whether it was. */
+    /** The timer's zero reached and not yet told: told, as a command (W-24), mirroring or not, so the switch waits for one under way, at its moment. Whether it was. */
     suspend fun timerOver(): Boolean = commands.act(TimerOver)
-
-    /** Protection as the watchdog found it, on record, likewise. */
-    suspend fun recordProtection(problems: List<String>, repaired: Boolean) = commands.send(RecordProtection(problems, repaired))
-
-    /** A piece moved by hand ([Moves]). */
-    val moves: Moves = Moves(tasks, instructions, commands, planning, clock, scope)
-
-    /** What's said of a piece as it's done. */
-    val pieceSays: PieceSays = PieceSays(focus, log, settings, stores.learning, planning, clock)
 
     /** Your own tasks ([OwnTasks]): kept, finished, opened again, deleted, and trimmed to their record once long done. */
     override val ownTasks: OwnTasks = OwnTasks(tasks, stores.instructions, chat, clock, scope) { settleCompletions() }
@@ -514,9 +441,9 @@ class AppGraph private constructor(context: Context) : Owners {
         byServer = sendsCommands,
     )
 
-    /** Photos ([Photos]): of a task's work, of homework to make tasks from, and of written work checked. */
+    /** Photos ([Photos]): of a task's work, and of homework to make tasks from. */
     override val photos: Photos = Photos(
-        tasks, settings, chat, clock, scope, gateway, focus, File(app.filesDir, "photos"), PhotoChecks::shrink,
+        tasks, settings, chat, clock, scope, gateway, File(app.filesDir, "photos"), PhotoFiles::shrink,
         profile = { conversation.profile() },
         read = { taskId -> readings.enrichNow(only = taskId) },
         // Kept with its task as a command, mirroring or not, so the switch waits for one under way; once the two keep in step by
@@ -524,8 +451,6 @@ class AppGraph private constructor(context: Context) : Owners {
         keeping = { taskId, photo -> commands.send(AttachPhoto(taskId, photo)) },
         // A photo of homework read by the server once the phone sends commands, as Claude's the server's then (D-142).
         readByServer = { jpeg -> if (sendsCommands()) replica.readPhotoOnServer(jpeg) else null },
-        // A photo check likewise (D-148), its piece found there by its key.
-        checkByServer = { jpegs, piece, takenAt, keep, record -> if (sendsCommands()) replica.checkPhotoOnServer(piece.taskId, record?.key ?: piece.key, piece.step, takenAt, jpegs, keep, record) else null },
     )
 
     /** The calendar's this phone's, read here: nothing to keep of what it sent. */
@@ -541,53 +466,34 @@ class AppGraph private constructor(context: Context) : Owners {
      */
     private suspend fun settleEvent(key: String) = commands.send(SettleEvent(key))
 
-    /** Protection ([Protection]): settings changes, waiting once armed if they loosen blocking; the parent code; the device admin. */
-    override val protection: Protection = Protection(
-        settings, stores.protection, stores.device, secrets, clock, scope, adminActive = { Watchdog.isAdminActive(app) }, byServer = sendsCommands,
-        // A new parent code's lock a command, mirroring or not, so the switch waits for one under way, as the server's lock is what
-        // a pull brings once the phone sends them.
-        locking = { step -> commands.send(ParentCodeSet(step)) },
-    ) {
-        app.getSystemService(DevicePolicyManager::class.java)?.removeActiveAdmin(Watchdog.admin(app))
-    }
+    /** The settings ([Preferences]): every change applied at once. */
+    override val preferences: Preferences = Preferences(settings)
 
     /**
-     * What's learned from the log ([Learning]): the week's review, a figure forgotten, a review's change
-     * or tidy put back, the week's summary; and the check-ins and completions' answers recorded.
+     * What's learned from the log ([Learning]): the week's record, a figure forgotten, a tidy put back;
+     * and the check-ins and completions' answers recorded.
      */
     override val learning: Learning = Learning(
-        log, stores.learning, settings, memory, chat, stores.instructions, clock, gateway, focus, protection,
+        log, stores.learning, settings, memory, clock, gateway,
         resets = { backups.resets.get() },
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
-        reviewed = { line -> conversation.reviewed(line) },
-        summaryReady = { week -> conversation.summaryReady(week) },
-        tasks = { tasks.value.tasks },
         byServer = sendsCommands,
     )
 
     init {
-        // The device admin kept in step with arming ([Protection.start]).
-        protection.start()
-        // Work a source confirms done earns free time, is logged and asked about.
+        // Work a source confirms done is logged and asked about.
         syncer.addListener {
             settleCompletions()
             sync.refreshCalendar()
         }
-        // Any a stop left ungiven: slots being kept, photo checks and completions; and a day with nothing to do's free time (BL-07).
+        // Completions a stop left unsaid; and a timer whose task was done while the app was down, ended.
         scope.launch {
-            focus.finishKeeps()
-            focus.finishPhotos()
             settleCompletions()
-            // A timer whose piece was done while the app was down ended.
             focus.settleTimer()
-            // Only then is the day judged empty: a slot kept as the app stopped is work done.
-            runCatching { focus.grantAllowanceIfDue() }.onFailure { Log.w(TAG, "Giving the day's free time failed", it) }
         }
         // A task Felix asked a source to read about, changed by the read: said in his note (G2).
         syncer.addAfterEverySync { conversation.afterSync() }
-        // His photo checks a stop left saying they're being checked, said not to have finished (6.9.0), while this phone answers the chat.
-        syncer.addAfterEverySync { conversation.settleChecks() }
         // "How was it?" questions kept for his evening question, asked in the app's words once Claude's off.
         syncer.addAfterEverySync { conversation.askKept() }
         // A task back after aging out of the list (or new) takes the overrides its instructions give.
@@ -612,11 +518,6 @@ class AppGraph private constructor(context: Context) : Owners {
         }
         scope.launch { sync.refreshCalendar() }
         scope.launch(Dispatchers.IO) { runCatching { photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) } }
-        // What photo checks saw of tasks done or gone since (6.4.0): the server's to let go once the phone sends commands, as it writes them then.
-        scope.launch { if (!sendsCommands()) runCatching { focus.tidyChecks() } }
-        // A check's kept pages' files let go here as their record goes (6.5.0): the server's daily tidy, or a task done, changes it
-        // while this process lives on for days, and the files are this phone's own, not a store's.
-        scope.launch(Dispatchers.IO) { stores.session.state.map { it.pages }.distinctUntilChanged().drop(1).collect { runCatching { photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) } } }
         // A chat photo's file here let go as its message is done with it (6.8.0), as the server's is.
         scope.launch(Dispatchers.IO) { stores.chat.state.map { Photos.chatPhotos(it.messages) }.distinctUntilChanged().drop(1).collect { runCatching { photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) } } }
         // And every six hours, as a kept one's fortnight ends with no change to set a sweep off, and this process can live for days.
@@ -628,7 +529,7 @@ class AppGraph private constructor(context: Context) : Owners {
         }
         // What's read again as it changes: the calendar, the calendars picked, Anki's settings, the Teams widget's list ([Sync.start]).
         sync.start(calendarWriter.calendarChanged)
-        // The calendar picked, and each plan once plans have been quiet a while, written ([CalendarWriter.start]).
+        // The slots written before 7.0.0 taken out of the calendar, at once and at each change of the calendars ([CalendarWriter.start]).
         calendarWriter.start()
         // Switched off: the rules go over what the model read, as its reading goes with it.
         scope.launch {
@@ -661,18 +562,15 @@ class AppGraph private constructor(context: Context) : Owners {
         gateway.reconcileAlerts()
         // Dropped plans' warnings kept in step with the tasks ([Readings.start]).
         readings.start()
-        // Slots whose end went by with the phone off, as if their alarms had rung; then the plan, made
-        // again as it changes, from now on (PL-13).
+        // What follows a change, from now on, and once now: your reminders gone by while the app wasn't running (the phone off)
+        // sent, marked late, and their alarm set ([changes]).
+        changes.start()
+        // Felix's look (LR-03) at this start, and as a question of his or a "how did it go" is queued or let go: his look sets
+        // his alarm for them, which neither the focus service's tick (it may be off) nor anything else would otherwise do. Not
+        // where the server writes his looks (D-142).
         scope.launch {
-            runCatching { slots.sweep() }.onFailure { Log.w(TAG, "Looking at missed slots failed", it) }
-            planning.watcher.start()
-            // Your reminders gone by while the app wasn't running (the phone off): sent now, marked late.
-            runCatching { looks.sweepReminders() }.onFailure { Log.w(TAG, "Sending the reminders gone by failed", it) }
+            chat.state.map { it.felix.questions to it.felix.assessLater }.distinctUntilChanged().collect { if (!sendsCommands()) FelixWorker.enqueue(app) }
         }
-        // Your reminders' alarm set again at every change to them, as each plan sets it too.
-        scope.launch { stores.felix.state.drop(1).collect { runCatching { armReminder() }.onFailure { e -> Log.w(TAG, "Setting the reminders' alarm failed", e) } } }
-        // A note added or deleted: the plan made again, so the first steps of its task's pieces are written with it ([Ahead]).
-        scope.launch { stores.felix.state.map { it.notes }.distinctUntilChanged().drop(1).collect { planning.watcher.poke() } }
         // A day off added or taken away: the briefing's next time with it, as a day off has the weekends' (D-74).
         scope.launch { school.state.drop(1).collect { runCatching { DailyAlarms.schedule(app) }.onFailure { e -> Log.w(TAG, "Setting the daily alarms failed", e) } } }
         // The files older shapes came from, a week after their migration, at a start that's got this far.
@@ -701,22 +599,14 @@ class AppGraph private constructor(context: Context) : Owners {
         scope.launch {
             merge(stores.mirrored.map { it.state.drop(1) }.merge(), sync.calendarState.drop(1), stores.chatArchive.changes.drop(1)).collect { if (replica.paired && !sendsCommands()) ReplicaWorker.soon(app) }
         }
-        // A change made here sent at once, once the phone sends commands, so the website has it in about a second; the half-minute
-        // spends of free time within the minute, merged meanwhile (W-24). The outbox empty again: the plan made again, so the
-        // calendar's written from what the server's confirmed (W-15).
+        // A change made here sent at once, once the phone sends commands, so the website has it in about a second.
         scope.launch {
             var before = stores.outbox.value.commands
             stores.outbox.state.drop(1).collect { state ->
                 val now = state.commands
                 val added = now.filter { command -> before.none { it.id == command.id } }
-                val emptied = before.isNotEmpty() && now.isEmpty()
                 before = now
-                if (!sendsCommands() || !replica.paired) return@collect
-                when {
-                    added.any { it.action !is SpendFreeTime } -> ReplicaWorker.again(app)
-                    added.isNotEmpty() -> ReplicaWorker.soon(app)
-                }
-                if (emptied) planning.watcher.poke()
+                if (sendsCommands() && replica.paired && added.isNotEmpty()) ReplicaWorker.again(app)
             }
         }
         // The calendar as read, which the server plans by and can't read, sent as it changes once the two keep in step by commands
@@ -732,27 +622,27 @@ class AppGraph private constructor(context: Context) : Owners {
         }
         // Redraw the widget whenever what it shows may have changed.
         scope.launch {
-            combine(tasks.state, settings.state, stores.session.state, stores.device.state, stores.model.state) { _, _, _, _, _ -> }.drop(1).debounce(WIDGET_DEBOUNCE_MS).collect {
+            combine(tasks.state, settings.state, stores.session.state, stores.model.state) { _, _, _, _ -> }.drop(1).debounce(WIDGET_DEBOUNCE_MS).collect {
                 runCatching { WidgetUpdater.update(app) }.onFailure { Log.w(TAG, "Widget update failed", it) }
             }
         }
     }
 
     /**
-     * Your reminders' alarm at the next moment by [plan] that one comes, or that one not yet written for has
-     * his window to write it in begin ([Reminders.nextWake]), so he writes for it with the phone asleep; none with
-     * none to come. Not before [after], where a sweep failed ([SlotAlarms.REMINDER_RETRY_MS]).
+     * Your reminders' alarm at the next moment one comes, or that one not yet written for has his window to write it in
+     * begin ([Reminders.nextWake]), so he writes for it with the phone asleep; none with none to come. Not before [after],
+     * where a sweep failed ([Alarms.REMINDER_RETRY_MS]).
      */
-    fun armReminder(plan: Plan = planning.plan(), after: Long? = null) =
-        SlotAlarms.armReminder(app, Reminders.nextWake(stores.felix.value.reminders, plan, tasks.value.tasks.associateBy { it.id }, clock.now(), FelixRules.AHEAD_MS, after))
+    fun armReminder(after: Long? = null) =
+        Alarms.armReminder(app, Reminders.nextWake(stores.felix.value.reminders, tasks.value.tasks.associateBy { it.id }, clock.now(), FelixRules.AHEAD_MS, after))
 
     /**
-     * The completions syncs saved: free time and the log, then "How was it?" for finished homework
-     * and revision (asked, or kept till notifications show), and only then off the queue, so a stop
-     * part-way loses neither.
+     * The completions syncs saved: the log, then "How was it?" for finished homework and revision
+     * (asked, or kept till notifications show), and only then off the queue, so a stop part-way loses
+     * neither.
      */
     private suspend fun settleCompletions() {
-        focus.rewardCompletions { completed ->
+        focus.recordCompletions { completed ->
             runCatching { conversation.askHowItWent(Assessment.asks(completed, log.value)) }.onFailure { Log.w(TAG, "Couldn't ask how the work went", it) }
         }
     }
@@ -794,12 +684,12 @@ class AppGraph private constructor(context: Context) : Owners {
      */
     suspend fun switchOver(): String {
         GmailWriteWorker.stop(app)
-        // With no write to Gmail, no read of a source, no answer of the chat's, no review, no task's or instruction's reading and no
-        // photo check under way, nor any begun, as each writes the stores unqueued while mirroring: those that waited go as commands,
+        // With no write to Gmail, no read of a source, no answer of the chat's, no review and no task's or instruction's reading
+        // under way, nor any begun, as each writes the stores unqueued while mirroring: those that waited go as commands,
         // or are the server's, once the switch is made. In that order, as a read's own work answers the chat and reads the instructions
         // inside it. A minute at most for one under way to finish; the switch, once begun, is made whole, however long it takes, so what
         // it says is what it did. The jobs' last runs are read inside, so a morning or a review just made is among them.
-        var why: String? = "Nothing switched: a write to Gmail, a read of a source, an answer, the review, a reading or a photo check didn't finish within a minute; try again"
+        var why: String? = "Nothing switched: a write to Gmail, a read of a source, an answer, the review or a reading didn't finish within a minute; try again"
         withTimeoutOrNull(60_000) {
             gmailFinishes.quiet {
                 syncer.quiet {
@@ -807,13 +697,11 @@ class AppGraph private constructor(context: Context) : Owners {
                         learning.quiet {
                             readings.quiet {
                                 instructions.quiet {
-                                    photos.quiet {
-                                        withContext(NonCancellable) {
-                                            val runtime = runtime.value
-                                            val morningAt = chat.value.messages.lastOrNull { it.kind == MessageKind.Morning }?.at
-                                            val ran = Daily.ranBeforeSwitch(runtime.dailyRanAt, runtime.dailyRetries, morningAt, log.value.reviews.maxOfOrNull { it.at })
-                                            why = replica.switchOver(backup = { backups.switchCopy() }, ran = ran)
-                                        }
+                                    withContext(NonCancellable) {
+                                        val runtime = runtime.value
+                                        val morningAt = chat.value.messages.lastOrNull { it.kind == MessageKind.Morning }?.at
+                                        val ran = Daily.ranBeforeSwitch(runtime.dailyRanAt, runtime.dailyRetries, morningAt, log.value.reviews.maxOfOrNull { it.at })
+                                        why = replica.switchOver(backup = { backups.switchCopy() }, ran = ran)
                                     }
                                 }
                             }
@@ -862,15 +750,12 @@ class AppGraph private constructor(context: Context) : Owners {
     override val backups: BackupService by lazy {
         BackupService(
             stores, clock, scope, AndroidBackupFolder(app.contentResolver), File(app.filesDir, RESET_COPIES), BuildConfig.VERSION_NAME,
-            changeSettings = { change -> protection.changeSettings(change) },
+            changeSettings = { change -> preferences.change(change) },
             applying = instructions.applying,
             layInstructions = { instructions.layInstructions() },
             layTaskOverrides = { instructions.layTaskOverrides() },
             schedule = { DailyAlarms.schedule(app) },
-            reread = {
-                sync.refreshCalendar()
-                briefing.replanToday()
-            },
+            reread = { sync.refreshCalendar() },
             cancelFelix = { FelixNotifications.cancel(app) },
         )
     }

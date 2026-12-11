@@ -54,19 +54,17 @@ class TasksMigrationTest {
             assertEquals(150, essay.minutes?.minutes, shape)
             assertEquals(135, essay.minutes?.paced?.from, shape)
             assertNotNull(essay.minutes?.paced?.contentHash, shape)
-            assertNotNull(essay.atTime, shape)
             val sheet = tasks.getValue("teams:as-sheet").mine
             assertEquals("Forces worksheet", sheet.title?.value, shape)
             assertNotNull(sheet.from, shape)
             assertEquals(listOf("Questions 1 to 6", "Questions 7 to 12"), sheet.steps?.steps?.map { it.title }, shape)
             val poster = tasks.getValue("powerplanner:pp-poster").mine
             assertNotNull(poster.dueAt, shape)
-            assertEquals("2026-10-20", poster.onDay?.value, shape)
             assertNotNull(tasks.getValue("gmail:thr-trip").mine.after, shape)
             assertTrue(tasks.getValue("gmail:thr-news").hidden, shape)
             assertNotNull(tasks.getValue("powerplanner:pp-sheet").mine.sameAs, shape)
             // Every value moved is yours, but the steps of an instruction his card made, his.
-            val values = tasks.values.flatMap { t -> with(t.mine) { listOfNotNull(notATask?.by, from?.by, after?.by, dueAt?.by, minutes?.by, onDay?.by, atTime?.by, sameAs?.by, title?.by) } }
+            val values = tasks.values.flatMap { t -> with(t.mine) { listOfNotNull(notATask?.by, from?.by, after?.by, dueAt?.by, minutes?.by, sameAs?.by, title?.by) } }
             assertTrue(values.isNotEmpty() && values.all { it == By.You }, shape)
             assertEquals(By.Felix, poster.steps?.by, shape)
             assertEquals(By.You, sheet.steps?.by, shape)

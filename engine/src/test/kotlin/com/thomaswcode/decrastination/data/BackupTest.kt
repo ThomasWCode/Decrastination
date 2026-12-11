@@ -32,7 +32,6 @@ import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.SlotState
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
@@ -40,7 +39,6 @@ import com.thomaswcode.decrastination.core.WeeklyMark
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.Window
-import com.thomaswcode.decrastination.core.WindowKind
 import com.thomaswcode.decrastination.core.yours
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.enrich.AiUsage
@@ -73,7 +71,7 @@ class BackupTest {
         val backup = Backup(
             exportedAt = now,
             versionName = "1.0.0",
-            settings = Settings(boxMin = 30, blockedSites = listOf("youtube.com")),
+            settings = Settings(felixDefaultCheckMin = 30, blockedSites = listOf("youtube.com")),
             log = ActivityLog(completions = listOf(completion("teams:a", now))),
             calibration = Calibration(multipliers = mapOf("Homework|" to 1.2)),
             eventAnswers = mapOf("Drum lesson" to "busy"),
@@ -115,13 +113,12 @@ class BackupTest {
     }
 
     @Test
-    fun `restoring keeps this phone's protection and key, whatever the backup says`() {
-        val here = Settings(armed = true, aiKeyActive = false)
-        val backup = Backup(exportedAt = now, settings = Settings(armed = false, aiKeyActive = true, boxMin = 30), log = ActivityLog())
+    fun `restoring keeps this phone's key, whatever the backup says`() {
+        val here = Settings(aiKeyActive = false)
+        val backup = Backup(exportedAt = now, settings = Settings(aiKeyActive = true, felixDefaultCheckMin = 30), log = ActivityLog())
         val imported = Backups.importedSettings(here, backup)
-        assertEquals(true, imported.armed)
         assertEquals(false, imported.aiKeyActive)
-        assertEquals(30, imported.boxMin)
+        assertEquals(30, imported.felixDefaultCheckMin)
         // The calendars are this phone's: ids from another phone mean other calendars here.
         val calendars = Backups.importedSettings(here.copy(calendarWriteId = 7L, calendarsExcluded = listOf(3L)), backup.copy(settings = backup.settings.copy(calendarWriteId = 12L, calendarsExcluded = listOf(5L, 6L))))
         assertEquals(7L, calendars.calendarWriteId)
@@ -139,13 +136,6 @@ class BackupTest {
         assertEquals(here, Backups.mergeUsage(here, AiUsage(month = month, spentUsd = 1.0, calls = 2), month))
         assertEquals(here, Backups.mergeUsage(here, AiUsage(month = "2026-09", spentUsd = 99.0), month))
     }
-
-    /** A slot of [key]'s kept, laid at [start]. */
-    private fun slot(key: String, start: Long) = SlotRecord(
-        date = Instant.ofEpochMilli(start).atZone(ZoneId.of("Europe/London")).toLocalDate().toString(), key = key, taskId = key.substringBefore('#'),
-        kind = Kind.Homework, label = key, plannedMin = 30, start = start, end = start + 30 * 60_000L, window = WindowKind.Evening,
-        outcome = SlotOutcome.Kept, workedMin = 30, at = start + 30 * 60_000L,
-    )
 
     @Test
     fun `what's remembered is merged, this phone's own winning, and one past its bounds refused`() {
@@ -175,30 +165,19 @@ class BackupTest {
     @Test
     fun `merging a log adds what's missing and doubles nothing`() {
         val shared = completion("teams:a", now - 3_600_000L)
-        val kept = slot("teams:a#-1#1", now - 3_600_000L)
-        val here = ActivityLog(completions = listOf(shared), slots = listOf(kept), blocks = listOf(BlockRecord(now - 60_000L, "com.google.android.youtube", "DueSoon")))
-        val backup = ActivityLog(
-            completions = listOf(shared, completion("teams:b", now - 7_200_000L)),
-            // The slot here and one this phone hasn't: the slots too (LR-09).
-            slots = listOf(kept, slot("teams:b#-1#1", now - 7_200_000L)),
-            blocks = listOf(BlockRecord(now - 60_000L, "com.google.android.youtube", "DueSoon")),
-        )
+        val here = ActivityLog(completions = listOf(shared))
+        val backup = ActivityLog(completions = listOf(shared, completion("teams:b", now - 7_200_000L)))
         val merged = Backups.mergeLog(here, backup, now)
         assertEquals(listOf("teams:b", "teams:a"), merged.completions.map { it.taskId })
-        assertEquals(listOf("teams:b#-1#1", "teams:a#-1#1"), merged.slots.map { it.key })
-        // Two boxes of one task kept the same day share a key: told apart by when they were laid.
-        val second = slot("teams:a#-1#1", now - 1_800_000L)
-        assertEquals(2, Backups.mergeLog(here, ActivityLog(slots = listOf(kept, second)), now).slots.size)
-        assertEquals(1, merged.blocks.size)
         // The weeks' rollups too (PL-10), this phone's own winning.
-        val week = WeekRollup("2026-09-28", minutes = 120, finished = 3, onTime = 2, blocks = 1, fullDays = 2, slotsKept = 4, slotsMissed = 1)
-        val weeks = Backups.mergeLog(ActivityLog(weeks = listOf(week)), ActivityLog(weeks = listOf(week.copy(minutes = 1), week.copy(week = "2026-09-21"))), now).weeks
-        assertEquals(listOf("2026-09-21" to 120, "2026-09-28" to 120), weeks.map { it.week to it.minutes })
+        val week = WeekRollup("2026-09-28", finished = 3, onTime = 2, dated = 3)
+        val weeks = Backups.mergeLog(ActivityLog(weeks = listOf(week)), ActivityLog(weeks = listOf(week.copy(finished = 1), week.copy(week = "2026-09-21"))), now).weeks
+        assertEquals(listOf("2026-09-21" to 3, "2026-09-28" to 3), weeks.map { it.week to it.finished })
         // One the app couldn't have written is refused: not from a Monday, or a count below nothing.
         assertNull(Backups.problem(backup(ActivityLog(weeks = listOf(week)))))
         assertNotNull(Backups.problem(backup(ActivityLog(weeks = listOf(week.copy(week = "2026-09-29"))))))
         assertNotNull(Backups.problem(backup(ActivityLog(weeks = listOf(week.copy(week = "soon"))))))
-        assertNotNull(Backups.problem(backup(ActivityLog(weeks = listOf(week.copy(minutes = -1))))))
+        assertNotNull(Backups.problem(backup(ActivityLog(weeks = listOf(week.copy(finished = -1))))))
     }
 
     private fun backup(log: ActivityLog = ActivityLog(), settings: Settings = Settings(), calibration: Calibration = Calibration(), answers: Map<String, String> = emptyMap()) =
@@ -207,17 +186,11 @@ class BackupTest {
     @Test
     fun `a backup holding what the app never writes is refused whole`() {
         assertNull(Backups.problem(backup(ActivityLog(completions = listOf(completion("teams:a", now))))))
-        // Negative minutes, which the stats can't take; a box no screen allows; a multiplier past its bounds; a calendar answer of no kind.
-        assertNotNull(Backups.problem(backup(ActivityLog(slots = listOf(slot("teams:a#-1#1", now - 3_600_000L).copy(workedMin = -1))))))
-        assertNotNull(Backups.problem(backup(settings = Settings(boxMin = 5))))
-        assertNotNull(Backups.problem(backup(settings = Settings(weekdayHours = Window(22 * 60, 16 * 60)))))
+        // Negative minutes, which the stats can't take; a check no screen allows; a multiplier past its bounds; a calendar answer of no kind.
+        assertNotNull(Backups.problem(backup(ActivityLog(completions = listOf(completion("teams:a", now).copy(workedMin = -1))))))
+        assertNotNull(Backups.problem(backup(settings = Settings(felixDefaultCheckMin = 1))))
+        assertNotNull(Backups.problem(backup(settings = Settings(quietHours = Window(22 * 60, 22 * 60)))))
         assertNotNull(Backups.problem(backup(calibration = Calibration(multipliers = mapOf("Homework|" to 99.0)))))
-        // A day's yield past what the review learns (PL-06), or evidence it couldn't have counted.
-        assertNotNull(Backups.problem(backup(calibration = Calibration(yields = mapOf(DayKind.Weekend to -1.0)))))
-        assertNotNull(Backups.problem(backup(calibration = Calibration(yields = mapOf(DayKind.Weekend to 0.6), yieldDays = mapOf(DayKind.Weekend to 2)))))
-        assertNull(Backups.problem(backup(calibration = Calibration(yields = mapOf(DayKind.Weekend to 0.6), yieldDays = mapOf(DayKind.Weekend to 9)))))
-        // A yield with no days behind it is one the review never learns.
-        assertNotNull(Backups.problem(backup(calibration = Calibration(yields = mapOf(DayKind.Weekend to 0.5)))))
         // Evidence it couldn't have counted: a negative count, a kind it doesn't know, a class's own
         // figure on fewer than its three timed pieces. One from before 1.8.0 kept none, which is fine.
         assertNotNull(Backups.problem(backup(calibration = Calibration(timed = mapOf("Homework|" to -1), counted = true))))
@@ -230,9 +203,8 @@ class BackupTest {
     }
 
     @Test
-    fun `a backup with a day or a week that can't be read is refused whole, as Stats and the reviews read each`() {
-        fun review(week: String?) = WeeklyReview(now, listOf("A made-up note."), by = "rules", week = week)
-        assertTrue("a slot's day" in assertNotNull(Backups.problem(backup(ActivityLog(slots = listOf(slot("teams:a#-1#1", now - 3_600_000L).copy(date = "someday")))))))
+    fun `a backup with a week that can't be read is refused whole, as Stats and the weeks' records read each`() {
+        fun review(week: String?) = WeeklyReview(now, listOf("A made-up note."), week = week)
         assertTrue("a review's week" in assertNotNull(Backups.problem(backup(ActivityLog(reviews = listOf(review("someday")))))))
         assertNull(Backups.problem(backup(ActivityLog(reviews = listOf(review("2026-10-12"), review(null))))))
     }
@@ -240,33 +212,13 @@ class BackupTest {
     @Test
     fun `a backup with an instruction the app couldn't have made is refused whole`() {
         fun with(vararg changes: Change) = backup().copy(instructions = listOf(Instruction("i", "i", at = now, state = InstructionStatus.Applied, changes = changes.toList(), appliedAt = now)))
-        assertNull(Backups.problem(with(Change(ChangeType.BusyTime, weekday = 2, startMin = 16 * 60, endMin = 18 * 60))))
         assertNull(Backups.problem(with(Change(ChangeType.DueBy, taskId = "teams:a", time = now + 86_400_000L))))
-        // A busy time past midnight, a weekday 8, a start ten years on, a wait on itself, an answer of no kind.
-        assertNotNull(Backups.problem(with(Change(ChangeType.BusyTime, weekday = 2, startMin = 16 * 60, endMin = 25 * 60))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.DayLimit, weekday = 8, freeMin = 60))))
+        assertNull(Backups.problem(with(Change(ChangeType.HalfDay, date = "2026-10-23", endMin = 750))))
+        // A half-day past midnight, a start ten years on, a wait on itself, an answer of no kind.
+        assertNotNull(Backups.problem(with(Change(ChangeType.HalfDay, date = "2026-10-23", endMin = 25 * 60))))
         assertNotNull(Backups.problem(with(Change(ChangeType.StartFrom, taskId = "teams:a", time = now + 3650 * 86_400_000L))))
         assertNotNull(Backups.problem(with(Change(ChangeType.After, taskId = "teams:a", afterTaskId = "teams:a"))))
         assertNotNull(Backups.problem(with(Change(ChangeType.EventTime, eventKey = "Trip", eventAnswer = "sometimes"))))
-        // A day for only some tasks (D-115): a task, a date, and nothing else let in or one of the two.
-        assertNull(Backups.problem(with(Change(ChangeType.DayOnly, taskId = "teams:a", date = "2026-10-31"))))
-        assertNull(Backups.problem(with(Change(ChangeType.DayOnly, taskId = "teams:a", date = "2026-10-31", alsoAllow = InstructionRules.ALSO_DEADLINES))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.DayOnly, taskId = "teams:a", weekday = 6))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.DayOnly, date = "2026-10-31"))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.DayOnly, taskId = "teams:a", date = "2026-10-31", alsoAllow = "everything"))))
-        // A day's breaks outside (D-116): each on a date; a move with its break and a time of the day, a NoOutside with its break or none, one added with its time.
-        assertNull(Backups.problem(with(Change(ChangeType.OutsideAt, date = "2026-10-31", outsideMin = 780, startMin = 870))))
-        assertNull(Backups.problem(with(Change(ChangeType.NoOutside, date = "2026-10-31"))))
-        assertNull(Backups.problem(with(Change(ChangeType.NoOutside, date = "2026-10-31", outsideMin = 960))))
-        assertNull(Backups.problem(with(Change(ChangeType.OutsideAdded, date = "2026-10-31", startMin = 1020))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.OutsideAt, weekday = 6, outsideMin = 780, startMin = 870))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.OutsideAt, date = "2026-10-31", startMin = 870))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.OutsideAt, date = "2026-10-31", outsideMin = 780, startMin = 25 * 60))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.NoOutside, date = "2026-10-31", outsideMin = -5))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.OutsideAdded, date = "2026-10-31"))))
-        // A busy time's name (D-117): a word or two, within its room.
-        assertNull(Backups.problem(with(Change(ChangeType.BusyTime, date = "2026-10-31", startMin = 1020, endMin = 1110, title = "Football"))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.BusyTime, date = "2026-10-31", startMin = 1020, endMin = 1110, title = "x".repeat(InstructionRules.MAX_BUSY_TITLE + 1)))))
     }
 
     @Test
@@ -275,7 +227,7 @@ class BackupTest {
         fun with(at: Long, change: Change) = backup().copy(instructions = listOf(Instruction("i", "i", at = at, state = InstructionStatus.Applied, changes = listOf(change), appliedAt = at)))
         // Made three years ago, its time then: every backup since holds it, and each restores.
         val old = now - 3 * 365 * day
-        assertNull(Backups.problem(with(old, Change(ChangeType.AtTime, taskId = "own:a", time = old + day, date = "2023-10-19", startMin = 720))))
+        assertNull(Backups.problem(with(old, Change(ChangeType.StartFrom, taskId = "own:a", time = old + day))))
         assertNull(Backups.problem(with(old, Change(ChangeType.DueBy, taskId = "teams:a", time = old + 30 * day))))
         // A time far from its own making, or an instruction made after the backup: not one the app made.
         assertNotNull(Backups.problem(with(old, Change(ChangeType.DueBy, taskId = "teams:a", time = now))))
@@ -310,7 +262,7 @@ class BackupTest {
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(week.copy(weekly = week.weekly!!.copy(week = "soon"))))))
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(status = Status.Missed)))))
         // A week made from a rule as the rules came back, with nothing done, gives way to the backup's; one worked on here doesn't.
-        val backed = WeeklyRules.make(WeeklyRule("g", "Guitar practice", 180, setAt = now), LocalDate.parse("2026-10-05"), now, ZoneId.of("UTC"))!!.copy(workedMin = 60)
+        val backed = WeeklyRules.make(WeeklyRule("g", "Guitar practice", 180, setAt = now), LocalDate.parse("2026-10-05"), now, ZoneId.of("UTC")).copy(workedMin = 60)
         assertEquals(listOf(60), Backups.restoredOwnTasks(listOf(backed), listOf(backed.copy(workedMin = 0))).map { it.workedMin })
         assertEquals(emptyList(), Backups.restoredOwnTasks(listOf(backed), listOf(backed.copy(workedMin = 30))))
         // The weeks deleted go with it, from either side, and only Mondays.
@@ -321,11 +273,10 @@ class BackupTest {
         assertNotNull(Backups.problem(backup().copy(weeksDeleted = listOf(WeeklyMark("g", "2026-10-13")))))
         // A rule in use is one the app could have made.
         fun rule(rule: WeeklyRule) = backup().copy(instructions = listOf(Instruction("i", "weekly", at = now, state = InstructionStatus.Applied, changes = listOf(Change(ChangeType.Weekly, weekly = rule)), appliedAt = now)))
-        assertNull(Backups.problem(rule(WeeklyRule("g", "Guitar practice", 180, listOf(2, 4), where = "home"))))
+        assertNull(Backups.problem(rule(WeeklyRule("g", "Guitar practice", 180, where = "home"))))
         assertNotNull(Backups.problem(rule(WeeklyRule("g", " ", 180))))
         assertNotNull(Backups.problem(rule(WeeklyRule("g", "Guitar practice", 0))))
-        assertNotNull(Backups.problem(rule(WeeklyRule("g", "Guitar practice", 180, listOf(8)))))
-        assertNotNull(Backups.problem(rule(WeeklyRule("g", "Guitar practice", 180, sessionMin = 1))))
+        assertNotNull(Backups.problem(rule(WeeklyRule("g", "Guitar practice", 180, where = "the moon"))))
         assertNotNull(Backups.problem(backup().copy(instructions = listOf(Instruction("i", "weekly", at = now, state = InstructionStatus.Applied, changes = listOf(Change(ChangeType.Weekly)), appliedAt = now)))))
         // A backup of this version is one an older version refuses whole, not one it restores without them.
         assertTrue(Backup.FORMAT > 1)
@@ -340,7 +291,7 @@ class BackupTest {
 
     @Test
     fun `a backup keeps the instructions in use`() {
-        val applied = Instruction("i1", "I can't do anything on Saturday", at = now, state = InstructionStatus.Applied, changes = listOf(Change(ChangeType.DayLimit, weekday = 6, freeMin = 0)), appliedAt = now)
+        val applied = Instruction("i1", "The essay's due on Friday", at = now, state = InstructionStatus.Applied, changes = listOf(Change(ChangeType.DueBy, taskId = "teams:a", time = now + 86_400_000L)), appliedAt = now)
         val read = Backups.decode(Backups.encode(backup().copy(instructions = listOf(applied))), emptyMap())!!
         assertEquals(listOf(applied), read.instructions)
         // One from before 1.7.0 has none.
@@ -350,7 +301,7 @@ class BackupTest {
     @Test
     fun `a backup's instructions come back as applying each here would`() {
         fun instruction(id: String, at: Long, vararg changes: Change) = Instruction(id, id, at = at, state = InstructionStatus.Applied, changes = changes.toList(), appliedAt = at)
-        val saturday = instruction("saturday", now - 3_000, Change(ChangeType.DayLimit, weekday = 6, freeMin = 0))
+        val saturday = instruction("saturday", now - 3_000, Change(ChangeType.NotATask, taskId = "gmail:news"))
         val dueFriday = instruction("due", now - 2_000, Change(ChangeType.DueBy, taskId = "teams:a", time = now + 86_400_000L))
         val bAfterA = instruction("b-after-a", now - 1_000, Change(ChangeType.After, taskId = "teams:b", afterTaskId = "teams:a"))
         // Here already: A waits for B.
@@ -369,15 +320,12 @@ class BackupTest {
     }
 
     @Test
-    fun `format 7's chat with Felix's state, its earlier messages and today's slots are kept, and a newer format is refused`() {
+    fun `format 7's chat with Felix's state and its earlier messages are kept, and a newer format is refused`() {
         // A message of his with the level he wrote it at (D-119, Q103), his note on how he felt, and your rating of it, kept with it.
-        val firm = ChatMessage("m2", Speaker.Felix, "that's two today.", 6, kind = MessageKind.SlotEnd, mood = "Firm", feeling = "annoyed: two gone", rating = "Down", feedback = "too sharp", ratedAt = 7)
+        val firm = ChatMessage("m2", Speaker.Felix, "that's two today.", 6, kind = MessageKind.Note, mood = "Firm", feeling = "annoyed: two gone", rating = "Down", feedback = "too sharp", ratedAt = 7)
         val chat = ChatState(listOf(ChatMessage("m1", Speaker.You, "move the physics to Thursday", 5), firm), felix = FelixState(nextCheckAt = 42))
-        val archive = ChatArchive(listOf(ChatMessage("m0", Speaker.You, "what's due?", 1), ChatMessage("m00", Speaker.Felix, "every slot today. really proud of you.", 2, kind = MessageKind.DayDone, mood = "Proud")))
-        val backup = Backup(
-            exportedAt = 1, settings = Settings(), log = ActivityLog(), chat = chat, archive = archive,
-            slots = SlotState("2026-10-15", previous = mapOf("teams:a#0" to 7L)),
-        )
+        val archive = ChatArchive(listOf(ChatMessage("m0", Speaker.You, "what's due?", 1), ChatMessage("m00", Speaker.Felix, "all of it today. really proud of you.", 2, kind = MessageKind.Note, mood = "Proud")))
+        val backup = Backup(exportedAt = 1, settings = Settings(), log = ActivityLog(), chat = chat, archive = archive)
         val back = Backups.decode(Backups.encode(backup), emptyMap())!!
         assertEquals(Backup.FORMAT, back.format)
         assertEquals(chat, back.chat)
@@ -385,30 +333,16 @@ class BackupTest {
         assertEquals(archive, back.archive)
         // None in one from before.
         assertEquals(ChatState(), Backups.decode("""{"app":"Decrastination","format":5,"exportedAt":0,"settings":{},"log":{}}""", emptyMap())!!.chat)
-        assertEquals(mapOf("teams:a#0" to 7L), back.slots.previous)
         assertEquals(null, Backups.decode(Backups.encode(backup).replace("\"format\": ${Backup.FORMAT}", "\"format\": ${Backup.FORMAT + 1}"), emptyMap()))
     }
 
     @Test
-    fun `format 12 keeps what photo checks saw, merged with this phone's on a restore, each task's newest eight, and one from before has none`() {
-        fun note(task: String, covered: String, at: Long, passed: Boolean = false) = CheckNote(task, "$task#-1#1", task, covered, passed, at)
-        val backup = Backup(exportedAt = 1, settings = Settings(), log = ActivityLog(), checkNotes = listOf(note("teams:a", "pages 1 to 3", 10, passed = true)))
-        assertEquals(backup.checkNotes, Backups.decode(Backups.encode(backup), emptyMap())!!.checkNotes)
-        // Its session part goes through the store's migrations as its store's other part does.
-        val shapes = mapOf("session.json" to Shape(SessionState().version, listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION)))
-        val older = """{"app":"Decrastination","format":11,"exportedAt":0,"settings":{},"log":{},"slots":{},"versions":{"session.json":3}}"""
-        assertEquals(emptyList(), Backups.decode(older, shapes)!!.checkNotes)
-        assertEquals(backup.checkNotes, Backups.decode(Backups.encode(backup.copy(versions = mapOf("session.json" to SessionState().version))), shapes)!!.checkNotes)
-        // This phone's kept, the backup's it hasn't added, in the order they were kept; past eight a task, its oldest go.
-        val here = listOf(note("teams:a", "page 4", 20), note("teams:b", "its plan", 5))
-        assertEquals(listOf("its plan", "pages 1 to 3", "page 4"), Backups.mergedNotes(here, backup.checkNotes + here.take(1)).map { it.covered })
-        // A note counted since the backup was made comes back once, counted.
-        val counted = backup.checkNotes.single().copy(passed = false)
-        assertEquals(listOf(true), Backups.mergedNotes(backup.checkNotes, listOf(counted)).map { it.passed })
-        assertEquals(listOf(true), Backups.mergedNotes(listOf(counted), backup.checkNotes).map { it.passed })
-        val many = (1..9).map { note("teams:c", "page $it", it.toLong()) }
-        assertEquals((2..9).map { "page $it" }, Backups.mergedNotes(many.take(4), many.drop(4)).map { it.covered })
-        assertNull(Backups.problem(backup))
+    fun `a backup from version 6 with its day's slots and what photo checks saw reads with them let go`() {
+        val older = """{"app":"Decrastination","format":12,"exportedAt":0,"settings":{"boxMin":30,"armed":true},"log":{"slots":[]},"slots":{"date":"2026-10-15"},"checkNotes":[{"taskId":"teams:a"}],"versions":{"session.json":5}}"""
+        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)))
+        val read = assertNotNull(Backups.decode(older, shapes))
+        assertNull(Backups.problem(read))
+        assertEquals(Settings(), read.settings)
     }
 
     @Test

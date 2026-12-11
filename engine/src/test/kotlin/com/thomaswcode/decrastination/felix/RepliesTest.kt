@@ -47,7 +47,7 @@ class RepliesTest {
         assertEquals(Replies.Route.Chat, Replies.route(thanks, "and next week?", checkInUnderWay = false))
         // Nor one answered, nor a nudge, nor yours.
         assertFalse(Replies.waiting(his(MessageKind.CheckIn, answeredAt = 2), checkInUnderWay = true))
-        assertFalse(Replies.waiting(his(MessageKind.SlotStart), checkInUnderWay = true))
+        assertFalse(Replies.waiting(his(MessageKind.Note), checkInUnderWay = true))
         assertFalse(Replies.waiting(ChatMessage("y", Speaker.You, "mine", 1, kind = MessageKind.CheckIn), checkInUnderWay = true))
         assertFalse(Replies.waiting(null, checkInUnderWay = true))
     }
@@ -69,7 +69,7 @@ class RepliesTest {
     }
 
     /** Felix's [kind] message about [task] at [time] on 19 Oct, with replies of its own. */
-    private fun nudge(id: String, time: String, task: String?, kind: MessageKind = MessageKind.SlotEnd) =
+    private fun nudge(id: String, time: String, task: String?, kind: MessageKind = MessageKind.Note) =
         ChatMessage(id, Speaker.Felix, "Still on?", Fixtures.at("2026-10-19T$time"), About(taskId = task), kind = kind, suggestedReplies = listOf("Yes", "Later"))
 
     private val evening = Fixtures.at("2026-10-19T19:00")
@@ -78,7 +78,7 @@ class RepliesTest {
     fun `his newest nudge takes the box over an older question, which waits, shown so, the box's again once the nudge is let go`() {
         val turn = ChatMessage("y", Speaker.You, "what's left?", Fixtures.at("2026-10-19T11:00"), answeredAt = 2)
         val trip = ChatMessage("e", Speaker.Felix, "A trip on Monday: how much of the day does it take?", Fixtures.at("2026-10-19T17:00"), About(eventKey = "trip", eventStart = Fixtures.at("2026-10-26T08:00")), kind = MessageKind.EventQuestion, byApp = true, suggestedReplies = listOf("All of it", "A few hours", "None"))
-        val start = nudge("s", "17:40", "t1", MessageKind.SlotStart)
+        val start = nudge("s", "17:40", "t1", MessageKind.Note)
         val slipped = nudge("n", "17:55", "t1")
         val chat = listOf(turn, trip, start, slipped)
         assertEquals("n", Replies.pending(chat, checkInUnderWay = false, now = evening, zone = LONDON)?.id)
@@ -103,7 +103,7 @@ class RepliesTest {
         // Of two tasks, each waits: the newer about another task doesn't settle the older.
         assertEquals(setOf("a", "b"), Replies.awaitingIds(listOf(email, other), checkInUnderWay = false, now = evening, zone = LONDON))
         // His newer one about the first task does; so does a reply of yours to it, the box's or a swipe's.
-        val again = nudge("c", "18:45", "t1", MessageKind.SlotStart)
+        val again = nudge("c", "18:45", "t1", MessageKind.Note)
         assertEquals(setOf("b", "c"), Replies.awaitingIds(listOf(email, other, again), checkInUnderWay = false, now = evening, zone = LONDON))
         val reply = ChatMessage("y", Speaker.You, "the email", evening, replyTo = "b")
         assertEquals(setOf("c"), Replies.awaitingIds(listOf(email, other, again, reply), checkInUnderWay = false, now = evening + 1, zone = LONDON))
@@ -119,7 +119,7 @@ class RepliesTest {
 
     @Test
     fun `his answers in the chat, his messages with no replies, yours and one answered aren't waiting`() {
-        val start = nudge("n", "18:00", "t1", MessageKind.SlotStart)
+        val start = nudge("n", "18:00", "t1", MessageKind.Note)
         assertEquals(setOf("n"), Replies.awaitingIds(listOf(start), checkInUnderWay = false, now = evening, zone = LONDON))
         assertEquals(emptySet(), Replies.awaitingIds(listOf(start.copy(answeredAt = evening)), checkInUnderWay = false, now = evening, zone = LONDON))
         assertEquals(emptySet(), Replies.awaitingIds(listOf(start.copy(suggestedReplies = emptyList())), checkInUnderWay = false, now = evening, zone = LONDON))
@@ -186,7 +186,7 @@ class RepliesTest {
 
     @Test
     fun `a nudge, his answer, a question settled already, yours, or none is a turn of the chat`() {
-        assertEquals(Replies.Route.Chat, Replies.route(his(MessageKind.SlotStart), "on it", checkInUnderWay = false))
+        assertEquals(Replies.Route.Chat, Replies.route(his(MessageKind.Note), "on it", checkInUnderWay = false))
         assertEquals(Replies.Route.Chat, Replies.route(his(MessageKind.Chat), "thanks", checkInUnderWay = false))
         assertEquals(Replies.Route.Chat, Replies.route(his(MessageKind.CheckIn, answeredAt = 2), "4", checkInUnderWay = true))
         assertEquals(Replies.Route.Chat, Replies.route(ChatMessage("y", Speaker.You, "mine", 1), "and this", checkInUnderWay = false))

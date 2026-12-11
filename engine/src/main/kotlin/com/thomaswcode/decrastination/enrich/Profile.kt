@@ -7,13 +7,11 @@ import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Timetable
-import com.thomaswcode.decrastination.core.Window
 import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.format.TextStyle
 import java.util.Locale
 
 /**
@@ -35,7 +33,6 @@ object Profile {
 
     /** The most subjects, study periods and days off it names: a school week's worth. */
     private const val MAX_SUBJECTS = 12
-    private const val MAX_STUDY = 5
     private const val MAX_OFF = 3
 
     private val DAY = DateTimeFormatter.ofPattern("d MMM", Locale.UK)
@@ -70,12 +67,12 @@ object Profile {
             .filter { it !in settings.classMap.keys }.distinct().sorted().toList()
         val subjects = (mapped + seen).take(MAX_SUBJECTS)
         lines += (if (year) "Year ${yearGroup(now, zone, settings.yearGroupStart)} at a UK sixth form." else "A UK sixth-form student.") + if (subjects.isEmpty()) "" else " Subjects: ${subjects.joinToString(", ")}."
-        schoolDay(settings, timetable, today)?.let { lines += it }
+        schoolDay(timetable, today)?.let { lines += it }
         val off = school.noSchool.filter { it.to >= today.toString() }.take(MAX_OFF).map { entry ->
             val (from, to) = LocalDate.parse(entry.from) to LocalDate.parse(entry.to)
             (if (from == to) from.format(DAY) else "${from.format(DAY)}–${to.format(DAY)}") + entry.label.trim().takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
         }
-        lines += "Works school days ${window(settings.weekdayHours)}, weekends and days off ${window(settings.weekendHours)}." + if (off.isEmpty()) "" else " No school: ${off.joinToString(", ")}."
+        if (off.isNotEmpty()) lines += "No school: ${off.joinToString(", ")}."
         lines += "German textbook ${settings.ankiTextbook}."
         settings.profileLines.map { it.trim() }.filter { it.isNotEmpty() }.takeIf { it.isNotEmpty() }?.let { said ->
             lines += "From the student:"
@@ -106,27 +103,11 @@ object Profile {
         return lines.joinToString("\n").take(MAX_BLOCK_CHARS)
     }
 
-    /** "School days: lessons 08:30–15:30; study periods Tue 11:15–12:15; break 10:45–11:15; lunch 13:15–14:35 (eating 13:40–13:55)." */
-    private fun schoolDay(settings: Settings, timetable: Timetable?, today: LocalDate): String? {
+    /** "School days: lessons 08:30–15:30.", from the timetable's week; none without one. */
+    private fun schoolDay(timetable: Timetable?, today: LocalDate): String? {
         val monday = today.with(DayOfWeek.MONDAY)
-        val week = (0L..4L).map { monday.plusDays(it) }
-        val lessons = timetable?.let { t -> week.associateWith { PowerPlannerItems.lessonsOn(t, it) } }.orEmpty()
-        val all = lessons.values.flatten()
-        val parts = mutableListOf<String>()
-        if (all.isNotEmpty()) parts += "lessons ${all.minOf { it.start }}–${all.maxOf { it.end }}"
-        val name = settings.studyPeriodName.trim()
-        val study = lessons.flatMap { (day, list) -> list.filter { it.className.trim().equals(name, ignoreCase = true) }.map { day to it } }.take(MAX_STUDY)
-        if (study.isNotEmpty()) parts += "study periods " + study.joinToString(", ") { (day, lesson) -> "${day.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.UK)} ${lesson.start}–${lesson.end}" }
-        parts += "break ${window(settings.breakWindow)}"
-        val lunch = settings.lunchWindows.sortedBy { it.startMin }
-        if (lunch.isNotEmpty()) {
-            parts += if (lunch.size == 2 && lunch[0].endMin < lunch[1].startMin) "lunch ${clock(lunch[0].startMin)}–${clock(lunch[1].endMin)} (eating ${clock(lunch[0].endMin)}–${clock(lunch[1].startMin)})"
-            else "lunch " + lunch.joinToString(", ") { window(it) }
-        }
-        return "School days: ${parts.joinToString("; ")}."
+        val all = timetable?.let { t -> (0L..4L).flatMap { PowerPlannerItems.lessonsOn(t, monday.plusDays(it)) } }.orEmpty()
+        if (all.isEmpty()) return null
+        return "School days: lessons ${all.minOf { it.start }}–${all.maxOf { it.end }}."
     }
-
-    private fun window(w: Window) = "${clock(w.startMin)}–${clock(w.endMin)}"
-
-    private fun clock(minute: Int) = "%02d:%02d".format(Locale.UK, minute / 60, minute % 60)
 }

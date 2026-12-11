@@ -42,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thomaswcode.decrastination.AppGraph
+import com.thomaswcode.decrastination.block.FocusService
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.Secret
@@ -50,7 +51,6 @@ import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.EnrichWorker
 import com.thomaswcode.decrastination.enrich.ModelAlerts
 import com.thomaswcode.decrastination.learn.CalendarReader
-import com.thomaswcode.decrastination.protect.ProtectionActivity
 import com.thomaswcode.decrastination.sources.anki.AnkiProvider
 import com.thomaswcode.decrastination.sync.ReplicaWorker
 import com.thomaswcode.decrastination.sync.SyncWorker
@@ -74,7 +74,6 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
     val secrets by graph.secrets.present.collectAsStateWithLifecycle()
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
-    val device by graph.stores.device.state.collectAsStateWithLifecycle()
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -187,16 +186,18 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
             SetupItem(
                 title = "Calendar",
                 done = calendarAllowed,
-                detail = if (calendarAllowed) "Its events come off your free time: lessons take their slot, trains don't, and you're asked about all-day and long ones." else "Read only, so lessons and plans come off your free time.",
+                detail = if (calendarAllowed) "Felix knows what's on, and asks about all-day and long events." else "Read so Felix knows what's on.",
                 action = if (calendarAllowed) null else "Allow" to { requestCalendar.launch(arrayOf(CalendarReader.PERMISSION, android.Manifest.permission.WRITE_CALENDAR)) },
             )
-            // The calendar the plan is written to (NF-07), picked here as Setup's step.
+            // The calendar the app's events go in (NF-07), picked here as Setup's step.
             if (calendarAllowed) CalendarSection(graph, activity, reading = false)
+            // The focus service: Teams' syncs offered and AnkiDroid's time counted while it's on.
+            val focusOn = FocusService.isRunning(activity)
             SetupItem(
-                title = "Blocking and protection",
-                done = device.watchdog.problems.isEmpty() && device.watchdog.checkedAt != null,
-                detail = device.watchdog.problems.firstOrNull() ?: if (settings.armed) "Armed." else "Blocking works; protection isn't armed.",
-                action = "Open" to { activity.startActivity(Intent(activity, ProtectionActivity::class.java)) },
+                title = "The focus service",
+                done = focusOn,
+                detail = if (focusOn) "On: it offers Teams' syncs and counts your time in AnkiDroid." else "Off: switch Decrastination on in Accessibility.",
+                action = if (focusOn) null else "Open" to { activity.startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
             )
         }
         if (SetupPart.Backup in parts) Group("Backup") {
@@ -224,7 +225,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
                 // its alert goes.
                 graph.gateway.newKey()
                 ModelAlerts.keyFixed(activity)
-                // Put to use at once, armed or not: Claude works on the plan, not the blocker (D-46).
+                // Put to use at once (D-171).
                 graph.commands.changeSettings { it.copy(aiKeyActive = true) }
                 // A new key for one already in use: straight to work.
                 if (graph.gateway.claudeKey() != null) EnrichWorker.enqueue(activity)

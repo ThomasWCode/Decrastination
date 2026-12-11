@@ -75,7 +75,7 @@ class ChatViewTest {
         writable: Boolean = true,
     ): ChatView = ChatViews.of(
         chat, archive, earlier, older, quotes, TaskState(tasks = tasks), Settings(felixName = "Fe"), MemoryState(), FelixStore(), instructions,
-        emptyMap(), answering, claudeOn, today, now, zone, writable,
+        answering, claudeOn, today, now, zone, writable,
     )
 
     private fun view(vararg messages: ChatMessage, readAt: Long = 0) = view(ChatState(messages.toList(), readAt))
@@ -193,7 +193,7 @@ class ChatViewTest {
 
     @Test
     fun `a chip pressed again after your reply is heard is a message of its own`() {
-        val nudge = his("n", kind = MessageKind.SlotStart).copy(suggestedReplies = listOf("On it"))
+        val nudge = his("n", kind = MessageKind.Question).copy(suggestedReplies = listOf("On it"))
         val reply = ChatMessage("n-chip-0-0", Speaker.You, "On it", now, replyTo = "n", answeredAt = now)
         val chip = view(nudge, reply).rows.first().chips.single()
         assertEquals(SendMessage("On it", id = "n-chip-0-1", replyTo = "n"), chip.send)
@@ -210,7 +210,7 @@ class ChatViewTest {
 
     @Test
     fun `a nudge just above the box takes your words with no strip`() {
-        val nudge = his("n", kind = MessageKind.SlotStart).copy(suggestedReplies = listOf("On it"))
+        val nudge = his("n", kind = MessageKind.Question).copy(suggestedReplies = listOf("On it"))
         val shown = view(nudge)
         assertEquals("n", shown.quiet)
         assertNull(shown.offer)
@@ -291,24 +291,6 @@ class ChatViewTest {
         val plain = view(his("plain")).rows.single()
         assertFalse(plain.folds)
         assertFalse(plain.problem)
-    }
-
-    @Test
-    fun `a photo check's line and what was left out are said under his words, not folded, the check's Undo index its own`() {
-        val check = Act("Photo check: Not yet: Q5-8 aren't shown.", ChatAction(ChatAction.Type.CheckPhotos, "own:essay"), problem = true)
-        // A setting he changed, still as he set it: its Undo's offered.
-        val act = Act("A line of what he did", ChatAction(ChatAction.Type.Setting, "", setting = "boxMin", value = "30"), before = "40", after = "30")
-        val row = view(his("m").copy(acts = listOf(check, act), note = "Left out, as the app can't use it: a step")).rows.single()
-        assertEquals(listOf(ChatDid(check.line, problem = true)), row.outside)
-        assertEquals("Left out, as the app can't use it: a step", row.said)
-        assertEquals(listOf("A line of what he did"), row.lines.map { it.line })
-        // The line folded keeps its place among his acts, so its Undo takes back that one.
-        assertEquals(listOf(1), row.lines.mapNotNull { (it.undo as? UndoAct)?.index })
-        assertTrue(row.folds)
-        assertFalse(row.problem)
-        val alone = view(his("c").copy(acts = listOf(check))).rows.single()
-        assertFalse(alone.folds)
-        assertEquals(1, alone.outside.size)
     }
 
     private fun card(proposal: Proposal, tasks: List<TaskItem> = emptyList(), writable: Boolean = true) = view(ChatState(listOf(his("m").copy(proposals = listOf(proposal)))), tasks = tasks, writable = writable).rows.single().cards.single()
@@ -402,14 +384,6 @@ class ChatViewTest {
         val gone = view(ChatState(listOf(message))).rows.single().shown.single()
         assertEquals("A task no longer listed", gone.title)
         assertNull(gone.open)
-    }
-
-    @Test
-    fun `a review's message says what its button's for`() {
-        fun opening(opens: String?) = view(ChatState(listOf(his("m").copy(opens = opens)))).rows.single().opens
-        assertEquals("Open the review", opening(Conversation.OPENS_REVIEW))
-        assertEquals("Send it", opening(Conversation.OPENS_SUMMARY + "2026-10-12"))
-        assertNull(opening(null))
     }
 
     @Test

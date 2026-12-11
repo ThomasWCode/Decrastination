@@ -3,12 +3,10 @@ package com.thomaswcode.decrastination.block
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Blocklist
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Uptime
-import com.thomaswcode.decrastination.core.Why
 import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -46,136 +44,6 @@ class BlocklistTest {
     fun `messaging, school and study apps are never on the list`() {
         val never = listOf("com.whatsapp", "com.microsoft.teams", "com.Slack", "com.ichi2.anki", "com.google.android.gm", "com.teamsassignments.widget")
         never.forEach { assertEquals(false, it in Blocklist.APPS, it) }
-    }
-}
-
-class BlockPolicyTest {
-    private val settings = Settings()
-
-    private fun decide(
-        at: String,
-        pressure: Boolean = true,
-        creditMs: Long = 0,
-        overrideUntil: String? = null,
-        forceUntil: String? = null,
-        // Monday to Friday, unless said otherwise (a day off school).
-        schoolDay: Boolean = LocalDate.parse(at.take(10)).dayOfWeek.value <= 5,
-        gapUntil: String? = null,
-    ) = BlockPolicy.decide(
-        BlockPolicy.Input(
-            now = Fixtures.at(at),
-            zone = LONDON,
-            settings = settings,
-            pressure = pressure,
-            creditLeftMs = creditMs,
-            overrideUntil = overrideUntil?.let(Fixtures::at),
-            forceActiveUntil = forceUntil?.let(Fixtures::at),
-            schoolDay = schoolDay,
-            gapUntil = gapUntil?.let(Fixtures::at),
-        ),
-    )
-
-    @Test
-    fun `quiet hours and school hours are never blocked`() {
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.Quiet), decide("2026-10-09T23:00"))
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.Quiet), decide("2026-10-10T06:59"))
-        // Friday 9 Oct is a school day: free until 16:45.
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.BeforeBlock), decide("2026-10-09T12:00"))
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.BeforeBlock), decide("2026-10-09T16:44"))
-    }
-
-    @Test
-    fun `between today's slots after one kept, earned time is spent till the next starts`() {
-        // Monday 17:32, a slot kept at 17:30 and the next at 17:35: five minutes of it, with credit.
-        assertEquals(BlockPolicy.Verdict.Spend, decide("2026-10-12T17:32", creditMs = 600_000L, gapUntil = "2026-10-12T17:35"))
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-12T17:35", creditMs = 600_000L, gapUntil = "2026-10-12T17:35"))
-        // No credit: blocked in the gap all the same.
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-12T17:32", gapUntil = "2026-10-12T17:35"))
-    }
-
-    @Test
-    fun `from 16 45 on a school day, and from 10 00 on a weekend or a day off, today's work undone blocks`() {
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-09T16:45"))
-        // Saturday 10 Oct: free till 10:00 (BL-02), then blocked till the quiet hours.
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.BeforeBlock), decide("2026-10-10T09:00"))
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-10T10:30"))
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-10T22:29"))
-        // Wednesday 28 Oct, a day off school: as a weekend; a school day that Wednesday is still free at 10:30.
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.BeforeBlock), decide("2026-10-28T09:00", schoolDay = false))
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-28T10:30", schoolDay = false))
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.BeforeBlock), decide("2026-10-28T10:30"))
-    }
-
-    @Test
-    fun `while work is due soon, free time can't be spent`() {
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-10T12:00", creditMs = 600_000))
-    }
-
-    @Test
-    fun `with nothing due soon, earned time is spent, and without it the app is blocked`() {
-        assertEquals(BlockPolicy.Verdict.Spend, decide("2026-10-10T12:00", pressure = false, creditMs = 600_000))
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.NoFreeTime), decide("2026-10-10T12:00", pressure = false))
-    }
-
-    @Test
-    fun `a parent's unblock lets everything through until it ends`() {
-        assertEquals(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.Override), decide("2026-10-10T12:00", overrideUntil = "2026-10-10T13:00"))
-        assertIs<BlockPolicy.Verdict.Block>(decide("2026-10-10T13:00", overrideUntil = "2026-10-10T13:00"))
-    }
-
-    @Test
-    fun `the chat is told whether blocking applies and why, the free time, and what finishing earns (G5)`() {
-        fun piece(minutes: Int) = Chunk("teams:t", Source.Teams, Kind.Homework, "Sheet", null, minutes, null, 0, soft = false, overdue = false, dueToday = false, behind = false, part = 1, parts = 1, taskMinutes = minutes, why = Why.Spread)
-        val two = listOf(piece(30), piece(30))
-        assertEquals(
-            "Blocking: on until today's work's done (2 pieces, 1 h); free time 12 min. Finish today's 2 slots (1 h) → 20 min free",
-            Focus.blockingLine(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), two, 12, 16 * 60 + 45, "Finish today's 2 slots (1 h) → 20 min free"),
-        )
-        assertEquals("Blocking: on: no free time left today; free time 0 min", Focus.blockingLine(BlockPolicy.Verdict.Block(BlockPolicy.Reason.NoFreeTime), emptyList(), 0, 16 * 60 + 45, null))
-        assertEquals("Blocking: off until 16:45; free time 5 min", Focus.blockingLine(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.BeforeBlock), two, 5, 16 * 60 + 45, null))
-        assertEquals("Blocking: off: quiet hours; free time 0 min", Focus.blockingLine(BlockPolicy.Verdict.Allow(BlockPolicy.Reason.Quiet), emptyList(), 0, 16 * 60 + 45, null))
-        assertEquals("Blocking: off while their free time is spent; free time 25 min", Focus.blockingLine(BlockPolicy.Verdict.Spend, emptyList(), 25, 16 * 60 + 45, null))
-        // A slot missed today with no time left today (BL-11): on till the day's hours end, with work left or none.
-        assertEquals("Blocking: on till 18:30: a slot missed today has no time left today; free time 0 min", Focus.blockingLine(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), emptyList(), 0, 16 * 60 + 45, null, 18 * 60 + 30))
-        assertEquals(
-            "Blocking: on till 18:30: a slot missed today has no time left today; today's work left: 2 pieces, 1 h; free time 12 min",
-            Focus.blockingLine(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), two, 12, 16 * 60 + 45, null, 18 * 60 + 30),
-        )
-    }
-
-    @Test
-    fun `testing from a PC can make it act as within blocking hours`() {
-        assertEquals(BlockPolicy.Verdict.Block(BlockPolicy.Reason.TodayUndone), decide("2026-10-09T23:00", forceUntil = "2026-10-09T23:10"))
-    }
-}
-
-class CreditTest {
-    private val today = LocalDate.of(2026, 10, 10)
-
-    @Test
-    fun `free time is earned, spent, and gone at midnight`() {
-        val credit = Credit().earn(today, 15.0).spend(today, 5 * 60_000L)
-        assertEquals(10 * 60_000L, credit.leftMs)
-        assertEquals(0L, credit.on(today.plusDays(1)).leftMs)
-        assertEquals(0L, credit.spend(today, 60 * 60_000L).leftMs)
-    }
-
-    @Test
-    fun `a late write for a day the ledger has moved past changes nothing`() {
-        val tomorrow = today.plusDays(1)
-        val credit = Credit().earn(tomorrow, 10.0)
-        // A spend (or an earning) begun before midnight, saved after: the new day's credit stands.
-        assertEquals(credit, credit.spend(today, 60_000L))
-        assertEquals(credit, credit.earn(today, 5.0))
-        assertEquals(9 * 60_000L, credit.spend(tomorrow, 60_000L).leftMs)
-    }
-
-    @Test
-    fun `a minute of free time for three of work, a completion's capped at half an hour`() {
-        assertEquals(15.0, Credit.forSlot(45, 3))
-        assertEquals(10.0, Credit.forCompletion(30, 3))
-        assertEquals(30.0, Credit.forCompletion(300, 3))
-        assertEquals(0.0, Credit.forCompletion(0, 3))
     }
 }
 

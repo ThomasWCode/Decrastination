@@ -6,12 +6,12 @@
 #   scripts/phone-check.sh
 #
 # The version and when it was installed; the accessibility services enabled and bound, the focus
-# service among them; the calendar written to (the app's slots ahead, the longest of them, and
+# service among them; the calendar written to (the app's events ahead, none since 7.0.0 (D-170), and
 # stray copies in its words); crashes since the install; what's in front; the stores' sizes beside
 # the last run's (kept in the git-ignored private/phone-check-last.txt). adb's one device, or
 # ANDROID_SERIAL's. Exits 1 if the focus service isn't enabled, a service enabled isn't bound or one
 # has gone from the list since the last run (kept in private/phone-check-services.txt), the app crashed
-# since its install (in the crash log or its own records), the calendar holds stray copies, a store has
+# since its install (in the crash log or its own records), the calendar holds the app's events or stray copies, a store has
 # gone since the last run, or the crash log, the bound services, the calendar or the stores couldn't be
 # read: a check that didn't happen isn't a clean one. Exits 2 if adb sees no phone.
 export MSYS_NO_PATHCONV=1
@@ -72,23 +72,21 @@ if [ "$READ" = 0 ]; then
 elif [ -z "$CAL" ]; then
   echo "  no calendar written to"
 elif ! ROWS=$(adb shell content query --uri content://com.android.calendar/events --projection dtstart:dtend:customAppPackage:description --where "\"calendar_id=$CAL AND deleted=0 AND dtend>$NOW\"" 2>"$QERR") || [ -s "$QERR" ] || [ -z "$ROWS" ]; then
-  echo "  CAN'T READ THE CALENDAR (its query failed): the slots weren't checked"
+  echo "  CAN'T READ THE CALENDAR (its query failed): its events weren't checked"
   FAILED=1
 else
   echo "$ROWS" | tr -d '\r' | awk -v pkg="$PKG" '
     /^Row:/ {
-      start = $0; sub(/.*dtstart=/, "", start); sub(/,.*/, "", start)
-      end = $0; sub(/.*dtend=/, "", end); sub(/,.*/, "", end)
       app = ($0 ~ ("customAppPackage=" pkg ","))
       desc = $0; sub(/.*description=/, "", desc)
-      mins = (end - start) / 60000
-      if (app) { ours++; if (mins > longest) longest = mins; if (mins > 60) over++ }
+      if (app) ours++
       else if (desc ~ /^(Teams|Power Planner|Anki|Gmail|Yours)\. / || desc == "A break outside.") copies++
       else others++
     }
     END {
-      printf "  the app'"'"'s slots ahead %d, the longest %d min (%d over an hour: fine only for steps you or Felix gave, D-34)\n", ours, longest, over
+      printf "  the app'"'"'s events ahead %d (none since 7.0.0, D-170)\n", ours
       printf "  copies in its words without its package %d; other events %d\n", copies, others
+      if (ours > 0) { print "  EVENTS OF THE APP STILL IN THE CALENDAR"; exit 1 }
       if (copies > 0) { print "  STRAY COPIES IN THE CALENDAR: events in its words without its package"; exit 1 }
     }' || FAILED=1
 fi

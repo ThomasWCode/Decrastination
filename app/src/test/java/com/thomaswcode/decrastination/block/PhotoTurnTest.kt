@@ -6,7 +6,7 @@ import kotlin.test.assertEquals
 
 class PhotoTurnTest {
     /** Where [turn] puts a point of the photo as stored (a unit square, y down): mirrored first, then turned clockwise. */
-    private fun place(turn: PhotoChecks.Turn, x: Int, y: Int): Pair<Int, Int> {
+    private fun place(turn: PhotoFiles.Turn, x: Int, y: Int): Pair<Int, Int> {
         val (mx, my) = if (turn.mirrored) (1 - x) to y else x to y
         return when (turn.degrees) {
             90 -> (1 - my) to mx
@@ -31,9 +31,9 @@ class PhotoTurnTest {
             ExifInterface.ORIENTATION_ROTATE_270 to listOf(0 to 1, 0 to 0),
         )
         for ((orientation, corners) in upright) {
-            val turn = PhotoChecks.turnOf(orientation)
+            val turn = PhotoFiles.turnOf(orientation)
             assertEquals(corners, listOf(place(turn, 0, 0), place(turn, 1, 0)), "orientation $orientation")
         }
-        assertEquals(PhotoChecks.Turn.NONE, PhotoChecks.turnOf(ExifInterface.ORIENTATION_UNDEFINED))
+        assertEquals(PhotoFiles.Turn.NONE, PhotoFiles.turnOf(ExifInterface.ORIENTATION_UNDEFINED))
     }
 }

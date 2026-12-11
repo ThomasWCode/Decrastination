@@ -8,6 +8,7 @@ import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.HeldNotification
 import com.thomaswcode.decrastination.data.HeldTap
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.RuntimeSplit
@@ -33,7 +34,7 @@ class NotifierTest {
     private val dir: File = Files.createTempDirectory("notifier").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-14T18:00"), Fixtures.LONDON)
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
     private val job = SupervisorJob()
     private val tray = FakeTray()
     private val notifier = Notifier(tray, runtime, settings, clock, CoroutineScope(job + Dispatchers.Default))

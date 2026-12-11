@@ -6,13 +6,13 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.setValue
 import com.thomaswcode.decrastination.core.Blocklist
+import com.thomaswcode.decrastination.core.Lessons
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.SettingsLimits
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Timetable
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.protect.Protection
-import com.thomaswcode.decrastination.protect.SettingsChanges
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -97,7 +97,7 @@ class SettingsScreenState(asked: Settings) {
      */
     fun classCodes(tasks: List<TaskItem>, timetable: Timetable? = null): List<String> =
         (draft.classMap.keys + tasks.mapNotNull { it.className?.trim()?.takeIf(String::isNotEmpty) } +
-            timetable?.classes.orEmpty().map { it.name.trim() }.filter { it.isNotEmpty() && !it.equals(draft.studyPeriodName.trim(), ignoreCase = true) })
+            timetable?.classes.orEmpty().map { it.name.trim() }.filter { it.isNotEmpty() && !it.equals(Lessons.FREE_PERIOD, ignoreCase = true) })
             .distinct().sorted().take(SettingsLimits.MAX_CLASSES)
 
     /** The class [code] is [subject]: blank leaves it the code. */
@@ -141,21 +141,14 @@ class SettingsScreenState(asked: Settings) {
     }
 
     /**
-     * Your edits saved through [protection]: only what you changed, over what's asked for then
-     * (BUG-P2-014), so once armed a change that loosens blocking waits its hours. Then [saved] (the
-     * reminders' alarms set at their new times), what happened said, and the screen begun again from
-     * what's asked for now.
+     * Your edits saved: only what you changed, over the settings then (BUG-P2-014). Then [saved] (the reminders' alarms set
+     * at their new times), what happened said, and the screen begun again from the settings as they now are ([current]).
      */
-    suspend fun save(protection: Protection, change: suspend (Map<String, JsonElement>) -> Unit, saved: () -> Unit) {
+    suspend fun save(change: suspend (Map<String, JsonElement>) -> Unit, current: () -> Settings, saved: () -> Unit) {
         change(SettingsChanges.changed(base, draft))
         saved()
-        val waiting = protection.pending
-        message = if (waiting.isEmpty()) {
-            "Saved."
-        } else {
-            "Saved. ${waiting.size} change${if (waiting.size == 1) " loosening blocking waits" else "s loosening blocking wait"} ${protection.loosenDelayHours} hours, shown below."
-        }
-        val now = protection.asked
+        message = "Saved."
+        val now = current()
         base = now
         draft = now
         raw = emptyMap()

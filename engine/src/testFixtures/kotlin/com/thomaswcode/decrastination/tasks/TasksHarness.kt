@@ -23,8 +23,7 @@ import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Learning
-import com.thomaswcode.decrastination.plan.Planning
-import com.thomaswcode.decrastination.protect.Protection
+import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.sync.protocol.Commands
@@ -38,7 +37,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonNull
@@ -49,7 +47,7 @@ import okhttp3.mockwebserver.MockWebServer
 
 /**
  * Your instructions' and your own tasks' services on temporary stores (docs/plan_v4/architecture.md §The rules), as
- * AppGraph makes them, with the real focus and plan; Claude is off (no key), or, with [claude], answered
+ * AppGraph makes them, with the real focus; Claude is off (no key), or, with [claude], answered
  * by a stand-in for Claude's API ([answers]); and what Android does (the calendar read again, the widget,
  * a finish's completions) and what's handed to Felix are counted.
  */
@@ -67,17 +65,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     val server = MockWebServer().apply { if (claude) start() }
     private val gateway = ModelGateway(stores.settings, { "test-key".takeIf { claude } }, stores.model, stores.tasks, owners, NoAlerts, scope) {}
         .also { if (claude) it.endpoint = server.url("").toString().trimEnd('/') }
-    override val focus: Focus = Focus(stores.tasks, stores.settings, stores.session, stores.learning, stores.protection, stores.log, owners) { state, s, now -> planning.plan(state, s, now) }
-    val planning: Planning = Planning(
-        stores.tasks, stores.settings, stores.session, stores.learning, stores.model, stores.log, stores.instructions, stores.school, owners, scope, gateway,
-        calendarTime = { NO_CALENDAR },
-        calendarChanges = emptyFlow<Unit>(),
-        sweep = {},
-        hooks = emptyList(),
-        profile = { Profile.Block.NONE },
-        draftAhead = { _, _ -> },
-        onFailure = { throw it },
-    )
+    override val focus: Focus = Focus(stores.tasks, stores.settings, stores.session, stores.learning, stores.log, owners)
 
     /** How often the calendar was read again, the widget drawn, and a finish's completions settled. */
     val rereads = AtomicInteger()
@@ -88,7 +76,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     val answersRead: MutableList<Triple<String, Boolean, Boolean>> = Collections.synchronizedList(mutableListOf())
 
     override val instructions = Instructions(
-        stores.instructions, stores.tasks, stores.settings, stores.session, stores.school, stores.chat, owners, scope, gateway, focus, planning,
+        stores.instructions, stores.tasks, stores.school, stores.chat, owners, scope, gateway,
         calendarTime = { NO_CALENDAR },
         profile = { Profile.Block.NONE },
         reread = { rereads.incrementAndGet() },
@@ -123,7 +111,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     override val tasks get() = stores.tasks
     override val conversation: Conversation get() = error("No conversation here")
     override val looks: Looks get() = error("No looks here")
-    override val protection: Protection get() = error("No protection here")
+    override val preferences: Preferences = Preferences(stores.settings)
     override val learning: Learning get() = error("No learning here")
     override val backups: BackupService get() = error("No backups here")
 
@@ -132,11 +120,11 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
 
     /** Time in AnkiDroid as work, its decks given by what's sent: nothing's read here. */
     override val ankiWatch: AnkiWatch = AnkiWatch(
-        stores.anki, stores.learning, stores.tasks, owners, scope, focus, planning,
+        stores.anki, stores.learning, stores.tasks, owners, scope,
         readAnki = {}, ankiPackage = "", decks = { null }, noteActivity = { _, _ -> },
     )
 
-    override val photos: Photos = Photos(stores.tasks, stores.settings, stores.chat, owners, scope, gateway, focus, File(dir, "photos"), shrink = { null }, profile = { Profile.Block.NONE }, read = {})
+    override val photos: Photos = Photos(stores.tasks, stores.settings, stores.chat, owners, scope, gateway, File(dir, "photos"), shrink = { null }, profile = { Profile.Block.NONE }, read = {})
 
     /** When the journal last asked for its writes to be made, in order: nothing's written here. */
     val gmailWakes: MutableList<Long> = Collections.synchronizedList(mutableListOf())
@@ -144,7 +132,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     override val gmail: GmailFinishes = GmailFinishes(
         stores.gmailWrites,
         settings = { stores.settings.value },
-        task = { id -> planning.asPlanned().firstOrNull { it.id == id } },
+        task = { id -> Listed.of(stores.tasks.value.tasks, stores.instructions.value.applied).firstOrNull { it.id == id } },
         multiplier = { stores.learning.value.calibration.multiplierFor(it) },
         clock = owners,
         ports = object : GmailFinishes.Ports {

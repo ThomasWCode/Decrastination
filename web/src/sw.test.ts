@@ -57,17 +57,17 @@ describe("the service worker", () => {
     });
     const { run, openWindow } = worker([{ focus, navigate }]);
     const close = vi.fn();
-    await run("notificationclick", { notification: { close, data: { url: "/day" } } });
+    await run("notificationclick", { notification: { close, data: { url: "/work" } } });
     expect(close).toHaveBeenCalled();
-    expect(navigate).toHaveBeenCalledWith("/day");
+    expect(navigate).toHaveBeenCalledWith("/work");
     expect(said).toEqual(["focus", "navigate"]);
     expect(openWindow).not.toHaveBeenCalled();
   });
 
   it("opens a page where the one it found can't be sent there", async () => {
     const { run, openWindow } = worker([{ focus: () => Promise.resolve(), navigate: () => Promise.reject(new Error("made up")) }]);
-    await run("notificationclick", { notification: { close: vi.fn(), data: { url: "/day" } } });
-    expect(openWindow).toHaveBeenCalledWith("/day");
+    await run("notificationclick", { notification: { close: vi.fn(), data: { url: "/work" } } });
+    expect(openWindow).toHaveBeenCalledWith("/work");
   });
 
   it("opens the site with none open", async () => {

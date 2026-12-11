@@ -30,8 +30,7 @@ enum class Source(val label: String, val synced: Boolean = true) {
 }
 
 /**
- * What sort of work a task is (docs/spec/planner.md). The planner orders a bucket by it, and calibration
- * learns an effort multiplier and a safety margin per kind.
+ * What sort of work a task is (docs/spec/learning.md). Calibration learns an effort multiplier per kind.
  */
 @Serializable
 enum class Kind(val label: String, val defaultEffortMin: Int) {
@@ -114,8 +113,8 @@ fun List<SubStep>.withIds(): List<SubStep> {
  *
  * The source owns [title], [detail], [className], [dueAt], [availableFrom], [sourceEffortMin] and
  * [sourceProgress], and a sync overwrites them. Everything else is this app's own bookkeeping
- * and survives syncs: when the task was first and last seen, the minutes worked on it in kept
- * slots, the sub-steps and estimates the enrichment gave it, and your own estimate.
+ * and survives syncs: when the task was first and last seen, the minutes worked on it, the sub-steps
+ * and estimates the enrichment gave it, and your own estimate.
  */
 @Serializable
 data class TaskItem(
@@ -128,7 +127,7 @@ data class TaskItem(
     val detail: String = "",
     val className: String? = null,
     val dueAt: Long? = null,
-    /** Hidden from the plan until then (a "wait until" email, an event's day-before reminder). */
+    /** Hidden from the list until then (a "wait until" email, an event's day-before reminder). */
     val availableFrom: Long? = null,
     val kind: Kind,
     /** An estimate the source itself implies (Anki's card counts), or the rules' guess. */
@@ -147,26 +146,17 @@ data class TaskItem(
      * Anki deck's cards) ends near nothing, and its completion is for all of it.
      */
     val peakEffortMin: Int? = null,
-    /** Minutes worked on it: its kept slots' (LR-09). */
+    /** Minutes worked on it, as the timer counted them on weekly work (D-124). */
     val workedMin: Int = 0,
-    /**
-     * Minutes of it a photo check found done: they come off what's left like [workedMin], but
-     * weren't timed, so they're kept apart from it and out of what the app learns from timing.
-     */
-    val photoMin: Int = 0,
-
-    /** The photo checks counted in [photoMin], by id, with the minutes each was given, so each is counted once. */
-    val photosCounted: Map<String, Int> = emptyMap(),
     /** Your answers to the model's questions about it (AI-10), oldest first: read with it from then on. */
     val answers: List<String> = emptyList(),
     /** A photo of its work (AI-23), read with it from then on: kept here, not in [extra], so a sync keeps it. */
     val photo: TaskPhoto? = null,
     val subSteps: List<SubStep> = emptyList(),
     /**
-     * Of [workedMin] and [photoMin], the minutes the source's own steps already leave out: an Anki
-     * deck's cards studied in its kept slots are gone from the steps its next read gives, so those
-     * minutes aren't taken off what's left of them again. Set when the source's steps replace the
-     * ones kept here.
+     * Of [workedMin], the minutes the source's own steps already leave out: an Anki deck's cards
+     * studied are gone from the steps its next read gives, so those minutes aren't taken off what's
+     * left of them again. Set when the source's steps replace the ones kept here.
      */
     val stepsWorkedMin: Int = 0,
     /** At most this many of its sub-steps can be done in a day: an Anki deck releases 20 new cards a day. */
@@ -242,12 +232,12 @@ data class TaskItem(
     /**
      * The deadline in force is a real one ([realDeadline]). Otherwise it's a plan: it orders the work,
      * it's never overdue, and once it has passed the real deadline behind it holds, or with none the
-     * work is planned again ([Planner]).
+     * work is undated again.
      */
     val hardDeadline: Boolean get() = dueAt != null && dueAt == realDeadline
 
     /**
-     * The deadline in force at [now] (PL-14), as the plan holds it: [dueAt] where it's the real one or
+     * The deadline in force at [now] (PL-14): [dueAt] where it's the real one or
      * a plan still to come; a plan gone by gives way to the real deadline behind it; with none, null,
      * and the work is undated again.
      */
@@ -270,14 +260,14 @@ data class TaskItem(
     val appEffortMin: Int get() = aiEffortMin ?: sourceEffortMin ?: kind.defaultEffortMin
 
     /**
-     * Its minutes are yours (an instruction's, or a task of your own): planned as you gave them,
+     * Its minutes are yours (an instruction's, or a task of your own): kept as you gave them,
      * not scaled by what the app has learned of its own estimates.
      */
     val yourMinutes: Boolean get() = mine.minutes != null || source == Source.Own
 
     /**
      * Your minutes are the app's own estimate at your pace, as Felix worked them out to size its
-     * steps (D-63), not your own reckoning: planned as given, like any of yours. Only
+     * steps (D-63), not your own reckoning: kept as given, like any of yours. Only
      * where the app made the estimate: never a task of your own.
      */
     val pacedMinutes: Boolean get() = mine.minutes?.paced != null && source != Source.Own
@@ -293,8 +283,8 @@ data class TaskItem(
 
     /**
      * Its steps are yours: typed into a task of your own, or given any task by you or Felix (an
-     * instruction): planned as you gave them, at their own minutes (not stretched by the pace learned
-     * of the app's estimates) and however long, never cut into sittings (D-34).
+     * instruction): kept as you gave them, at their own minutes, not stretched by the pace learned
+     * of the app's estimates (D-35).
      */
     val yourSteps: Boolean get() = mine.steps != null || source == Source.Own
 
@@ -310,7 +300,7 @@ data class TaskItem(
         }
 
     /**
-     * Each step's minutes as the plan takes them, by [multiplier] (the calibration's, for the app's
+     * Each step's minutes as the app counts them, by [multiplier] (the calibration's, for the app's
      * estimate). Where you gave the whole task's minutes, they're shared out in whole minutes that
      * add up to exactly yours, the odd minutes going to the steps with most left over (each at
      * least one, so fewer minutes than steps comes to a minute each).
@@ -343,6 +333,41 @@ data class TaskItem(
         /** Marks a task done by its tick ([tickDone]). */
         const val EXTRA_TICK_DONE = "tickDone"
     }
+}
+
+/**
+ * What's left of [this], in minutes of its calibrated estimate ([multiplier]): the timer's length on a task with no steps.
+ * Two measures, and the smaller: the source's progress (Power Planner's percentage, updated), and the minutes worked since
+ * the task was first seen. Taking both off would count the same work twice.
+ */
+fun TaskItem.remaining(multiplier: Double): Double {
+    val whole = effortMin * multiplier
+    val bySource = whole * (1 - sourceProgress.coerceIn(0.0, 1.0))
+    // From the lower of the first-seen and current progress: a percentage corrected downward brings its work back.
+    val baseline = minOf(firstProgress ?: sourceProgress, sourceProgress)
+    val started = effortMin * multiplier * (1 - baseline.coerceIn(0.0, 1.0))
+    return minOf(bySource, started - workedMin)
+}
+
+/**
+ * Of the minutes worked on [this] ([TaskItem.workedMin]), those no done step has taken yet, at the steps' pace
+ * ([stepMultiplier]): a step ticked by hand took what it kept ([SubStep.timedMin]), one done otherwise its own length; the
+ * source's own steps' minutes ([TaskItem.stepsWorkedMin]) are left out. Never below 0.
+ */
+fun TaskItem.unspentMin(stepMultiplier: Double): Double {
+    val taken = subSteps.filter { it.done }.sumOf { if (it.byHand) it.timedMin.toDouble() else it.minutes * stepMultiplier }
+    return (workedMin - stepsWorkedMin - taken).coerceAtLeast(0.0)
+}
+
+/**
+ * What's left of [this] in minutes, as the widget shows it and a timer on the whole task runs: with steps, the smaller of
+ * [remaining] and its steps still to do at their pace ([TaskItem.plannedStepMinutes]) less the minutes worked that no done
+ * step has taken ([unspentMin]); with none, [remaining].
+ */
+fun TaskItem.left(multiplier: Double, stepMultiplier: Double): Double {
+    if (subSteps.isEmpty()) return remaining(multiplier)
+    val open = plannedStepMinutes(stepMultiplier).filterIndexed { i, _ -> !subSteps[i].done }.sum()
+    return minOf(remaining(multiplier), open - unspentMin(stepMultiplier))
 }
 
 /** Whether it was finished more than [Merge.KEEP_FINISHED_MS] ago: kept then as its record alone ([trimmed]). */

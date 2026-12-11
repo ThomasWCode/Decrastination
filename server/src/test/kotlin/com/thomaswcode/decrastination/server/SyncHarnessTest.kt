@@ -15,7 +15,6 @@ import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.HttpResponse
-import com.thomaswcode.decrastination.sync.ParentCode
 import com.thomaswcode.decrastination.sync.Protocol
 import com.thomaswcode.decrastination.sync.PushId
 import com.thomaswcode.decrastination.sync.Replica
@@ -30,7 +29,6 @@ import com.thomaswcode.decrastination.sync.protocol.ClearChat
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.DeleteOwnTask
-import com.thomaswcode.decrastination.sync.protocol.UndoKeep
 import com.thomaswcode.decrastination.sync.protocol.FinishOwnTask
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.data.Reset
@@ -58,20 +56,12 @@ import com.thomaswcode.decrastination.sync.protocol.AttachPhoto
 import com.thomaswcode.decrastination.sync.protocol.NoteSource
 import com.thomaswcode.decrastination.sync.protocol.ObserveCalendar
 import com.thomaswcode.decrastination.sync.protocol.ObserveSources
-import com.thomaswcode.decrastination.sync.protocol.RecordBlock
-import com.thomaswcode.decrastination.sync.protocol.RecordProtection
 import com.thomaswcode.decrastination.sync.protocol.Outcome
-import com.thomaswcode.decrastination.sync.protocol.ParentCodeSet
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
-import com.thomaswcode.decrastination.sync.protocol.UseParentCode
-import com.thomaswcode.decrastination.protect.CodeLock
-import com.thomaswcode.decrastination.protect.Totp
+import com.thomaswcode.decrastination.sync.protocol.StopTimer
 import com.thomaswcode.decrastination.tasks.TasksHarness
 import com.thomaswcode.decrastination.views.Asked
-import com.thomaswcode.decrastination.views.PhotoCheckAsk
-import com.thomaswcode.decrastination.views.PhotoChecked
 import java.net.URLDecoder
-import java.util.Base64
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -133,12 +123,6 @@ class SyncHarnessTest {
 
         /** Where Firebase reaches the phone, each as it was sent. */
         val pushIds = mutableListOf<String>()
-
-        /** The parent code's secrets, each as it was taken; null for none. */
-        val parentCodes = mutableListOf<String?>()
-
-        /** The parent code's route answering with a failure. */
-        var parentFails = false
 
         /** The times the server was asked to try your words again. */
         var triedAgain = 0
@@ -204,23 +188,10 @@ class SyncHarnessTest {
                 pushIds += json.decodeFromString(PushId.serializer(), body).fid
                 return HttpResponse(204, "")
             }
-            if (url.endsWith("/api/parent-code")) {
-                if (parentFails) return HttpResponse(500, "{}")
-                val secret = json.decodeFromString(ParentCode.serializer(), body).secret
-                parentCodes += secret
-                runBlocking { graph.setParentCode(secret) }
-                return HttpResponse(204, "")
-            }
             if (url.endsWith("/read-again")) {
                 routes += "read-again"
                 val id = URLDecoder.decode(url.substringAfter("/api/tasks/").substringBefore("/read-again"), Charsets.UTF_8)
                 return HttpResponse(200, json.encodeToString(Asked.serializer(), graph.readAgain(id)))
-            }
-            if (url.endsWith("/api/photos/check")) {
-                routes += "photos/check"
-                val ask = json.decodeFromString(PhotoCheckAsk.serializer(), body)
-                val checked = runBlocking { graph.checkPhoto(ask.taskId, ask.key, ask.step, ask.takenAt, ask.pages.map { Base64.getDecoder().decode(it) }) }
-                return HttpResponse(200, json.encodeToString(PhotoChecked.serializer(), checked!!))
             }
             if (url.endsWith("/api/chat/try-again")) {
                 if (graph.mode != ServerGraph.COMMANDS) return HttpResponse(409, "{}")
@@ -550,7 +521,7 @@ class SyncHarnessTest {
         one.replica.upload()
         val revision = two.h.stores.sync.value.revision
         // A store the pull doesn't hold, and a change that adds a row each time it's applied.
-        val change = AddOwnChange("i", "words", About(taskId = "own:s-Essay"), Change(ChangeType.OnDay, taskId = "own:s-Essay", date = "2026-11-02"))
+        val change = AddOwnChange("i", "words", About(taskId = "own:s-Essay"), Change(ChangeType.NotATask, taskId = "own:s-Essay"))
         two.wire.duringPull = { runBlocking { two.h.commands.act(change) } }
         assertTrue(two.replica.upload())
         assertEquals(setOf("Essay"), two.titles, "not taken yet")
@@ -614,7 +585,7 @@ class SyncHarnessTest {
     }
 
     @Test
-    fun `the calendar as a phone read it is what the server plans by`() = runBlocking {
+    fun `the calendar as a phone read it is what the server holds`() = runBlocking {
         val phone = phone()
         val read = CalendarRead(answers = mapOf("an event" to "busy"), from = 1L, to = 2L)
         phone.h.commands.send(ObserveCalendar(read))
@@ -624,35 +595,24 @@ class SyncHarnessTest {
     }
 
     @Test
-    fun `what the phone's blocker, watchdog and Teams widget saw is on the server's record too`() = runBlocking {
+    fun `what the phone's Teams widget saw, and a photo kept, are on the server's record too`() = runBlocking {
         val phone = phone()
-        phone.h.commands.send(RecordBlock("an app", "a reason"))
-        phone.h.commands.send(RecordProtection(listOf("a problem"), repaired = false))
         phone.h.commands.send(NoteSource(Source.Teams, "The Teams widget's sync service is off"))
         phone.h.commands.act(own("Essay"))
         phone.h.commands.send(AttachPhoto("own:s-Essay", TaskPhoto("photos/own_s-Essay.jpg", "abcd", phone.h.clock.now())))
         assertTrue(phone.replica.upload())
-        assertEquals(listOf("an app"), graph.stores.log.value.blocks.map { it.target })
-        assertEquals(listOf(listOf("a problem")), graph.stores.log.value.protection.map { it.problems })
         assertEquals("The Teams widget's sync service is off", graph.stores.tasks.value.status(Source.Teams).note)
         assertEquals("abcd", graph.stores.tasks.value.tasks.single { it.title == "Essay" }.photo?.hash)
     }
 
     @Test
-    fun `Read again and a photo check go after what's waiting, so the server has the task as this phone shows it`() = runBlocking {
+    fun `Read again goes after what's waiting, so the server has the task as this phone shows it`() = runBlocking {
         val phone = phone()
         // Made here and not yet sent: without what's waiting going first, the server hasn't the task.
         phone.h.commands.act(own("Essay"))
         phone.wire.routes.clear()
         assertEquals("Claude can't be asked now: try again later", phone.replica.readAgainOnServer("own:s-Essay"))
         assertEquals(listOf("commands", "read-again"), phone.wire.routes)
-        // A photo check of a task just made, likewise: its piece found there, and with no key there, said so.
-        phone.h.commands.act(own("Maths"))
-        val piece = phone.h.planning.plan().chunksOf("own:s-Maths").first()
-        phone.wire.routes.clear()
-        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 1)
-        assertEquals("Claude is off: the timer or the source will have to do.", phone.replica.checkPhotoOnServer(piece.taskId, piece.key, piece.step, 1L, listOf(jpeg)))
-        assertEquals(listOf("commands", "photos/check"), phone.wire.routes)
     }
 
     @Test
@@ -726,7 +686,7 @@ class SyncHarnessTest {
         assertEquals(emptyList(), phone.h.stores.chatArchive.texts().map { it.name })
     }
 
-    private fun change(id: String, taskId: String) = AddOwnChange(id, "words", About(taskId = taskId), Change(ChangeType.OnDay, taskId = taskId, date = "2026-11-02"))
+    private fun change(id: String, taskId: String) = AddOwnChange(id, "words", About(taskId = taskId), Change(ChangeType.NotATask, taskId = taskId))
 
     @Test
     fun `a command the server refused isn't said as a change lost, and what it did here goes all the same`() = runBlocking {
@@ -735,7 +695,7 @@ class SyncHarnessTest {
         assertTrue(phone.replica.upload())
         // What the server's copy hasn't: as a refused one can have gone otherwise here.
         phone.h.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { it.copy(detail = "Only here") }) }
-        phone.h.commands.act(UndoKeep("no such piece", 5L))
+        phone.h.commands.act(StopTimer)
         assertTrue(phone.replica.upload())
         assertEquals(emptyList(), phone.h.stores.sync.value.dropped)
         assertEquals(setOf(""), phone.h.stores.tasks.value.tasks.mapTo(HashSet()) { it.detail })
@@ -868,39 +828,6 @@ class SyncHarnessTest {
     }
 
     @Test
-    fun `the parent code reaches the server once the phone sends commands, again only as it changes, and none takes it away`() = runBlocking {
-        val phone = phone()
-        // A server gone back to mirroring, which the exchange finds: nothing's sent after it, nor at a seed.
-        mirroring()
-        phone.h.stores.secrets.put(Secret.TotpSecret, "ABCDEFGHIJKLMNOP")
-        assertTrue(phone.replica.upload())
-        assertEquals(SyncState.MIRROR, phone.h.stores.sync.value.mode)
-        phone.replica.upload()
-        assertEquals(emptyList(), phone.wire.parentCodes)
-        // Going by commands, it goes ahead of the exchange, once.
-        db.setMeta("mode", ServerGraph.COMMANDS)
-        graph.modeForATest(ServerGraph.COMMANDS)
-        phone.h.stores.sync.update { it.copy(mode = SyncState.COMMANDS) }
-        assertTrue(phone.replica.upload())
-        assertTrue(phone.replica.upload())
-        assertEquals(listOf<String?>("ABCDEFGHIJKLMNOP"), phone.wire.parentCodes)
-        assertEquals("ABCDEFGHIJKLMNOP", graph.stores.secrets[Secret.TotpSecret])
-        // One that doesn't go is tried again after the next.
-        phone.h.stores.secrets.put(Secret.TotpSecret, "QRSTUVWXYZ234567")
-        phone.wire.parentFails = true
-        assertTrue(phone.replica.upload())
-        phone.wire.parentFails = false
-        assertTrue(phone.replica.upload())
-        assertEquals("QRSTUVWXYZ234567", graph.stores.secrets[Secret.TotpSecret])
-        // None: taken away there too.
-        phone.h.stores.secrets.put(Secret.TotpSecret, null)
-        assertTrue(phone.replica.upload())
-        assertEquals(null, graph.stores.secrets[Secret.TotpSecret])
-        assertEquals(SyncState.NO_CODE, phone.h.stores.sync.value.parentCodeSent)
-        assertEquals(listOf("ABCDEFGHIJKLMNOP", "QRSTUVWXYZ234567", null), phone.wire.parentCodes)
-    }
-
-    @Test
     fun `an email finished on a phone sending commands is journaled the same on both, and written to Gmail by the server alone`() = runBlocking {
         val phone = phone()
         val email = TaskItem(id = "gmail:t1", source = Source.Gmail, sourceId = "t1", title = "A made-up email", dueAt = null, kind = Kind.Admin, firstSeenAt = 1, lastSeenAt = 1)
@@ -939,24 +866,6 @@ class SyncHarnessTest {
         assertEquals(listOf(receipt), graph.stores.gmailWrites.value.writes, "nothing journaled there")
         // The journal hasn't changed there, so only a pull of everything puts the phone's right: the refusal asks for one.
         assertEquals(listOf(receipt), phone.h.stores.gmailWrites.value.writes)
-    }
-
-    @Test
-    fun `a new parent code reaches the server ahead of the commands made with it, its lock begun afresh there`() = runBlocking {
-        val phone = phone()
-        phone.h.stores.secrets.put(Secret.TotpSecret, "ABCDEFGHIJKLMNOP")
-        assertTrue(phone.replica.upload())
-        // The old code locked there by wrong tries.
-        graph.stores.protection.update { it.copy(codeLock = CodeLock(lastUsedStep = 7, lockedUntil = Long.MAX_VALUE)) }
-        // A new one set here and used at once: its lock begun and a code from it, both commands, waiting together.
-        val now = phone.h.clock.now()
-        val step = Totp.step(now)
-        phone.h.stores.secrets.put(Secret.TotpSecret, "QRSTUVWXYZ234567")
-        val code = Totp.code(Totp.fromBase32("QRSTUVWXYZ234567"), step)
-        phone.h.stores.outbox.update { it.copy(commands = listOf(Command("c-set", now, ParentCodeSet(step - 1)), Command("c-use", now, UseParentCode(code)))) }
-        assertTrue(phone.replica.upload())
-        assertEquals("QRSTUVWXYZ234567", graph.stores.secrets[Secret.TotpSecret])
-        assertEquals(CodeLock(lastUsedStep = step), graph.stores.protection.value.codeLock, "the new code taken, the old one's lock gone")
     }
 
     /** A phone mirroring a mirroring server, as before the switch, with [title] seeded there. */
@@ -1139,18 +1048,4 @@ class SyncHarnessTest {
         assertEquals(setOf("Essay", "Maths"), serverTitles)
     }
 
-    @Test
-    fun `after a switch whose answer was lost, the parent code reaches the server ahead of a command made with it`() = runBlocking {
-        val phone = mirroringWith("Essay")
-        phone.h.stores.secrets.put(Secret.TotpSecret, "QRSTUVWXYZ234567")
-        phone.wire.losesSwitchAnswers = 1
-        assertEquals("Under way: the server can't be reached, so it goes at the next sync", phone.replica.switchOver({ true }, emptyMap()))
-        // A code used while the answer's still to come: a command, waiting.
-        val now = phone.h.clock.now()
-        val code = Totp.code(Totp.fromBase32("QRSTUVWXYZ234567"), Totp.step(now))
-        phone.h.stores.outbox.update { it.copy(commands = it.commands + Command("c-use", now, UseParentCode(code))) }
-        assertTrue(phone.replica.upload())
-        assertEquals("QRSTUVWXYZ234567", graph.stores.secrets[Secret.TotpSecret])
-        assertEquals(CodeLock(lastUsedStep = Totp.step(now)), graph.stores.protection.value.codeLock, "the code taken, not counted wrong")
-    }
 }

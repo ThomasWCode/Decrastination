@@ -224,7 +224,7 @@ class ServerBackupTest {
 
     @Test
     fun `a backup Import would refuse is said, and can still be had`() = runBlocking<Unit> {
-        graph.stores.log.update { it.copy(reviews = listOf(WeeklyReview(1L, listOf("A made-up note."), by = "rules", week = "not a week"))) }
+        graph.stores.log.update { it.copy(reviews = listOf(WeeklyReview(1L, listOf("A made-up note."), week = "not a week"))) }
         assertTrue("a review's week" in assertNotNull(graph.backupView().fit))
         assertNotNull(graph.backup())
     }

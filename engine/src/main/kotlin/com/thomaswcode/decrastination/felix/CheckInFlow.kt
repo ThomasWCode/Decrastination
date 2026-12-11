@@ -2,11 +2,10 @@ package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.core.CheckInDraft
 import com.thomaswcode.decrastination.data.ActivityLog
-import com.thomaswcode.decrastination.data.SlotOutcome
 import com.thomaswcode.decrastination.learn.CheckIn
+import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.TextStyle
 import java.util.Locale
 
 /**
@@ -30,15 +29,11 @@ object CheckInFlow {
         else -> emptyList()
     }
 
-    /** What the week from [monday] shows was put off: its slots missed, its pieces moved, its days not done, a few. */
+    /** What the week from [monday] shows was put off: its work finished after its real deadline, a few. */
     fun avoided(log: ActivityLog, monday: LocalDate, zone: ZoneId): List<String> {
-        val days = (0L..6L).map { monday.plusDays(it).toString() }.toSet()
-        val slots = log.slots.filter { it.date in days }
-        fun day(date: String) = LocalDate.parse(date).dayOfWeek.getDisplayName(TextStyle.FULL, Locale.UK)
-        val missed = slots.filter { it.outcome == SlotOutcome.Missed }.groupBy { it.taskId }.map { (_, s) -> "${s.first().label.substringBefore(':').take(40)}, missed" }
-        val moved = slots.filter { it.outcome == SlotOutcome.Moved }.groupBy { it.taskId }.map { (_, s) -> "${s.first().label.substringBefore(':').take(40)}, moved" + if (s.size > 1) " ${s.size} times" else "" }
-        val notDone = log.days.filter { it.date in days && it.full == false }.map { "${day(it.date)}'s plan" }
-        return (missed + moved + notDone).distinct().take(MAX_CHIPS)
+        fun day(at: Long) = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        val late = log.completions.filter { c -> day(c.doneAt).let { it >= monday && it < monday.plusDays(7) } && c.hardDeadline && c.dueAt?.let { c.doneAt > it } == true }
+        return late.map { "${it.title.take(40)}, late" }.distinct().take(MAX_CHIPS)
     }
 
     /**

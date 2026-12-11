@@ -3,7 +3,6 @@ import { api } from "./api";
 import { BackupPage } from "./Backup";
 import { stopTelling } from "./BrowserPush";
 import { ChatPage } from "./Chat";
-import { DayPage } from "./Day";
 import { useLive } from "./live";
 import { PhonePage } from "./Phone";
 import { SettingsPageView } from "./Settings";
@@ -46,7 +45,6 @@ export function Link({ to, go, current, date, className, children }: { to: strin
 // In three groups, each first marked: what you do, how it's going, and the site's own, at the far end.
 const PAGES = [
   { path: "/", name: "Chat" },
-  { path: "/day", name: "Day" },
   { path: "/work", name: "Work" },
   { path: "/stats", name: "Stats", group: "group-start" },
   { path: "/week", name: "This week" },
@@ -163,8 +161,6 @@ export function App() {
         <SetupPage />
       ) : url.pathname === "/phone" ? (
         <PhonePage />
-      ) : url.pathname === "/day" ? (
-        <DayPage date={url.searchParams.get("date")} go={go} />
       ) : (
         <ChatPage go={go} />
       )}

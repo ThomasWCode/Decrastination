@@ -13,32 +13,10 @@ test("the chat's the home, and while the phone writes it's there to read, with n
   await expect(page.getByRole("complementary", { name: "Your changes" }).getByRole("button", { name: "Take back" })).toHaveCount(0);
 });
 
-test("while the phone writes, the Day has nothing to press, and a block can't be lifted", async ({ page }) => {
-  await page.goto("/day");
-  await expect(page.getByTestId("grid")).toBeVisible();
-  await expect(page.getByRole("group", { name: "Do" })).toHaveCount(0);
-  await expect(page.locator(".block.movable")).toHaveCount(0);
-  // A block's own sheet opens to read, its buttons absent (6.6.0): a piece's, on the first of the coming days with one, as whether
-  // one's left today depends on the hour.
-  let piece = page.getByTestId("piece").first();
-  for (let ahead = 1; ahead < 7 && (await piece.count()) === 0; ahead++) {
-    const day = new Date();
-    day.setDate(day.getDate() + ahead);
-    await page.goto(`/day?date=${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`);
-    await expect(page.getByTestId("grid")).toBeVisible();
-    piece = page.getByTestId("piece").first();
-  }
-  await piece.click();
-  const sheet = page.getByTestId("block-sheet");
-  await expect(sheet).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "Done", exact: true })).toHaveCount(0);
-  await expect(sheet.getByRole("button", { name: "Ask Felix about it" })).toHaveCount(0);
-});
-
 test("Stats shows the record, by period, with nothing to press while the phone writes", async ({ page }) => {
   await page.goto("/stats");
   await expect(page.getByRole("heading", { name: "The last 14 days" })).toBeVisible();
-  await expect(page.getByTestId("stat-tile")).toHaveCount(6);
+  await expect(page.getByTestId("stat-tile")).toHaveCount(2);
   const days = page.getByRole("region", { name: /^Day by day/ }).getByRole("listitem");
   await expect(days).toHaveCount(7);
   await page.getByRole("button", { name: "Show all 14 days" }).click();
@@ -50,8 +28,6 @@ test("Stats shows the record, by period, with nothing to press while the phone w
   await period.getByRole("button", { name: "6 weeks" }).click();
   await expect(page.getByRole("heading", { name: "The last 42 days" })).toBeVisible();
   await expect(period.getByRole("button", { name: "6 weeks" })).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("table")).toBeVisible();
-  await expect(page.getByRole("cell", { name: "Mon 07:00: 0 kept, 0 missed" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Forget" })).toHaveCount(0);
 });
 
@@ -59,7 +35,7 @@ test("This week says the check-in's the phone's while it writes, and shows the l
   await page.goto("/week");
   await expect(page.getByRole("heading", { name: "This week" })).toBeVisible();
   await expect(page.getByRole("form", { name: "This week's check-in" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: /^Review, / })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^The week's record, / })).toBeVisible();
 });
 
 test("the reviews are there to read, with no Undo while the phone writes", async ({ page }) => {
@@ -67,17 +43,6 @@ test("the reviews are there to read, with no Undo while the phone writes", async
   const review = page.getByTestId("review").first();
   await expect(review.getByRole("heading", { name: /^Week of / })).toBeVisible();
   await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
-});
-
-test("a review's summary goes by the mail app, nothing being sent from here", async ({ page }) => {
-  const card = { id: 1, week: "Week of 5 Oct", by: "By the rules.", lines: ["A made-up note."], changes: [], summary: "A made-up week", mailto: "mailto:?subject=Made%20up&body=A%20made-up%20week" };
-  await page.route("**/api/views/reviews", (route) => route.fulfill({ json: { cards: [card] } }));
-  await page.goto("/reviews");
-  await expect(page.getByRole("link", { name: "Send it" })).toHaveAttribute("href", card.mailto);
-  await expect(page.getByText("A made-up week")).toHaveCSS("white-space", "pre-wrap");
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.getByRole("button", { name: "Copy" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(card.summary);
 });
 
 test("a backup can be had while the phone writes, with nothing else to press", async ({ page }) => {
@@ -132,20 +97,20 @@ test("Setup asks about an empty timetable held back, and sends the answer presse
 
 test("Setup's marked in the bar while it needs you", async ({ page }) => {
   await page.route("**/api/views/notices", (route) => route.fulfill({ json: { unread: 0, setup: true } }));
-  await page.goto("/day");
+  await page.goto("/work");
   await expect(page.getByRole("link", { name: "Setup" }).getByRole("img", { name: "needs you" })).toBeVisible();
 });
 
 test("Setup's not marked when it doesn't", async ({ page }) => {
   await page.route("**/api/views/notices", (route) => route.fulfill({ json: { unread: 0, setup: false } }));
-  await page.goto("/day");
+  await page.goto("/work");
   await expect(page.getByRole("link", { name: "Setup" })).toBeVisible();
   await expect(page.getByRole("img", { name: "needs you" })).toHaveCount(0);
 });
 
 test("Settings says what's the phone's alone, and Claude's page how it's worked", async ({ page }) => {
   await page.goto("/settings");
-  await expect(page.getByText("On the phone only: Blocking and protection, Calendar, This phone's pairing, The last crash.")).toBeVisible();
+  await expect(page.getByText("On the phone only: Blocking, Calendar, This phone's pairing, The last crash.")).toBeVisible();
   await page.getByRole("button", { name: /^Claude/ }).click();
   await expect(page.getByRole("heading", { name: "How hard it thinks" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Recent calls" })).toBeVisible();
@@ -171,42 +136,6 @@ test("a phone's revoked only once it's been asked", async ({ page, request }) =>
   await row.getByRole("button", { name: "Revoke" }).click();
   await asking.getByRole("button", { name: "Revoke" }).click();
   await expect(row).toHaveCount(0);
-});
-
-test("signed in, the Day shows the plan's grid and what to do now", async ({ page }) => {
-  await page.goto("/day");
-  await expect(page.getByRole("heading", { name: "Do now" })).toBeVisible();
-  await expect(page.getByRole("navigation", { name: "Week" })).toBeVisible();
-  await expect(page.getByTestId("grid")).toBeVisible();
-});
-
-test("the grid keeps your place when the page is asked for again", async ({ page }) => {
-  await page.clock.install();
-  // Each answer a minute on from the last, as the server's would be: the mocked clock doesn't reach it.
-  let minute = 600;
-  await page.route("**/api/views/day**", async (route) => {
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), nowMin: minute++ } });
-  });
-  await page.goto("/day");
-  const grid = page.getByTestId("grid");
-  await expect(grid).toBeVisible();
-  const line = grid.locator("i.now");
-  const before = await line.evaluate((element) => (element as HTMLElement).style.top);
-  // At once: the grid scrolls smoothly, and a test reading it mid-way reads neither end.
-  await grid.evaluate((element) => element.scrollTo({ top: 7, behavior: "instant" }));
-  await page.clock.runFor(61_000);
-  // The new minute drawn, so the page has taken the new answer in.
-  await expect.poll(() => line.evaluate((element) => (element as HTMLElement).style.top)).not.toBe(before);
-  expect(await grid.evaluate((element) => element.scrollTop)).toBe(7);
-});
-
-test("a day of the week can be chosen", async ({ page }) => {
-  await page.goto("/day");
-  const week = page.getByRole("navigation", { name: "Week" });
-  await week.getByRole("link").first().click();
-  await expect(page).toHaveURL(/date=/);
-  await expect(page.getByTestId("grid")).toBeVisible();
 });
 
 test("Work shows the tasks by when they're due, and by subject", async ({ page }) => {
@@ -235,7 +164,6 @@ test("mirroring the phone, a task's sheet is there to read, with nothing to pres
   await expect(sheet.locator(".field").first()).toBeVisible();
   await expect(sheet.getByRole("button", { name: "Done", exact: true })).toBeHidden();
   await expect(sheet.getByRole("button", { name: /^Change/ })).toHaveCount(0);
-  await expect(sheet.getByRole("button", { name: "Move" })).toBeHidden();
   await expect(sheet.getByLabel("A note on it")).toBeHidden();
 });
 
@@ -277,7 +205,7 @@ test("a task's sheet takes the keyboard as it opens, and gives it back to the ta
 for (const width of [1024, 1366]) {
   test(`no page is wider or taller than a ${width}-pixel window`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
-    for (const path of ["/", "/day", "/work", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"]) {
+    for (const path of ["/", "/work", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"]) {
       await page.goto(path);
       await expect(page.locator("main")).toBeVisible();
       await page.waitForLoadState("networkidle");
@@ -299,7 +227,7 @@ for (const width of [1024, 1366]) {
 test("signed out, the site asks you to sign in", async ({ browser }) => {
   const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const page = await context.newPage();
-  await page.goto("/day");
+  await page.goto("/work");
   await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
   await context.close();
 });

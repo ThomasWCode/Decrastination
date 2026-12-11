@@ -61,18 +61,6 @@ class AiUsageTest {
     }
 
     @Test
-    fun `a photo check of ten square pages, its text at its bound and its prompt written to the hour's cache, is within the dearest call`() {
-        // Every character of its text three tokens, the profile at its most, each page a square of 1 568 pixels a side (6.4.0).
-        val text = 3L * (PhotoChecker.MAX_TEXT + Profile.MAX_BLOCK_CHARS)
-        val pages = PhotoChecker.MAX_PAGES * Pricing.PICTURE_TOKENS.toLong()
-        val prompt = 3L * PhotoChecker.system().length
-        val check = Pricing.costUsd("claude-opus-4-8", input = text + pages, output = ClaudeEnricher.MAX_TOKENS, cacheWriteHour = prompt)
-        assertTrue(check <= Pricing.WORST_CALL_USD, "$check > ${Pricing.WORST_CALL_USD}")
-        // A square that size, by the API's reckoning (width x height / 750), is within what a picture's costed at.
-        assertTrue(PhotoChecker.MAX_SIDE * PhotoChecker.MAX_SIDE / 750 <= Pricing.PICTURE_TOKENS)
-    }
-
-    @Test
     fun `a key problem is alerted once a stretch, once it can be seen, and ends with a call that works or a new key`() {
         val first = AiUsage("2026-10").failure("401", NOW, KeyProblem.Rejected)
         assertTrue(first.keyAlertDue)
@@ -137,21 +125,6 @@ class AiUsageTest {
         assertEquals(1, usage.failed)
         assertEquals(0.03, usage.spentUsd, 1e-9)
         assertEquals("timeout", usage.lastError)
-    }
-
-    @Test
-    fun `work over an hour is cut into even sittings by time, never by what's in it`() {
-        val step = SubStep("Write the essay", 100)
-        assertEquals(listOf("Write the essay" to 50, "Continue and finish: Write the essay" to 50), ReadingAnswers.fitParts(step).map { it.title to it.minutes })
-        assertEquals(
-            listOf("Write the essay" to 50, "Continue: Write the essay" to 50, "Continue and finish: Write the essay" to 50),
-            ReadingAnswers.fitParts(step.copy(minutes = 150)).map { it.title to it.minutes },
-        )
-        // An hour or less is one sitting.
-        assertEquals(listOf(step.copy(minutes = 60)), ReadingAnswers.fitParts(step.copy(minutes = 60)))
-        assertEquals(listOf(31, 30), ReadingAnswers.fitParts(step.copy(minutes = 61)).map { it.minutes })
-        // Free of the steps before it (D-109), its first part alone is: the rest follow it.
-        assertEquals(listOf(true, false, false), ReadingAnswers.fitParts(step.copy(minutes = 150, anyOrder = true)).map { it.anyOrder })
     }
 
     @Test

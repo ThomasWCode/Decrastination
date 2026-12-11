@@ -1,6 +1,4 @@
-import { createHmac } from "node:crypto";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
-import { ZONE } from "./global-setup";
 
 // What the website changes, against a server in commands mode with a database of its own (playwright.config.ts): the tests share
 // it, so each makes what it needs, under a name of its own.
@@ -34,53 +32,6 @@ const tomorrow = () => daysAhead(1);
 /** [day] as a date field writes it. */
 const dated = (day: Date) => `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
 
-/**
- * A task of your own due six days on, so the plan finds it room at any hour and inside the days [pieceOf] reads. One due tomorrow
- * has only what's left of today and tomorrow, which the tests before it can fill by the evening.
- */
-async function dueTask(page: Page, title: string) {
-  await page.goto("/work");
-  await page.getByRole("button", { name: "New task" }).click();
-  const form = page.getByRole("form", { name: "New task" });
-  await form.getByLabel("What").fill(title);
-  await form.getByLabel("Due").fill(`${dated(daysAhead(6))}T23:30`);
-  await form.getByLabel("Minutes").fill("30");
-  await form.getByRole("button", { name: "Add", exact: true }).click();
-  await expect(form).toBeHidden();
-}
-
-/** The week's days from today on, each with its grid opened, till [title]'s piece is on one: its block. */
-async function pieceOf(page: Page, title: string): Promise<Locator> {
-  const piece = page.getByTestId("piece").filter({ hasText: title });
-  for (let ahead = 0; ahead < 8; ahead++) {
-    const day = new Date();
-    day.setDate(day.getDate() + ahead);
-    await page.goto(`/day?date=${dated(day)}`);
-    await expect(page.getByTestId("grid")).toBeVisible();
-    await page.waitForTimeout(200);
-    if ((await piece.count()) > 0) return piece.first();
-  }
-  throw new Error(`No piece of ${title} in the week`);
-}
-
-/** Holds [block] and drags it [dy] down, or onto what's at [to], and lets go. */
-async function drag(page: Page, block: Locator, to: { dy: number } | Locator) {
-  await block.scrollIntoViewIfNeeded();
-  const box = await block.boundingBox();
-  if (!box) throw new Error("No block to drag");
-  const x = box.x + 20;
-  const y = box.y + 8;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  if ("dy" in to) {
-    await page.mouse.move(x, y + to.dy, { steps: 8 });
-  } else {
-    const onto = await to.boundingBox();
-    if (!onto) throw new Error("Nowhere to drag it");
-    await page.mouse.move(onto.x + onto.width / 2, onto.y + onto.height / 2, { steps: 8 });
-  }
-}
-
 test("a new task goes on the list", async ({ page }) => {
   await newTask(page, "Read the chapter");
 });
@@ -107,13 +58,13 @@ test("an event needs its time, and takes no steps", async ({ page }) => {
   await expect(form.getByRole("status")).toContainText("An event needs its date and time");
 });
 
-test("Done says what it came to, and Undo takes it back", async ({ page }) => {
+test("All of it done finishes your own, and Not done opens it again", async ({ page }) => {
   await newTask(page, "Practise scales", "20");
   const sheet = await sheetOf(page, "Practise scales");
-  await sheet.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(sheet.getByRole("status")).toContainText("Done");
-  await sheet.getByRole("status").getByRole("button", { name: "Undo" }).click();
-  await expect(sheet.getByRole("status")).toBeHidden();
+  await sheet.getByRole("button", { name: "All of it done", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: "Not done", exact: true })).toBeVisible();
+  await sheet.getByRole("button", { name: "Not done", exact: true }).click();
+  await expect(sheet.getByRole("button", { name: "All of it done", exact: true })).toBeVisible();
 });
 
 test("steps made in the form are ticked off", async ({ page }) => {
@@ -192,32 +143,6 @@ test("a source's task takes minutes of yours, and Undo gives them back", async (
   await expect(takes).not.toContainText("1 h 17");
 });
 
-test("all of a task moves to a day, said in the phone's words", async ({ page }) => {
-  await newTask(page, "Revise vectors");
-  const sheet = await sheetOf(page, "Revise vectors");
-  await sheet.getByRole("button", { name: "Move" }).click();
-  const move = sheet.getByRole("group", { name: /^Move/ });
-  await move.getByRole("button").nth(3).click();
-  await move.getByRole("button", { name: "All of it, any time that day" }).click();
-  await expect(sheet.getByRole("status")).toContainText("All of it on");
-});
-
-test("a piece's time that's gone is refused, saying why", async ({ page }) => {
-  // A piece at 00:00 has gone once its 45 minutes and the slot's grace of 10 have: before 00:56 no time today has, by the server's
-  // day, in the zone it's seeded with, not the machine's.
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: ZONE, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date());
-  const minutes = Number(parts.find((part) => part.type === "hour")?.value) * 60 + Number(parts.find((part) => part.type === "minute")?.value);
-  test.skip(minutes < 56, "No time today has gone yet");
-  await newTask(page, "Learn the quotes");
-  const sheet = await sheetOf(page, "Learn the quotes");
-  await sheet.getByRole("button", { name: "Move" }).click();
-  const move = sheet.getByRole("group", { name: /^Move/ });
-  await move.getByRole("button").first().click();
-  await move.getByLabel("At").fill("00:00");
-  await move.getByRole("button", { name: "This piece, at that time" }).click();
-  await expect(sheet.getByRole("status")).toContainText("That time's gone");
-});
-
 test("Not a task asks first, then it's hidden", async ({ page }) => {
   await newTask(page, "Maybe nothing");
   const sheet = await sheetOf(page, "Maybe nothing");
@@ -237,142 +162,16 @@ test("Delete asks first, and it's gone", async ({ page }) => {
   await expect(sheet.getByText("That task has gone")).toBeVisible();
 });
 
-test("a piece dragged on the grid shows where it'll land, and goes there, the server saying what came of it", async ({ page }) => {
-  await dueTask(page, "Dragged to a time");
-  const block = await pieceOf(page, "Dragged to a time");
-  await drag(page, block, { dy: 120 });
-  const landing = page.getByTestId("landing");
-  await expect(landing).toHaveText(/^\d\d:\d[05]$/);
-  const shown = (await landing.textContent()) ?? "";
-  const asked = page.waitForRequest("**/api/day/drop");
-  await page.mouse.up();
-  const drop = (await asked).postDataJSON() as { key: string; date: string; onto: string | null; minute: number };
-  expect(drop.onto).toBeNull();
-  // Where the page showed it would land, as the server's own rule makes of what's sent: to the nearest five.
-  const [hours, minutes] = shown.split(":").map(Number);
-  expect(Math.abs(drop.minute - ((hours ?? 0) * 60 + (minutes ?? 0)))).toBeLessThanOrEqual(3);
-  await expect(page.getByRole("status")).not.toBeEmpty();
-  await expect(landing).toBeHidden();
-});
-
-test("a piece dragged onto a day of the strip is asked to go there, with no time", async ({ page }) => {
-  await dueTask(page, "Dragged to a day");
-  const block = await pieceOf(page, "Dragged to a day");
-  await page.route("**/api/day/drop", (route) => route.fulfill({ json: { done: true, said: "All of it on that day: undone in the chat's Your changes" } }));
-  const other = page.getByRole("navigation", { name: "Week" }).locator("a:not([aria-current=page])").last();
-  const date = await other.getAttribute("data-date");
-  const asked = page.waitForRequest("**/api/day/drop");
-  await drag(page, block, other);
-  await expect(page.getByTestId("landing")).toBeHidden();
-  await page.mouse.up();
-  const drop = (await asked).postDataJSON() as { onto: string | null; minute: number | null };
-  expect(drop.onto).toBe(date);
-  expect(drop.minute).toBeNull();
-  await expect(page.getByRole("status")).toContainText("All of it on that day");
-});
-
-test("Escape puts a block back, and a tap opens its sheet", async ({ page }) => {
-  await dueTask(page, "Lifted and let go");
-  const block = await pieceOf(page, "Lifted and let go");
-  await drag(page, block, { dy: 90 });
-  await expect(page.getByTestId("landing")).toBeVisible();
-  await page.keyboard.press("Escape");
-  await expect(page.getByTestId("landing")).toBeHidden();
-  await page.mouse.up();
-  await expect(page.getByRole("status")).toHaveCount(0);
-  await block.click();
-  // Its own sheet, the piece's (6.6.0), and from it the task's.
-  await expect(page.getByTestId("block-sheet").getByRole("heading", { name: "Lifted and let go" })).toBeVisible();
-  await page.getByTestId("block-sheet").getByRole("button", { name: "Its due date, minutes…" }).click();
-  await expect(page.getByTestId("task-sheet").getByRole("heading", { name: "Lifted and let go" })).toBeVisible();
-  await expect(page.getByTestId("block-sheet")).toHaveCount(0);
-});
-
-test("a piece's own sheet does Done on that piece, says what it came to with its Undo though the piece goes, and closes with Escape", async ({ page }) => {
-  await dueTask(page, "Its own sheet");
-  const block = await pieceOf(page, "Its own sheet");
-  await block.click();
-  const sheet = page.getByTestId("block-sheet");
-  await expect(sheet.getByRole("heading", { name: "Its own sheet" })).toBeVisible();
-  await sheet.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(sheet.getByRole("status")).toContainText("Done");
-  await expect(sheet.getByText("Done, or planned again, since.")).toBeVisible();
-  await sheet.getByRole("status").getByRole("button", { name: "Undo" }).click();
-  await expect(sheet.getByRole("status")).toBeHidden();
-  await page.keyboard.press("Escape");
-  await expect(sheet).toHaveCount(0);
-  await expect(page.getByTestId("piece").filter({ hasText: "Its own sheet" })).toBeVisible();
-});
-
-test("Ask Felix about it takes a piece to the chat, shown over the box, sent with the message once", async ({ page }) => {
-  await dueTask(page, "Asked about");
-  const block = await pieceOf(page, "Asked about");
-  await block.click();
-  await page.getByTestId("block-sheet").getByRole("button", { name: "Ask Felix about it" }).click();
-  await expect(page).toHaveURL(/about=/);
-  const chip = page.getByTestId("about");
-  await expect(chip).toContainText("About Asked about");
-  const box = page.getByRole("textbox", { name: /^Tell / });
-  const offered = page.getByRole("button", { name: "Not replying to this" });
-  if (await offered.isVisible()) await offered.click();
-  await box.fill("Is it worth starting tonight?");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(chip).toHaveCount(0);
-  await expect(page).not.toHaveURL(/about=/);
-  await expect(page.locator(".about").filter({ hasText: "Asked about" }).first()).toBeVisible();
-});
-
-test("the wheel with Ctrl held zooms the grid, and it stays so", async ({ page }) => {
-  await page.goto("/day");
-  const height = () => page.getByTestId("grid").locator(".grid").evaluate((grid) => grid.getBoundingClientRect().height);
-  const before = await height();
-  const box = await page.getByTestId("grid").boundingBox();
-  if (!box) throw new Error("No grid");
-  await page.mouse.move(box.x + 100, box.y + 100);
-  await page.mouse.wheel(0, -100);
-  await page.waitForTimeout(200);
-  expect(await height(), "alone, the wheel scrolls").toBe(before);
-  await page.keyboard.down("Control");
-  await page.mouse.wheel(0, -100);
-  await page.keyboard.up("Control");
-  await expect.poll(height).toBeGreaterThan(before);
-  const zoomed = await height();
-  await page.reload();
-  await expect(page.getByTestId("grid")).toBeVisible();
-  await expect.poll(height).toBe(zoomed);
-  await page.evaluate(() => localStorage.removeItem("day-hour"));
-});
-
-test("a timer's started on a piece and stopped, with its time said", async ({ page }) => {
-  await newTask(page, "A piece to time", "30");
-  const sheet = await sheetOf(page, "A piece to time");
+test("a timer's started on a task and stopped, with its time said", async ({ page }) => {
+  await newTask(page, "A task to time", "30");
+  const sheet = await sheetOf(page, "A task to time");
   await sheet.getByRole("button", { name: "Start", exact: true }).click();
   const stop = sheet.getByRole("button", { name: /^Stop \(/ });
   await expect(stop).toBeVisible();
   await expect(stop).toContainText("left");
-  await page.goto("/day");
-  const timer = page.getByRole("region", { name: "Timer" });
-  await expect(timer).toContainText("A piece to time");
-  await expect(timer).toContainText("Timer:");
-  await timer.getByRole("button", { name: "Stop" }).click();
-  await expect(timer).toBeHidden();
-});
-
-test("a timer's words are read again when they turn, not at the page's next minute", async ({ page }) => {
-  await page.clock.install();
-  let asked = 0;
-  await page.route("**/api/views/day**", async (route) => {
-    asked++;
-    const response = await route.fetch();
-    await route.fulfill({ response, json: { ...(await response.json()), timer: { label: "A piece", says: `Timer: ${30 - asked} min left`, nextAt: (await page.evaluate(() => Date.now())) + 5_000 } } });
-  });
-  await page.goto("/day");
-  const timer = page.getByRole("region", { name: "Timer" });
-  await expect(timer).toBeVisible();
-  const before = await timer.textContent();
-  await page.clock.runFor(6_000);
-  await expect(timer).not.toHaveText(before ?? "");
-  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await stop.click();
+  await expect(stop).toBeHidden();
+  await expect(sheet.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
 
 test("a step takes a timer of its own", async ({ page }) => {
@@ -391,105 +190,16 @@ test("a step takes a timer of its own", async ({ page }) => {
   await expect(stop).toBeHidden();
 });
 
-test("what's next can be done from the Day, with its Undo", async ({ page }) => {
-  await page.goto("/day");
-  const buttons = page.getByRole("group", { name: "Do" });
-  await expect(buttons.getByRole("button", { name: "Done", exact: true })).toBeVisible();
-  await buttons.getByRole("button", { name: "Done", exact: true }).click();
-  const said = page.getByRole("status").filter({ hasText: "Done" });
-  await expect(said).toBeVisible();
-  await said.getByRole("button", { name: "Undo" }).click();
-  await expect(said).toBeHidden();
-});
-
-test("a block let go off the grid stays where it was, and nothing's asked", async ({ page }) => {
-  await dueTask(page, "Let go off the grid");
-  const block = await pieceOf(page, "Let go off the grid");
-  const drops: string[] = [];
-  page.on("request", (request) => {
-    if (request.url().includes("/api/day/drop")) drops.push(request.url());
-  });
-  await drag(page, block, page.locator(".now-panel"));
-  await expect(page.getByTestId("landing")).toBeHidden();
-  await page.mouse.up();
-  await page.waitForTimeout(300);
-  expect(drops).toEqual([]);
-});
-
-test("Done on the last piece keeps what it came to, and its Undo, though the piece goes", async ({ page }) => {
-  let gone = false;
-  await page.route("**/api/views/day**", async (route) => {
-    const response = await route.fetch();
-    const json = await response.json();
-    await route.fulfill({ response, json: gone ? { ...json, next: null } : json });
-  });
-  await page.route("**/api/tasks/**", async (route) => {
-    gone = true;
-    await route.continue();
-  });
-  await page.goto("/day");
-  const done = page.getByRole("group", { name: "Do" }).getByRole("button", { name: "Done", exact: true });
-  await done.click();
-  await expect(page.getByText("Nothing to do")).toBeVisible();
-  const said = page.getByRole("status").filter({ hasText: "Done" });
-  await expect(said).toBeVisible();
-  await said.getByRole("button", { name: "Undo" }).click();
-  await expect(said).toBeHidden();
-  await page.unrouteAll({ behavior: "ignoreErrors" });
-});
-
-test("what a button came to stays with its day, and what a drop did doesn't follow you", async ({ page }) => {
-  await dueTask(page, "Said of its own day");
-  const block = await pieceOf(page, "Said of its own day");
-  await page.route("**/api/day/drop", (route) => route.fulfill({ json: { done: false, said: "Refused here" } }));
-  await drag(page, block, { dy: 60 });
-  await page.mouse.up();
-  const said = page.getByRole("status").filter({ hasText: "Refused here" });
-  await expect(said).toBeVisible();
-  const week = page.getByRole("navigation", { name: "Week" });
-  await week.locator("a:not([aria-current=page])").first().click();
-  await expect(said).toBeHidden();
-});
-
-test("Done's words go when you move to another day", async ({ page }) => {
-  await page.goto("/day");
-  await page.getByRole("group", { name: "Do" }).getByRole("button", { name: "Done", exact: true }).click();
-  const said = page.getByRole("status").filter({ hasText: "Done" });
-  await expect(said).toBeVisible();
-  await page.getByRole("navigation", { name: "Week" }).locator("a:not([aria-current=page])").first().click();
-  await expect(said).toBeHidden();
-});
-
-test("how the Day looks with something to press, to be seen", async ({ page }) => {
-  // Run alone, with LOOK=<a folder>, as look.spec.ts is.
-  const folder = process.env.LOOK;
-  test.skip(!folder, "Only when asked: LOOK=<a folder>");
-  await dueTask(page, "A piece to look at");
-  const block = await pieceOf(page, "A piece to look at");
-  for (const scheme of ["light", "dark"] as const) {
-    await page.emulateMedia({ colorScheme: scheme });
-    await drag(page, block, { dy: 75 });
-    await page.screenshot({ path: `${folder}/day-drag-${scheme}.png` });
-    await page.keyboard.press("Escape");
-    await page.mouse.up();
-  }
-  await page.goto("/day");
-  await page.getByRole("group", { name: "Do" }).getByRole("button", { name: "Start" }).click();
-  await page.getByRole("region", { name: "Timer" }).waitFor();
-  await page.screenshot({ path: `${folder}/day-timer.png` });
-  await page.getByRole("region", { name: "Timer" }).getByRole("button", { name: "Stop" }).click();
-});
-
 test("a check-in that isn't kept says why, with what's typed still there", async ({ page }) => {
   await page.route("**/api/week/check-in", (route) => route.fulfill({ json: { done: false, said: "A made-up reason" } }));
   await page.goto("/week");
   const form = page.getByRole("form", { name: "This week's check-in" });
   await form.getByRole("group", { name: "How did the week feel?" }).getByRole("button", { name: "2" }).click();
   await form.getByLabel("What got in the way?").fill("Made-up things");
-  await form.getByRole("button", { name: "Save, and review the week" }).click();
+  await form.getByRole("button", { name: "Save" }).click();
   await expect(form.getByRole("status")).toHaveText("A made-up reason");
   await expect(form.getByLabel("What got in the way?")).toHaveValue("Made-up things");
-  await expect(form.getByRole("button", { name: "Save, and review the week" })).toBeEnabled();
+  await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
 });
 
 test("what can't be forgotten says so", async ({ page }) => {
@@ -519,25 +229,14 @@ test("what's learned can be forgotten, asking first", async ({ page }) => {
 test("the week's check-in is kept, and says so", async ({ page }) => {
   await page.goto("/week");
   const form = page.getByRole("form", { name: "This week's check-in" });
-  await expect(form.getByRole("button", { name: "Save, and review the week" })).toBeDisabled();
+  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
   await form.getByRole("group", { name: "How did the week feel?" }).getByRole("button", { name: "4" }).click();
   await form.getByLabel("What got in the way?").fill("Made-up things");
   const sent = page.waitForRequest("**/api/week/check-in");
-  await form.getByRole("button", { name: "Save, and review the week" }).click();
+  await form.getByRole("button", { name: "Save" }).click();
   expect((await sent).postDataJSON()).toMatchObject({ feel: 4, inTheWay: "Made-up things" });
   await expect(page.getByText("This week's check-in is done.")).toBeVisible();
   await expect(form).toBeHidden();
-});
-
-test("a review's change can be undone, once for a double click, saying what came of it", async ({ page }) => {
-  let sent = 0;
-  page.on("request", (request) => {
-    if (request.method() === "POST" && request.url().endsWith("/api/commands")) sent += 1;
-  });
-  await page.goto("/reviews");
-  await page.getByRole("button", { name: "Undo" }).first().dblclick();
-  await expect(page.getByRole("status")).toContainText(/back to|waits/);
-  expect(sent).toBe(1);
 });
 
 test("the record comes down as a file", async ({ page }) => {
@@ -562,9 +261,9 @@ test("your own can be home only, and back", async ({ page }) => {
   await newTask(page, "Practise piano");
   const sheet = await sheetOf(page, "Practise piano");
   await sheet.getByRole("button", { name: "Home only" }).click();
-  await expect(sheet.getByText("Planned at home")).toBeVisible();
+  await expect(sheet.getByText("Done at home")).toBeVisible();
   await sheet.getByRole("button", { name: "Anywhere" }).click();
-  await expect(sheet.getByText("Planned anywhere")).toBeVisible();
+  await expect(sheet.getByText("Done anywhere")).toBeVisible();
 });
 
 // A pixel: the photo's what the browser does with it, and reading it takes Claude, whose answer's made up here.
@@ -594,48 +293,6 @@ test("tasks read from a photo are checked one at a time, and kept only if they'r
   expect(sent).toBe("image/jpeg");
 });
 
-test("a photo check from a piece's own sheet passes, the same judge as the phone's", async ({ page }) => {
-  await dueTask(page, "A sheet that passes on a photo");
-  const block = await pieceOf(page, "A sheet that passes on a photo");
-  await block.click();
-  const sheet = page.getByTestId("block-sheet");
-  await sheet.getByTestId("photo-check-input").setInputFiles({ name: "page.png", mimeType: "image/png", buffer: PHOTO });
-  await expect(sheet.getByText("1 page chosen.")).toBeVisible();
-  await expect(sheet.getByLabel("Delete after use")).toBeChecked();
-  await sheet.getByRole("button", { name: "Check it" }).click();
-  await expect(sheet.getByRole("status")).toContainText("Done");
-});
-
-test("a photo check that says not yet keeps what it saw, shown on the task's sheet; more than ten pictures take the first ten", async ({ page }) => {
-  await dueTask(page, "A sheet half shown");
-  const block = await pieceOf(page, "A sheet half shown");
-  await block.click();
-  const sheet = page.getByTestId("block-sheet");
-  const eleven = Array.from({ length: 11 }, (_, i) => ({ name: `page-${i}.png`, mimeType: "image/png", buffer: PHOTO }));
-  await sheet.getByTestId("photo-check-input").setInputFiles(eleven);
-  await expect(sheet.getByText("10 pages chosen.")).toBeVisible();
-  await expect(sheet.getByRole("status")).toContainText("Only 10 pages go in one check");
-  await sheet.getByRole("button", { name: "Cancel" }).click();
-  await sheet.getByTestId("photo-check-input").setInputFiles({ name: "page.png", mimeType: "image/png", buffer: PHOTO });
-  await sheet.getByRole("button", { name: "Check it" }).click();
-  await expect(sheet.getByRole("status")).toContainText("What these showed is remembered");
-  await sheet.getByRole("button", { name: "Its due date, minutes…" }).click();
-  await expect(page.getByTestId("task-sheet").getByText("Q1-5, each answered")).toBeVisible();
-});
-
-test("a photo check's pages past their bound aren't read", async ({ page }) => {
-  await page.goto("/day");
-  const big = Buffer.alloc(3 * 1024 * 1024, 7);
-  big[0] = 0xff;
-  big[1] = 0xd8;
-  big[2] = 0xff;
-  const answer = await page.request.post("/api/photos/check", {
-    headers: { "X-Requested-With": "decrastination" },
-    data: { taskId: "own:none", key: "own:none#-1#1", takenAt: 0, pages: [big.toString("base64")], step: null, keep: false, record: null },
-  });
-  expect(answer.status()).toBe(413);
-});
-
 /** Settings' page [name], from the side. */
 async function settingsPage(page: Page, name: string) {
   await page.goto("/settings");
@@ -643,14 +300,14 @@ async function settingsPage(page: Page, name: string) {
 }
 
 test("a setting's saved, and comes back as saved", async ({ page }) => {
-  await settingsPage(page, /^Planning/);
-  const box = page.getByLabel("Work cut into pieces of (minutes)");
+  await settingsPage(page, /^Felix/);
+  const box = page.getByLabel("He checks again after, if he doesn't say (minutes)");
   const next = String(Number(await box.inputValue()) + 5);
   await box.fill(next);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
-  await settingsPage(page, /^Planning/);
-  await expect(page.getByLabel("Work cut into pieces of (minutes)")).toHaveValue(next);
+  await settingsPage(page, /^Felix/);
+  await expect(page.getByLabel("He checks again after, if he doesn't say (minutes)")).toHaveValue(next);
 });
 
 test("Save has nothing to send till something's changed", async ({ page }) => {
@@ -666,13 +323,13 @@ test("Save has nothing to send till something's changed", async ({ page }) => {
 });
 
 test("a window's hours are saved", async ({ page }) => {
-  await settingsPage(page, /^Hours/);
-  const hours = page.getByRole("group", { name: "Weekends: work" });
-  await hours.getByLabel("From").fill("09:30");
+  await settingsPage(page, /^Quiet hours/);
+  const hours = page.getByRole("group", { name: /^Quiet hours/ });
+  await hours.getByLabel("From").fill("22:15");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText("Saved.")).toBeVisible();
-  await settingsPage(page, /^Hours/);
-  await expect(page.getByRole("group", { name: "Weekends: work" }).getByLabel("From")).toHaveValue("09:30");
+  await settingsPage(page, /^Quiet hours/);
+  await expect(page.getByRole("group", { name: /^Quiet hours/ }).getByLabel("From")).toHaveValue("22:15");
 });
 
 test("days off are added and taken away, at once", async ({ page }) => {
@@ -945,58 +602,19 @@ test("what a browser asked for that can't be read isn't taken for nothing", asyn
   await expect(here.getByText("couldn't be read")).toBeVisible();
   await expect(here.getByRole("checkbox")).toHaveCount(0);
   await page.unroute("**/api/push/channels");
-  await page.route("**/api/push/channels", (route) => route.fulfill({ json: { channels: ["slots"] } }));
+  await page.route("**/api/push/channels", (route) => route.fulfill({ json: { channels: ["timer"] } }));
   await here.getByRole("button", { name: "Try again" }).click();
-  await expect(here.getByRole("checkbox", { name: "When a slot starts" })).toBeChecked();
+  await expect(here.getByRole("checkbox", { name: "When a timer ends" })).toBeChecked();
 });
 
 test("what a browser asked for is shown when it comes back", async ({ page }) => {
   await pushable(page);
-  await page.route("**/api/push/channels", (route) => route.fulfill({ json: { channels: ["slots"] } }));
+  await page.route("**/api/push/channels", (route) => route.fulfill({ json: { channels: ["timer"] } }));
   await page.addInitScript(() => {
     void navigator.serviceWorker.ready.then((registered) => registered.pushManager.subscribe({ applicationServerKey: new Uint8Array(65) }));
   });
   await settingsPage(page, /^Notifications/);
-  await expect(page.getByRole("region", { name: "This browser" }).getByRole("checkbox", { name: "When a slot starts" })).toBeChecked();
-});
-
-/** The code the secret global-setup gave the server makes now: RFC 6238's own made-up one. */
-function parentCode(): string {
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const hash = createHmac("sha1", "12345678901234567890").update(counter).digest();
-  const offset = (hash[hash.length - 1] ?? 0) & 0x0f;
-  return String((hash.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, "0");
-}
-
-// Last, as arming stays: a command does it, as the phone's the one that arms.
-test("armed, a loosening waits, with its Cancel and a parent's code", async ({ page, request }) => {
-  const arm = await request.post("/api/commands", {
-    headers: { "X-Requested-With": "test" },
-    data: { commands: [{ id: "arm", at: Date.now(), action: { type: "ChangeSettings", fields: { armed: true } } }] },
-  });
-  expect(arm.ok()).toBe(true);
-  await settingsPage(page, /^Planning/);
-  await expect(page.getByText("Protection is armed")).toBeVisible();
-  const field = page.getByLabel("Minutes of work for one of free time †");
-  await field.fill("2");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  const waiting = page.getByRole("listitem").filter({ hasText: "applies about" });
-  await expect(waiting).toBeVisible();
-  await waiting.getByRole("button", { name: "Cancel" }).click();
-  await expect(waiting).toBeHidden();
-  await page.getByLabel("Minutes of work for one of free time †").fill("2");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(waiting).toBeVisible();
-  await waiting.getByRole("button", { name: "Parent code" }).click();
-  const code = waiting.getByRole("form", { name: "Parent code" });
-  await code.getByLabel("Code").fill(parentCode() === "000000" ? "000001" : "000000");
-  await code.getByRole("button", { name: "Apply" }).click();
-  await expect(waiting.getByRole("status")).toContainText("Wrong code");
-  await code.getByLabel("Code").fill(parentCode());
-  await code.getByRole("button", { name: "Apply" }).click();
-  await expect(waiting).toBeHidden();
-  await expect(page.getByLabel("Minutes of work for one of free time †")).toHaveValue("2");
+  await expect(page.getByRole("region", { name: "This browser" }).getByRole("checkbox", { name: "When a timer ends" })).toBeChecked();
 });
 
 test("a backup comes down and goes back in, saying what came of it", async ({ page }) => {

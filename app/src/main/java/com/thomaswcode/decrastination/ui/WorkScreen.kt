@@ -2,8 +2,6 @@ package com.thomaswcode.decrastination.ui
 
 import android.app.Activity
 import android.content.Intent
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +36,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
@@ -53,7 +50,6 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.longFinished
 import com.thomaswcode.decrastination.data.SourceStatus
-import com.thomaswcode.decrastination.protect.ProtectionActivity
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
 import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
@@ -64,12 +60,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * The Work (UI-17, UI-10): what makes the plan less than the whole picture first (a source that
- * can't be read, protection off, Claude's key), then every open task by when it's due (Overdue,
- * Today, Tomorrow, This week, Later, No due date) or by subject, from every source or one; each a
- * tile, a tap opening it to change ([TaskSheet]); *New task* makes one of your own. Below, folded:
- * the work the plan leaves out and why, the tasks you said aren't, the emails of events (DX-02),
- * those finished lately, and how each source's last read went.
+ * The Work (UI-17, UI-10): what makes the list less than the whole picture first (a source that
+ * can't be read, Claude's key), then every open task by when it's due (Overdue, Today, Tomorrow,
+ * This week, Later, No due date) or by subject, from every source or one; each a tile, a tap opening
+ * it to change ([TaskSheet]); *New task* makes one of your own. Below, folded: the tasks you said
+ * aren't, the emails of events (DX-02), those finished lately, and how each source's last read went.
  */
 @Composable
 fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onOpened: () -> Unit = {}) {
@@ -77,9 +72,6 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
-    val device by graph.stores.device.state.collectAsStateWithLifecycle()
-    val instructions by graph.instructions.state.collectAsStateWithLifecycle()
-    val calendar by graph.sync.calendarState.collectAsStateWithLifecycle()
     // The sections move with the clock as well as the data: deadlines pass, and midnight.
     val now by produceState(graph.clock.now()) {
         while (true) {
@@ -91,7 +83,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
     // The task open in its sheet, by id, and the form for a new one: kept through a turn of the phone.
     var sheetFor by rememberSaveable { mutableStateOf<String?>(null) }
     var making by rememberSaveable { mutableStateOf(false) }
-    // A task asked for from elsewhere (its Open on Day or the block screen).
+    // A task asked for from elsewhere (a notification, the widget).
     LaunchedEffect(opening) {
         if (opening != null) {
             sheetFor = opening
@@ -99,9 +91,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
         }
     }
     val byId = state.tasks.associateBy { it.id }
-    // What the plan leaves out, as the plan has it now.
-    val plan = remember(state, settings, now, instructions, calendar) { graph.planning.plan(state, settings, now) }
-    val trouble = trouble(state, runtime, device, now)
+    val trouble = trouble(state, runtime, now)
     val scope = rememberCoroutineScope()
     var said by rememberSaveable { mutableStateOf<String?>(null) }
     // A photo of homework read into tasks (NF-01): the app's, so a turn of the phone or leaving Work loses nothing.
@@ -116,23 +106,17 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
     var readingFrom by rememberSaveable { mutableStateOf(false) }
     // A task a photo of the work is being added to, from the menu, by its id.
     var photoForTask by rememberSaveable { mutableStateOf<String?>(null) }
-    // The screen's camera, for a photo of the work from a task's sheet (UI-09); what it said, about which task.
-    var saidAbout by rememberSaveable { mutableStateOf<String?>(null) }
-    val photo = rememberPhotoCheck(graph, activity, plan) { taskId, text ->
-        said = text
-        saidAbout = taskId
-    }
     // By due date or by subject, from every source or one (UI-10): kept through a turn of the phone.
     var bySubject by rememberSaveable { mutableStateOf(false) }
     var only by rememberSaveable { mutableStateOf<String?>(null) }
     // The due-date sections open; what's not for now folded, till you say otherwise.
-    var folded by rememberSaveable { mutableStateOf(listOf(FINISHED, NOT_TASKS, SOURCES, NOT_PLANNED)) }
+    var folded by rememberSaveable { mutableStateOf(listOf(FINISHED, NOT_TASKS, SOURCES)) }
     val toggle = { key: String -> folded = if (key in folded) folded - key else folded + key }
     Box(Modifier.fillMaxSize()) {
         // Room at the foot for both buttons (the chat's over New task), so the last row scrolls clear.
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 200.dp)) {
-            item(key = "hint") { Hint(graph, "work", "Work is what: every task, by when it's due or by subject. Day is when: today's slots, on the first tab.") }
-            // Claude's key stopped working while it's on, and what else makes the plan less than all there is (IMP-P1-007).
+            item(key = "hint") { Hint(graph, "work", "Work is every task, by when it's due or by subject.") }
+            // Claude's key stopped working while it's on, and what else makes the list less than all there is (IMP-P1-007).
             model.aiUsage.keyProblem?.takeIf { settings.aiEnabled && settings.aiKeyActive }?.let { problem ->
                 item(key = "key") { KeyProblemCard(problem) { activity.startActivity(Intent(activity, SetupActivity::class.java)) } }
             }
@@ -141,7 +125,6 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
                     TroubleCard(
                         trouble,
                         onSetup = { activity.startActivity(Intent(activity, SetupActivity::class.java)) },
-                        onProtection = { activity.startActivity(Intent(activity, ProtectionActivity::class.java)) },
                         onTeams = { scope.launch { said = graph.sync.requestTeamsSync() ?: "The Teams widget is syncing Teams" } },
                         onTimetable = { keep -> graph.scope.launch { graph.act(AnswerTimetable(keep)) } },
                     )
@@ -189,20 +172,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
                     }
                 }
             }
-            // Open work the plan leaves out, each with why (IMP-P1-002): folded, as it isn't for now.
-            // Each fold of one source's too, where one is chosen.
-            val unplanned = plan.unplanned.filter { gap -> only == null || byId[gap.taskId]?.source?.name == only }
-            if (unplanned.isNotEmpty()) {
-                val expanded = NOT_PLANNED !in folded
-                item(key = NOT_PLANNED) { FoldingHeading("Not planned", expanded, { toggle(NOT_PLANNED) }, summary = "${unplanned.size}", detail = "Open work left out of the plan, and why") }
-                if (expanded) {
-                    val lastDay = plan.buckets.lastOrNull()?.date ?: plan.today
-                    itemsIndexed(unplanned, key = { _, it -> "unplanned-${it.taskId}-${it.reason}" }) { index, gap ->
-                        UnplannedTile(gap, index, unplanned.size, lastDay, plan.now, zone) { sheetFor = gap.taskId }
-                    }
-                }
-            }
-            // Tasks you've said aren't, or are the same work as another (DX-15): kept, off the plan, and
+            // Tasks you've said aren't, or are the same work as another (DX-15): kept, off the list, and
             // here to check (taken back in Ask Claude).
             val notTasks = state.tasks.filter { it.isOpen && (it.mine.notATask != null || it.mine.sameAs?.value != null) && (only == null || it.source.name == only) }.sortedWith(compareBy(nullsLast()) { it.dueAt })
             if (notTasks.isNotEmpty()) {
@@ -240,7 +210,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
             // Or photograph it (NF-01), once Claude is on to read it.
             if (settings.aiEnabled && settings.aiKeyActive) {
                 SmallFloatingActionButton(onClick = { if (!reading) cameraMenu = true }) {
-                    Icon(painterResource(R.drawable.ic_camera), contentDescription = "A photo: new tasks, a check, or a task's")
+                    Icon(painterResource(R.drawable.ic_camera), contentDescription = "A photo: new tasks, or a task's")
                 }
             }
             ExtendedFloatingActionButton(
@@ -251,7 +221,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
         }
     }
     if (cameraMenu) {
-        CameraMenu(graph, plan, state.tasks, now, photo, onNewTasks = {
+        CameraMenu(graph, state.tasks, onNewTasks = {
             cameraMenu = false
             readingFrom = true
         }, onTask = { id ->
@@ -269,13 +239,12 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
         }, onDismiss = { readingFrom = false })
     }
     photoForTask?.let { id -> TaskPhoto(graph, activity, id, say = { said = it }) { photoForTask = null } }
-    sheetFor?.let { id -> TaskSheetHost(graph, activity, id, plan, photo, said.takeIf { saidAbout == id }) { sheetFor = null } }
+    sheetFor?.let { id -> TaskSheetHost(graph, activity, id) { sheetFor = null } }
     if (making) OwnTaskForm(graph, editing = null) { making = false }
     photoReading?.takeIf { !it.busy }?.let { p -> p.reading?.let { got -> p.jpeg?.let { jpeg -> PhotoTasksSheet(graph, got, jpeg) { graph.photos.photoReading.value = null } } } }
 }
 
 private const val FINISHED = "finished"
-private const val NOT_PLANNED = "not-planned"
 private const val NOT_TASKS = "not-tasks"
 private const val SOURCES = "sources"
 

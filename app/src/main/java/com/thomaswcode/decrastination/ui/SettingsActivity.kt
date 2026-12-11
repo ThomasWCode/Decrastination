@@ -69,9 +69,6 @@ import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.learn.AnkiProgress
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
-import com.thomaswcode.decrastination.learn.SummaryEmail
-import com.thomaswcode.decrastination.protect.ProtectionPanel
-import com.thomaswcode.decrastination.protect.SettingsChanges
 import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import java.time.Instant
 import java.time.ZoneId
@@ -82,11 +79,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Everything you can change: hours, Teams, planning, Anki, what's blocked, and
- * Claude. Saved through [com.thomaswcode.decrastination.protect.Protection.changeSettings], so once protection is armed a change that
- * loosens blocking waits its 24 hours and shows here until it applies.
- */
+/** Everything you can change: quiet hours, Teams, Anki, what's blocked, Felix and Claude. Saved at once. */
 class SettingsActivity : ComponentActivity() {
     companion object {
         /** The page to open at, by its key (6.10.0). */
@@ -108,10 +101,8 @@ class SettingsActivity : ComponentActivity() {
         val saved by graph.settings.state.collectAsStateWithLifecycle()
         val runtime by graph.runtime.state.collectAsStateWithLifecycle()
         val model by graph.stores.model.state.collectAsStateWithLifecycle()
-        val protection by graph.stores.protection.state.collectAsStateWithLifecycle()
         val learning by graph.stores.learning.state.collectAsStateWithLifecycle()
-        // What's been asked for, waiting changes included: setting one back cancels it.
-        val asked = SettingsChanges.requested(saved, protection.pending)
+        val asked = saved
         // Your edits over what the screen showed as you began, each field as typed, which don't parse,
         // the page open and the apps' search ([SettingsScreenState]): kept through the screen being
         // made again, a turn of the phone (BUG-P2-013, BUG-P2-027).
@@ -132,11 +123,6 @@ class SettingsActivity : ComponentActivity() {
         // A change made elsewhere meanwhile shows at once, your edits laid over it ([SettingsScreenState.shown]).
         LaunchedEffect(asked) { screen.shown(asked) }
         val form = Form(raw, typed = screen::typed, valid = screen::valid)
-        // What a field does, under it, as the draft has it (UI-13).
-        val schoolCalendar by graph.school.state.collectAsStateWithLifecycle()
-        val tasksState by graph.tasks.state.collectAsStateWithLifecycle()
-        val today = Instant.ofEpochMilli(graph.clock.now()).atZone(graph.clock.zone()).toLocalDate()
-        val effect: @Composable (String) -> Unit = { field -> SettingsEffects.line(field, draft, tasksState.timetable, schoolCalendar, today)?.let { Note(it) } }
 
         // The list's place, kept while a page is open, and each page's own from its top: one scroll for both put the list
         // back at its top on the way back from a page, as a short page's scroll is.
@@ -153,7 +139,7 @@ class SettingsActivity : ComponentActivity() {
                         enabled = screen.canSave,
                         onClick = {
                             // The reminders' alarms, at their new times.
-                            scope.launch { screen.save(graph.protection, { graph.act(ChangeSettings(it)) }) { DailyAlarms.schedule(this@SettingsActivity) } }
+                            scope.launch { screen.save({ graph.act(ChangeSettings(it)) }, { graph.settings.value }) { DailyAlarms.schedule(this@SettingsActivity) } }
                         },
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text("Save") }
@@ -163,21 +149,12 @@ class SettingsActivity : ComponentActivity() {
             // Room under the last row for Felix's button.
             LazyColumn(Modifier.padding(padding).fillMaxSize(), state = if (section == null) listPlace else pagePlace, contentPadding = PaddingValues(bottom = FELIX_ROOM)) {
                 when (section) {
-                    // Its pages (UI-18), and what's waiting its hours, whichever page it's on.
+                    // Its pages (UI-18).
                     null -> {
                         itemsIndexed(PAGES, key = { _, it -> it.key }) { index, page ->
                             ListTile(index, PAGES.size, onClick = { section = page.key }) {
                                 Text(page.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
                                 Text(page.says, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        if (protection.pending.isNotEmpty()) {
-                            item { Section("Waiting (protection is armed)") }
-                            items(protection.pending, key = { it.id }) { change ->
-                                Note(
-                                    "${change.description}: applies about ${Format.at(change.applyAt, graph.clock.now(), graph.clock.zone())}, and is shown on its page as if it had. " +
-                                        "Set it back and save to cancel it; a parent code under Blocking and protection applies it now.",
-                                )
                             }
                         }
                     }
@@ -211,40 +188,15 @@ class SettingsActivity : ComponentActivity() {
                     }
 
                     HOURS -> item {
-                        WindowField("School days: work", draft.weekdayHours, "weekdayHours", form) { draft = draft.copy(weekdayHours = it) }
-                        effect("weekdayHours")
-                        WindowField("Weekends: work", draft.weekendHours, "weekendHours", form) { draft = draft.copy(weekendHours = it) }
-                        effect("weekendHours")
-                        WindowField("Quiet hours (nothing blocked)", draft.quietHours, "quietHours", form, overnight = true) { draft = draft.copy(quietHours = it) }
-                        TimeField("School days: blocking from", draft.weekdayBlockFromMin, "weekdayBlockFromMin", form) { draft = draft.copy(weekdayBlockFromMin = it) }
-                        TimeField("Weekends and days off: blocking from", draft.weekendBlockFromMin, "weekendBlockFromMin", form) { draft = draft.copy(weekendBlockFromMin = it) }
+                        WindowField("Quiet hours", draft.quietHours, "quietHours", form, overnight = true) { draft = draft.copy(quietHours = it) }
+                        Note("Felix keeps quiet in them, and the app's notifications wait till they're over.")
                     }
 
                     // Days with no school and half-days (PL-16): saved as they're added or deleted.
                     SCHOOL -> item { SchoolSection(graph) }
 
-                    PLANNING -> item {
-                        NumberField("Work cut into pieces of (minutes)", draft.boxMin, SettingsLimits.BOX_MIN, "boxMin", form) { draft = draft.copy(boxMin = it) }
-                        effect("boxMin")
-                        NumberField("Finish this many days before a deadline", draft.marginDays, SettingsLimits.MARGIN_DAYS, "marginDays", form) { draft = draft.copy(marginDays = it) }
-                        effect("marginDays")
-                        NumberField("Days given to undated work", draft.softDeadlineDays, SettingsLimits.SOFT_DEADLINE_DAYS, "softDeadlineDays", form) { draft = draft.copy(softDeadlineDays = it) }
-                        NumberField("Undated work a day, at most (minutes)", draft.softMinPerDay, SettingsLimits.SOFT_MIN_PER_DAY, "softMinPerDay", form) { draft = draft.copy(softMinPerDay = it) }
-                        effect("softMinPerDay")
-                        NumberField("Minutes of work for one of free time", draft.workMinPerFreeMin, SettingsLimits.WORK_MIN_PER_FREE_MIN, "workMinPerFreeMin", form) { draft = draft.copy(workMinPerFreeMin = it) }
-                        effect("workMinPerFreeMin")
-                        NumberField("Pieces this long earn with a photo (minutes)", draft.photoFromMin, SettingsLimits.PHOTO_FROM_MIN, "photoFromMin", form) { draft = draft.copy(photoFromMin = it) }
-                        effect("photoFromMin")
-                        NumberField("A day with nothing to do: free minutes", draft.freeAllowanceMin, SettingsLimits.FREE_ALLOWANCE_MIN, "freeAllowanceMin", form) { draft = draft.copy(freeAllowanceMin = it) }
-                        effect("freeAllowanceMin")
-                        NumberField("Outside breaks on a free day", draft.outsideBreaks, SettingsLimits.OUTSIDE_BREAKS, "outsideBreaks", form) { draft = draft.copy(outsideBreaks = it) }
-                        NumberField("Each outside break (minutes)", draft.outsideBreakMin, SettingsLimits.OUTSIDE_BREAK_MIN, "outsideBreakMin", form) { draft = draft.copy(outsideBreakMin = it) }
-                        effect("outsideBreaks")
-                    }
-
-                    // What the Protection page has (arming, what's in place, the parent code), and what's blocked.
+                    // What's blocked.
                     BLOCKING -> {
-                        item { ProtectionPanel(graph, this@SettingsActivity) }
                         item { Section("Blocked sites") }
                         item {
                             OutlinedTextField(
@@ -289,7 +241,6 @@ class SettingsActivity : ComponentActivity() {
                         item {
                             TextField("His name", draft.felixName, SettingsLimits.MAX_NAME, "felixName", form) { draft = draft.copy(felixName = it) }
                             TextField("Who he is", draft.felixLine, SettingsLimits.MAX_FELIX_LINE, "felixLine", form) { draft = draft.copy(felixLine = it) }
-                            NumberField("He asks this far into a slot with nothing done (minutes)", draft.felixGraceMin, SettingsLimits.FELIX_GRACE_MIN, "felixGraceMin", form) { draft = draft.copy(felixGraceMin = it) }
                             NumberField("He checks again after, if he doesn't say (minutes)", draft.felixDefaultCheckMin, SettingsLimits.FELIX_CHECK_MIN, "felixDefaultCheckMin", form) { draft = draft.copy(felixDefaultCheckMin = it) }
                             SwitchRow("He searches the web when a message needs it (about 5¢ a search)", draft.felixSearches) { draft = draft.copy(felixSearches = it) }
                         }
@@ -365,18 +316,7 @@ class SettingsActivity : ComponentActivity() {
                         TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin", form) { draft = draft.copy(briefingWeekdayMin = it) }
                         TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin", form) { draft = draft.copy(briefingWeekendMin = it) }
                         TimeField("Sunday check-in", draft.checkInMin, "checkInMin", form) { draft = draft.copy(checkInMin = it) }
-                        Note("The week's review follows the check-in an hour and a half later, answered or not. Those held back by quiet hours or the day's four go with the next briefing.")
-                        // The weekly summary for home (NF-02): where it goes, and this week's to send now.
-                        OptionalTextField("Weekly summary goes to (an email address, or none)", draft.summaryEmail, SUMMARY_EMAIL_MAX, "summaryEmail", form) { draft = draft.copy(summaryEmail = it) }
-                        val latest = graph.log.value.reviews.filter { it.summary != null }.maxByOrNull { it.at }
-                        val summary = latest?.summary
-                        val week = latest?.week
-                        if (summary != null && week != null) {
-                            val context = LocalContext.current
-                            TextButton(onClick = { runCatching { context.startActivity(SummaryEmail.email(draft.summaryEmail, week, summary)) } }) { Text("Send this week's summary") }
-                        } else {
-                            Note("The summary is written after each Sunday's review, while Claude is on.")
-                        }
+                        Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by quiet hours or the day's four go with the next briefing.")
                     }
 
                     // This phone's pairing, as Setup has it.
@@ -414,7 +354,6 @@ private data class Page(val key: String, val title: String, val says: String)
 private const val ABOUT = "about"
 private const val HOURS = "hours"
 private const val SCHOOL = "school"
-private const val PLANNING = "planning"
 private const val BLOCKING = "blocking"
 private const val FELIX = "felix"
 private const val CLAUDE = "claude"
@@ -426,20 +365,16 @@ private const val BACKUP = "backup"
 private const val RESET = "reset"
 private const val STORAGE = "storage"
 
-/** The most of an email address the summary goes to (NF-02). */
-private const val SUMMARY_EMAIL_MAX = 120
-
-/** Its pages, every control of the old Setup, Settings and Protection pages on one of them (UI-18). */
+/** Its pages, every control of the old Setup and Settings pages on one of them (UI-18). */
 private val PAGES = listOf(
     Page(ABOUT, "About you", "Your year, your subjects, and what Claude should know"),
-    Page(HOURS, "Hours and windows", "When you work, quiet hours, and when blocking starts"),
+    Page(HOURS, "Quiet hours", "When Felix and the app keep quiet"),
     Page(SCHOOL, "School", "Days with no school, and half-days"),
-    Page(PLANNING, "Planning", "Pieces, margins, undated work and free time"),
-    Page(BLOCKING, "Blocking and protection", "What's blocked, arming, and the parent code"),
+    Page(BLOCKING, "Blocking", "The apps, sites and browsers that are blocked"),
     Page(FELIX, "Felix", "His name, when he asks, and what he remembers"),
     Page(CLAUDE, "Claude", "Its key, its cap, how hard it thinks, and this month's cost"),
     Page(SOURCES, "Sources", "Teams, Power Planner, AnkiDroid and Gmail"),
-    Page(CALENDAR, "Calendar", "The calendars read, and the one your plan's written to"),
+    Page(CALENDAR, "Calendar", "The calendars read, and the one the app's events go in"),
     Page(NOTIFICATIONS, "Notifications", "The morning briefing and Sunday's check-in"),
     Page(WEBSITE, "The website", "This phone paired with it, and when it last sent"),
     Page(BACKUP, "Backup", "The settings, the log and what's learned, saved or restored"),
@@ -537,7 +472,7 @@ private fun PickedField(label: String, shown: String, modifier: Modifier = Modif
 @Composable
 private fun TimeField(label: String, minuteOfDay: Int, key: String, @Suppress("UNUSED_PARAMETER") form: Form, onChange: (Int) -> Unit) {
     var picking by rememberSaveable(key) { mutableStateOf(false) }
-    PickedField(label, SettingsChanges.clock(minuteOfDay)) { picking = true }
+    PickedField(label, Format.clock(minuteOfDay)) { picking = true }
     if (picking) TimeDialog(label, minuteOfDay, onClose = { picking = false }) { onChange(it); picking = false }
 }
 
@@ -553,8 +488,8 @@ private fun WindowField(label: String, window: Window, key: String, @Suppress("U
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
         Text(label, style = MaterialTheme.typography.bodyMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PickedField("From", SettingsChanges.clock(window.startMin), Modifier.weight(1f)) { picking = true }
-            PickedField("To", SettingsChanges.clock(window.endMin), Modifier.weight(1f)) { picking = false }
+            PickedField("From", Format.clock(window.startMin), Modifier.weight(1f)) { picking = true }
+            PickedField("To", Format.clock(window.endMin), Modifier.weight(1f)) { picking = false }
         }
         Text(
             problem ?: Format.minutes(window.minutes),

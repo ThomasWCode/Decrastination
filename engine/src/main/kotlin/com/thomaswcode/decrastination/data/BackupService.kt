@@ -18,7 +18,6 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.learn.Calibrator
-import com.thomaswcode.decrastination.protect.SettingsChanges
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -123,9 +122,7 @@ class BackupService(
         Backup(
             exportedAt = clock.now(),
             versionName = versionName,
-            // As asked for: a change still waiting its delay is in it, and restored goes through
-            // the same wait (or, restored here, keeps waiting) rather than being lost.
-            settings = SettingsChanges.requested(stores.settings.value, stores.protection.value.pending),
+            settings = stores.settings.value,
             log = stores.log.value,
             calibration = stores.learning.value.calibration,
             eventAnswers = eventAnswers(),
@@ -136,8 +133,6 @@ class BackupService(
             ownTasks = stores.tasks.value.tasks.filter { it.source == Source.Own },
             school = stores.school.value,
             memory = stores.memory.value,
-            slots = stores.session.value.slots,
-            checkNotes = stores.session.value.notes,
             chat = stores.chat.value,
             archive = stores.chatArchive.value,
             felixStore = stores.felix.value,
@@ -188,7 +183,7 @@ class BackupService(
      * once armed one that loosens blocking waits; the instructions as applying each here would go
      * ([restoreInstructions]); the log, the calibration and the calendar answers armed or not. They
      * were kept back while armed, as an edited file could teach the planner to plan less; but the
-     * plan is yours to change at once now (D-46), and free time is earned in a ledger no backup holds.
+     * plan is yours to change at once now (D-1), and free time is earned in a ledger no backup holds.
      * A backup of an older shape is brought to this build's first ([Backups.decode]).
      */
     suspend fun importBackup(text: String): String {
@@ -269,30 +264,20 @@ class BackupService(
             if (unclear > 0) add("$unclear left unapplied under Your changes in Felix's chat, as ${if (unclear == 1) "it" else "they"} would have tasks wait for each other in a circle")
             if (asTheyWere > 0) add("$asTheyWere not in use back as ${if (asTheyWere == 1) "it was" else "they were"} under Your changes in Felix's chat")
         }.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = " ", postfix = ".") ?: ""
-        // Today's slots, restored the same day (AR-07); what photo checks saw, with what was seen here (6.4.0).
-        val today = Instant.ofEpochMilli(clock.now()).atZone(clock.zone()).toLocalDate().toString()
-        stores.replace(stores.session) { s ->
-            s.copy(
-                slots = if (backup.slots.date == today && s.slots.on(LocalDate.parse(today)).let { it.previous.isEmpty() && it.missed.isEmpty() }) backup.slots else s.slots,
-                notes = Backups.mergedNotes(s.notes, backup.checkNotes),
-            )
-        }
         // This month's spend on Claude, armed or not: it can only rise, so the cap isn't given again.
         val month = AiUsage.monthOf(clock.now(), clock.zone())
         stores.replace(stores.model) { it.copy(aiUsage = Backups.mergeUsage(it.aiUsage, backup.aiUsage, month)) }
         // The reminders' alarms at the restored times, as a save in Settings sets them.
         schedule()
-        val waiting = stores.protection.value.pending.size
-        val waits = if (waiting > 0) " $waiting change${if (waiting == 1) " that loosens blocking waits" else "s that loosen blocking wait"} ${stores.settings.value.loosenDelayHours} hours." else ""
         stores.replace(stores.log) { Backups.mergeLog(it, backup.log, clock.now()) }
         // Your answers on this phone win over the backup's.
         // One from before 1.8.0 under its rule now, as at a start, from the log as merged.
         val calibration = Calibrator.upgraded(backup.calibration, stores.log.value.completions) ?: backup.calibration
         stores.replace(stores.learning) { it.copy(calibration = calibration) }
         answersBack(backup.eventAnswers)
-        // Read with the restored answers, and today's record made again, as an answer given here does.
+        // Read with the restored answers, as an answer given here does.
         scope.launch { reread() }
-        return "$RESTORED the settings, ${backup.log.completions.size} completions and ${backup.log.slots.size} slots, what the app had learned, and your calendar answers.$waits$told"
+        return "$RESTORED the settings, ${backup.log.completions.size} completions, what the app had learned, and your calendar answers.$told"
     }
 
     /**
@@ -317,7 +302,7 @@ class BackupService(
      * A backup's instructions ([backed]) taken in: those in use in the order they were applied, each as
      * applying it here would go: one already here is left as it is; one that would have tasks wait
      * for each other in a circle with those here comes back unclear, saying so. The rest are
-     * applied, due dates too (yours to change, D-46). Those not in use (a reset's copy holds them)
+     * applied, due dates too (yours to change, D-1). Those not in use (a reset's copy holds them)
      * come back as they were. Says how many were applied, how many came back unclear for a circle,
      * and how many came back as they were.
      */
@@ -398,8 +383,6 @@ class BackupService(
             // His notification too, a check-in's question among them: nothing's left to answer it.
             cancelFelix()
         }
-        // What photo checks saw (6.4.0), as everything learned goes, and the pages kept with tasks (6.5.0), which no copy holds.
-        if (all) stores.replace(stores.session) { s -> s.copy(notes = whole.checkNotes.mapTo(HashSet()) { it.id }.let { copied -> s.notes.filterNot { it.id in copied } }, pages = emptyList()) }
         if (all || what == Reset.Instructions) {
             val copied = whole.instructions.mapTo(HashSet()) { it.id }
             stores.replace(stores.instructions) { i -> InstructionState(instructions = i.instructions.filterNot { it.id in copied }) }

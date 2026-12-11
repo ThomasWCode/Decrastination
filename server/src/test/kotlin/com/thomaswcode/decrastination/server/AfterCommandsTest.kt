@@ -2,27 +2,16 @@ package com.thomaswcode.decrastination.server
 
 import com.sun.net.httpserver.HttpServer
 import com.thomaswcode.decrastination.core.About
-import com.thomaswcode.decrastination.core.Change
-import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.data.SecretCipher
-import com.thomaswcode.decrastination.learn.DayChunk
-import com.thomaswcode.decrastination.learn.DayRecord
-import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
-import com.thomaswcode.decrastination.sync.protocol.Command
-import com.thomaswcode.decrastination.sync.protocol.CommandBatch
-import com.thomaswcode.decrastination.sync.protocol.Outcome
-import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
-import java.time.Instant
 import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
@@ -30,7 +19,6 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -172,36 +160,4 @@ class AfterCommandsTest {
         reachesClaude()
     }
 
-    @Test
-    fun `a change of yours laid on the server makes today's record again, as the phone's does`() = runBlocking {
-        graph.stores.settings.update { it.copy(aiEnabled = false) }
-        val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(graph.clock.zone()).toLocalDate()
-        // The morning's record, holding a piece that's neither done, worked nor in today's plan any more.
-        graph.stores.log.update { it.copy(days = listOf(DayRecord(today.toString(), 30, listOf(DayChunk("gone", 30))))) }
-        val saved = graph.applier.apply(CommandBatch(listOf(Command("c-1", System.currentTimeMillis(), SaveOwnTask("s-essay", OwnTask(title = "Essay", minutes = 30))))), Client.WEBSITE).single()
-        assertEquals(Outcome.APPLIED, saved.state)
-        val essay = graph.stores.tasks.value.tasks.single { it.title == "Essay" }
-        val change = Change(ChangeType.OnDay, taskId = essay.id, date = today.plusDays(1).toString())
-        assertEquals(Outcome.APPLIED, graph.applier.apply(CommandBatch(listOf(Command("c-2", System.currentTimeMillis(), AddOwnChange("i-1", "Tomorrow", About(taskId = essay.id, taskTitle = essay.title), change)))), Client.WEBSITE).single().state)
-        val record = graph.stores.log.value.days.single { it.date == today.toString() }
-        assertTrue(record.chunks.none { it.taskId == "gone" }, "today's record is made again from the plan as it now is")
-    }
-
-    @Test
-    fun `a backup taken in on the server makes today's record again, as the phone's Import does`() = runBlocking {
-        graph.stores.settings.update { it.copy(aiEnabled = false) }
-        val backup = assertNotNull(graph.backup())
-        val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(graph.clock.zone()).toLocalDate().toString()
-        graph.stores.log.update { it.copy(days = listOf(DayRecord(today, 30, listOf(DayChunk("gone", 30))))) }
-        assertTrue("Restored" in graph.importBackup(backup))
-        withTimeout(5_000) { while (graph.stores.log.value.days.single { it.date == today }.chunks.any { it.taskId == "gone" }) delay(20) }
-    }
-
-    @Test
-    fun `a day with nothing to do gets its free time from the server's minute, as the phone's tick gives it`() = runBlocking {
-        graph.stores.settings.update { it.copy(freeAllowanceMin = 20, aiEnabled = false) }
-        graph.jobs.tick()
-        val today = Instant.ofEpochMilli(System.currentTimeMillis()).atZone(graph.clock.zone()).toLocalDate()
-        assertEquals(today.toString(), graph.stores.session.value.credit.on(today).allowanceOn)
-    }
 }

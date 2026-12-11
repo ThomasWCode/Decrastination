@@ -8,6 +8,7 @@ import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.Due
 import com.thomaswcode.decrastination.core.DueKind
 import com.thomaswcode.decrastination.core.FelixAnswer
+import com.thomaswcode.decrastination.core.FelixQuestion
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Note
@@ -64,8 +65,8 @@ class NotesAndRemindersTest {
     )
 
     /** A Remind change (Q13: B), as his answer gives one. */
-    private fun reminder(id: String = "", text: String = "call gran", time: String = "", taskId: String = "", whenIs: String = "at") =
-        """{"type":"Remind","taskId":"$taskId","afterTaskId":"$id","eventKey":"$whenIs","eventTime":"","minutes":-1,"date":"","endDate":"","weekday":"","time":"$time","endTime":"","title":"$text","steps":[],"paced":false}"""
+    private fun reminder(id: String = "", text: String = "call gran", time: String = "", taskId: String = "", whenIs: String = "at", minutesBefore: Int = -1) =
+        """{"type":"Remind","taskId":"$taskId","afterTaskId":"$id","eventKey":"$whenIs","eventTime":"","minutes":$minutesBefore,"date":"","endDate":"","weekday":"","time":"$time","endTime":"","title":"$text","steps":[],"paced":false}"""
 
     /** A Note change on [taskId]. */
     private fun note(taskId: String, text: String) =
@@ -230,7 +231,7 @@ class NotesAndRemindersTest {
     @Test
     fun `one whose task closes before it comes is let go, said in a note of his, and never sent`() = runBlocking {
         stores.tasks.update { it.copy(tasks = listOf(sheet.copy(status = Status.Done, doneAt = now))) }
-        stores.felix.update { it.copy(reminders = listOf(Reminder("r-form", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.SlotStart, now - 10 * MIN)))) }
+        stores.felix.update { it.copy(reminders = listOf(Reminder("r-form", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.BeforeDue, minutesBefore = 60)))) }
         felix.looks.sweepReminders(now)
         val note = stores.chat.value.messages.single { it.kind == MessageKind.Note }
         assertEquals(FelixWords.letGo("bring the form", "Forces worksheet", "is done"), note.text)
@@ -245,32 +246,25 @@ class NotesAndRemindersTest {
     }
 
     @Test
-    fun `a slot's reminder goes by the plan just made, not the one kept for the minute, and one on an event is let go`() = runBlocking {
-        // Claude off: which plan it goes by is what's asked here, not whose words.
+    fun `one before its task's due goes that long before, and one whose task has no due date is let go`() = runBlocking {
+        // Claude off: when it goes is what's asked here, not whose words.
         stores.settings.update { it.copy(aiEnabled = false) }
-        stores.tasks.update { it.copy(tasks = listOf(sheet)) }
-        stores.felix.update { it.copy(reminders = listOf(Reminder("r-form", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.SlotStart, now - 10 * MIN)))) }
-        val kept = felix.planning.plan(now = now)
-        val slots = kept.buckets.flatMap { it.slots }.filter { it.chunk?.taskId == sheet.id }
-        assertTrue(slots.isNotEmpty() && slots.all { it.start > now })
+        stores.tasks.update { it.copy(tasks = listOf(sheet.copy(dueAt = now + 60 * MIN))) }
+        stores.felix.update { it.copy(reminders = listOf(Reminder("r-form", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.BeforeDue, minutesBefore = 61)))) }
         felix.looks.sweepReminders(now)
-        assertTrue(stores.chat.value.messages.none { it.kind == MessageKind.Reminder })
-        // A plan made of what the minute's isn't kept by (your pace, say), its slot for the sheet begun a minute ago.
-        val made = kept.copy(buckets = kept.buckets.map { b -> b.copy(slots = b.slots.map { s -> if (s.chunk?.taskId == sheet.id) s.copy(start = now - MIN) else s }) })
-        felix.looks.sweepReminders(now, made)
         assertEquals("reminder-r-form-${now - MIN}", stores.chat.value.messages.single { it.kind == MessageKind.Reminder }.id)
-        // On an event, which never has a slot of work, it's let go, and said why.
-        stores.tasks.update { it.copy(tasks = listOf(sheet.copy(kind = Kind.Event))) }
-        stores.felix.update { it.copy(reminders = it.reminders + Reminder("r-pen", "bring a pen", now, By.Felix, sheet.id, Due(DueKind.SlotStart, now))) }
+        // On a task with no due date, which has nothing to go before, it's let go, and said why.
+        stores.tasks.update { it.copy(tasks = listOf(sheet.copy(dueAt = null))) }
+        stores.felix.update { it.copy(reminders = it.reminders + Reminder("r-pen", "bring a pen", now, By.Felix, sheet.id, Due(DueKind.BeforeDue, minutesBefore = 30))) }
         felix.looks.sweepReminders(now + MIN)
         assertNotNull(stores.felix.value.reminders.single { it.id == "r-pen" }.letGoAt)
-        assertEquals(FelixWords.letGo("bring a pen", "Forces worksheet", "is an event, with no slots of work"), stores.chat.value.messages.single { it.kind == MessageKind.Note }.text)
+        assertEquals(FelixWords.letGo("bring a pen", "Forces worksheet", "has no due date now"), stores.chat.value.messages.single { it.kind == MessageKind.Note }.text)
     }
 
     @Test
     fun `one let go is back once its task is open again, said in the let-go's note, and not lost to a tick undone`() = runBlocking {
         stores.tasks.update { it.copy(tasks = listOf(sheet.copy(status = Status.Done, doneAt = now))) }
-        stores.felix.update { it.copy(reminders = listOf(Reminder("r-form", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.SlotStart, now - 10 * MIN)))) }
+        stores.felix.update { it.copy(reminders = listOf(Reminder("r-form", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.BeforeDue, minutesBefore = 60)))) }
         felix.looks.sweepReminders(now)
         assertNotNull(stores.felix.value.reminders.single().letGoAt)
         // The tick undone: open again, it's back, the same note saying so, moved to the end.
@@ -280,7 +274,7 @@ class NotesAndRemindersTest {
         assertTrue(back.letGoAt == null && Reminders.pending(back), back.toString())
         val note = stores.chat.value.messages.single { it.kind == MessageKind.Note }
         assertEquals("letgo-r-form", note.id)
-        assertEquals(FelixWords.back("bring the form", "Forces worksheet", "is on the plan again"), note.text)
+        assertEquals(FelixWords.back("bring the form", "Forces worksheet", "is due again"), note.text)
         // Back once: the next sweep says nothing more.
         felix.looks.sweepReminders(now + 2 * MIN)
         assertEquals(note, stores.chat.value.messages.single { it.kind == MessageKind.Note })
@@ -492,6 +486,8 @@ class NotesAndRemindersTest {
     fun `a reminder whose words can't be asked for at its moment, the call failing, goes in yours`() = runBlocking {
         stores.felix.update { it.copy(reminders = listOf(at("stretch", now))) }
         assertTrue(felix.looks.sweepReminders(now))
+        // Its retries answered at once, not left to the call's two minutes each.
+        felix.failFast()
         felix.server.enqueue(MockResponse().setResponseCode(500))
         felix.looks.remindNow(now)
         assertEquals(FelixWords.reminder("stretch"), stores.chat.value.messages.single { it.kind == MessageKind.Reminder }.text)
@@ -543,23 +539,14 @@ class NotesAndRemindersTest {
     }
 
     @Test
-    fun `his message at a slot's start is told its task's notes and your reminder that came at it, so he doesn't say it twice`() = runBlocking {
-        // Due tomorrow morning, so it's planned this evening.
-        stores.tasks.update { it.copy(tasks = listOf(sheet.copy(dueAt = Fixtures.at("2026-10-21T09:00")))) }
-        val slot = felix.planning.plan().let { it.slotAt(now) ?: it.nextSlot(now) }
-        assertNotNull(slot)
-        assertEquals(sheet.id, slot.chunk?.taskId)
-        stores.felix.update { s ->
-            s.copy(
-                notes = listOf(Note("n1", "show the working", now, By.Felix, taskId = sheet.id)),
-                reminders = listOf(Reminder("r1", "bring the form", now - 10 * MIN, By.Felix, sheet.id, Due(DueKind.SlotStart, now - 10 * MIN), sentAt = slot.start)),
-            )
-        }
-        felix.answers(his("Starting the worksheet? Show the working."))
-        felix.looks.say(FelixPrompts.Reason.SlotStart, now)
+    fun `his question about a task is told its notes, so he doesn't ask what's noted`() = runBlocking {
+        stores.tasks.update { it.copy(tasks = listOf(sheet)) }
+        stores.felix.update { s -> s.copy(notes = listOf(Note("n1", "show the working", now, By.Felix, taskId = sheet.id))) }
+        stores.chat.update { it.copy(felix = it.felix.copy(questions = listOf(FelixQuestion(sheet.id, "Which questions are set?", now)))) }
+        felix.answers(his("Which questions are set?"))
+        felix.looks.check(now)
         val asked = felix.server.takeRequest().body.readUtf8()
         assertTrue("Notes on it: show the working" in asked, asked)
-        assertTrue("Their reminder for this slot, sent at its start, so not to say again: “bring the form”" in asked, asked)
     }
 
     @Test
@@ -609,10 +596,10 @@ class NotesAndRemindersTest {
     }
 
     @Test
-    fun `a slot's reminder whose task is finished while he answers isn't made, and says so`() = runBlocking {
+    fun `a reminder before its task's due whose task is finished while he answers isn't made, and says so`() = runBlocking {
         stores.tasks.update { it.copy(tasks = listOf(sheet)) }
-        felix.answers(answer("I'll remind you when you next sit down to it.", reminders = listOf(reminder(text = "bring the form", taskId = sheet.id, whenIs = "slotStart"))), delayMs = 1_500)
-        assertTrue(conversation.ask("remind me to bring the form when I next do the worksheet"))
+        felix.answers(answer("I'll remind you an hour before it's due.", reminders = listOf(reminder(text = "bring the form", taskId = sheet.id, whenIs = "beforeDue", minutesBefore = 60))), delayMs = 1_500)
+        assertTrue(conversation.ask("remind me to bring the form an hour before the worksheet's due"))
         delay(500)
         stores.tasks.update { s -> s.copy(tasks = s.tasks.map { it.copy(status = Status.Done, doneAt = now) }) }
         felix.settle()

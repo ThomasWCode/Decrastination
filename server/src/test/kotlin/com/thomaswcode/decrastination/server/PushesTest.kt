@@ -7,15 +7,11 @@ import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.ProposalState
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Window
-import com.thomaswcode.decrastination.data.PieceTimer
 import com.thomaswcode.decrastination.data.SecretCipher
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.felix.Outbox
-import com.thomaswcode.decrastination.sync.protocol.Command
-import com.thomaswcode.decrastination.sync.protocol.CommandBatch
-import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import java.io.File
 import java.math.BigInteger
 import java.net.InetSocketAddress
@@ -150,8 +146,8 @@ class PushesTest {
     @Test
     fun `asking again changes what it's told of, and it can stop`() = runBlocking<Unit> {
         asks(laptop, Pushes.FELIX)
-        asks(laptop, Pushes.TIMER, Pushes.SLOTS)
-        assertEquals(setOf(Pushes.TIMER, Pushes.SLOTS), graph.pushes.channels(laptop))
+        asks(laptop, Pushes.TIMER)
+        assertEquals(setOf(Pushes.TIMER), graph.pushes.channels(laptop))
         graph.pushes.forget(laptop)
         assertEquals(emptySet(), graph.pushes.channels(laptop))
     }
@@ -230,7 +226,7 @@ class PushesTest {
     @Test
     fun `his new message goes to a browser, by his name, in his newest words`() = runBlocking<Unit> {
         asks(laptop, Pushes.FELIX)
-        graph.owners.conversation.reviewed("A made-up word on the week")
+        graph.owners.conversation.outbox.send(his("w", "A made-up word on the week", MessageKind.Question))
         waitFor(1)
         val told = message(service.taken.single().second)
         assertEquals(graph.stores.settings.value.felixName, told.title)
@@ -322,7 +318,7 @@ class PushesTest {
         asks(laptop, Pushes.FELIX)
         var before = -1
         db.command {
-            graph.owners.conversation.reviewed("A made-up word on the week")
+            graph.owners.conversation.outbox.send(his("w", "A made-up word on the week", MessageKind.Question))
             delay(200)
             before = service.taken.size
         }
@@ -335,7 +331,7 @@ class PushesTest {
     fun `what a command that fails said is told to nobody, as it's put right or by the next`() = runBlocking<Unit> {
         asks(laptop, Pushes.FELIX)
         val answer = db.commandOr({ graph.stores.chat.reload() }, { "put right" }) {
-            graph.owners.conversation.reviewed("A made-up word on the week")
+            graph.owners.conversation.outbox.send(his("w", "A made-up word on the week", MessageKind.Question))
             error("made up")
         }
         assertEquals("put right", answer)
@@ -352,7 +348,7 @@ class PushesTest {
         assertEquals("His word", message(service.taken.single().second).body)
     }
 
-    private fun timer(now: Long, overMs: Long) = PieceTimer("own:s#-1#1", "own:s", null, null, "Made-up essay", 30, now - 30 * 60_000L - overMs)
+    private fun timer(now: Long, overMs: Long) = TaskTimer("own:s", null, null, "Made-up essay", 30, now - 30 * 60_000L - overMs)
 
     @Test
     fun `a timer's zero is told once, and left unmarked for the phone's own`() = runBlocking<Unit> {
@@ -363,7 +359,7 @@ class PushesTest {
         db.setMeta("pushed", (now - 60_000L).toString())
         graph.pushDue()
         waitFor(1)
-        assertEquals(PushMessage("Time's up: Made-up essay", "30 min on it. Tick it when it's done, or stop the timer.", "/day", Pushes.TIMER), message(service.taken.single().second))
+        assertEquals(PushMessage("Time's up: Made-up essay", "30 min on it. Tick it when it's done, or stop the timer.", "/work", Pushes.TIMER), message(service.taken.single().second))
         graph.pushDue()
         delay(100)
         assertEquals(1, service.taken.size)
@@ -411,18 +407,6 @@ class PushesTest {
         delay(100)
         assertTrue(service.taken.isEmpty())
         assertNotNull(db.meta("pushed"))
-    }
-
-    @Test
-    fun `a slot that's started is told, and one that isn't, or a break, isn't`() = runBlocking<Unit> {
-        graph.applier.apply(CommandBatch(listOf(Command("own", System.currentTimeMillis(), SaveOwnTask("s", OwnTask(title = "Made-up essay", minutes = 30))))), Client.WEBSITE)
-        val plan = graph.planning.plan()
-        val slot = plan.buckets.flatMap { it.slots }.first { it.kind == SlotKind.Work }
-        val told = graph.due(plan, null, slot.start - 1, slot.start)
-        assertEquals(listOf(Pushes.SLOTS), told.map { it.first })
-        assertEquals(PushMessage("Now: Made-up essay", "30 min", "/day", Pushes.SLOTS), told.single().second)
-        assertTrue(graph.due(plan, null, slot.start, slot.start).isEmpty(), "told at the last look")
-        assertTrue(graph.due(plan, null, slot.start - 2, slot.start - 1).isEmpty(), "still to come")
     }
 
     @Test

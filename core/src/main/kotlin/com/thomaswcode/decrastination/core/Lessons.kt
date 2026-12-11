@@ -40,6 +40,9 @@ object Lessons {
      * only the lessons of both weeks); none on a day of no school, nor from a half day's end on. The classes
      * named in [skip] (the study period's) aren't lessons of a subject.
      */
+    /** The timetable's name for a free period (D-8), compared trimmed, whatever its case: not a lesson of a subject. */
+    const val FREE_PERIOD = "Study Period"
+
     fun next(timetable: Timetable, now: Long, zone: ZoneId, school: SchoolCalendar, skip: Set<String> = emptySet()): Map<String, List<LessonAt>> {
         val skipped = skip.map { it.trim().lowercase() }.toSet()
         val wanted = timetable.classes.map { it.name }.filter { it.isNotBlank() && it.trim().lowercase() !in skipped }.toSet()

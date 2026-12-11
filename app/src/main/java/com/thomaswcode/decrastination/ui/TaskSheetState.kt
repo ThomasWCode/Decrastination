@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Source
@@ -17,7 +16,6 @@ import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
 import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.DeleteOwnTask
 import com.thomaswcode.decrastination.sync.protocol.FinishOwnTask
-import com.thomaswcode.decrastination.sync.protocol.LaterToday
 import com.thomaswcode.decrastination.sync.protocol.ReopenOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.TakeBackQuick
@@ -79,17 +77,6 @@ class TaskSheetState(
 
     /** Your quick change of [type] to [task] taken back: what its source says stands again. */
     suspend fun undo(task: TaskItem, type: ChangeType) = commands.act(TakeBackQuick(task.id, type))
-
-    /** [piece] later today (UI-03), at the first free time after it, as it's said; or that today has none. */
-    suspend fun later(piece: Chunk, now: Long, zone: ZoneId) {
-        said = commands.act(LaterToday(piece.key))?.let { "Later today, at ${Format.at(it, now, zone)}: undone in the chat's Your changes" } ?: "No time left today for it"
-    }
-
-    /** [task]'s work on [tomorrow], as a change of yours. */
-    suspend fun tomorrow(task: TaskItem, tomorrow: LocalDate) {
-        commands.act(AddOwnChange(Ids.next(), "Tomorrow", About(taskId = task.id, taskTitle = task.title), Change(ChangeType.OnDay, taskId = task.id, date = tomorrow.toString())))
-        said = "Tomorrow: undone in the chat's Your changes"
-    }
 
     /** [task] not a task, as a change of yours, made on [today]. */
     suspend fun notATask(task: TaskItem, today: LocalDate, zone: ZoneId) {

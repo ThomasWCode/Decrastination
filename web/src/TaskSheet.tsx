@@ -2,8 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api, asking, saying } from "./api";
 import { useLive } from "./live";
 import { moment, NewTask } from "./NewTask";
-import { PhotoCheck, targetKey } from "./PhotoCheck";
-import type { Action, MoveView, OwnTaskFormView, TaskAction, TaskAsk, TaskField } from "./types";
+import type { Action, OwnTaskFormView, TaskAction, TaskAsk, TaskField } from "./types";
 
 /** What a button came to, for the line under them, and what takes it back. */
 interface Said {
@@ -85,44 +84,6 @@ function Field({ field, ask, press, busy }: { field: TaskField; ask: (ask: TaskA
   );
 }
 
-/** Where its next piece can go (UI-04): a day of the fortnight, then this piece at a time, or all of it that day. */
-function Move({ move, ask }: { move: MoveView; ask: (ask: TaskAsk) => void }) {
-  const [date, setDate] = useState<string | null>(null);
-  const [time, setTime] = useState("17:00");
-  const minute = () => {
-    const [hours, minutes] = time.split(":").map(Number);
-    return (hours ?? 0) * 60 + (minutes ?? 0);
-  };
-  return (
-    <div className="move" role="group" aria-label={`Move ${move.piece}`}>
-      <p className="title">Move: {move.piece}</p>
-      <div className="days">
-        {move.days.map((day) => (
-          <button key={day.date} disabled={!day.allowed} aria-pressed={date === day.date} onClick={() => setDate(day.date)}>
-            {day.label}
-          </button>
-        ))}
-      </div>
-      {move.notes.map((note) => (
-        <p className="notes" key={note}>
-          {note}
-        </p>
-      ))}
-      {date ? (
-        <div className="going">
-          <input aria-label="At" type="time" value={time} onChange={(event) => setTime(event.target.value)} />
-          <button className="button" disabled={!time} onClick={() => ask({ kind: "toTime", date, minute: minute() })}>
-            This piece, at that time
-          </button>
-          <button className="action" onClick={() => ask({ kind: "toDay", date })}>
-            All of it, any time that day
-          </button>
-        </div>
-      ) : null}
-    </div>
-  );
-}
-
 /** A task, over the list: what it is, what's planned of it, and what can be done with it, each as the server says (D-137). */
 export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormView | null; close: () => void }) {
   const load = useCallback(() => api.task(id), [id]);
@@ -131,7 +92,6 @@ export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormVi
   const [asked, setAsked] = useState<TaskAction | null>(null);
   const [note, setNote] = useState("");
   const [editing, setEditing] = useState(false);
-  const [moving, setMoving] = useState(false);
   const [busy, setBusy] = useState(false);
 
   // The keyboard's taken into the sheet as it opens, as it's last in the page, after all the work, and given
@@ -164,7 +124,6 @@ export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormVi
     });
   };
   const ask = (made: TaskAsk, undo: Action | null = null) => {
-    setMoving(false);
     going(asking(id, made).then(({ done, said: words }) => ({ text: words ?? null, bad: !done, undo: done ? undo : null })));
   };
   const act = (action: Action, undo: Action | null = null) => {
@@ -206,22 +165,12 @@ export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormVi
               <Field key={field.kind} field={field} ask={ask} press={ifSure} busy={busy} />
             ))}
           </div>
-          {task.next ? <p className="next">{task.next}</p> : null}
           <div className="actions" role="group" aria-label="Do">
-            {task.actions.map((action) =>
-              action.check ? (
-                <PhotoCheck key={targetKey(action.check)} target={action.check} disabled={busy} said={(text, bad) => setSaid({ text, bad, undo: null })} onBusy={setBusy} />
-              ) : (
-                <button key={action.label} className="action" disabled={busy} onClick={() => ifSure(action)}>
-                  {action.label}
-                </button>
-              ),
-            )}
-            {task.move ? (
-              <button className="action" aria-expanded={moving} onClick={() => setMoving(!moving)}>
-                Move
+            {task.actions.map((action) => (
+              <button key={action.label} className="action" disabled={busy} onClick={() => ifSure(action)}>
+                {action.label}
               </button>
-            ) : null}
+            ))}
             {task.edit && form ? (
               <button className="action" onClick={() => setEditing(true)}>
                 Edit
@@ -229,7 +178,6 @@ export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormVi
             ) : null}
           </div>
           {task.where ? <p className="line">{task.where}</p> : null}
-          {moving && task.move ? <Move move={task.move} ask={ask} /> : null}
           {editing && task.edit && form ? <NewTask form={form} edit={task.edit} close={() => setEditing(false)} /> : null}
           {asked ? <Asking asked={asked} go={() => press(asked)} cancel={() => setAsked(null)} /> : null}
           {said ? (
@@ -260,26 +208,6 @@ export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormVi
                       </button>
                     ) : null}
                   </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-          {task.planned.length > 0 ? (
-            <section>
-              <h3>In the plan</h3>
-              <ul>
-                {task.planned.map((line) => (
-                  <li key={line}>{line}</li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-          {task.shown && task.shown.length > 0 ? (
-            <section>
-              <h3>Shown so far</h3>
-              <ul>
-                {task.shown.map((line) => (
-                  <li key={line}>{line}</li>
                 ))}
               </ul>
             </section>

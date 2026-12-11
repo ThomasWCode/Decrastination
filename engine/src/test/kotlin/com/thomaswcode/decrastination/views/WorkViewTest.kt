@@ -3,16 +3,13 @@ package com.thomaswcode.decrastination.views
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.By
-import com.thomaswcode.decrastination.core.DayWindow
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Mine
-import com.thomaswcode.decrastination.core.Planner
 import com.thomaswcode.decrastination.core.SetBy
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.core.WindowKind
 import com.thomaswcode.decrastination.data.TaskState
 import java.time.LocalDate
 import kotlin.test.Test
@@ -25,17 +22,14 @@ import kotlin.test.assertTrue
 /** The Work page as the website gets it (W-14): every open task, its groups the phone's, and nothing of its own. */
 class WorkViewTest {
     private val now = Fixtures.at("2026-10-12T17:00")
-    private val monday = LocalDate.parse("2026-10-12")
 
     private fun task(id: String, due: String?, source: Source = Source.Teams, status: Status = Status.Open, mine: Mine = Mine()) = TaskItem(
         id = "${source.name.lowercase()}:$id", source = source, sourceId = id, title = id, dueAt = due?.let { Fixtures.at(it) }, kind = Kind.Homework,
         sourceEffortMin = 30, firstSeenAt = now, lastSeenAt = now, status = status, mine = mine, doneAt = if (status == Status.Done) now else null,
     )
 
-    private fun view(vararg tasks: TaskItem, settings: Settings = Settings(), asOf: Long? = 9L, writable: Boolean = false): WorkView {
-        val plan = Planner.plan(Planner.Input(tasks.toList(), now, LONDON, settings, windows = mapOf(monday to listOf(DayWindow(17 * 60, 22 * 60, WindowKind.Evening)))))
-        return WorkViews.of(TaskState(tasks.toList()), plan, settings, now, LONDON, asOf, writable)
-    }
+    private fun view(vararg tasks: TaskItem, settings: Settings = Settings(), asOf: Long? = 9L, writable: Boolean = false): WorkView =
+        WorkViews.of(TaskState(tasks.toList()), settings, now, LONDON, asOf, writable)
 
     @Test
     fun `work that looks the same comes with what saying so sends, where it can be said`() {
@@ -80,20 +74,9 @@ class WorkViewTest {
     }
 
     @Test
-    fun `your due date is tagged, and a task with room has no word on why it's not planned`() {
+    fun `your due date is tagged`() {
         val page = view(task("a", "2026-10-13T12:00", mine = Mine(dueAt = SetBy(Fixtures.at("2026-10-14T12:00"), By.You))))
         assertEquals(listOf("Due date yours"), page.byDue.single().tasks.single().tags)
-        assertEquals(emptyList(), page.notPlanned)
-    }
-
-    @Test
-    fun `a task that can't start yet says why and how long, with its source for the filter`() {
-        val later = task("later", "2026-10-14T12:00").copy(availableFrom = Fixtures.at("2026-10-13T09:00"))
-        val gap = assertNotNull(view(later).notPlanned.singleOrNull())
-        assertEquals(Source.Teams.label, gap.source)
-        assertTrue(gap.why.startsWith("Can't be started before"), gap.why)
-        assertTrue(gap.why.endsWith(Source.Teams.label), gap.why)
-        assertEquals("30 min", gap.minutes)
     }
 
     @Test

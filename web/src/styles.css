@@ -195,89 +195,6 @@ button {
   border-bottom-color: var(--accent);
 }
 
-/* The Day: the slab beside the grid, never wider than its words need. */
-.day-page {
-  display: grid;
-  grid-template-columns: minmax(300px, min(30%, 420px)) minmax(0, 1fr);
-  min-height: 0;
-  height: 100%;
-}
-
-.now-panel {
-  background: var(--slab);
-  color: var(--on-slab);
-  padding: 32px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow-y: auto;
-}
-
-.now-panel h2 {
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--slab-strong);
-}
-
-.now-panel .piece {
-  font-size: 30px;
-  line-height: 1.2;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  color: var(--slab-strong);
-  overflow-wrap: anywhere;
-}
-
-.now-panel .then,
-.now-panel .load {
-  opacity: 0.85;
-}
-
-.now-panel .warning {
-  color: var(--error);
-  font-weight: 600;
-}
-
-.now-panel section {
-  margin-top: 12px;
-  border-top: 1px solid var(--slab-rule);
-  padding-top: 12px;
-}
-
-.now-panel h3 {
-  font-size: 15px;
-  font-weight: 600;
-  margin-bottom: 6px;
-}
-
-.now-panel li {
-  padding: 2px 0;
-}
-
-.now-panel li.urgent {
-  font-weight: 600;
-}
-
-.now-panel .minutes {
-  opacity: 0.75;
-}
-
-.now-panel .fresh {
-  margin-top: auto;
-  padding-top: 16px;
-  color: var(--on-slab);
-  opacity: 0.75;
-}
-
-.agenda {
-  display: grid;
-  grid-template-rows: auto auto minmax(0, 1fr);
-  min-height: 0;
-  min-width: 0;
-}
-
 .week {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -298,54 +215,6 @@ button {
 .week a[aria-current="page"] {
   background: var(--pale);
   color: var(--on-pale);
-}
-
-.week .weekday {
-  font-weight: 600;
-}
-
-.week .weekday.today {
-  color: var(--accent);
-}
-
-.week a[aria-current="page"] .weekday.today {
-  color: inherit;
-}
-
-.week .load {
-  font-size: 13px;
-  color: var(--quiet);
-  min-height: 18px;
-}
-
-.week a[aria-current="page"] .load {
-  color: inherit;
-}
-
-.all-day {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  padding: 6px 12px 6px 68px;
-  border-bottom: 1px solid var(--line);
-}
-
-.all-day li {
-  padding: 1px 8px;
-  border-radius: 4px;
-  background: var(--band);
-  font-size: 13px;
-}
-
-.scroller {
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.grid {
-  display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
-  position: relative;
 }
 
 .hours {
@@ -370,15 +239,6 @@ button {
   margin-right: 16px;
 }
 
-.hour-line {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 0;
-  border-top: 1px solid var(--line);
-  opacity: 0.55;
-}
-
 .window {
   position: absolute;
   left: 0;
@@ -388,105 +248,6 @@ button {
   font-size: 12px;
   color: var(--quiet);
   text-align: right;
-}
-
-.block {
-  position: absolute;
-  display: flex;
-  flex-direction: column;
-  padding: 2px 6px;
-  overflow: hidden;
-  border-radius: 4px;
-  font-size: 13px;
-  line-height: 1.25;
-}
-
-.block .title {
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.block .times,
-.block .note {
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.block.short {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-}
-
-.block.short .title {
-  flex: 0 1 auto;
-}
-
-.block.short .times {
-  flex: none;
-}
-
-.block.short .note {
-  display: none;
-}
-
-.block.piece {
-  background: var(--block);
-  color: var(--on-block);
-}
-
-.block.piece.now {
-  background: var(--button);
-  color: var(--on-button);
-}
-
-.block.piece.gone {
-  opacity: 0.55;
-}
-
-.block.piece.urgent {
-  border-left: 3px solid var(--error);
-}
-
-.block.outside {
-  background: none;
-  border: 1px dashed var(--line);
-  color: var(--quiet);
-}
-
-.block.event {
-  background: var(--band);
-}
-
-.block.event.free {
-  background: none;
-  border: 1px solid var(--line);
-}
-
-.block.record {
-  background: var(--band);
-  color: var(--quiet);
-}
-
-.block.record.kept .title,
-.block.record.late .title {
-  text-decoration: line-through;
-}
-
-.block.record.missed {
-  background: none;
-  border: 1px solid var(--error);
-  color: var(--error);
-}
-
-.block.busy {
-  background: var(--band);
-  border: 1px solid var(--line);
-  color: var(--quiet);
 }
 
 .now {
@@ -703,28 +464,12 @@ button {
 }
 
 @media (max-width: 860px) {
-  .day-page {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-    overflow-y: auto;
-  }
-
-  .now-panel h2 {
-    font-size: 34px;
-  }
-
   .week a {
     padding: 6px 4px;
   }
 
   .work-page > header .fresh {
     margin-left: 0;
-  }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .scroller {
-    scroll-behavior: smooth;
   }
 }
 
@@ -1056,26 +801,6 @@ label.button {
 
 .action.disabled:hover {
   background: none;
-}
-
-/* The pages chosen for a check, on a row of their own under the sheet's buttons. */
-.photo-check {
-  flex: 1 0 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-.photo-check p {
-  flex: 1 0 100%;
-  margin: 0;
-}
-
-.tick {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 
 .photo-tasks .new-task {
@@ -1924,84 +1649,6 @@ section.waiting h2 {
   }
 }
 
-/* The Day's grid, to drag: a block lifted, where it will land, and what's said of the drop. */
-.block[role="button"] {
-  cursor: pointer;
-}
-
-.block.movable {
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.block.lifted {
-  opacity: 0.5;
-}
-
-.landing {
-  position: absolute;
-  left: 0;
-  right: 4px;
-  z-index: 3;
-  padding: 2px 6px;
-  border: 2px dashed var(--accent);
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--pale) 60%, transparent);
-  color: var(--on-pale);
-  font-size: 12px;
-  font-weight: 600;
-  pointer-events: none;
-}
-
-.day-said {
-  padding: 6px 14px;
-  border-bottom: 1px solid var(--line);
-  background: var(--wash);
-  font-size: 13px;
-}
-
-/* The timer, and what's to be done with what's next, on the navy slab. */
-.now-panel .timer {
-  display: grid;
-  gap: 4px;
-  margin: 0 0 12px;
-  padding: 0 0 12px;
-  border-top: 0;
-  border-bottom: 1px solid var(--slab-rule);
-}
-
-.now-panel .timer .piece {
-  font-size: 16px;
-}
-
-.now-panel .timer .says {
-  font-weight: 600;
-}
-
-.now-panel .timer .action {
-  justify-self: start;
-}
-
-.now-panel .next-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 4px;
-}
-
-.now-panel .action {
-  border-color: var(--slab-rule);
-}
-
-.now-panel .action:hover {
-  background: var(--slab-rule);
-}
-
-.now-panel .quiet {
-  color: inherit;
-}
-
 /* Stats: a reading column of numbers, bars and the week's heat. */
 .stats-page,
 .week-page {
@@ -2111,61 +1758,6 @@ section.waiting h2 {
   flex-wrap: wrap;
   align-items: baseline;
   gap: 2px 10px;
-}
-
-.stat-heat {
-  width: 100%;
-  border-collapse: separate;
-  border-spacing: 2px;
-  table-layout: fixed;
-  font-size: 12px;
-}
-
-.stat-heat th {
-  font-weight: 400;
-  color: var(--quiet);
-  text-align: left;
-}
-
-.stat-heat tbody th {
-  width: 40px;
-}
-
-.stat-heat td {
-  height: 16px;
-  border-radius: 2px;
-  background: var(--band);
-}
-
-.stat-heat thead td {
-  background: none;
-}
-
-.stat-heat td.missed,
-.stat-key .missed {
-  background: repeating-linear-gradient(45deg, var(--error), var(--error) 2px, transparent 2px, transparent 4px);
-}
-
-.stat-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--quiet);
-}
-
-.stat-key i {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  margin-right: 4px;
-  border-radius: 2px;
-  vertical-align: -2px;
-}
-
-.stat-key .kept {
-  background: var(--accent);
 }
 
 .stats-page .asking {

@@ -38,9 +38,6 @@ object AndroidChannels {
         }
         manager.createNotificationChannels(
             listOf(
-                NotificationChannel(Channels.CALENDAR, "Calendar", was).apply {
-                    description = "A move of yours in the calendar that couldn't be kept"
-                }.asWas(),
                 NotificationChannel(Channels.WEEKLY, "Weekly check-in", was).apply {
                     description = "The Sunday check-in's reminder, where Felix can't ask it"
                 }.asWas(),
@@ -63,19 +60,20 @@ object AndroidChannels {
         // Sessions are gone (AR-09): their channel, and a session's notification left on it, with them.
         if (manager.getNotificationChannel(SESSION) != null) manager.deleteNotificationChannel(SESSION)
         if (manager.getNotificationChannel(TIMER_OVER_QUIET) != null) manager.deleteNotificationChannel(TIMER_OVER_QUIET)
+        // Protection, free time and the calendar's moves are gone (D-170, D-171): their channels with them.
+        for (gone in listOf(Channels.PROTECTION, Channels.FREE_TIME, Channels.FREE_TIME_ENDING, Channels.CALENDAR)) {
+            if (manager.getNotificationChannel(gone) != null) manager.deleteNotificationChannel(gone)
+        }
         manager.createNotificationChannels(
             listOf(
                 NotificationChannel(Channels.SYNC, "Reading your tasks", NotificationManager.IMPORTANCE_MIN).apply {
                     description = "Shown only on older Android versions, while a sync runs"
                 },
-                NotificationChannel(Channels.PROTECTION, "Protection", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "When blocking is off: the focus service switched off, or protection weakened"
-                },
                 NotificationChannel(Channels.FELIX, "Felix", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "Everything he says: the morning, his messages about your work, his questions and answers"
                 },
                 NotificationChannel(Channels.MODEL, "Claude", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "When Claude's plan for a task is dropped, or its API key stops working"
+                    description = "When Claude's reading of a task is dropped, or its API key stops working"
                 },
                 NotificationChannel(Channels.SOURCES, "Your sources", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "When an email finished here couldn't be unstarred or archived in Gmail"
@@ -83,17 +81,10 @@ object AndroidChannels {
                 NotificationChannel(Channels.STORAGE, "Storage", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "When what the box, R2 or B2 holds nears its free allowance"
                 },
-                // Silent, while it's spent (IMP-P2-011); and once, loud enough to see, a minute before it runs out.
-                NotificationChannel(Channels.FREE_TIME, "Free time", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Your earned free time counting down while a blocked app uses it"
-                },
-                NotificationChannel(Channels.FREE_TIME_ENDING, "Free time running out", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "A minute before your free time runs out and the app is covered"
-                },
-                // Silent while it counts down; at its zero once, popping up as free time's last minute does, so it's seen on
-                // silent too, whatever the hour, as you started it.
+                // Silent while it counts down; at its zero once, popping up, so it's seen on silent too, whatever the hour, as you
+                // started it.
                 NotificationChannel(Channels.TIMER, "Timer", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "A timer you started on a piece of work, counting down"
+                    description = "A timer you started on a task or a step, counting down"
                 },
                 NotificationChannel(Channels.TIMER_OVER, "Timer over", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "When a timer you started reaches its end"

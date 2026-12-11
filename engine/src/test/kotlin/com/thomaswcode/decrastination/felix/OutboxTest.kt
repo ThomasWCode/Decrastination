@@ -15,6 +15,7 @@ import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.ChatPhotoMigration
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.OnlyMigration
 import com.thomaswcode.decrastination.data.MoodMigration
 import com.thomaswcode.decrastination.data.SpeechMigration
@@ -50,9 +51,9 @@ import kotlinx.coroutines.sync.Mutex
 class OutboxTest {
     private val dir: File = Files.createTempDirectory("outbox").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T18:00"), Fixtures.LONDON)
-    private val chat = JsonStore(File(dir, "chat.json"), ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT))
+    private val chat = JsonStore(File(dir, "chat.json"), ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT))
     private val archive = ChatArchiveStore(dir)
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
     private var onScreen = false
     private var seen = true
     private var shown = true
@@ -102,7 +103,7 @@ class OutboxTest {
         override suspend fun postHeld() = Unit
     }
 
-    private fun his(id: String, at: Long = clock.now(), kind: MessageKind = MessageKind.SlotStart, text: String = "message $id") = ChatMessage(id, Speaker.Felix, text, at, kind = kind)
+    private fun his(id: String, at: Long = clock.now(), kind: MessageKind = MessageKind.Question, text: String = "message $id") = ChatMessage(id, Speaker.Felix, text, at, kind = kind)
 
     @Test
     fun `a message is in the chat before his notification is made from it, and it sounds for it`() = runBlocking {
@@ -211,9 +212,9 @@ class OutboxTest {
     }
 
     @Test
-    fun `the review, the summary and a calendar question wait for the morning in quiet hours, in the chat at once`() = runBlocking {
+    fun `a calendar question waits for the morning in quiet hours, in the chat at once`() = runBlocking {
         clock.time = Fixtures.at("2026-10-18T23:30")
-        outbox.send(his("review", kind = MessageKind.Review))
+        outbox.send(his("review", kind = MessageKind.EventQuestion))
         outbox.send(his("event", kind = MessageKind.EventQuestion))
         assertEquals(listOf("review", "event"), chat.value.messages.map { it.id })
         assertNull(ports.showing)
@@ -229,7 +230,7 @@ class OutboxTest {
     @Test
     fun `what waited for the morning shows from the morning's message on, quiet hours that outlast it or not`() = runBlocking {
         clock.time = Fixtures.at("2026-10-18T23:30")
-        outbox.send(his("review", kind = MessageKind.Review))
+        outbox.send(his("review", kind = MessageKind.EventQuestion))
         assertNull(ports.showing)
         // Quiet hours to 08:00 here, the briefing at 07:00: its message is the morning all the same.
         settings.update { it.copy(quietHours = it.quietHours.copy(endMin = 8 * 60)) }

@@ -1,4 +1,4 @@
-import type { Action, Asked, BackupView, ChatView, DayView, DeviceLine, NoticesView, Outcome, PairingCode, PhotoCheckTarget, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
+import type { Action, Asked, BackupView, ChatView, DeviceLine, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
 
 /** A request the server answered with a refusal. */
 export class ApiError extends Error {
@@ -24,7 +24,6 @@ function posting(body: unknown): RequestInit {
 
 export const api = {
   me: () => read<{ signedIn: boolean }>("/api/me"),
-  day: (date: string | null) => read<DayView>(`/api/views/day${date ? `?date=${encodeURIComponent(date)}` : ""}`),
   work: () => read<WorkView>("/api/views/work"),
   chat: (earlier: number, reach: string | null) => read<ChatView>(`/api/views/chat?earlier=${earlier}${reach ? `&reach=${encodeURIComponent(reach)}` : ""}`),
   notices: () => read<NoticesView>("/api/views/notices"),
@@ -48,14 +47,6 @@ export const api = {
 /** [jpeg], a photo of homework, read into tasks to check: a call to Claude, so only at your asking. */
 export function readPhoto(jpeg: Blob): Promise<PhotoRead> {
   return read<PhotoRead>("/api/photos/tasks", { method: "POST", headers: { ...CHANGING, "Content-Type": "image/jpeg" }, body: jpeg });
-}
-
-/**
- * [pages], JPEGs in base64, checked as [target]'s work (6.7.0): a call to Claude, so only at your asking, its time the server's.
- * [keep]: the box unticked, the pages kept with their task.
- */
-export function checkPhotos(target: PhotoCheckTarget, pages: string[], keep: boolean): Promise<{ said: string }> {
-  return read<{ said: string }>("/api/photos/check", posting({ taskId: target.taskId, key: target.key, takenAt: 0, pages, step: target.step ?? null, keep, record: target.record ?? null }));
 }
 
 /** A chat photo to the server by its name (6.8.0), ahead of the message that names it, as the phone's goes ahead of its commands. */
@@ -140,14 +131,6 @@ export async function tryAgain(): Promise<string | null> {
   }
 }
 
-/** What came of a block let go on the Day: the server judges it by the phone's rules, on the plan as it then is. */
-export async function dropping(drop: { key: string; date: string; onto: string | null; minute: number | null }): Promise<Asked> {
-  try {
-    return await read<Asked>("/api/day/drop", posting(drop));
-  } catch {
-    return { done: false, said: UNREACHED };
-  }
-}
 
 /** What came of asking [ask] of task [id], the server making it the commands the phone's sheet would. */
 export async function asking(id: string, ask: TaskAsk): Promise<Asked> {

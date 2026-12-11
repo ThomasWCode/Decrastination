@@ -2,17 +2,13 @@ package com.thomaswcode.decrastination.enrich
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
-import com.thomaswcode.decrastination.core.DayWindow
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.Planner
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.TaskPhoto
-import com.thomaswcode.decrastination.core.WindowKind
 import com.thomaswcode.decrastination.core.withEnrichment
 import java.time.LocalDate
 import kotlin.test.Test
@@ -183,48 +179,45 @@ class ReadingAnswersTest {
     }
 
     @Test
-    fun `a step longer than an hour is cut into even sittings, then Continue, the last Continue and finish`() {
+    fun `a step longer than an hour is kept whole, as there's no plan to lay it in sittings`() {
         val e = parse(
             Enrichments.Job.Assignment,
             """{"subSteps":[{"title":"Write the essay","minutes":220,"ankiSections":[]},{"title":"Check it","minutes":20,"ankiSections":[]}],"effortMin":240,"ankiSections":[],"testDate":null}""",
             assignment("Essay"),
         )!!
-        assertEquals(
-            listOf("Write the essay" to 55, "Continue: Write the essay" to 55, "Continue: Write the essay" to 55, "Continue and finish: Write the essay" to 55, "Check it" to 20),
-            e.subSteps!!.map { it.title to it.minutes },
-        )
+        assertEquals(listOf("Write the essay" to 220, "Check it" to 20), e.subSteps!!.map { it.title to it.minutes })
     }
 
     @Test
-    fun `one piece of work is taken whole up to a task's most, then cut into sittings`() {
+    fun `one piece of work is taken whole up to a task's most`() {
         val e = parse(Enrichments.Job.Assignment, """{"subSteps":[{"title":"Coursework draft","minutes":300,"ankiSections":[],"from":null,"due":null}],"effortMin":300,"ankiSections":[],"testDate":null}""", assignment("Write the draft."))!!
         assertNull(e.dropped)
-        assertEquals(List(5) { 60 }, e.subSteps!!.map { it.minutes })
-        assertEquals("Continue and finish: Coursework draft", e.subSteps!!.last().title)
+        assertEquals(listOf("Coursework draft" to 300), e.subSteps!!.map { it.title to it.minutes })
     }
 
     @Test
-    fun `steps past the most are folded before they're cut into sittings, so a fold is cut too`() {
-        // Twelve given, the last two hours: all kept, it in two sittings.
+    fun `steps past the most are folded, and a long one kept whole`() {
+        // Twelve given, the last two hours: all kept, it whole.
         val short = (1..11).joinToString(",") { """{"title":"Question $it","minutes":10,"ankiSections":[],"from":null,"due":null}""" }
         val twelve = parse(Enrichments.Job.Assignment, """{"subSteps":[$short,{"title":"Write up","minutes":120,"ankiSections":[],"from":null,"due":null}],"effortMin":230,"ankiSections":[],"testDate":null}""", assignment("Do it."))!!
-        assertEquals(13, twelve.subSteps!!.size)
-        assertEquals(listOf("Write up" to 60, "Continue and finish: Write up" to 60), twelve.subSteps!!.takeLast(2).map { it.title to it.minutes })
-        // Fourteen: the last three folded into one, and that cut too, no sitting over an hour.
+        assertEquals(12, twelve.subSteps!!.size)
+        assertEquals("Write up" to 120, twelve.subSteps!!.last().let { it.title to it.minutes })
+        // Fourteen: the last three folded into one.
         val fourteen = parse(Enrichments.Job.Assignment, """{"subSteps":[$short,{"title":"Plan","minutes":10,"ankiSections":[],"from":null,"due":null},{"title":"Draft","minutes":100,"ankiSections":[],"from":null,"due":null},{"title":"Check","minutes":10,"ankiSections":[],"from":null,"due":null}],"effortMin":230,"ankiSections":[],"testDate":null}""", assignment("Do it."))!!
-        assertTrue(fourteen.subSteps!!.all { it.minutes <= ReadingAnswers.MAX_PART_MIN }, fourteen.subSteps.toString())
+        assertEquals(12, fourteen.subSteps!!.size)
         assertEquals(230, fourteen.subSteps!!.sumOf { it.minutes })
         assertTrue(fourteen.subSteps!![11].title.startsWith("The rest: Plan"))
+        assertEquals(120, fourteen.subSteps!![11].minutes)
     }
 
     @Test
-    fun `a step done before is kept whole, so all its work keeps its tick`() {
+    fun `a step done before keeps its tick, read again`() {
         // Read by older prompts as a two-hour step, done; read again, it's given as it was.
         val given = assignment("Revise for the test.").let { t -> t.withEnrichment(Enrichment(Enrichments.inputHash(t), "claude-opus-5-5", NOW, effortMin = 210, subSteps = listOf(SubStep("Revise", 120), SubStep("Practice paper", 90)), promptVersion = 4)) }
         val task = given.copy(subSteps = given.subSteps.mapIndexed { i, s -> if (i == 0) s.copy(done = true) else s })
         val e = parse(Enrichments.Job.Assignment, """{"subSteps":[{"title":"Revise","minutes":120,"ankiSections":[],"from":null,"due":null},{"title":"Practice paper","minutes":90,"ankiSections":[],"from":null,"due":null}],"effortMin":210,"ankiSections":[],"testDate":null}""", task)!!
-        assertEquals(listOf("Revise" to 120, "Practice paper" to 45, "Continue and finish: Practice paper" to 45), e.subSteps!!.map { it.title to it.minutes })
-        assertEquals(listOf(true, false, false), task.withEnrichment(e).subSteps.map { it.done })
+        assertEquals(listOf("Revise" to 120, "Practice paper" to 90), e.subSteps!!.map { it.title to it.minutes })
+        assertEquals(listOf(true, false), task.withEnrichment(e).subSteps.map { it.done })
     }
 
     @Test
@@ -305,11 +298,11 @@ class ReadingAnswersTest {
     }
 
     @Test
-    fun `blocks are counted as given, before a long one is cut into parts`() {
+    fun `blocks are counted as given`() {
         fun given(count: Int) = (listOf("""{"title":"Long","minutes":61,"from":null,"due":null}""") + (2..count).map { """{"title":"B$it","minutes":10,"from":null,"due":null}""" }).joinToString(",")
         val total = 61 + (ReadingPrompts.MAX_BLOCKS - 1) * 10
         val e = parse(Enrichments.Job.Effort, """{"effortMin":$total,"blocks":[${given(ReadingPrompts.MAX_BLOCKS)}]}""")!!
-        assertEquals(ReadingPrompts.MAX_BLOCKS + 1, e.subSteps!!.size)
+        assertEquals(ReadingPrompts.MAX_BLOCKS, e.subSteps!!.size)
         // One more than that isn't trusted.
         val over = parse(Enrichments.Job.Effort, """{"effortMin":${total + 10},"blocks":[${given(ReadingPrompts.MAX_BLOCKS + 1)}]}""")!!
         assertNull(over.subSteps)
@@ -410,43 +403,6 @@ class ReadingAnswersTest {
     }
 
     @Test
-    fun `a piece's first steps are read, asked once for its task as it is, and kept for today and tomorrow`() {
-        val task = assignment("1. Read pages 40-44.\n2. Write the essay.").copy(dueAt = Fixtures.at("2026-10-09T23:59"))
-        val chunk = Planner.plan(Planner.Input(listOf(task), NOW, LONDON, Settings(), windows = mapOf(LocalDate.parse("2026-10-09") to listOf(DayWindow(17 * 60, 22 * 60, WindowKind.Evening)))))
-        val piece = chunk.todaySlots.first { it.kind == SlotKind.Work }.chunk!!
-        val made = MicroPlans.parse("""{"first":"Open the essay title and read it aloud","next":["List three points","Write the first paragraph","An extra"],"doneWhen":"A paragraph a point"}""", piece, task, NOW)!!
-        assertEquals(listOf("List three points", "Write the first paragraph"), made.next)
-        assertEquals(listOf("First: Open the essay title and read it aloud", "Then: List three points; Write the first paragraph", "Done when: A paragraph a point"), MicroPlans.lines(made))
-        val tasks = mapOf(task.id to task)
-        // Each of today's pieces is due one.
-        val keys = chunk.todaySlots.filter { it.kind == SlotKind.Work }.mapNotNull { it.chunk?.key }
-        assertEquals(keys, MicroPlans.due(chunk, tasks, emptyMap()).map { it.first.key })
-        // Written: not due again, till its task changes.
-        assertEquals(keys - piece.key, MicroPlans.due(chunk, tasks, mapOf(piece.key to made)).map { it.first.key })
-        assertEquals(keys, MicroPlans.due(chunk, mapOf(task.id to task.copy(detail = "Changed")), mapOf(piece.key to made)).map { it.first.key })
-        // Declined or unread: kept empty, so not asked again.
-        assertEquals(keys - piece.key, MicroPlans.due(chunk, tasks, mapOf(piece.key to MicroPlans.none(piece, task, NOW))).map { it.first.key })
-        assertEquals(emptyList(), MicroPlans.lines(MicroPlans.none(piece, task, NOW)))
-        // Others go.
-        assertEquals(setOf(piece.key), MicroPlans.kept(chunk, mapOf(piece.key to made, "gone#1" to made)).keys)
-        // Its task changed since: out of date, let go rather than shown.
-        assertEquals(setOf(piece.key), MicroPlans.kept(chunk, mapOf(piece.key to made), tasks).keys)
-        assertEquals(emptySet(), MicroPlans.kept(chunk, mapOf(piece.key to made), mapOf(task.id to task.copy(detail = "Changed"))).keys)
-        val asked = MicroPlans.describe(piece, task)
-        assertTrue("Task: ${task.title}" in asked && "Instructions:\n1. Read pages 40-44." in asked, asked)
-        // The piece itself changed (its step renamed, its minutes): written for again.
-        assertTrue(MicroPlans.hashOf(task, piece) != MicroPlans.hashOf(task, piece.copy(step = "Read pages 40-46")))
-        assertTrue(MicroPlans.hashOf(task, piece) != MicroPlans.hashOf(task, piece.copy(minutes = piece.minutes + 10)))
-        // The notes kept with its task: told it, and a note added has it written for again; with none, as before.
-        val noted = listOf("use the second source")
-        assertTrue("Notes kept with it: use the second source" in MicroPlans.describe(piece, task, noted))
-        assertTrue(MicroPlans.hashOf(task, piece) != MicroPlans.hashOf(task, piece, noted))
-        assertEquals(MicroPlans.hashOf(task, piece), MicroPlans.hashOf(task, piece, emptyList()))
-        assertEquals(keys, MicroPlans.due(chunk, tasks, mapOf(piece.key to made), mapOf(task.id to noted)).map { it.first.key })
-        assertEquals(keys - piece.key, MicroPlans.due(chunk, tasks, mapOf(piece.key to MicroPlans.parse("""{"first":"Open it","next":[],"doneWhen":""}""", piece, task, NOW, noted)!!), mapOf(task.id to noted)).map { it.first.key })
-    }
-
-    @Test
     fun `a photo of the work is read with its task, and a photo of homework read into tasks`() {
         val task = assignment("Essay")
         val photographed = task.copy(photo = TaskPhoto("/x.jpg", "ab12cd34ef56ab12", NOW))
@@ -478,7 +434,7 @@ class ReadingAnswersTest {
         assertTrue(ReadingPrompts.limits(Enrichments.Job.Assignment) in ReadingPrompts.system(Enrichments.Job.Assignment))
         assertTrue("at most 30 blocks, none longer than 600 minutes, 20 hours in all" in ReadingPrompts.system(Enrichments.Job.Email))
         val step = ReadingPrompts.schemaJson(Enrichments.Job.Assignment).jsonObject["properties"]!!.jsonObject["subSteps"]!!.jsonObject["items"]!!.jsonObject["properties"]!!.jsonObject
-        assertEquals("All its work, however long (the app cuts one over 60 minutes into sittings itself); never over 600", step["minutes"]!!.jsonObject["description"]!!.jsonPrimitive.content)
+        assertEquals("All its work, however long; never over 600", step["minutes"]!!.jsonObject["description"]!!.jsonPrimitive.content)
         assertTrue("never after the task's due date" in step["from"]!!.jsonObject["description"]!!.jsonPrimitive.content)
     }
 

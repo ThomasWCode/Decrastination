@@ -113,7 +113,7 @@ object Merge {
                 peakEffortMin = listOfNotNull(old.peakEffortMin, old.sourceEffortMin, f.sourceEffortMin).maxOrNull(),
                 subSteps = sourceSteps ?: keptSteps ?: old.subSteps,
                 // Fresh steps from the source's counts already leave out the work done so far.
-                stepsWorkedMin = if (sourceSteps != null) old.workedMin + old.photoMin else old.stepsWorkedMin,
+                stepsWorkedMin = if (sourceSteps != null) old.workedMin else old.stepsWorkedMin,
                 stepsPerDay = f.stepsPerDay,
                 notBefore = f.notBefore,
                 derived = f.derived,
@@ -129,13 +129,12 @@ object Merge {
                 f.done -> updated.copy(status = Status.Done)
                 // A new round of it: the last round's minutes count towards neither this one's
                 // completion record nor what's left of it.
-                // Its steps too: none of the new round is done yet, by a slot kept, a photo or by hand.
+                // Its steps too: none of the new round is done yet.
                 // Laid again as open: one whose reading was let go ([trimmed]) as one seen for the first time.
                 else -> updated.copy(
                     status = Status.Open,
                     doneAt = null,
                     workedMin = 0,
-                    photoMin = 0,
                     stepsWorkedMin = 0,
                     firstProgress = f.sourceProgress,
                     subSteps = updated.subSteps.map { it.copy(done = false, byHand = false, timedMin = 0) },

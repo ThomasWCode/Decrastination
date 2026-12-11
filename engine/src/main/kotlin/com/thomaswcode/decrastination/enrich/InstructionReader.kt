@@ -6,7 +6,6 @@ import com.anthropic.models.messages.JsonOutputFormat
 import com.anthropic.models.messages.MessageCreateParams
 import com.anthropic.models.messages.OutputConfig
 import com.anthropic.models.messages.StopReason
-import com.thomaswcode.decrastination.core.DayBreaks
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRule
@@ -22,13 +21,13 @@ class InstructionReader(private val client: AnthropicClient, private val zone: Z
     data class Result(val reading: InstructionAnswers.Reading?, val costUsd: Double, val refused: Boolean = false, val usage: ModelCalls.Usage = ModelCalls.Usage.NONE)
 
 
-    suspend fun read(instruction: Instruction, tasks: List<TaskItem>, events: List<CalendarEvent>, now: Long, question: String? = null, breaksOn: (LocalDate) -> DayBreaks = { DayBreaks.NONE }, rules: List<WeeklyRule> = emptyList()): Result {
+    suspend fun read(instruction: Instruction, tasks: List<TaskItem>, events: List<CalendarEvent>, now: Long, question: String? = null, rules: List<WeeklyRule> = emptyList()): Result {
         val schema = JsonOutputFormat.Schema.builder().apply { InstructionPrompts.SCHEMA.forEach { (k, v) -> putAdditionalProperty(k, JsonValue.from(v)) } }.build()
         val params = MessageCreateParams.builder()
             .model(model)
             .maxTokens(ClaudeEnricher.MAX_TOKENS)
             .systemOfTextBlockParams(ModelCalls.systemBlocks(InstructionPrompts.system(profile.year), profile.text))
-            .addUserMessage(InstructionPrompts.describe(instruction, tasks, events, now, zone, question, breaksOn, rules).take(Pricing.MAX_INPUT_CHARS))
+            .addUserMessage(InstructionPrompts.describe(instruction, tasks, events, now, zone, question, rules).take(Pricing.MAX_INPUT_CHARS))
             .outputConfig(OutputConfig.builder().effort(ModelEffort.of(ModelEffort.Job.Instruction)).format(JsonOutputFormat.builder().schema(schema).build()).build())
             .putAdditionalHeader("anthropic-beta", ClaudeEnricher.FALLBACK_BETA)
             .putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))
@@ -42,6 +41,6 @@ class InstructionReader(private val client: AnthropicClient, private val zone: Z
             else -> Unit
         }
         val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
-        return Result(InstructionAnswers.parse(text, tasks, events, instruction.about, now, zone, breaksOn, rules), cost, usage = usage)
+        return Result(InstructionAnswers.parse(text, tasks, events, instruction.about, now, zone, rules), cost, usage = usage)
     }
 }

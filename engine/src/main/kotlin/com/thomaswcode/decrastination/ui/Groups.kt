@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.ui
 
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.TaskItem
 import java.time.DayOfWeek
 import java.time.Instant
@@ -32,7 +31,7 @@ object Groups {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val sunday = today.with(TemporalAdjusters.nextOrSame(DayOfWeek.SUNDAY))
         fun group(task: TaskItem): DueGroup {
-            // By the deadline in force, as the plan has it: a plan gone by is today's, or the real
+            // By the deadline in force: a plan gone by is today's, or the real
             // deadline's behind it (PL-14).
             val due = task.deadlineAt(now) ?: return if (task.dueAt != null) DueGroup.Today else DueGroup.NoDate
             if (due < now) return DueGroup.Overdue
@@ -49,12 +48,6 @@ object Groups {
             grouped[g]?.sortedWith(compareBy<TaskItem, Long?>(nullsLast()) { it.deadlineAt(now) ?: it.dueAt }.thenBy { it.title.lowercase() })?.let { g to it }
         }
     }
-
-    /**
-     * A day's pieces on the widget's list as rows, one a task (Q31): each task where its first piece that day
-     * comes, with all its pieces that day under it, in their order.
-     */
-    fun byTask(chunks: List<Chunk>): List<TaskRow> = chunks.groupBy { it.taskId }.map { (id, pieces) -> TaskRow(id, pieces) }
 
     /**
      * [tasks] by subject (UI-10): a class's subject as Settings → About you names it ([classMap]),
@@ -79,13 +72,4 @@ object Groups {
      */
     fun subjectKey(title: String, tasks: List<TaskItem>, classMap: Map<String, String>): String =
         if (tasks.firstOrNull()?.let { subjectOf(it, classMap) } == null) "no-subject" else "group-$title"
-}
-
-/** One task's pieces on one day of the widget's list: a row that opens into them. */
-data class TaskRow(val taskId: String, val pieces: List<Chunk>) {
-    val first: Chunk get() = pieces.first()
-    val minutes: Int get() = pieces.sumOf { it.minutes }
-
-    /** Bad news if any of its pieces is: overdue, due today, or behind. */
-    val urgent: Boolean get() = pieces.any { it.urgent }
 }

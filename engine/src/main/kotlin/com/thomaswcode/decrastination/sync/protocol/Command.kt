@@ -16,13 +16,12 @@ import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.Learning
 import com.thomaswcode.decrastination.ports.Log
-import com.thomaswcode.decrastination.protect.Protection
-import com.thomaswcode.decrastination.protect.SettingsChanges
+import com.thomaswcode.decrastination.settings.Preferences
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.tasks.Instructions
 import com.thomaswcode.decrastination.tasks.OwnTasks
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -103,7 +102,7 @@ interface Owners {
     val focus: Focus
     val conversation: Conversation
     val looks: Looks
-    val protection: Protection
+    val preferences: Preferences
     val learning: Learning
     val backups: BackupService
 
@@ -147,19 +146,8 @@ class Commands(
     /** Held across a change to the settings: [changeSettings]. */
     private val changingSettings = Mutex()
 
-    /**
-     * The commands that may have gone to the server, so none is merged into ([Merging]): those waiting at this start, as a process
-     * stopped mid-send can't say, and each handed to a send since ([sending]).
-     */
-    private val mayHaveGone: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply { outbox?.value?.commands?.forEach { add(it.id) } }
-
-    /**
-     * What's waiting in the outbox, to be sent: none of it merged into from now on, as it may reach the server as it is now. Read and
-     * marked with no command let in between, so what's sent is what's marked.
-     */
-    suspend fun sending(): List<Command> = gate.withLock {
-        outbox?.value?.commands.orEmpty().also { waiting -> waiting.forEach { mayHaveGone += it.id } }
-    }
+    /** What's waiting in the outbox, to be sent, read with no command let in. */
+    suspend fun sending(): List<Command> = gate.withLock { outbox?.value?.commands.orEmpty() }
 
     suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action) { action.run(owners) }
 
@@ -200,12 +188,7 @@ class Commands(
         try {
             return gate.withLock {
                 // On the disk first, so it's sent whatever stops this process: the server's copy then brings what it made (`Replica`).
-                // Into the one before it, where that takes it in and hasn't gone: what's applied here is this one's alone.
-                outbox.update { state ->
-                    val last = state.commands.lastOrNull()
-                    val merged = last?.takeIf { it.id !in mayHaveGone }?.let { (it.action as? Merging)?.merged(action) }
-                    state.copy(commands = if (last != null && merged != null) state.commands.dropLast(1) + last.copy(action = merged) else state.commands + command)
-                }
+                outbox.update { it.copy(commands = it.commands + command) }
                 try {
                     withContext(after) { replaying(command) { run() } }
                 } catch (failed: Throwable) {
@@ -285,7 +268,7 @@ class Commands(
      * may build on what's there, a list added to: another read between the two would lose this one's addition or that one's.
      */
     suspend fun changeSettings(change: (Settings) -> Settings) = changingSettings.withLock {
-        val asked = owners.protection.asked
+        val asked = owners.preferences.asked
         act(ChangeSettings(SettingsChanges.changed(asked, change(asked))))
     }
 }

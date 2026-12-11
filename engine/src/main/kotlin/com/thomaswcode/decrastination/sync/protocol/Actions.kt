@@ -14,12 +14,11 @@ import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.SettingsLimits
 import com.thomaswcode.decrastination.data.BackupService
-import com.thomaswcode.decrastination.data.PieceTimer
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.protect.SettingsChanges
-import com.thomaswcode.decrastination.ui.Moves
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -79,14 +78,6 @@ data class AddOwnChange(val id: String, val text: String, val about: About, val 
     override suspend fun run(owners: Owners) = owners.instructions.addOwnChange(id, text, about, change)
 
     override fun stale(owners: Owners) = owners.gone(about.taskId)
-}
-
-@Serializable
-@SerialName("LaterToday")
-data class LaterToday(val key: String) : Action, Answers<Long?> {
-    override suspend fun run(owners: Owners): Long? = owners.instructions.laterToday(key)
-
-    override fun refused(answer: Any?) = "No time left today for it".takeIf { answer == null }
 }
 
 @Serializable
@@ -154,23 +145,7 @@ data class DeleteHalfDay(val entry: HalfDay) : Action, Answers<Unit> {
     override suspend fun run(owners: Owners) = owners.instructions.deleteSchoolDays(entry)
 }
 
-// The day's slots and the timer.
-
-@Serializable
-@SerialName("KeepSlot")
-data class KeepSlot(val key: String, val seenAt: Long? = null) : Action, Answers<Boolean> {
-    override suspend fun run(owners: Owners): Boolean = owners.focus.keepSlot(key, seenAt = seenAt)
-
-    override fun refused(answer: Any?) = "That piece isn't there now".takeIf { answer == false }
-}
-
-@Serializable
-@SerialName("UndoKeep")
-data class UndoKeep(val key: String, val since: Long) : Action, Answers<Boolean> {
-    override suspend fun run(owners: Owners): Boolean = owners.focus.undoKeep(key, since)
-
-    override fun refused(answer: Any?) = "That can't be taken back now".takeIf { answer == false }
-}
+// Steps and the timer.
 
 @Serializable
 @SerialName("TickBlock")
@@ -184,12 +159,17 @@ data class TickBlock(val taskId: String, val index: Int, val title: String) : Ac
 
 @Serializable
 @SerialName("StartTimer")
-data class StartTimer(val taskId: String, val stepIndex: Int? = null, val key: String? = null) : Action, Answers<PieceTimer?> {
-    override suspend fun run(owners: Owners): PieceTimer? = owners.focus.startTimer(taskId, stepIndex, key)
+data class StartTimer(val taskId: String, val stepIndex: Int? = null) : Action, Answers<TaskTimer?> {
+    override suspend fun run(owners: Owners): TaskTimer? = owners.focus.startTimer(taskId, stepIndex)
 
     override fun stale(owners: Owners) = owners.gone(taskId)
 
-    override fun refused(answer: Any?) = Moves.CHANGED.takeIf { answer == null }
+    override fun refused(answer: Any?) = CHANGED.takeIf { answer == null }
+
+    companion object {
+        /** What's said where a step or a task changed under what was asked for, done or gone. */
+        const val CHANGED = "That's changed since (done, or gone)."
+    }
 }
 
 @Serializable
@@ -342,7 +322,7 @@ data class DeleteNote(val id: String) : Action, Answers<Unit> {
     override suspend fun run(owners: Owners) = owners.conversation.deleteNote(id)
 }
 
-// Settings and protection.
+// Settings.
 
 /**
  * The fields a change touched and their new values ([SettingsChanges.changed]): a change made elsewhere to any other stands.
@@ -353,12 +333,12 @@ data class DeleteNote(val id: String) : Action, Answers<Unit> {
 @SerialName("ChangeSettings")
 data class ChangeSettings(val fields: Map<String, JsonElement>) : Action, Answers<Unit> {
     override suspend fun run(owners: Owners) {
-        owners.protection.changeSettings { latest -> SettingsChanges.laidOver(latest, fields) }
+        owners.preferences.change { latest -> SettingsChanges.laidOver(latest, fields) }
     }
 
     override fun stale(owners: Owners): String? {
         if (VERSION in fields) return "That can't be changed"
-        val asked = owners.protection.asked
+        val asked = owners.preferences.asked
         val laid = try {
             SettingsChanges.laidOver(asked, fields)
         } catch (_: IllegalArgumentException) {
@@ -373,46 +353,7 @@ data class ChangeSettings(val fields: Map<String, JsonElement>) : Action, Answer
     }
 }
 
-/**
- * A new parent code set (arming's wizard): the codes' lock begun afresh, the code checked at [step] used up
- * ([com.thomaswcode.decrastination.protect.Protection.freshLock]).
- * The secret goes to the server on its own, before the commands ([com.thomaswcode.decrastination.sync.Replica.upload]), never in one.
- */
-@Serializable
-@SerialName("ParentCodeSet")
-data class ParentCodeSet(val step: Long) : Action, Answers<Unit> {
-    override suspend fun run(owners: Owners) = owners.protection.freshLock(step)
-}
-
-@Serializable
-@SerialName("UseParentCode")
-data class UseParentCode(val code: String, val unblockUntil: Long? = null) : Action, Answers<String?> {
-    override suspend fun run(owners: Owners): String? = owners.protection.useParentCode(code, unblockUntil)
-
-    override fun refused(answer: Any?) = answer as? String
-}
-
-/** The waiting change [id] applied at once, by a parent's [code]: one action, so a client can't ask for the change without it. */
-@Serializable
-@SerialName("ApplyChangeNow")
-data class ApplyChangeNow(val id: String, val code: String) : Action, Answers<String?> {
-    override suspend fun run(owners: Owners): String? = owners.protection.applyWithCode(id, code)
-
-    /** Before the code's used up: there's nothing here to spend it on. */
-    override fun stale(owners: Owners) = "That change isn't waiting now".takeIf { owners.protection.pending.none { it.id == id } }
-
-    override fun refused(answer: Any?) = answer as? String
-}
-
-@Serializable
-@SerialName("CancelChange")
-data class CancelChange(val id: String) : Action, Answers<Unit> {
-    override suspend fun run(owners: Owners) {
-        owners.protection.cancelChange(id)
-    }
-}
-
-// The week's check-in and its review.
+// The week's check-in and its record.
 
 @Serializable
 @SerialName("RecordCheckIn")
@@ -444,14 +385,6 @@ data class ResetData(val what: Reset) : Action, Answers<String> {
     override suspend fun run(owners: Owners): String = owners.backups.reset(what)
 
     override fun refused(answer: Any?) = (answer as? String)?.takeIf { it.startsWith(BackupService.NOTHING_RESET) }
-
-    override fun said(answer: Any?) = answer as? String
-}
-
-@Serializable
-@SerialName("UndoReviewChange")
-data class UndoReviewChange(val reviewAt: Long, val setting: String) : Action, Answers<String> {
-    override suspend fun run(owners: Owners): String = owners.learning.undoReviewChange(reviewAt, setting)
 
     override fun said(answer: Any?) = answer as? String
 }

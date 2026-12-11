@@ -36,10 +36,9 @@ import com.thomaswcode.decrastination.learn.AnkiReading
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.DeckCount
 import com.thomaswcode.decrastination.learn.Learning
-import com.thomaswcode.decrastination.learn.ReviewInput
-import com.thomaswcode.decrastination.protect.Protection
 import com.thomaswcode.decrastination.sources.SourceRead
 import com.thomaswcode.decrastination.sync.GmailFinishes
+import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.tasks.Instructions
 import com.thomaswcode.decrastination.tasks.OwnTasks
@@ -74,25 +73,24 @@ class CommandsTest {
     }
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val review = WeeklyReview(at = 1L, lines = listOf("a line"), by = "rules", week = "2026-W44")
 
     /** One of each action there is: a new one fails [everyActionIsHere] till it's added. */
     private val samples: List<Action> = listOf(
         SaveOwnTask("s", OwnTask(title = "t", steps = listOf(OwnStep("a", 10))), fromForm = true, wasIndexes = listOf(0)),
         FinishOwnTask("t"), ReopenOwnTask("t"), DeleteOwnTask("t"),
-        AddOwnChange("i", "words", About(taskId = "t"), Change(ChangeType.OnDay, taskId = "t", date = "2026-11-02")),
-        LaterToday("k"), TakeBackQuick("t", ChangeType.AtTime), ApplyInstruction("i"), DeleteInstruction("i"), RereadInstruction("i", "words"), NotSame("a", "b"), AnswerTimetable(keep = true),
+        AddOwnChange("i", "words", About(taskId = "t"), Change(ChangeType.StartFrom, taskId = "t", time = 5L)),
+        TakeBackQuick("t", ChangeType.DueBy), ApplyInstruction("i"), DeleteInstruction("i"), RereadInstruction("i", "words"), NotSame("a", "b"), AnswerTimetable(keep = true),
         AddNoSchool(NoSchool("2026-11-02", "2026-11-03", "a break")), AddHalfDay(HalfDay("2026-11-02", 780)), DeleteNoSchool(NoSchool("2026-11-02", "2026-11-03")), DeleteHalfDay(HalfDay("2026-11-02", 780)),
-        KeepSlot("k", 5L), UndoKeep("k", 5L), TickBlock("t", 1, "a step"), StartTimer("t", 1, "k"), StopTimer, NoteActivity(listOf("t")),
+        TickBlock("t", 1, "a step"), StartTimer("t", 1), StopTimer, NoteActivity(listOf("t")),
         SendMessage("hello", About(taskId = "t"), "m", "r", false), ReplyFromNotification("hello", "m"), WithdrawQuestion("m"), CancelAnswer, MarkAnswered(listOf("m")), UnmarkAnswered(Conversation.Marked(setOf("m"), 5L)),
         RateMessage("m", true, "good", "this one"), ReadChat(5L), ClearChat, ApplyProposal("m", "p", OwnTask(title = "t")), UndoProposal("m", "p"), DiscardProposal("m", "p", false), UndoAct("m", 1), UndoMemory("m", 1), EndCheckInFlow,
         Remember(listOf(Given(text = "a rule", kind = Given.RULE))), DeleteRule(Rule("a rule", 5L)), DeleteFact(Fact("topic", "a fact", 5L)), AddNote("t", "a note"), DeleteNote("n"),
-        ChangeSettings(mapOf("boxMin" to JsonPrimitive(30))), ParentCodeSet(9L), UseParentCode("123456", 9L), ApplyChangeNow("c", "123456"), CancelChange("c"),
-        RecordCheckIn(CheckIn("2026-W44", 5L, 3, "", "", "", ""), 5L), ForgetCalibration("k"), ResetData(Reset.Chat), UndoReviewChange(5L, "boxMin"), UndoTidy(5L),
+        ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(30))),
+        RecordCheckIn(CheckIn("2026-W44", 5L, 3, "", "", "", ""), 5L), ForgetCalibration("k"), ResetData(Reset.Chat), UndoTidy(5L),
         ObserveSources(listOf(SourceObserved(Source.Teams, 5L, SourceRead(listOf(Fetched("a", "an essay", Kind.Homework, subSteps = listOf(SubStep("plan", 10)))), dataAsOf = 4L, note = "a note")), SourceObserved(Source.Anki, 5L, failed = "no answer"), SourceObserved(Source.Teams, 6L))),
         NoteSource(Source.Teams, "a note"), ObserveCalendar(CalendarRead(answers = mapOf("an event" to "busy"))), AskAboutEvent("k", "an event", "Monday", 5L, listOf("busy", "free")), SettleEvent("k"),
-        AnkiCame(5L, AnkiReading(5L, mapOf(1L to DeckCount(1, 2, 3)), entering = true)), AnkiWent(6L), AnkiReset, RecordBlock("an app", "a reason"), SpendFreeTime("2026-11-03", 30_000L), TimerOver,
-        RecordProtection(listOf("a problem"), repaired = true), AttachPhoto("t", TaskPhoto("photos/t.jpg", "abcd", 5L)),
+        AnkiCame(5L, AnkiReading(5L, mapOf(1L to DeckCount(1, 2, 3)), entering = true)), AnkiWent(6L), AnkiReset, TimerOver,
+        AttachPhoto("t", TaskPhoto("photos/t.jpg", "abcd", 5L)),
         FinishGmail("t"), UnfinishGmail("t", "w"), SortGmail("t"), ConfirmGmail(confirmed = false),
     )
 
@@ -169,7 +167,7 @@ class CommandsTest {
         try {
             val clock = FixedClock(1_000L)
             val stores = Stores(dir, Plain)
-            val made = Protection(stores.settings, stores.protection, stores.device, stores.secrets, clock, this, adminActive = { false }) {}
+            val made = Preferences(stores.settings)
             val owners = object : Owners {
                 override val tasks = stores.tasks
                 override val ownTasks: OwnTasks get() = error("not here")
@@ -177,7 +175,7 @@ class CommandsTest {
                 override val focus: Focus get() = error("not here")
                 override val conversation: Conversation get() = error("not here")
                 override val looks: Looks get() = error("not here")
-                override val protection = made
+                override val preferences = made
                 override val learning: Learning get() = error("not here")
                 override val backups: BackupService get() = error("not here")
                 override val sources: Syncer get() = error("not here")
@@ -213,7 +211,7 @@ class CommandsTest {
                 override val focus: Focus get() = error("not here")
                 override val conversation: Conversation get() = error("not here")
                 override val looks: Looks get() = error("not here")
-                override val protection: Protection get() = error("not here")
+                override val preferences: Preferences get() = error("not here")
                 override val learning: Learning get() = error("not here")
                 override val backups: BackupService get() = error("not here")
                 override val sources: Syncer get() = error("not here")
@@ -268,7 +266,7 @@ class CommandsTest {
                 override val focus: Focus get() = error("not here")
                 override val conversation = h.conversation
                 override val looks: Looks get() = error("not here")
-                override val protection: Protection get() = error("not here")
+                override val preferences: Preferences get() = error("not here")
                 override val learning: Learning get() = error("not here")
                 override val backups: BackupService get() = error("not here")
                 override val sources: Syncer get() = error("not here")

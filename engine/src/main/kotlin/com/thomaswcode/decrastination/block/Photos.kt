@@ -4,23 +4,17 @@ import com.thomaswcode.decrastination.core.ChatAction
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
-import com.thomaswcode.decrastination.core.Chunk
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.core.Why
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
-import com.thomaswcode.decrastination.data.CheckNote
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.data.SlotRecord
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.ModelCalls
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.ModelHold
-import com.thomaswcode.decrastination.enrich.PhotoChecker
 import com.thomaswcode.decrastination.enrich.PhotoTaskReader
 import com.thomaswcode.decrastination.enrich.PhotoTasks
 import com.thomaswcode.decrastination.enrich.Profile
@@ -34,16 +28,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
  * Photos (docs/plan_v4/architecture.md §The rules): a photo of a task's work
  * kept with it and read with it (AI-23, [attachPhoto]); a photo of homework read into tasks of your own
- * (NF-01, [readPhotoOf]); the photos no task holds let go ([sweepPhotos]); and a photo of written work
- * checked, its piece ticked off if it's done (AI-16, [check]). Built like [Focus]: its stores, the
- * clock, the gateway, the focus, its folder and small callbacks.
+ * (NF-01, [readPhotoOf]); a chat's photos kept while their messages need them; and the photos no task holds
+ * let go ([sweepPhotos]). Built like [Focus]: its stores, the clock, the gateway, its folder and small callbacks.
  */
 class Photos(
     private val tasks: JsonStore<TaskState>,
@@ -53,7 +44,6 @@ class Photos(
     private val clock: WallClock,
     private val scope: CoroutineScope,
     private val gateway: ModelGateway,
-    private val focus: Focus,
     /** Where tasks' photos are kept (AI-23): the app's own files, one a task. */
     private val photos: File,
     /** A photo as the JPEG the model's sent, the right way up and no bigger than it reads; null where it can't be made. */
@@ -67,11 +57,6 @@ class Photos(
      * what it read, or why not; null while this phone asks Claude itself.
      */
     private val readByServer: suspend (ByteArray) -> Pair<PhotoTasks.Reading?, String?>? = { null },
-    /**
-     * The pages of a piece's work checked by the server, once the two keep in step by commands, as Claude's the server's to ask
-     * then (D-148): what it said of them, or null while this phone asks Claude itself.
-     */
-    private val checkByServer: suspend (jpegs: List<ByteArray>, piece: Chunk, takenAt: Long, keep: Boolean, record: SlotRef?) -> String? = { _, _, _, _, _ -> null },
     /** Where a task's photo is kept: its own file here, or, on the server, its copy in [photos] by its hash (D-148). */
     private val fileOf: (TaskPhoto) -> File = { File(it.path) },
     /** [taskId] read again with its photo, where it's one the model reads ([com.thomaswcode.decrastination.enrich.Readings.enrichNow]). */
@@ -193,7 +178,7 @@ class Photos(
             m.acts.filter { it.action?.type in UNDOES_PHOTO && ChatActs.canUndo(it, tasks.value.tasks, settings.value, messages) }
                 .mapNotNull { it.was?.photo }
         }
-        // By name, as where a photo's kept is the phone's path here and its hash on the server; a check's kept pages by theirs (6.5.0).
+        // By name, as where a photo's kept is the phone's path here and its hash on the server.
         // A chat photo's while its message needs it (6.8.0); one named by none now that was at the last sweep goes at once, not after the
         // grace a file nothing's named yet is given.
         val now = clock.now()
@@ -205,138 +190,11 @@ class Photos(
                 chatNamed += named
             }
         }.mapTo(HashSet()) { chatPhotoFile(it).name }
-        val held = (tasks.value.tasks.mapNotNull { it.photo } + undoable).mapTo(HashSet()) { fileOf(it).name } + focus.keptPages().map { pageFile(it.hash).name } +
-            live.map { chatPhotoFile(it).name }
+        val held = (tasks.value.tasks.mapNotNull { it.photo } + undoable).mapTo(HashSet()) { fileOf(it).name } + live.map { chatPhotoFile(it).name }
         photos.listFiles()?.filter { it.name !in held && (it.lastModified() < keptBefore || it.name in done) }?.forEach { it.delete() }
     }
 
-    /** Held while a photo check's asked and its piece ticked off here: the switch holds it too ([quiet]). */
-    private val checking = Mutex()
-
-    /**
-     * [block] with no photo check under way here, and none begun till it's done: the switch reads the stores whole meanwhile
-     * (D-141), with the piece a check under way ticks off, and one that waited for it is the server's to check.
-     */
-    suspend fun <T> quiet(block: suspend () -> T): T = checking.withLock { block() }
-
-    /** [block] where no photo check's under way, null at once where one is (6.9.0): a phone's check waits on no other past its own wait. */
-    suspend fun <T> quietOrNull(block: suspend () -> T): T? {
-        if (!checking.tryLock()) return null
-        try {
-            return block()
-        } finally {
-            checking.unlock()
-        }
-    }
-
-    /**
-     * Checks [pages], the photos of [piece]'s work (AI-17), against it and its task (AI-16), records
-     * the cost, and says how it went. The photos taken are deleted, whatever happens; with [keep] (the box unticked, 6.5.0), copies
-     * shrunk are kept with the task first. [record]: the kept slot it's for, from that slot's sheet.
-     */
-    suspend fun check(pages: List<File>, piece: Chunk, takenAt: Long = clock.now(), keep: Boolean = false, record: SlotRef? = null): String {
-        // [takenAt], when its first page was taken: a slot of its key kept before then isn't the one it shows.
-        if (!piece.photoCheckable) {
-            withContext(NonCancellable + Dispatchers.IO) { pages.forEach { it.delete() } }
-            return "Only written homework can be checked from a photo."
-        }
-        val jpegs = try {
-            // Every page, or the check isn't made: one left out could be the one that shows it isn't done.
-            val read = withContext(Dispatchers.IO) { pages.map { shrink(it) } }
-            if (read.isEmpty() || read.any { it == null }) return if (pages.size > 1) "A page couldn't be read: take the photos again." else "Couldn't read the photo."
-            read.filterNotNull()
-        } finally {
-            withContext(NonCancellable + Dispatchers.IO) { pages.forEach { it.delete() } }
-        }
-        // Kept here too, to show on the task's sheet, where the server keeps its own and says so in what's pulled.
-        if (keep) writePages(jpegs)
-        // The server's to check once the phone sends commands, looked at under the lock the switch holds.
-        return checking.withLock { checkByServer(jpegs, piece, takenAt, keep, record) ?: checkJpegs(jpegs, piece, takenAt, keep, record) }
-    }
-
-    /** A check's page kept with its task, by its hash (6.5.0): beside the tasks' photos, in their folder. */
-    fun pageFile(hash: String): File = File(photos, "page-$hash.jpg")
-
-    /** [jpegs] written as kept pages, each once; their hashes. */
-    private suspend fun writePages(jpegs: List<ByteArray>): List<String> = withContext(NonCancellable + Dispatchers.IO) {
-        photos.mkdirs()
-        jpegs.map { jpeg -> hashOf(jpeg).also { hash -> pageFile(hash).takeUnless { it.isFile }?.writeBytes(jpeg) } }
-    }
-
-    /**
-     * [jpegs], the pages of [piece]'s work as the model's sent them, checked against it and its task (AI-16), the cost recorded, and
-     * how it went said: the server's own check of a phone's pages, and the end of this phone's ([check]).
-     */
-    suspend fun checkJpegs(jpegs: List<ByteArray>, piece: Chunk, takenAt: Long, keep: Boolean = false, record: SlotRef? = null, said: String = ""): String {
-        if (!piece.photoCheckable) return "Only written homework can be checked from a photo."
-        // The task's kept pages sent again after these, the newest first, where they leave room (6.5.0), read before these join them.
-        val earlier = focus.keptPages(piece.taskId).filter { kept -> jpegs.none { hashOf(it) == kept.hash } }.sortedByDescending { it.at }
-        // Kept with their task whatever the check says, the box unticked: on the server, which holds the record of them.
-        if (keep) focus.keepPages(piece.taskId, writePages(jpegs), clock.now())
-        // Its room taken with every other model call's, then sent (AC-05).
-        val current = gateway.client(ModelEffort.Job.PhotoCheck)?.let { PhotoChecker(it, profile = profile()) } ?: return OFF
-        val again = withContext(Dispatchers.IO) { earlier.take(PhotoChecker.MAX_PAGES - jpegs.size).mapNotNull { runCatching { pageFile(it.hash).readBytes() }.getOrNull() } }
-        // A kept slot's check is on that slot's key, whatever piece stands for it now.
-        val key = record?.key ?: piece.key
-        // What earlier checks of the task saw counts as shown (6.4.0): the whole task's, each piece's.
-        val notes = focus.notesOf(piece.taskId)
-        val about = PhotoChecker.context(piece, tasks.value.tasks.firstOrNull { it.id == piece.taskId }, notes, clock.zone(), said)
-        val result = when (val called = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.PhotoCheck, piece.label) { r: PhotoChecker.Result -> r.usage to ModelCalls.outcome(r.refused, r.verdict == null) }, cost = { r: PhotoChecker.Result -> r.costUsd to r.refused }) { current.check(jpegs, about, again) }) {
-            is Called.Held -> return when (called.hold) {
-                ModelHold.Off -> OFF
-                ModelHold.Resting -> "Claude's key isn't working (Setup says why): tick it Done, or the source will have to do."
-                ModelHold.Capped -> "Claude's monthly cap is reached: tick it Done, or the source will have to do."
-            }
-            is Called.Failed -> {
-                Log.w(Log.TAG, "The photo check failed", called.error)
-                return "The check didn't go through (${called.error.message ?: "no connection"})."
-            }
-            is Called.Answered -> called.value
-        }
-        val verdict = result.verdict ?: return "Claude couldn't say. Try a clearer photo."
-        val judged = verdict.done && verdict.confidence >= PhotoChecker.ACCEPT
-        // Nothing earns twice: where a check of the task has passed, these must show work none that passed showed (6.4.0), by the
-        // answer's own field, so the rule is the app's and not the prompt's alone.
-        val stale = judged && !verdict.fresh && notes.any { it.passed }
-        // Kept whatever it said, as the photos go: what it showed counts at the next check of any piece of the task. One that passed is
-        // kept with what it's owed, and counts every earlier note it relied on (`Focus.photoChecked`); a pass always has one.
-        val passes = judged && !stale
-        val covered = verdict.covered.ifBlank { if (passes) verdict.seen.ifBlank { piece.label } else "" }
-        val note = covered.takeIf { it.isNotBlank() }?.let { CheckNote(piece.taskId, key, piece.label, it, passes, clock.now()) }
-        if (!passes) note?.let { focus.noteCheck(it) }
-        if (stale) return "Not yet: these show only work an earlier check counted already. Photograph this sitting's work."
-        if (!judged) return if (verdict.covered.isBlank()) "Not yet: ${verdict.reason}" else "Not yet: ${verdict.reason.trimEnd('.')}. What these showed is remembered: photograph the rest."
-        if (!focus.photoChecked(piece.taskId, piece.step, piece.minutes, piece.stepIndex, key, takenAt, record, note)) return if (record != null) "Done, but that slot can't earn now (its day is over, or it's earned already): ${verdict.reason}" else "Done, but it was already ticked off: ${verdict.reason}"
-        return "Done: ${verdict.reason}"
-    }
-
     companion object {
-        private const val OFF = "Claude is off: the timer or the source will have to do."
-
-        /** A photo check's piece not found again where it's checked: the phone's screen, or the server's plan. */
-        const val PIECE_CHANGED = "That piece has changed since the photo was taken (done, or planned again), so it wasn't checked."
-
-        /** A kept slot's check whose slot, or its task, isn't there where it's checked (6.5.0). */
-        const val SLOT_GONE = "That slot isn't in the record any more, or its task has gone, so it wasn't checked."
-
-        /**
-         * The piece a kept slot's check is for (6.5.0): the slot left the plan when it was kept, so the check is told its record's label
-         * and minutes in the piece's place, with its task. None without its task.
-         */
-        fun pieceOf(record: SlotRecord, task: TaskItem?): Chunk? = task?.let {
-            // The task's work in all: its own estimate where it's more than the slot (the parts needn't be the same size), else the slot's minutes a part.
-            // Its place as its key has it ([Chunk.keyOf]): a box of a task divided with no step named its part, a step its place;
-            // the task's parts as its label said them ("part 1 of 2"), so a part's share is told as a planned piece's is (Q159).
-            val (place, part) = record.key.removePrefix("${record.taskId}#").split('#').let { bits -> bits.getOrNull(0)?.toIntOrNull() to bits.getOrNull(1)?.toIntOrNull() }
-            val box = place == -1
-            val parts = if (box) PART_OF.find(record.label)?.groupValues?.get(2)?.toIntOrNull() ?: 1 else 1
-            Chunk(
-                taskId = record.taskId, source = it.source, kind = record.kind, title = record.label, step = null, minutes = record.plannedMin, dueAt = it.dueAt,
-                deadline = it.dueAt ?: record.end, soft = false, overdue = false, dueToday = false, behind = false,
-                part = if (box) (part ?: 1).coerceIn(1, parts) else 1, parts = parts, taskMinutes = if (parts > 1 && it.effortMin > record.plannedMin) it.effortMin else record.plannedMin * parts, stepIndex = place?.takeIf { p -> p >= 0 }, why = Why.Spread,
-            )
-        }
-
         /**
          * What of [messages]' photos a sweep goes by (6.8.0): each, and whether its message is answered. A sweep's set off as it changes:
          * a photo sent, answered, taken back, or the chat cleared; a kept one's fortnight is the daily sweep's.
@@ -346,8 +204,8 @@ class Photos(
         /** The chat's actions whose Undo puts back a task's photo as it was: its photo's file is held while it can. */
         private val UNDOES_PHOTO = setOf(ChatAction.Type.Delete, ChatAction.Type.KeepPhoto)
 
-        /** A box's step as the planner names it, at the end of a slot's label. */
-        private val PART_OF = Regex("part (\\d+) of (\\d+)$")
+        /** The longest side a photo is sent to Claude at, shrunk to it first: the most it reads, so any more is sent for nothing. */
+        const val MAX_SIDE = 1568
 
         /** A task's photo's fingerprint ([TaskPhoto.hash]): SHA-256's first 8 bytes, in hex, the name the server keeps its copy by. */
         fun hashOf(jpeg: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(jpeg).take(8).joinToString("") { "%02x".format(it) }

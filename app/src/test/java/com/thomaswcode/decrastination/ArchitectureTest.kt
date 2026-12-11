@@ -125,7 +125,7 @@ class ArchitectureTest {
         // through `graph.act`, as the screens' are, or is made inside `whileMirroring`, refused once the phone sends commands.
         val text = sources.getValue("debug/CommandActivity.kt")
         val mirroring = blocks(text, "whileMirroring(")
-        assertTrue(mirroring.size >= 8, "found ${mirroring.size} whileMirroring blocks")
+        assertTrue(mirroring.size >= 6, "found ${mirroring.size} whileMirroring blocks")
         assertTrue("graph.act(" in text, "the debug commands make no action")
         val changes = HELD_UPDATE.findAll(text) + DIRECT.findAll(text) + DEBUG_DIRECT.findAll(text)
         val stray = changes.filter { change -> mirroring.none { change.range.first in it } }
@@ -161,13 +161,13 @@ class ArchitectureTest {
 
     private companion object {
         /** An update of a store, by the name every file holds it by: `tasks.update {`, `graph.stores.model.update(`. */
-        val UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|runtime|session|protection|device|model|anki|learning|log|instructions|chat|school|memory|felix|calendar|sync|outbox|writes)\.update\s*[({]""")
+        val UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|runtime|session|model|anki|learning|log|instructions|chat|school|memory|felix|calendar|sync|outbox|writes)\.update\s*[({]""")
 
-        /** An update of a store the server holds too: [UPDATE] but for the phone's own (its runtime, device, calendar, sync and outbox). */
-        val HELD_UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|session|protection|model|anki|learning|log|instructions|chat|school|memory|felix|writes)\.update\s*[({]""")
+        /** An update of a store the server holds too: [UPDATE] but for the phone's own (its runtime, calendar, sync and outbox). */
+        val HELD_UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|session|model|anki|learning|log|instructions|chat|school|memory|felix|writes)\.update\s*[({]""")
 
         /** An owner's change that has an action (D-140): made through the commands, not called. */
-        val DIRECT = Regex("""\.(saveOwnTask|finishOwnTask|reopenOwnTask|deleteOwnTask|addOwnChange|laterToday|takeBackQuick|applyInstruction|deleteInstruction|rereadInstruction|notSame|answerTimetable|addSchoolDays|deleteSchoolDays|keepSlot|undoKeep|tickBlock|startTimer|stopTimer|replyFromNotification|withdrawQuestion|cancelAnswer|markAnswered|unmarkAnswered|clearChat|applyProposal|undoProposal|discardProposal|undoAct|undoMemory|remember|deleteRule|deleteFact|addNote|deleteNote|endCheckInFlow|noteActivity|useParentCode|applyWithCode|cancelChange|recordCheckIn|forgetCalibration|undoReviewChange|undoTidy)\(|protection\.changeSettings|conversation\.(ask|rate|read)\(""")
+        val DIRECT = Regex("""\.(saveOwnTask|finishOwnTask|reopenOwnTask|deleteOwnTask|addOwnChange|takeBackQuick|applyInstruction|deleteInstruction|rereadInstruction|notSame|answerTimetable|addSchoolDays|deleteSchoolDays|tickBlock|startTimer|stopTimer|replyFromNotification|withdrawQuestion|cancelAnswer|markAnswered|unmarkAnswered|clearChat|applyProposal|undoProposal|discardProposal|undoAct|undoMemory|remember|deleteRule|deleteFact|addNote|deleteNote|endCheckInFlow|noteActivity|recordCheckIn|forgetCalibration|undoTidy)\(|preferences\.change\(|conversation\.(ask|rate|read)\(""")
 
         /** The owners' changes the debug commands call that have no action: an instruction written, a task's traces forgotten, the memory tidied, a message sent round the chat's box. */
         val DEBUG_DIRECT = Regex("""\.(addInstruction|forgetAsks|tidyMemory)\(|conversation\.send\(""")
@@ -193,28 +193,25 @@ class ArchitectureTest {
             start..end
         }.toList()
 
-        /** What in the app updates a store: the phone's own runtime, the graph's start, and the watchdog's findings. */
-        val PHONE_WRITERS = setOf("notify/Notifier.kt", "AppGraph.kt", "block/FocusService.kt", "learn/DailyAlarms.kt", "protect/Watchdog.kt")
+        /** What in the app updates a store: the phone's own runtime, and the graph's start. */
+        val PHONE_WRITERS = setOf("notify/Notifier.kt", "AppGraph.kt", "block/FocusService.kt", "learn/DailyAlarms.kt")
 
         /**
          * The files that update each store (§The rules, 2: its owner, first). Where there's more than one,
          * each writes its own part of it: the tasks' sources (Syncer), readings, your values and own tasks
-         * laid on them, ticks and kept pieces (Focus), photos, and Felix's acts; the chat's cards from an
-         * instruction or a task of your own; the half-minute state from the plan and the alarms; the
-         * runtime's counts, daily runs and findings, which have no owner of their own. The watchdog's
-         * findings go on record through Focus, as the server keeps them too (D-147).
+         * laid on them, ticks and the timer's minutes (Focus), photos, and Felix's acts; the chat's cards
+         * from an instruction or a task of your own; the runtime's counts, daily runs and findings, which
+         * have no owner of their own.
          */
         val WRITERS: Map<String, Set<String>> = mapOf(
             "tasks" to setOf("sync/Syncer.kt", "enrich/Readings.kt", "tasks/Instructions.kt", "tasks/OwnTasks.kt", "block/Focus.kt", "block/Photos.kt", "felix/Conversation.kt", "felix/Looks.kt"),
-            "settings" to setOf("protect/Protection.kt"),
+            "settings" to setOf("settings/Preferences.kt"),
             "runtime" to setOf("notify/Notifier.kt", "AppGraph.kt", "block/FocusService.kt", "learn/Briefing.kt", "learn/DailyAlarms.kt"),
-            "session" to setOf("block/Focus.kt", "block/Slots.kt", "plan/Planning.kt", "tasks/Instructions.kt"),
-            "protection" to setOf("protect/Protection.kt"),
-            "device" to setOf("protect/Protection.kt", "protect/Watchdog.kt"),
-            "model" to setOf("enrich/ModelGateway.kt", "plan/Ahead.kt"),
+            "session" to setOf("block/Focus.kt"),
+            "model" to setOf("enrich/ModelGateway.kt"),
             "anki" to setOf("block/AnkiWatch.kt"),
             "learning" to setOf("learn/Learning.kt", "block/AnkiWatch.kt", "AppGraph.kt"),
-            "log" to setOf("learn/Learning.kt", "learn/Briefing.kt", "block/Focus.kt"),
+            "log" to setOf("learn/Learning.kt", "block/Focus.kt"),
             "instructions" to setOf("tasks/Instructions.kt", "felix/Conversation.kt"),
             "chat" to setOf("felix/Conversation.kt", "felix/Looks.kt", "felix/Outbox.kt", "tasks/Instructions.kt", "tasks/OwnTasks.kt"),
             "school" to setOf("tasks/Instructions.kt", "felix/Conversation.kt"),

@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.enrich
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
-import com.thomaswcode.decrastination.core.DayBreaks
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.OwnStep
@@ -15,7 +14,6 @@ import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.newStepId
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.EventJudge
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -53,7 +51,6 @@ object InstructionAnswers {
         val minutes: Int? = null,
         val date: String? = null,
         val endDate: String? = null,
-        val weekday: String? = null,
         val time: String? = null,
         val endTime: String? = null,
         val title: String = "",
@@ -62,15 +59,11 @@ object InstructionAnswers {
         val paced: Boolean = false,
         /** The chat's only (G8): a DueBy at this class's next lesson, its date and time the app's to set. */
         val lesson: String = "",
-        /** A DayOnly's: what else its day lets in (D-115), empty for nothing. */
-        val alsoAllow: String = "",
-        /** An OutsideAt's or a NoOutside's break, by its own time (HH:MM): empty, for a NoOutside, all of the day's (D-116). */
-        val outsideTime: String = "",
     ) {
         /** As given, but an empty string or a minutes of -1 is none: the schema has no nullable fields ([InstructionPrompts.CHANGE_FIELDS]). */
         fun normalised(): Given = copy(
             taskId = taskId.filled(), afterTaskId = afterTaskId.filled(), eventKey = eventKey.filled(), eventTime = eventTime.filled(),
-            minutes = minutes?.takeIf { it >= 0 }, date = date.filled(), endDate = endDate.filled(), weekday = weekday.filled(),
+            minutes = minutes?.takeIf { it >= 0 }, date = date.filled(), endDate = endDate.filled(),
             time = time.filled(), endTime = endTime.filled(),
         )
     }
@@ -90,7 +83,7 @@ object InstructionAnswers {
      * listed, the [events] too, and every date and time must read and be plausible. One change that
      * can't be made and none are: you're told why, and can write it again.
      */
-    fun parse(text: String, tasks: List<TaskItem>, events: List<CalendarEvent>, about: About, now: Long, zone: ZoneId, breaksOn: (LocalDate) -> DayBreaks = { DayBreaks.NONE }, rules: List<WeeklyRule> = emptyList()): Reading {
+    fun parse(text: String, tasks: List<TaskItem>, events: List<CalendarEvent>, about: About, now: Long, zone: ZoneId, rules: List<WeeklyRule> = emptyList()): Reading {
         val answer = runCatching { json.decodeFromString(Answer.serializer(), text) }.getOrNull()
             ?: return Reading.Unclear("Claude's answer couldn't be read")
         if (!answer.understood || answer.changes.isEmpty()) {
@@ -100,8 +93,6 @@ object InstructionAnswers {
         val byId = tasks.associateBy { it.id }
         // The event it's about counts even if it's past the fortnight read.
         val titles = events.associate { EventJudge.key(it) to it.title } + listOfNotNull(about.eventKey?.let { it to (about.eventTitle ?: it) })
-        // A day's breaks as the changes before each leave them (D-116), so one can use time another frees.
-        val breaks = Breaks(breaksOn)
         val given = answer.changes.map(Given::normalised)
         // A task's steps checked against the deadline this same reading gives it (F-06).
         val due = projected(given, byId, now, zone)
@@ -109,19 +100,19 @@ object InstructionAnswers {
         val soFar = rules.toMutableList()
         val changes = given.map { g ->
             val against = if (g.type == ChangeType.Steps.name) due else byId
-            change(g, against, titles, now, zone, breaks, soFar)?.also(breaks::take)?.also { counted(soFar, it) } ?: return Reading.Unclear("Claude's reading couldn't be used: ${problem(g, against, titles, now, zone, breaks)}", answer.answersQuestion)
+            change(g, against, titles, now, zone, soFar)?.also { counted(soFar, it) } ?: return Reading.Unclear("Claude's reading couldn't be used: ${problem(g, against, titles)}", answer.answersQuestion)
         }
         stepsProblem(changes, byId)?.let { return Reading.Unclear("Claude's reading couldn't be used: $it", answer.answersQuestion) }
-        // Tasks waiting on each other in a circle within this one reading: none would ever be planned.
+        // Tasks waiting on each other in a circle within this one reading: none could ever be started.
         if (InstructionRules.makesCircle(changes, emptyList())) return Reading.Unclear("Claude's reading would have tasks wait for each other in a circle", answer.answersQuestion)
         return Reading.Changes(changes, answer.answersQuestion)
     }
 
     /**
-     * [g] as a change the app can make, checked against the [tasks] and [events] there are, and for a day's breaks outside
-     * against those it has ([breaksOn]), and a weekly rule against the [rules] in force; null if it can't be.
+     * [g] as a change the app can make, checked against the [tasks] and [events] there are, and a weekly rule against the
+     * [rules] in force; null if it can't be.
      */
-    internal fun change(g: Given, tasks: Map<String, TaskItem>, events: Map<String, String>, now: Long, zone: ZoneId, breaksOn: (LocalDate) -> DayBreaks = { DayBreaks.NONE }, rules: List<WeeklyRule> = emptyList()): Change? {
+    internal fun change(g: Given, tasks: Map<String, TaskItem>, events: Map<String, String>, now: Long, zone: ZoneId, rules: List<WeeklyRule> = emptyList()): Change? {
         val type = ChangeType.entries.firstOrNull { it.name == g.type } ?: return null
         val task = g.taskId?.takeIf { it in tasks }
         return when (type) {
@@ -146,66 +137,17 @@ object InstructionAnswers {
                 } ?: return null
                 Change(type, eventKey = key, eventTitle = events[key], eventAnswer = answer)
             }
-            ChangeType.DayLimit -> {
-                val minutes = g.minutes?.takeIf { it in 0..24 * 60 } ?: return null
-                day(g, now)?.let { (date, weekday) -> Change(type, date = date, weekday = weekday, freeMin = minutes) }
-            }
-            ChangeType.BusyTime -> {
-                val start = minute(g.time) ?: return null
-                val end = minute(g.endTime)?.takeIf { it > start } ?: return null
-                // Named from your words where they give it (D-117): its event's "Busy: Football".
-                val title = g.title.trim().takeIf { it.isNotEmpty() }?.take(InstructionRules.MAX_BUSY_TITLE)
-                day(g, now)?.let { (date, weekday) -> Change(type, date = date, weekday = weekday, startMin = start, endMin = end, title = title) }
-            }
             // A stretch of dates, not a weekday: the school calendar holds dates (PL-16).
             ChangeType.NoSchool -> {
-                val first = day(g.copy(weekday = null), now)?.first ?: return null
-                val last = g.endDate?.let { day(g.copy(date = it, weekday = null), now)?.first ?: return null } ?: first
+                val first = day(g.date, now) ?: return null
+                val last = g.endDate?.let { day(it, now) ?: return null } ?: first
                 if (last < first) return null
                 Change(type, date = first, endDate = last)
             }
             ChangeType.HalfDay -> {
-                val date = day(g.copy(weekday = null), now)?.first ?: return null
+                val date = day(g.date, now) ?: return null
                 val end = minute(g.endTime) ?: return null
                 Change(type, date = date, endMin = end)
-            }
-            // A day or a time for a task (PL-04): a date, not a weekday.
-            ChangeType.OnDay -> task?.let { id -> day(g.copy(weekday = null), now)?.first?.let { Change(type, taskId = id, date = it) } }
-            ChangeType.AtTime -> task?.let { id ->
-                val date = day(g.copy(weekday = null), now)?.first ?: return null
-                val start = minute(g.time) ?: return null
-                at(date, g.time, LocalTime.MIDNIGHT, zone)?.takeIf { plausible(it, now) }?.let { Change(type, taskId = id, date = date, startMin = start, time = it) }
-            }
-            // A day for only some tasks (D-115): a date, not a weekday, as a day kept free of the rest once its tasks are done
-            // would be every such day; what else it lets in where that's one of the two, else nothing.
-            ChangeType.DayOnly -> task?.let { id ->
-                val date = day(g.copy(weekday = null), now)?.first ?: return null
-                Change(type, taskId = id, date = date, alsoAllow = g.alsoAllow.trim().takeIf { it == InstructionRules.ALSO_ANKI || it == InstructionRules.ALSO_DEADLINES })
-            }
-            // A day's breaks outside (D-116): on a date, never a weekday; one the day has, by the time it's named by (one of its
-            // own taken off, moved to put it back), not begun (D-113); a time today not gone, the break over by midnight, on its
-            // day; a break moved or added over none of the day's others, nor added at a time one is named by.
-            ChangeType.OutsideAt -> {
-                val date = day(g.copy(weekday = null), now)?.first ?: return null
-                val own = minute(g.outsideTime) ?: return null
-                val start = minute(g.time)?.takeIf { !gone(date, it, now, zone) } ?: return null
-                val breaks = breaksOn(LocalDate.parse(date))
-                if ((own !in breaks.at && own !in breaks.reserved) || own in breaks.begun || start + breaks.length > DAY_MIN || breaks.over(start, own)) return null
-                Change(type, date = date, outsideMin = own, startMin = start)
-            }
-            ChangeType.NoOutside -> {
-                val date = day(g.copy(weekday = null), now)?.first ?: return null
-                val own = g.outsideTime.filled()?.let { minute(it) ?: return null } ?: -1
-                val breaks = breaksOn(LocalDate.parse(date))
-                if (own >= 0 && (own !in breaks.at || own in breaks.begun)) return null
-                Change(type, date = date, outsideMin = own)
-            }
-            ChangeType.OutsideAdded -> {
-                val date = day(g.copy(weekday = null), now)?.first ?: return null
-                val start = minute(g.time)?.takeIf { !gone(date, it, now, zone) } ?: return null
-                val breaks = breaksOn(LocalDate.parse(date))
-                if (start in breaks.at || start in breaks.reserved || start + breaks.length > DAY_MIN || breaks.over(start)) return null
-                Change(type, date = date, startMin = start)
             }
             // The same work as another listed task (DX-15), which is kept.
             ChangeType.SameAs -> task?.let { id -> g.afterTaskId?.takeIf { it in tasks && it != id }?.let { Change(type, taskId = id, afterTaskId = it) } }
@@ -248,19 +190,10 @@ object InstructionAnswers {
         rules += rule
     }
 
-    /** The days a Weekly's `days` names, by a day's first three letters; `every` for all of them; `none` for the planner's choice again; null if one doesn't read. */
-    private fun weekdays(text: String): List<Int>? = when (text.trim().lowercase()) {
-        "every" -> (1..7).toList()
-        "none" -> emptyList()
-        else -> text.split(',').map { name ->
-            DayOfWeek.entries.firstOrNull { it.name.take(3).equals(name.trim().take(3), ignoreCase = true) && name.trim().length >= 3 }?.value ?: return null
-        }.distinct().sorted()
-    }
-
     /**
      * [g], a Weekly change, as a rule: its [Given.title] and [Given.minutes] the week's whole, and in its [Given.eventKey] what
-     * else was said, as kind:value joined by semicolons (`days`, `session`, `where`, `subject`). With [Given.afterTaskId] it
-     * changes that listed rule, keeping all it doesn't say. Null if it can't be kept.
+     * else was said, as kind:value joined by semicolons (`where`, `subject`). With [Given.afterTaskId] it changes that listed
+     * rule, keeping all it doesn't say. Null if it can't be kept.
      */
     private fun weeklyRule(g: Given, rules: List<WeeklyRule>, now: Long): WeeklyRule? {
         val old = g.afterTaskId?.let { id -> rules.firstOrNull { it.id == id } ?: return null }
@@ -268,17 +201,12 @@ object InstructionAnswers {
         val said = g.eventKey.orEmpty().split(';').map { it.trim() }.filter { it.isNotEmpty() }.associate { part ->
             part.substringBefore(':').trim().lowercase() to part.substringAfter(':', "").trim()
         }
-        if (said.keys.any { it !in setOf("days", "session", "where", "subject") }) return null
+        if (said.keys.any { it !in setOf("where", "subject") }) return null
         val title = g.title.trim().take(WeeklyRules.MAX_TITLE).ifEmpty { old?.title ?: return null }
         val minutes = (g.minutes ?: old?.minutes)?.takeIf { it in WeeklyRules.MINUTES } ?: return null
-        // At least a minute for each day named, as a backup's rule is held to.
-        val days = (said["days"]?.let { weekdays(it) ?: return null } ?: old?.days.orEmpty()).takeIf { it.size <= minutes } ?: return null
-        val session = said["session"]?.let { it.toIntOrNull()?.takeIf { min -> min in WeeklyRules.SESSION } ?: return null } ?: old?.sessionMin ?: 0
-        // No more sessions than a task's steps: a session stretched to fit isn't the one asked for.
-        if (days.isEmpty() && session > 0 && WeeklyRules.sessions(minutes, session) > OwnTaskRules.MAX_STEPS) return null
         val where = said["where"]?.takeIf { it == "home" || it == "anywhere" } ?: if ("where" in said) return null else old?.where ?: "anywhere"
         val subject = said["subject"]?.take(OwnTaskRules.MAX_CLASS)?.takeIf { it.isNotEmpty() } ?: old?.subject
-        return WeeklyRule(old?.id ?: newStepId(), title, minutes, days, session, where, subject, setAt = now)
+        return WeeklyRule(old?.id ?: newStepId(), title, minutes, where, subject, setAt = now)
     }
 
     /**
@@ -314,13 +242,11 @@ object InstructionAnswers {
     }
 
     /** Why [g] couldn't be used, in words. */
-    internal fun problem(g: Given, tasks: Map<String, TaskItem>, events: Map<String, String>, now: Long = 0, zone: ZoneId = ZoneId.of("UTC"), breaksOn: (LocalDate) -> DayBreaks = { DayBreaks.NONE }): String = when {
-        g.type in setOf("OutsideAt", "NoOutside", "OutsideAdded") -> breakProblem(g, now, zone, breaksOn)
-        g.type == "Weekly" -> "a weekly rule needs a name, its week's minutes (5 minutes to 60 hours) and days or sessions that read, and any it changes listed, with at most ${WeeklyRules.MAX_RULES} of them"
+    internal fun problem(g: Given, tasks: Map<String, TaskItem>, events: Map<String, String>): String = when {
+        g.type == "Weekly" -> "a weekly rule needs a name, its week's minutes (5 minutes to 60 hours) and anything else said that reads, and any it changes listed, with at most ${WeeklyRules.MAX_RULES} of them"
         g.type == "WeeklyEnd" -> "it names a weekly rule that isn't listed"
         ChangeType.entries.none { it.name == g.type } -> "a change of a kind the app doesn't make"
-        g.type in setOf("NotATask", "StartFrom", "DueBy", "Minutes", "After", "OnDay", "AtTime", "Steps", "SameAs", "Rename", "DayOnly") && g.taskId !in tasks -> "it names a task that isn't listed"
-        g.type == "DayOnly" && g.date == null -> "a day only for some tasks takes a date"
+        g.type in setOf("NotATask", "StartFrom", "DueBy", "Minutes", "After", "Steps", "SameAs", "Rename") && g.taskId !in tasks -> "it names a task that isn't listed"
         g.type == "SameAs" -> "the task it's the same as isn't listed"
         g.type in setOf("Steps", "Rename") && tasks[g.taskId]?.let { it.derived || (g.type == "Steps" && it.source == Source.Anki) } == true -> "an Anki task's steps and name come from its cards"
         g.type == "Rename" -> "the new name is missing"
@@ -330,72 +256,13 @@ object InstructionAnswers {
         else -> "a date, time or number in it is out of range"
     }
 
-    /** Why a change to a day's breaks outside ([g]) couldn't be used, in words (D-116). */
-    private fun breakProblem(g: Given, now: Long, zone: ZoneId, breaksOn: (LocalDate) -> DayBreaks): String {
-        val date = day(g.copy(weekday = null), now)?.first ?: return "a day's breaks outside are changed on a date, never a weekday"
-        val breaks = breaksOn(LocalDate.parse(date))
-        val own = minute(g.outsideTime)
-        val start = minute(g.time)
-        return when {
-            g.type != "OutsideAdded" && g.outsideTime.isNotBlank() && own == null -> "the break's time doesn't read"
-            g.type != "OutsideAdded" && own != null && own !in breaks.at && !(g.type == "OutsideAt" && own in breaks.reserved) -> "there's no ${g.outsideTime.trim().take(5)} break outside that day"
-            g.type != "OutsideAdded" && own != null && own in breaks.begun -> "that break outside has begun, and is kept as it is"
-            g.type == "OutsideAt" && g.outsideTime.isBlank() -> "it doesn't say which break outside"
-            g.type != "NoOutside" && start == null -> "the time doesn't read"
-            g.type != "NoOutside" && start != null && gone(date, start, now, zone) -> "that time's gone"
-            g.type != "NoOutside" && start != null && start + breaks.length > DAY_MIN -> "a break outside is over by midnight, on its day"
-            g.type != "NoOutside" && start != null && breaks.over(start, own ?: -1) -> "it would be over another break outside"
-            g.type == "OutsideAdded" && start != null && (start in breaks.at || start in breaks.reserved) -> "a break outside of that day's is named by that time: move or put back that one instead"
-            else -> "a date, time or number in it is out of range"
-        }
-    }
-
-    /** A day's minutes: a break outside is over by its end. */
-    private const val DAY_MIN = 24 * 60
-
-    /** The most days of a stretch off school whose breaks an answer's changes after it are checked against. */
-    private const val MAX_DAYS_OFF = 60L
-
-    /**
-     * [breaksOn] as the changes kept so far leave each day's breaks (D-116, [take] each as it's kept), so one change of an answer can
-     * use time another frees: a break taken off, and another moved there.
-     */
-    internal class Breaks(private val breaksOn: (LocalDate) -> DayBreaks) : (LocalDate) -> DayBreaks {
-        private val days = HashMap<LocalDate, DayBreaks>()
-
-        override fun invoke(day: LocalDate): DayBreaks = days.getOrPut(day) { breaksOn(day) }
-
-        /** [change], kept: its day's breaks as it leaves them; a stretch of days off school, each with its breaks as a day off. */
-        fun take(change: Change) {
-            val day = change.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: return
-            if (change.type == ChangeType.NoSchool) {
-                val last = change.endDate?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: day
-                var d = day
-                while (d <= last && d <= day.plusDays(MAX_DAYS_OFF)) {
-                    days[d] = invoke(d).let { it.offSchool ?: it }
-                    d = d.plusDays(1)
-                }
-                return
-            }
-            days[day] = invoke(day).with(change)
-        }
-    }
-
-    /** Whether [minute] of [date] (YYYY-MM-DD) has gone by at [now]: the day's clock time, as the planner lays it, on a day the clocks change too. */
-    private fun gone(date: String, minute: Int, now: Long, zone: ZoneId): Boolean =
-        LocalDate.parse(date).atStartOfDay().plusMinutes(minute.toLong()).atZone(zone).toInstant().toEpochMilli() < now
-
-    /** A day's date (YYYY-MM-DD) or weekday (1–7), one of the two. */
-    private fun day(g: Given, now: Long): Pair<String?, Int?>? {
-        g.date?.let { text ->
-            val date = runCatching { LocalDate.parse(text.trim().take(10)) }.getOrNull() ?: return null
-            // A day long past, or more than a year off, is a misreading.
-            val today = LocalDate.ofEpochDay(now / DAY_MS)
-            if (date < today.minusDays(1) || date > today.plusDays(400)) return null
-            return date.toString() to null
-        }
-        val weekday = DayOfWeek.entries.firstOrNull { it.name.equals(g.weekday?.trim(), ignoreCase = true) } ?: return null
-        return null to weekday.value
+    /** A day's date (YYYY-MM-DD) as [text] gives it, or null where it doesn't read. */
+    private fun day(text: String?, now: Long): String? {
+        val date = text?.let { runCatching { LocalDate.parse(it.trim().take(10)) }.getOrNull() } ?: return null
+        // A day long past, or more than a year off, is a misreading.
+        val today = LocalDate.ofEpochDay(now / DAY_MS)
+        if (date < today.minusDays(1) || date > today.plusDays(400)) return null
+        return date.toString()
     }
 
     private fun minute(text: String?): Int? = text?.trim()?.let { runCatching { LocalTime.parse(it.take(5)) }.getOrNull() }?.let { it.hour * 60 + it.minute }

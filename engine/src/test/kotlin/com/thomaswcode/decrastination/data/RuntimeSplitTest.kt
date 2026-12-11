@@ -9,10 +9,12 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 
 /**
@@ -40,8 +42,6 @@ class RuntimeSplitTest {
     /** What each store holds as the app writes it: its value, as JSON. */
     private fun written(stores: Stores): Map<String, JsonElement> = mapOf(
         "session.json" to JsonStore.json.encodeToJsonElement(SessionState.serializer(), stores.session.value),
-        "protection.json" to JsonStore.json.encodeToJsonElement(ProtectionState.serializer(), stores.protection.value),
-        "device.json" to JsonStore.json.encodeToJsonElement(DeviceState.serializer(), stores.device.value),
         "model.json" to JsonStore.json.encodeToJsonElement(ModelState.serializer(), stores.model.value),
         "anki.json" to JsonStore.json.encodeToJsonElement(AnkiState.serializer(), stores.anki.value),
         "calendar.json" to JsonStore.json.encodeToJsonElement(CalendarState.serializer(), stores.calendar.value),
@@ -54,8 +54,6 @@ class RuntimeSplitTest {
         fun <T> through(serializer: KSerializer<T>) = JsonStore.json.encodeToJsonElement(serializer, JsonStore.json.decodeFromJsonElement(serializer, alone)).jsonObject.getValue(field)
         return when (file) {
             "session.json" -> through(SessionState.serializer())
-            "protection.json" -> through(ProtectionState.serializer())
-            "device.json" -> JsonStore.json.encodeToJsonElement(DeviceState.serializer(), JsonStore.json.decodeFromJsonElement(DeviceState.serializer(), JsonObject(mapOf(ProtectionSplit.FIELDS.getValue(field) to value)))).jsonObject.getValue(ProtectionSplit.FIELDS.getValue(field))
             "model.json" -> through(ModelState.serializer())
             "anki.json" -> through(AnkiState.serializer())
             "calendar.json" -> through(CalendarState.serializer())
@@ -72,12 +70,15 @@ class RuntimeSplitTest {
             val stores = Stores(dir, Reverse)
             val after = written(stores)
             for ((file, fields) in RuntimeSplit.FIELDS) {
-                // Each field as the runtime held it, as its new store writes it (defaults written out alike), the phone's
-                // own of protection's in device.json, where 4.13.0 took them on to.
+                // A store no build keeps now is gone, whatever the move wrote to it (7.0.0).
+                if (file in Stores.GONE) {
+                    assertFalse(File(dir, file).exists(), "$shape: $file")
+                    continue
+                }
+                // Each field as the runtime held it, as its new store writes it (defaults written out alike), where the
+                // store still keeps it: the slots', the credit's, the micro-plans' and the like let go of since (7.0.0).
                 for (field in fields) runtime[field]?.let { was ->
-                    val on = ProtectionSplit.FIELDS[field]?.takeIf { file == "protection.json" }
-                    val store = if (on != null) "device.json" else file
-                    assertEquals(normal(store, field, was), after.getValue(store).jsonObject.getValue(on ?: field), "$shape: $store $field")
+                    after.getValue(file).jsonObject[field]?.let { assertMoved(file, field, was, it, "$shape: $file $field") }
                 }
             }
             assertEquals(calendarBefore.getValue("written"), after.getValue("calendar.json").jsonObject.getValue("written"), shape)
@@ -96,7 +97,7 @@ class RuntimeSplitTest {
         for (shape in before) {
             val dir = phone(shape)
             Stores(dir, Reverse)
-            val names = RuntimeSplit.FIELDS.keys + "runtime.json"
+            val names = RuntimeSplit.FIELDS.keys - Stores.GONE + "runtime.json"
             val once = names.associateWith { File(dir, it).readText() }
             val again = written(Stores(dir, Reverse))
             assertEquals(once, names.associateWith { File(dir, it).readText() }, shape)
@@ -122,7 +123,7 @@ class RuntimeSplitTest {
         // Changed since the split: a reading the API refused, an unblock till a time.
         runBlocking {
             stores.model.update { it.copy(enrichFailed = it.enrichFailed + ("teams:new" to "h")) }
-            stores.protection.update { it.copy(overrideUntil = 12_345L) }
+            stores.anki.update { it.copy(ankiFrontSince = 12_345L) }
         }
         val newer = written(stores)
         // The runtime as it was before its trim, as though writing the trim had failed.
@@ -140,7 +141,7 @@ class RuntimeSplitTest {
         val problem = stores.problems.single { it.file == "calendar.json" }
         assertEquals(bad, File(dir, assertNotNull(problem.copy)).readText())
         val calendar = written(stores).getValue("calendar.json").jsonObject
-        for (field in RuntimeSplit.FIELDS.getValue("calendar.json")) runtime[field]?.let { assertEquals(normal("calendar.json", field, it), calendar.getValue(field), field) }
+        for (field in RuntimeSplit.FIELDS.getValue("calendar.json")) runtime[field]?.let { was -> calendar[field]?.let { assertMoved("calendar.json", field, was, it, field) } }
         // Said once: the next start finds the calendar whole.
         assertTrue(Stores(dir, Reverse).problems.isEmpty())
     }
@@ -159,9 +160,23 @@ class RuntimeSplitTest {
             ),
         )
         val upgraded = assertNotNull(Backups.upgraded(parts, shapes))
-        for (part in listOf("calibration", "eventAnswers", "aiUsage", "slots")) assertEquals(runtime.getValue(part), upgraded.getValue(part), part)
+        // The calibration without what the days' plans taught (7.0.0, NoPlanMigration.LEARNING).
+        assertEquals(JsonObject(runtime.getValue("calibration").jsonObject - setOf("yields", "yieldDays", "marginDays")), upgraded.getValue("calibration"))
+        for (part in listOf("eventAnswers", "aiUsage", "slots")) assertEquals(runtime.getValue(part), upgraded.getValue(part), part)
         val versions = upgraded.getValue("versions").jsonObject
         assertEquals(shapes.mapValues { JsonPrimitive(it.value.version) }.filterKeys { it in RuntimeSplit.FIELDS.keys }, versions.filterKeys { it in RuntimeSplit.FIELDS.keys })
+    }
+
+    /**
+     * [field] of [file] moved as the runtime held it ([was]), as its new store writes it ([now]): the calendar the slots were
+     * written to joining those still to clear (7.0.0, NoPlanMigration.CALENDAR), so those already to clear are among them.
+     */
+    private fun assertMoved(file: String, field: String, was: JsonElement, now: JsonElement, message: String) {
+        if (file == "calendar.json" && field == "calendarsToClear") {
+            assertTrue(now.jsonArray.containsAll(normal(file, field, was).jsonArray), message)
+        } else {
+            assertEquals(normal(file, field, was), now, message)
+        }
     }
 
     /** A cipher for the secrets that only reverses the bytes: none of the shapes has any. */

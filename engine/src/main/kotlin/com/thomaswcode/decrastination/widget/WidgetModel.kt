@@ -1,171 +1,114 @@
 package com.thomaswcode.decrastination.widget
 
-import com.thomaswcode.decrastination.core.Chunk
-import com.thomaswcode.decrastination.core.Plan
-import com.thomaswcode.decrastination.core.SlotKind
-import com.thomaswcode.decrastination.core.Slotter
+import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Source
-import com.thomaswcode.decrastination.data.DeviceState
-import com.thomaswcode.decrastination.data.PieceTimer
-import com.thomaswcode.decrastination.data.SessionState
-import com.thomaswcode.decrastination.data.SlotOutcome
-import com.thomaswcode.decrastination.data.SlotRecord
+import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.enrich.MicroPlan
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.ui.Format
-import com.thomaswcode.decrastination.ui.Groups
+import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
- * What the widget shows, worked out from the plan: pure, so its wording is tested without a
- * home screen. The widget only lays it out (UI-05: the slot under way or next with its time and a
- * tick; its badge and minutes; the "Then:" line; today's slots kept and the time left; ↻; a tap
- * opens the task).
+ * What the widget shows, worked out from the tasks: pure, so its wording is tested without a home screen. A list of deadlines
+ * (stage 1 of docs/plan_assistant, Q182): the open tasks by their due day, the overdue first and in red, each with ▶ to start
+ * the timer on it; ↻; a tap opens the task. The widget only lays it out.
  */
 data class WidgetModel(
-    /** "17:00–17:30 · Moments Prep", its slot's time first (UI-05); "Do: Moments Prep" with no slot; "Nothing due". */
-    val headline: String,
-    /** The piece's first step under it (AI-15's micro-plan), where there's room; null without one. */
-    val label: String?,
-    val badge: String?,
-    /** The badge is bad news: overdue, due today, behind. */
-    val urgent: Boolean,
-    val minutes: String?,
-    val then: String?,
-    /** "Today: 1 of 4 kept, 1 h 20 left" with slots today (UI-05); else "3 today · 1 tomorrow". */
+    /** "2 overdue · 3 today · 1 tomorrow"; "Nothing due today or tomorrow". */
     val summary: String,
-    /** The rest of today's work (or tomorrow's, if today's is done), a line a task (Q31), for the largest size. */
-    val list: List<Line>,
-    /** How many more of the day's tasks there are than [list] holds: in the app. */
+    /** The tasks by due day, a heading before each day's. */
+    val list: List<Row>,
+    /** How many more open tasks there are than [list] holds: in the app. */
     val more: Int,
     /** What's wrong, worst first: a source that can't be read, Teams not synced for a day. */
     val warning: String?,
-    /** What finishing today earns (BL-04): a line under the header. */
-    val reward: String? = null,
-    /** The task a tap opens, if any. */
-    val taskId: String?,
-    /** The piece the tick keeps (UI-05, LR-09), if any. */
-    val key: String? = null,
-    /** When the plan it shows was made: a tick keeps only what it showed. */
-    val seenAt: Long = 0L,
-    /** The timer runs on the piece it shows (D-112): ■ in place of ▶. */
-    val timing: Boolean = false,
-    /** That timer's pill, in place of the minutes': "⏱ till 17:30", "⏱ over". */
-    val timerPill: String? = null,
 ) {
-    /** A row of the list: [urgent] as the headline's badge is (overdue, due today, behind). */
-    data class Line(val text: String, val minutes: String, val urgent: Boolean, val taskId: String)
+    /** A row of the list: a day's heading, or a task. */
+    sealed interface Row
+
+    /** The day the tasks under it are due: "Overdue", "Today", "Tomorrow", "Wed 16 Dec", "No date". */
+    data class Day(val text: String, val urgent: Boolean) : Row
+
+    /**
+     * A task: its name, when it's due that day ("16:00", or the day's end), its minutes left, [urgent] where it's overdue; the step
+     * its ▶ times ([step], null for the task) and, where the timer runs on it, [timing] and its pill in the minutes' place.
+     */
+    data class Line(val text: String, val due: String, val minutes: String, val urgent: Boolean, val taskId: String, val step: Int?, val timing: Boolean = false, val timerPill: String? = null) : Row
 
     companion object {
         /** Teams data older than this is worth a warning: the widget syncs only when asked. */
         const val TEAMS_STALE_MS = 24 * 3_600_000L
+
+        /** The most tasks listed: the rest are in the app. */
         private const val LIST_MAX = 30
 
-        /**
-         * [session], [device] and [armed] add the blocker's side: protection trouble comes first among the
-         * warnings, and free time is shown. [slots]: today's on record, for the day's count.
-         */
-        fun from(
-            plan: Plan,
-            state: TaskState,
-            zone: ZoneId,
-            session: SessionState = SessionState(),
-            device: DeviceState = DeviceState(),
-            armed: Boolean = false,
-            reward: String? = null,
-            slots: List<SlotRecord> = emptyList(),
-            micro: Map<String, MicroPlan> = emptyMap(),
-        ): WidgetModel {
-            val now = plan.now
-            val next = plan.next
-            // The slot that holds it, today's or tomorrow's, for its time (UI-05).
-            val tomorrowSlots = plan.tomorrowBucket?.slots.orEmpty()
-            val slot = next?.let { n -> (plan.todaySlots + tomorrowSlots).firstOrNull { it.kind == SlotKind.Work && it.chunk?.key == n.key } }
-            val today = plan.todayBucket?.chunks.orEmpty()
-            val tomorrow = plan.tomorrowBucket?.chunks.orEmpty()
-            // After the next and the one after it, which have lines of their own; a task's pieces as one line (Q31).
-            val rest = Groups.byTask(today.ifEmpty { tomorrow }.filterNot { it === next || it === plan.then })
-            fun tasks(chunks: List<Chunk>) = chunks.map { it.taskId }.distinct().size
-            // A timer running on the piece shown.
-            val timer = session.timer?.takeIf { t -> t.running && next != null && t.key == next.key }
+        private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
+
+        /** The widget at [now], of [state]'s open tasks; [timer] the one running, if any; [minutesLeft] each task's minutes to do. */
+        fun from(state: TaskState, now: Long, zone: ZoneId, timer: TaskTimer? = null, minutesLeft: (TaskItem) -> Int = { it.effortMin }): WidgetModel {
+            val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+            fun dayOf(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+            // Shown as the lists show them: not one you said isn't a task or is the same as another, nor an event, which isn't work.
+            val open = state.tasks.filter { it.isOpen && !it.hidden && it.kind != Kind.Event }
+            val due = open.map { it to (it.deadlineAt(now) ?: it.dueAt) }
+            fun overdue(task: TaskItem, at: Long?) = at != null && at < now && task.hardAt(now)
+            // The overdue first, then by their due moment, those with no date last.
+            val sorted = due.sortedWith(compareBy<Pair<TaskItem, Long?>> { (t, at) -> !overdue(t, at) }.thenBy(nullsLast()) { it.second }.thenBy { it.first.title.lowercase(Locale.UK) })
+            val shown = sorted.take(LIST_MAX)
+            val rows = mutableListOf<Row>()
+            var heading: String? = null
+            for ((task, at) in shown) {
+                val late = overdue(task, at)
+                val day = when {
+                    late -> "Overdue"
+                    at == null -> "No date"
+                    dayOf(at) <= today -> "Today"
+                    dayOf(at) == today.plusDays(1) -> "Tomorrow"
+                    else -> dayOf(at).format(DAY)
+                }
+                if (day != heading) {
+                    rows += Day(day, late)
+                    heading = day
+                }
+                val running = timer?.takeIf { it.running && it.taskId == task.id }
+                rows += Line(
+                    text = task.title,
+                    due = at?.let { if (late) Format.at(it, now, zone) else Format.time(it, zone) }.orEmpty(),
+                    minutes = Format.minutes(minutesLeft(task).coerceAtLeast(0)),
+                    urgent = late,
+                    taskId = task.id,
+                    step = startStep(task),
+                    timing = running != null,
+                    timerPill = running?.let { timerPill(it, now, zone) },
+                )
+            }
+            val late = due.count { (t, at) -> overdue(t, at) }
+            val dueToday = due.count { (t, at) -> !overdue(t, at) && at != null && dayOf(at) <= today }
+            val dueTomorrow = due.count { (_, at) -> at != null && dayOf(at) == today.plusDays(1) }
             return WidgetModel(
-                headline = when {
-                    next == null -> "Nothing due"
-                    slot != null -> (if (tomorrowSlots.any { it === slot }) "Tomorrow " else "") + Format.span(slot.start, slot.end, zone) + " · " + next.label
-                    else -> "Do: ${next.label}"
-                },
-                reward = reward,
-                // Its first step (AI-15), written ahead.
-                label = next?.let { micro[it.key] }?.first?.takeIf { it.isNotEmpty() },
-                badge = next?.let { badge(it, now, zone) },
-                urgent = next?.urgent == true,
-                minutes = next?.let { Format.minutes(it.minutes) },
-                then = plan.then?.let { "Then: ${it.label}" },
-                summary = day(plan, slots) ?: when {
-                    today.isEmpty() && tomorrow.isEmpty() -> session.credit.on(plan.today).leftMs.takeIf { it > 0 }
-                        ?.let { "Nothing due soon · ${Format.minutes((it / 60_000L).toInt())} of free time" }
-                        ?: "Nothing due today or tomorrow"
-                    else -> listOfNotNull(
-                        tasks(today).takeIf { it > 0 }?.let { "$it today" },
-                        tasks(tomorrow).takeIf { it > 0 }?.let { "$it tomorrow" },
-                    ).joinToString(" · ")
-                },
-                list = rest.take(LIST_MAX).map { row ->
-                    val text = if (row.pieces.size == 1) row.first.label else "${row.first.title} · ${row.pieces.size} pieces"
-                    Line(text, Format.minutes(row.minutes), row.urgent, row.taskId)
-                },
-                more = (rest.size - LIST_MAX).coerceAtLeast(0),
-                warning = warning(device, armed) ?: warning(state, now),
-                taskId = next?.taskId,
-                key = next?.key,
-                seenAt = now,
-                timing = timer != null,
-                timerPill = timer?.let { timerPill(it, now, zone) },
+                summary = listOfNotNull(
+                    late.takeIf { it > 0 }?.let { "$it overdue" },
+                    dueToday.takeIf { it > 0 }?.let { "$it today" },
+                    dueTomorrow.takeIf { it > 0 }?.let { "$it tomorrow" },
+                ).joinToString(" · ").ifEmpty { "Nothing due today or tomorrow" },
+                list = rows,
+                more = (sorted.size - shown.size).coerceAtLeast(0),
+                warning = warning(state, now),
             )
         }
+
+        /** The step ▶ times on [task]: its first still to do, or none (the task) where it has no steps. */
+        fun startStep(task: TaskItem): Int? = task.subSteps.indexOfFirst { !it.done }.takeIf { it >= 0 }
 
         /**
          * A running [timer]'s pill at [now]: "⏱ till 17:30" while it counts down, "⏱ over" after, words that don't go
          * stale between redraws (every 15 minutes at most); its notification's counter is the live one.
          */
-        fun timerPill(timer: PieceTimer, now: Long, zone: ZoneId): String = if (now < timer.endsAt) "⏱ till ${Format.time(timer.endsAt, zone)}" else "⏱ over"
-
-        /**
-         * The piece ▶ starts a timer on: the one the widget showed ([key]), else, the plan having moved on since it was drawn
-         * (its step cut anew by a sync), [taskId]'s next in [plan]; none where its task has none left.
-         */
-        fun startPiece(plan: Plan, key: String, taskId: String?): Chunk? =
-            plan.ordered.firstOrNull { it.key == key } ?: taskId?.takeIf { it.isNotEmpty() }?.let { plan.chunksOf(it).firstOrNull() }
-
-        /**
-         * Today's slots as the header has them (UI-05): "Today: 1 of 4 kept, 1 h 20 left", the kept,
-         * missed and still to come counted (one gone by but in its grace, still to tick, among them),
-         * and the minutes of those still to come from now. Null with no slot today, kept, missed or
-         * planned.
-         */
-        fun day(plan: Plan, slots: List<SlotRecord>): String? {
-            val now = plan.now
-            val ahead = plan.todaySlots.filter { it.kind == SlotKind.Work && it.chunk != null && it.end + Slotter.GRACE_MS > now }
-            val kept = slots.count { it.outcome.kept }
-            val total = kept + slots.count { it.outcome == SlotOutcome.Missed } + ahead.size
-            if (total == 0) return null
-            val left = ahead.sumOf { ((it.end - maxOf(it.start, now)).coerceAtLeast(0) / 60_000L).toInt() }
-            return "Today: $kept of $total kept, " + if (left > 0) "${Format.minutes(left)} left" else "nothing left"
-        }
-
-        /** "From 04:00" (it can't be started yet), "Overdue", "Due 23:59" (today), "Behind", or when it's due. */
-        fun badge(chunk: Chunk, now: Long, zone: ZoneId): String = when {
-            !chunk.startable(now) -> "From " + Format.at(chunk.availableAt!!, now, zone).removePrefix("today ")
-            chunk.overdue -> "Overdue"
-            chunk.dueToday -> "Due " + Format.at(chunk.deadline, now, zone).removePrefix("today ")
-            chunk.behind -> "Behind"
-            chunk.dueAt == null -> "No deadline"
-            else -> "Due " + Format.at(chunk.dueAt!!, now, zone)
-        }
-
-        /** The watchdog's finding, worst first: blocking off matters before anything else on the widget. */
-        private fun warning(device: DeviceState, armed: Boolean): String? =
-            device.watchdog.problems.firstOrNull()?.let { if (armed) "PROTECTION OFF: $it" else it }
+        fun timerPill(timer: TaskTimer, now: Long, zone: ZoneId): String = if (now < timer.endsAt) "⏱ till ${Format.time(timer.endsAt, zone)}" else "⏱ over"
 
         private fun warning(state: TaskState, now: Long): String? {
             val failing = Source.SYNCED.firstOrNull { state.status(it).error != null }

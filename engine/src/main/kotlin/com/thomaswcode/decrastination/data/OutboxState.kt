@@ -8,5 +8,5 @@ import kotlinx.serialization.Serializable
 data class OutboxState(
     val commands: List<Command> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 1,
+    val version: Int = 2,
 )

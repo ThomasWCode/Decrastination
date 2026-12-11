@@ -61,22 +61,23 @@ class ChatMigrationTest {
         // Why each was written, its kind; the app's own words marked.
         assertEquals(
             mapOf(
-                "rec-morning" to MessageKind.Morning, "rec-start" to MessageKind.SlotStart, "rec-end" to MessageKind.SlotEnd, "rec-kept" to MessageKind.SlotKept,
-                "rec-daydone" to MessageKind.DayDone, "rec-silent" to MessageKind.SlotStart, "rec-question" to MessageKind.Question, "rec-completions" to MessageKind.Completions,
-                "rec-summary" to MessageKind.Summary, "rec-checkin" to MessageKind.CheckIn, "msg-answer" to MessageKind.Chat, "msg-felix" to MessageKind.Chat,
+                // A slot's and the summary's kinds are gone with them (7.0.0): their messages kept as notes.
+                "rec-morning" to MessageKind.Morning, "rec-start" to MessageKind.Note, "rec-end" to MessageKind.Note, "rec-kept" to MessageKind.Note,
+                "rec-daydone" to MessageKind.Note, "rec-silent" to MessageKind.Note, "rec-question" to MessageKind.Question, "rec-completions" to MessageKind.Completions,
+                "rec-summary" to MessageKind.Note, "rec-checkin" to MessageKind.CheckIn, "msg-answer" to MessageKind.Chat, "msg-felix" to MessageKind.Chat,
             ),
             records.plus("msg-felix").associateWith { byId.getValue(it).kind },
         )
         assertEquals(setOf("rec-summary", "rec-checkin"), chat.messages.filter { it.byApp }.map { it.id }.toSet())
-        // A record's piece, task, next check, replies and completions on its message; its silence kept, with no words.
+        // A record's task, next check, replies and completions on its message; its silence kept, with no words.
         val end = byId.getValue("rec-end")
-        assertEquals("teams:as-sheet#1" to "teams:as-sheet", end.pieceKey to end.about.taskId)
+        assertEquals("teams:as-sheet", end.about.taskId)
         assertEquals(listOf("yes", "tonight"), end.suggestedReplies)
         assertEquals("teams:as-done", byId.getValue("rec-completions").asks.single().taskId)
         assertEquals("", byId.getValue("rec-silent").text)
         // In the chat already: only what it lacked filled in.
         val start = byId.getValue("rec-start")
-        assertEquals("teams:as-essay#0" to 1792254720000L, start.pieceKey to start.nextCheckAt)
+        assertEquals(1792254720000L, start.nextCheckAt)
         assertEquals(listOf("on it", "5 min"), start.suggestedReplies)
         // Your reply, a message of yours already, marked as answering it, not doubled.
         assertEquals("rec-start", byId.getValue("msg-reply").replyTo)
@@ -113,14 +114,14 @@ class ChatMigrationTest {
         assertEquals(4, felix.checkInDraft?.step)
         // The log and the runtime in their new shapes, without them.
         val log = json(File(dir, "log.json"))
-        assertEquals(4, Migration.versionOf(log))
+        assertEquals(5, Migration.versionOf(log))
         assertFalse("felix" in log)
         val written = json(File(dir, "runtime.json"))
         assertTrue(listOf("felix", "assessLater", "checkInDraft").none { it in written })
-        // The rest of them as they were, but for the field a later shape added at its default (4.3.18's earnedMin).
-        assertEquals(json(File(before, "log.json")).getValue("slots"), JsonArray(log.getValue("slots").jsonArray.map { JsonObject(it.jsonObject - "earnedMin") }))
-        // The calibration in its own file since the runtime's split (4.0.13), as it was.
-        assertEquals(runtime.getValue("calibration"), json(File(dir, "learning.json")).getValue("calibration"))
+        // The slots' records gone with the plan (7.0.0).
+        assertFalse("slots" in log)
+        // The calibration in its own file since the runtime's split (4.0.13), as it was but for what the days' plans taught (7.0.0).
+        assertEquals(JsonObject(runtime.getValue("calibration").jsonObject - setOf("yields", "yieldDays", "marginDays")), json(File(dir, "learning.json")).getValue("calibration"))
     }
 
     @Test
@@ -153,7 +154,7 @@ class ChatMigrationTest {
         File(dir, "chat.json").writeText(File(before, "chat.json").readText())
         val chat = Stores(dir, Reverse).chat.value
         assertEquals(listOf("msg-ask", "msg-felix", "rec-start", "msg-reply", "msg-answer", "msg-stuck"), chat.messages.map { it.id })
-        assertEquals(MessageKind.SlotStart, chat.messages.single { it.id == "rec-start" }.kind)
+        assertEquals(MessageKind.Note, chat.messages.single { it.id == "rec-start" }.kind)
     }
 
     @Test
@@ -190,7 +191,7 @@ class ChatMigrationTest {
         fun named(state: ChatState) = state.messages.map { it.copy(about = it.about.copy(taskTitle = null)) }
         assertEquals(named(stores.chat.value), named(backup.chat))
         assertEquals(stores.chat.value.felix.copy(assessLater = emptyList(), checkInDraft = null), backup.chat.felix)
-        assertEquals(stores.log.value.slots, backup.log.slots)
+        assertEquals(stores.log.value.completions, backup.log.completions)
     }
 
     private object Reverse : SecretCipher {

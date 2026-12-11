@@ -20,14 +20,14 @@ data class TaskState(
     /** The textbook's vocabulary decks' topics, by section (DX-10): matched against homework, and told to the model. */
     val deckTopics: Map<String, String> = emptyMap(),
     /**
-     * Completions syncs confirmed, as they were when confirmed, whose free time and log record
-     * aren't given yet. Saved with the tasks' move to done, so a stop before they're given can't
-     * lose them (`Focus.rewardCompletions`).
+     * Completions syncs confirmed, as they were when confirmed, whose log record and question aren't
+     * made yet. Saved with the tasks' move to done, so a stop before they're made can't lose them
+     * (`Focus.recordCompletions`).
      */
     val unrewarded: List<TaskItem> = emptyList(),
     /**
-     * Power Planner's timetable from its last good read (DX-09): the school days' study periods
-     * come from it, and a failed read leaves it as it was.
+     * Power Planner's timetable from its last good read (DX-09): the next lessons come from it, and a
+     * failed read leaves it as it was.
      */
     val timetable: Timetable? = null,
     /** A read's timetable with no lessons, held back while [timetable], which has them, is kept (D-165): yours to keep or take. */
@@ -37,7 +37,7 @@ data class TaskState(
     /** Pairs of tasks you've said aren't the same work (DX-15), by [Duplicates.key]: not asked about again. */
     val notSame: List<String> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 6,
+    val version: Int = 7,
 ) {
     val open: List<TaskItem> get() = tasks.filter { it.isOpen }
 

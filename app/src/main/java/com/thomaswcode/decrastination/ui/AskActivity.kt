@@ -145,7 +145,6 @@ import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.GmailWrites
-import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatSummary
 import com.thomaswcode.decrastination.core.Ids
@@ -1212,7 +1211,7 @@ private const val DOT_STEP_MS = 200
  * A message of Felix's, on the left: his words and their time; what he did under them folded behind a
  * chevron at the bubble's corner, red where something went wrong, and unfolded as it always was, with
  * every Undo (docs/spec/felix.md §The chat); the label that says it in a line ([Labelled]); and
- * outside the fold, a task he shows you and a button in the app's words. Held, [onReply] is Reply, and
+ * outside the fold, a task he shows you. Held, [onReply] is Reply, and
  * Mark answered ([onMarkAnswered]) while it's [waiting] for your answer, which its time line says (D-99).
  */
 @Composable
@@ -1241,7 +1240,6 @@ private fun Claudes(graph: AppGraph, screen: ChatScreenState, message: ChatMessa
         // A photo check's line and what was left out, in the chat under his words, not folded (6.10.1).
         Outside(message)
         // A message in the app's words carries its own button: the week's review to open, its summary to send.
-        Opens(message)
         // A task he shows you (AI-14), the point of the message: never folded.
         message.proposals.filter { it.open != null }.forEach { ProposalCard(graph, message.id, it, tasks, now, zone, onEdit, live) }
         AnimatedVisibility(folds && open) {
@@ -1360,17 +1358,6 @@ private const val LABEL_IN_MS = 300L
 private const val LABEL_STAYS_MS = 5_000L
 private const val LABEL_SLIDE_MS = 250
 
-/** [message]'s own button ([ChatMessage.opens]): the week's review, or a week's summary in an email to send. */
-@Composable
-private fun Opens(message: ChatMessage) {
-    val opens = message.opens ?: return
-    val context = LocalContext.current
-    val week = opens.removePrefix(Conversation.OPENS_SUMMARY).takeIf { opens.startsWith(Conversation.OPENS_SUMMARY) }
-    OutlinedButton(onClick = {
-        context.startActivity(Intent(context, ReviewsActivity::class.java).apply { week?.let { putExtra(ReviewsActivity.EXTRA_SEND, it) } })
-    }) { Text(if (week != null) "Send it" else "Open the review") }
-}
-
 /** What [message]'s searches were for, in small type, and the pages they found, each a link to open. */
 @Composable
 private fun Searched(message: ChatMessage) {
@@ -1425,9 +1412,6 @@ private fun Remembered(graph: AppGraph, message: ChatMessage, live: Boolean) {
     said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 4.dp)) }
 }
 
-/** The longest the chat's Undo buttons wait before reading the day again (a delay doesn't count deep sleep). */
-private const val DAY_CHECK_MS = 5 * 60_000L
-
 /**
  * What [message]'s actions did (a step ticked or to do again, a task done, open again or
  * deleted, a setting set; a reminder set, moved or cancelled, a note added or deleted), a line each in small type, each with its Undo while it can be taken back;
@@ -1443,24 +1427,10 @@ private fun Acts(graph: AppGraph, message: ChatMessage, live: Boolean) {
     val felix by graph.stores.felix.state.collectAsStateWithLifecycle()
     // A starred email's finish while it stands: its Done's Undo takes it back.
     val gmail by graph.gmailFinishes.state.collectAsStateWithLifecycle()
-    // Today's kept pieces (G1), as the log changes, and the day.
-    val log by graph.log.state.collectAsStateWithLifecycle()
-    val today by produceState(graph.focus.today()) {
-        while (true) {
-            // Till midnight, but a few minutes at most: a delay doesn't count the phone's deep sleep, so the chat left open
-            // overnight reads the new day within minutes of waking.
-            delay((value.plusDays(1).atStartOfDay(graph.clock.zone()).toInstant().toEpochMilli() - graph.clock.now()).coerceIn(1_000L, DAY_CHECK_MS))
-            value = graph.focus.today()
-        }
-    }
-    val kept = remember(log, today) { graph.conversation.keptAt() }
-    val dayStart = remember(today) { today.atStartOfDay(graph.clock.zone()).toInstant().toEpochMilli() }
     val scope = rememberCoroutineScope()
     var said by remember(message.id) { mutableStateOf<String?>(null) }
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     message.acts.forEachIndexed { i, act ->
-        // Said outside the fold ([Outside]).
-        if (ChatSummary.outside(act)) return@forEachIndexed
         Row(Modifier.fillMaxWidth().padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 act.line,
@@ -1471,24 +1441,19 @@ private fun Acts(graph: AppGraph, message: ChatMessage, live: Boolean) {
             )
             when {
                 act.undone -> Text("Undone", style = MaterialTheme.typography.labelMedium, color = quiet, modifier = Modifier.padding(horizontal = 12.dp))
-                live && ChatActs.canUndo(act, tasks.tasks, settings, chat.messages, felix.notes, felix.reminders, kept, messageId = message.id, now = graph.clock.now(), dayStart = dayStart, finishing = GmailWrites.standing(gmail.writes), readAt = { s -> tasks.status(s).lastSuccessAt }) -> TextButton(onClick = { scope.launch { said = graph.act(UndoAct(message.id, i)) } }) { Text("Undo") }
+                live && ChatActs.canUndo(act, tasks.tasks, settings, chat.messages, felix.notes, felix.reminders, messageId = message.id, now = graph.clock.now(), finishing = GmailWrites.standing(gmail.writes), readAt = { s -> tasks.status(s).lastSuccessAt }) -> TextButton(onClick = { scope.launch { said = graph.act(UndoAct(message.id, i)) } }) { Text("Undo") }
             }
         }
     }
     said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 4.dp)) }
 }
 
-/**
- * What's said of [message] in the chat, under his words, not folded (6.10.1, your note of 20 Nov): a photo check's line
- * ([ChatSummary.outside]), red where it didn't pass or wasn't made; and what was left out of his answer, red.
- */
+/** What was left out of [message], his answer, said in the chat under his words, not folded (6.10.1, your note of 20 Nov), red. */
 @Composable
 private fun Outside(message: ChatMessage) {
-    val lines = message.acts.filter(ChatSummary::outside)
-    if (lines.isEmpty() && message.note == null) return
+    val note = message.note ?: return
     Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        lines.forEach { Text(it.line, style = MaterialTheme.typography.bodyMedium, color = if (it.problem) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant) }
-        message.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+        Text(note, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
 }
 

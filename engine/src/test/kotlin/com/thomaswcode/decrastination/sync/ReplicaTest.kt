@@ -15,7 +15,6 @@ import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.HttpResponse
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.OwnTaskEdit
-import com.thomaswcode.decrastination.views.PhotoCheckAsk
 import com.thomaswcode.decrastination.views.PhotoRead
 import java.io.IOException
 import java.nio.file.Files
@@ -66,10 +65,6 @@ class ReplicaTest {
         val photos = mutableListOf<ByteArray>()
         var photoAnswer = HttpResponse(200, """{"tasks":[]}""")
 
-        /** The photo checks it's been sent, and what it answers one. */
-        val checks = mutableListOf<PhotoCheckAsk>()
-        var checkAnswer = HttpResponse(200, """{"said":"Done: every question answered"}""")
-
         /** Where each Read again was asked, and what it answers. */
         val readAgains = mutableListOf<String>()
         var readAgainAnswer = HttpResponse(200, """{"done":true,"said":"Asked of the server: its new reading comes as it's pulled"}""")
@@ -81,10 +76,6 @@ class ReplicaTest {
             if (url.endsWith("/claim")) return HttpResponse(200, """{"id":"device-1","token":"secret-token"}""")
             if (url.endsWith("/api/backup/import")) return HttpResponse(200, Json.encodeToString(Asked.serializer(), Asked(true, "Restored.")))
             if (url.endsWith("/api/chat/try-again")) return HttpResponse(204, "")
-            if (url.endsWith("/api/photos/check")) {
-                checks += Json.decodeFromString(PhotoCheckAsk.serializer(), body)
-                return checkAnswer
-            }
             if (url.endsWith("/read-again")) {
                 readAgains += url.substringAfter("/api/")
                 return readAgainAnswer
@@ -183,7 +174,7 @@ class ReplicaTest {
         assertEquals(emptyList(), server.seeds[1].stores)
         stores.school.update { it.copy(noSchool = emptyList()) }
         stores.memory.update { it.copy(version = it.version) }
-        stores.settings.update { it.copy(boxMin = it.boxMin + 5) }
+        stores.settings.update { it.copy(felixDefaultCheckMin = it.felixDefaultCheckMin + 5) }
         replica.upload()
         assertEquals(listOf("settings.json"), server.seeds[2].stores.map { it.name })
         // The revision each answer gave, kept from the last: what a server restored from before it is told by (W-26).
@@ -276,7 +267,7 @@ class ReplicaTest {
         stores.replace(stores.chatArchive, ChatArchive(listOf(ChatMessage("a", Speaker.You, "words", 1_792_000_000_000L))))
         replica.upload()
         val before = server.held.toMap()
-        stores.settings.update { it.copy(boxMin = it.boxMin + 5) }
+        stores.settings.update { it.copy(felixDefaultCheckMin = it.felixDefaultCheckMin + 5) }
         replica.upload()
         assertTrue(server.held != before)
         // Back to the older copy, the phone's hashes newer than what's there: nothing's changed on the phone.
@@ -284,7 +275,7 @@ class ReplicaTest {
         server.held += before - "settings.json" - "chat-archive-2026-10.json"
         assertTrue(replica.upload())
         assertEquals(setOf("settings.json", "chat-archive-2026-10.json"), server.seeds.last().stores.map { it.name }.toSet())
-        assertTrue(""""boxMin"""" in server.held.getValue("settings.json"))
+        assertTrue(""""felixDefaultCheckMin"""" in server.held.getValue("settings.json"))
         replica.upload()
         assertEquals(emptyList(), server.seeds.last().stores)
     }
@@ -293,7 +284,7 @@ class ReplicaTest {
     fun `a store changed while a send's on its way goes in the same upload`() = runBlocking {
         paired()
         replica.upload()
-        server.meanwhile = { runBlocking { stores.settings.update { it.copy(boxMin = it.boxMin + 5) } } }
+        server.meanwhile = { runBlocking { stores.settings.update { it.copy(felixDefaultCheckMin = it.felixDefaultCheckMin + 5) } } }
         val before = server.seeds.size
         assertTrue(replica.upload())
         assertEquals(before + 2, server.seeds.size)
@@ -308,7 +299,7 @@ class ReplicaTest {
         replica.upload()
         assertEquals(before + 1, server.seeds.size)
         server.refusing = setOf("settings.json")
-        stores.settings.update { it.copy(boxMin = it.boxMin + 5) }
+        stores.settings.update { it.copy(felixDefaultCheckMin = it.felixDefaultCheckMin + 5) }
         replica.upload()
         assertEquals(before + 2, server.seeds.size)
     }
@@ -454,26 +445,6 @@ class ReplicaTest {
         assertEquals(null to "The photo couldn't be read (the server said no, 502).", replica.readPhotoOnServer(jpeg))
         server.failure = { throw IOException("offline") }
         assertEquals(null to "The photo couldn't be read (the server can't be reached).", replica.readPhotoOnServer(jpeg))
-    }
-
-    @Test
-    fun `a photo check's pages go to the server on the photo's wire, in base64, what came of it said in its words`() = runBlocking {
-        val slow = Server()
-        val checking = Replica(stores, server, clock, "5.0.0", calendar = { read }, photoHttp = slow)
-        val jpeg = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 2)
-        assertEquals("The check didn't go through (this phone isn't paired).", checking.checkPhotoOnServer("teams:sheet", "teams:sheet#0", "Questions 1 to 6", 5L, listOf(jpeg)))
-        paired()
-        assertEquals("Done: every question answered", checking.checkPhotoOnServer("teams:sheet", "teams:sheet#0", "Questions 1 to 6", 5L, listOf(jpeg, jpeg)))
-        val ask = slow.checks.single()
-        assertEquals(Triple("teams:sheet", "teams:sheet#0", 5L), Triple(ask.taskId, ask.key, ask.takenAt))
-        assertEquals("Questions 1 to 6", ask.step)
-        assertEquals(2, ask.pages.size)
-        assertTrue(ask.pages.all { Base64.getDecoder().decode(it).contentEquals(jpeg) })
-        assertEquals(emptyList(), server.checks, "not on the usual wire")
-        slow.checkAnswer = HttpResponse(409, """{"error":"A photo is being checked already"}""")
-        assertEquals("The check didn't go through (a photo is being checked already).", checking.checkPhotoOnServer("teams:sheet", "teams:sheet#0", "Questions 1 to 6", 5L, listOf(jpeg)))
-        slow.failure = { throw IOException("offline") }
-        assertEquals("The check didn't go through (the server can't be reached).", checking.checkPhotoOnServer("teams:sheet", "teams:sheet#0", "Questions 1 to 6", 5L, listOf(jpeg)))
     }
 
     @Test

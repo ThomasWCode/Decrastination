@@ -9,13 +9,10 @@ import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.Timetable
-import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.protect.Totp
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
-import com.thomaswcode.decrastination.sync.protocol.ApplyChangeNow
 import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import com.thomaswcode.decrastination.sync.protocol.ClearChat
 import com.thomaswcode.decrastination.sync.protocol.Command
@@ -33,8 +30,6 @@ import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
 import com.thomaswcode.decrastination.sync.protocol.StartTimer
 import com.thomaswcode.decrastination.sync.protocol.StopTimer
-import com.thomaswcode.decrastination.sync.protocol.UndoTidy
-import com.thomaswcode.decrastination.sync.protocol.UseParentCode
 import java.io.File
 import java.nio.file.Files
 import java.sql.Connection
@@ -86,18 +81,6 @@ class CommandApplierTest {
     private suspend fun send(command: Command): Outcome = graph.applier.apply(CommandBatch(listOf(command)), "phone").single()
 
     private fun rows() = db.read { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM commands").use { it.next(); it.getInt(1) } } }
-
-    private fun code(secret: ByteArray) = Totp.code(secret, Totp.step(System.currentTimeMillis()))
-
-    private fun wrong(secret: ByteArray) = (0..999_999).asSequence().map { it.toString().padStart(Totp.DIGITS, '0') }.first { Totp.matchingStep(secret, it, System.currentTimeMillis()) == null }
-
-    private suspend fun parentCode(): ByteArray = Totp.newSecret().also { graph.stores.secrets.put(Secret.TotpSecret, Totp.base32(it)) }
-
-    private suspend fun armedWithAChange(): String {
-        graph.stores.settings.update { it.copy(armed = true) }
-        send(Command("loosen", at, ChangeSettings(mapOf("workMinPerFreeMin" to JsonPrimitive(1)))))
-        return graph.stores.protection.value.pending.single().id
-    }
 
     @Test
     fun `a command goes through its owner, at its own moment, as one revision`() = runBlocking {
@@ -173,16 +156,6 @@ class CommandApplierTest {
     }
 
     @Test
-    fun `an answer that says no is reported with its reason, and what it did stands`() = runBlocking {
-        val secret = parentCode()
-        val first = send(Command("one", at, UseParentCode(wrong(secret))))
-        assertEquals(Outcome.REFUSED, first.state)
-        assertEquals("Wrong code: 2 tries left", first.why)
-        assertEquals("Wrong code: 1 try left", send(Command("two", at, UseParentCode(wrong(secret)))).why, "the first wrong one is counted")
-        assertEquals(first.why, send(Command("one", at, UseParentCode(wrong(secret)))).why, "and a repeat answers as it did")
-    }
-
-    @Test
     fun `a timer that can't start or stop says so`() = runBlocking<Unit> {
         send(Command("task", at, own("Essay")))
         assertEquals(Outcome.REFUSED, send(Command("nothing", at, StopTimer)).state)
@@ -203,13 +176,6 @@ class CommandApplierTest {
         val second = send(Command("second", at, RecordCheckIn(checkIn, at)))
         assertEquals(Outcome.REFUSED, second.state)
         assertEquals("That week's check-in is done", second.why)
-    }
-
-    @Test
-    fun `a review's Undo says what came of it, though nothing's changed`() = runBlocking {
-        val outcome = send(Command("undo", at, UndoTidy(5L)))
-        assertEquals(Outcome.APPLIED, outcome.state)
-        assertEquals("That review tidied nothing.", outcome.said)
     }
 
     @Test
@@ -381,38 +347,14 @@ class CommandApplierTest {
     }
 
     @Test
-    fun `a client's clock can't outrun the lock on a code`() = runBlocking {
-        val secret = parentCode()
-        val hour = 3_600_000L
-        val now = System.currentTimeMillis()
-        repeat(3) { send(Command("wrong-$it", now, UseParentCode(wrong(secret)))) }
-        val after = send(Command("later", now + 2 * hour, UseParentCode(code(secret))))
-        assertEquals(Outcome.REFUSED, after.state)
-        assertTrue(assertNotNull(after.why).startsWith("Too many wrong codes"), after.why)
-    }
-
-    @Test
-    fun `a waiting change goes through only with its code, which isn't spent on one that's gone`() = runBlocking {
-        val secret = parentCode()
-        val id = armedWithAChange()
-        val refused = send(Command("bad", at, ApplyChangeNow(id, wrong(secret))))
-        assertEquals("Wrong code: 2 tries left", refused.why)
-        assertEquals(listOf(id), graph.stores.protection.value.pending.map { it.id })
-        assertEquals("That change isn't waiting now", send(Command("none", at, ApplyChangeNow("no such change", code(secret)))).why)
-        assertEquals(Outcome.APPLIED, send(Command("good", System.currentTimeMillis(), ApplyChangeNow(id, code(secret)))).state, "the code wasn't used up on the last")
-        assertTrue(graph.stores.protection.value.pending.isEmpty())
-        assertEquals(1, graph.stores.settings.value.workMinPerFreeMin)
-    }
-
-    @Test
     fun `settings are held to what the screen would take`() = runBlocking {
-        val box = graph.stores.settings.value.boxMin
-        assertEquals("That's out of range: the box length", send(Command("low", at, ChangeSettings(mapOf("boxMin" to JsonPrimitive(1))))).why)
-        assertEquals("That isn't a value it can have", send(Command("words", at, ChangeSettings(mapOf("boxMin" to JsonPrimitive("long"))))).why)
+        val check = graph.stores.settings.value.felixDefaultCheckMin
+        assertEquals("That's out of range: when Felix checks again", send(Command("low", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(-1))))).why)
+        assertEquals("That isn't a value it can have", send(Command("words", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive("long"))))).why)
         assertEquals("That can't be changed", send(Command("shape", at, ChangeSettings(mapOf("version" to JsonPrimitive(1))))).why)
-        assertEquals(box, graph.stores.settings.value.boxMin)
-        assertEquals(Outcome.APPLIED, send(Command("fine", at, ChangeSettings(mapOf("boxMin" to JsonPrimitive(45))))).state)
-        assertEquals(45, graph.stores.settings.value.boxMin)
+        assertEquals(check, graph.stores.settings.value.felixDefaultCheckMin)
+        assertEquals(Outcome.APPLIED, send(Command("fine", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(45))))).state)
+        assertEquals(45, graph.stores.settings.value.felixDefaultCheckMin)
     }
 
     @Test
@@ -420,7 +362,7 @@ class CommandApplierTest {
         send(Command("one", at, own("Essay")))
         val before = graph.stores.settings.value
         // Its one good field written, then a value no setting can be read as.
-        val outcome = send(Command("two", at, ChangeSettings(mapOf("boxMin" to JsonPrimitive(55), "weekdayHours" to JsonPrimitive("not a number")))))
+        val outcome = send(Command("two", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(55), "quietHours" to JsonPrimitive("not a number")))))
         assertEquals(Outcome.DROPPED, outcome.state)
         assertNotNull(outcome.why)
         assertEquals(before, graph.stores.settings.value)

@@ -5,7 +5,7 @@ package com.thomaswcode.decrastination.core
  * same services' sites, read from the address bar; Firefox and Tor outright, since their address
  * bars aren't read. Never on these lists: calls, messages, WhatsApp, Slack, Teams, school and study
  * apps, maps and travel, banking, authenticators, AI assistants, health and support apps, though any
- * app is yours to add in Settings (D-49).
+ * app is yours to add in Settings (D-171).
  */
 object Blocklist {
     val APPS = listOf(

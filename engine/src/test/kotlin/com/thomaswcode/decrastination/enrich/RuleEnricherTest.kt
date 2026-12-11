@@ -19,13 +19,10 @@ class RuleEnricherTest {
     }
 
     @Test
-    fun `the rules' parts over an hour are in sittings too`() = runBlocking {
+    fun `the rules' parts over an hour are kept whole too`() = runBlocking {
         val task = assignment("1. Write the essay\n2. Make the poster").copy(sourceEffortMin = 240)
         val steps = RuleEnricher().enrich(task, Enrichments.Job.Assignment, NOW).enrichment!!.subSteps!!
-        assertEquals(
-            listOf("Write the essay" to 60, "Continue and finish: Write the essay" to 60, "Make the poster" to 60, "Continue and finish: Make the poster" to 60),
-            steps.map { it.title to it.minutes },
-        )
+        assertEquals(listOf("Write the essay" to 120, "Make the poster" to 120), steps.map { it.title to it.minutes })
     }
 
     @Test

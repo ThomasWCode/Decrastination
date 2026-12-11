@@ -18,6 +18,7 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.ModelState
@@ -55,10 +56,10 @@ import kotlinx.coroutines.test.runTest
 class ModelGatewayTest {
     private val dir: File = Files.createTempDirectory("gateway").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-14T18:00"), Fixtures.LONDON)
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), { Settings(aiEnabled = true, aiKeyActive = true) }, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), { Settings(aiEnabled = true, aiKeyActive = true) }, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val model = JsonStore(File(dir, "model.json"), ModelState.serializer(), ::ModelState)
-    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS))
+    private val model = JsonStore(File(dir, "model.json"), ModelState.serializer(), ::ModelState, migrations = listOf(NoPlanMigration.MODEL))
+    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS))
     private var key: String? = "test-key"
     private val alerts = Alerts()
     private val retries = mutableListOf<Long>()
@@ -196,7 +197,7 @@ class ModelGatewayTest {
         assertSame(chat.underlying(), felix.underlying(), "one client, its connections shared")
         assertEquals(Duration.ofMinutes(3), chat.options().timeout.request())
         assertEquals(Duration.ofMinutes(2), felix.options().timeout.request())
-        assertEquals(Duration.ofMinutes(5), gateway.client(ModelEffort.Job.Review)!!.options().timeout.request())
+        assertEquals(Duration.ofMinutes(5), gateway.client(ModelEffort.Job.Tidy)!!.options().timeout.request())
         key = "another-key"
         val after = assertNotNull(gateway.client(ModelEffort.Job.Chat))
         assertNotSame(chat.underlying(), after.underlying())
@@ -204,7 +205,7 @@ class ModelGatewayTest {
         val stand = assertNotNull(gateway.client(ModelEffort.Job.Chat))
         assertNotSame(after.underlying(), stand.underlying())
         assertEquals("http://127.0.0.1:8089", stand.options().baseUrl())
-        assertSame(stand.underlying(), gateway.client(ModelEffort.Job.Summary)!!.underlying())
+        assertSame(stand.underlying(), gateway.client(ModelEffort.Job.Tidy)!!.underlying())
     }
 
     @Test

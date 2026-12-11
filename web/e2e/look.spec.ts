@@ -11,10 +11,6 @@ for (const scheme of ["light", "dark"] as const) {
     await page.goto("/");
     await page.getByTestId("message").first().waitFor();
     await page.screenshot({ path: `${folder}/chat-${scheme}.png` });
-    await page.goto("/day");
-    await page.getByTestId("grid").waitFor();
-    await page.waitForTimeout(600);
-    await page.screenshot({ path: `${folder}/day-${scheme}.png` });
     await page.goto("/work");
     await page.getByTestId("work-column").first().waitFor();
     await page.screenshot({ path: `${folder}/work-${scheme}.png` });
@@ -22,8 +18,8 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByTestId("task-sheet").getByRole("heading").first().waitFor();
     await page.screenshot({ path: `${folder}/sheet-${scheme}.png` });
     await page.goto("/settings");
-    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Hours/ }).click();
-    await page.getByRole("heading", { name: "Hours and windows" }).waitFor();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Quiet hours/ }).click();
+    await page.getByRole("heading", { name: "Quiet hours" }).waitFor();
     await page.screenshot({ path: `${folder}/settings-${scheme}.png` });
     await page.goto("/stats");
     await page.getByTestId("stat-tile").first().waitFor();

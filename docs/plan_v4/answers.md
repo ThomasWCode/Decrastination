@@ -98,7 +98,7 @@ Q41 was answered A on 21 Oct; its subject was only in that day's questions file,
 
 ## The timer (4.4.0, 25 and 26 Oct)
 
-Asked as the timer's plan was made (its Q1 to Q4), then while it was built. How it works is in [spec/blocking-and-protection.md](../spec/blocking-and-protection.md) §A timer on a piece and [spec/felix.md](../spec/felix.md) §His messages; the decision is D-112.
+Asked as the timer's plan was made (its Q1 to Q4), then while it was built. How it works is in [spec/blocking.md](../spec/blocking.md) §A timer on a piece and [spec/felix.md](../spec/felix.md) §His messages; the decision is D-112.
 
 - **Q67, which of Felix's messages a running timer holds**: as recommended, his slot-start nudge and his slot-over message, the slot's outcome recorded as ever: "Ensure that it will still record and message as 'missed' if the task does not get ticked off within 30 min of the session ending. In general, ensure that it can cope with the task not actually being completed in the session." The hold lifts 30 minutes after the countdown's zero, and his message comes then, fresh from the lift.
 - **Q68, time over at the zero**: Android's own counter running on as −mm:ss, the running notification retitled and a "Time's up" of its own (not re-based to count up, nor rewritten every half minute).
@@ -127,7 +127,7 @@ Chosen without asking, yours to overturn (the alternative in brackets):
 
 ## The Day as a calendar (4.5.0 to 4.6.0, 25 Oct)
 
-The questions put to the owner while the Day's change was planned (25 Oct 2026; the plan's Q1 to Q14, here Q71 to Q84), their answers as given, and the choices the plan makes without asking. How it works now is in [spec/day.md](../spec/day.md), [spec/slots-and-calendar.md](../spec/slots-and-calendar.md) §Pins and [spec/planner.md](../spec/planner.md) §Days and times you gave; the decisions are D-114 (4.5.0), D-115 (4.5.1) and D-118 (4.6.0).
+The questions put to the owner while the Day's change was planned (25 Oct 2026; the plan's Q1 to Q14, here Q71 to Q84), their answers as given, and the choices the plan makes without asking. How it works now is in `spec/day.md`, `spec/slots-and-calendar.md` §Pins and `spec/planner.md` §Days and times you gave; the decisions are D-114 (4.5.0), D-115 (4.5.1) and D-118 (4.6.0).
 
 ### Asked and answered
 
@@ -135,37 +135,37 @@ The questions put to the owner while the Day's change was planned (25 Oct 2026; 
 
 > Day view: time grid (Recommended)
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §The grid.
+Applied in 4.6.0: `spec/day.md` §The grid.
 
 **Q72. Google changes day by a sideways swipe; on the Day a sideways swipe on a slot is Done or Later today (UI-03). What should a sideways swipe do?** Offered: change day, with a ✓ on each block for Done and Later today on the piece's sheet, UI-03 amended (recommended); keep UI-03's swipes, days changed only from the header; both, by where the swipe starts.
 
 > Keep UI-03's swipes
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §The blocks (the swipe column) and §Moving a piece by hand (a swipe and a hold on one block); no swiping between days.
+Applied in 4.6.0: `spec/day.md` §The blocks (the swipe column) and §Moving a piece by hand (a swipe and a hold on one block); no swiping between days.
 
 **Q73. How should a day be picked, and the week's load (UI-02) be shown?** Offered: Google's header with a month drop-down carrying each day's load, the strip gone (recommended); keep the 7-day strip above the grid; both.
 
 > Keep the 7-day strip
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §Top to bottom (the week strip, and the header's date as Google's, with no month drop-down) and §Moving a piece by hand (the strip's days as drop targets).
+Applied in 4.6.0: `spec/day.md` §Top to bottom (the week strip, and the header's date as Google's, with no month drop-down) and §Moving a piece by hand (the strip's days as drop targets).
 
 **Q74. Where should today's DO NOW card, "won't fit", "No time today", "Done today" and "An instruction about this day…" go?** Offered: the card kept, folding to one line as the grid scrolls, the rest as chips under the date, each opening a sheet (recommended); all above the grid as now, two scrolls one inside the other; the card dropped from the Day, the rest as chips.
 
 > Card kept; the rest as chips (Recommended)
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §Top to bottom (the card, and the chips in the day's header).
+Applied in 4.6.0: `spec/day.md` §Top to bottom (the card, and the chips in the day's header).
 
 **Q75. How should blocks be coloured?** Offered: events in their calendar's colour, the app's pieces in its navy (UI-12) (recommended); pieces in the colour of the calendar they're written to; pieces by source, with a legend; everything in the app's blues.
 
 > Events by calendar, slots navy (Recommended)
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §The blocks.
+Applied in 4.6.0: `spec/day.md` §The blocks.
 
 **Q76. Holding a slot opens the move sheet today (UI-04). Google moves an event by hold-and-drag. Which for the grid?** Offered: hold and drag up or down to a time, only a task's next piece taking a time (PL-04), another day from the sheet (recommended); hold opens the sheet, as now; drag, or drop on a day of the strip.
 
 > You should both be able to hold and drag up and down in a day, as you described, but also onto the day blocks at the top to move it all onto that day. When moving it within a day, you should be able to move it to anywhere you want as long as it is before the deadline, which means if you move it overlapping onto another existing task, the other tasks should reorganise, and if you move it after any of the later steps within that task, the other steps should reorganise to be afterwards.
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §Moving a piece by hand. Two parts of it needed more than the Day could give as the planner stood, so Q79 and Q80 were asked:
+Applied in 4.6.0: `spec/day.md` §Moving a piece by hand. Two parts of it needed more than the Day could give as the planner stood, so Q79 and Q80 were asked:
 
 - "Anywhere you want": a time was kept only where it was free (PL-04), so a drop over another task's slot, outside the windows or over an event would have jumped to the next free time. Q80.
 - "The other steps should reorganise to be afterwards": that is what the planner already does for the task's next piece (D-108: a step follows the steps before it), so moving the next piece after its later steps' slots moves them after it. A later piece couldn't take a time at all (PL-04: one time a task, for its next piece). Q79.
@@ -175,7 +175,7 @@ Applied in 4.6.0: [spec/day.md](../spec/day.md) §Moving a piece by hand. Two pa
 
 > All 24 h, pinch to zoom (Recommended)
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §The grid (the zoom kept in the settings).
+Applied in 4.6.0: `spec/day.md` §The grid (the zoom kept in the settings).
 
 **Q78. Google makes a new event when empty grid is tapped. What should a tap on empty grid do?** Offered: nothing (recommended); a new task of yours, pinned at that time; the chat, about that time.
 
@@ -187,13 +187,13 @@ Applied in 4.6.0: a tap on empty grid makes nothing.
 
 > Next piece only (Recommended)
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §Moving a piece by hand (a later piece of its task).
+Applied in 4.6.0: `spec/day.md` §Moving a piece by hand (a later piece of its task).
 
 **Q80. PL-04 puts a pinned time that isn't free at the next free time after it. When you drop a piece somewhere like that, what should happen?** Offered: kept to the minute, for every time you or Felix give (on the Day, in the chat, by moving its event in Google Calendar), beside an event as Google draws overlaps, unpinned pieces moving out of its way, a pin it lands on moving to the next free time after it, refused only for a time gone, before it can start, or ending after its real deadline (overdue work aside, D-30), no stored data changed, PL-04 amended (recommended); kept to the minute for the Day's drags only, a flag on the stored change; the next free time, as now.
 
 > Exact, for every pin (Recommended)
 
-Applied in 4.5.0, all of it (D-114): [spec/slots-and-calendar.md](../spec/slots-and-calendar.md) §Pins.
+Applied in 4.5.0, all of it (D-114): `spec/slots-and-calendar.md` §Pins.
 
 #### An extra point: a day for only some tasks
 
@@ -207,25 +207,25 @@ Checked against the code before the questions: his changes (`ChangeType`, and th
 
 > Keep the day reserved and tasks planned as usual as long as me telling Felix to put all of a task's work on that day would work.
 
-Applied in 4.5.1: [spec/planner.md](../spec/planner.md) §Days and times you gave (reserved; planned as usual; `OnDay` as well works). Said plainly, as the answer's condition rests on it: `OnDay` makes the day its task's last and places its work there first; a task with more work than the day holds has the rest on the days before, as now. On a reserved day all its time is the listed tasks', so that happens only when they truly don't fit.
+Applied in 4.5.1: `spec/planner.md` §Days and times you gave (reserved; planned as usual; `OnDay` as well works). Said plainly, as the answer's condition rests on it: `OnDay` makes the day its task's last and places its work there first; a task with more work than the day holds has the rest on the days before, as now. On a reserved day all its time is the listed tasks', so that happens only when they truly don't fit.
 
 **Q82. What else may still be planned on an "only" day?** Offered: nothing else (recommended); Anki's daily cards too; Anki's, and work that would otherwise miss its deadline.
 
 > When Felix makes a day only some tasks, it should all whether to include nothing, anki or anki and anything that would miss it's deadline. Default to nothing.
 
-Read as: Felix should ask which of the three, and allow nothing until told. Applied in 4.5.1: [spec/planner.md](../spec/planner.md) §Days and times you gave (what else may come in) and [spec/felix.md](../spec/felix.md) §What he can do (Felix asks; `alsoAllow` on the change, the prompt's rule and his quick replies).
+Read as: Felix should ask which of the three, and allow nothing until told. Applied in 4.5.1: `spec/planner.md` §Days and times you gave (what else may come in) and [spec/felix.md](../spec/felix.md) §What he can do (Felix asks; `alsoAllow` on the change, the prompt's rule and his quick replies).
 
 **Q83. If another task is later put on an "only" day (dragged, the move sheet, Felix's pin, its event moved in Google Calendar), what should happen?** Offered: the newer move wins and it joins (recommended); refused while the "only" stands; the "only" dropped.
 
 > The newer move wins; it joins (Recommended)
 
-Applied in 4.5.1: [spec/planner.md](../spec/planner.md) §Days and times you gave (a later move wins, `InstructionRules.onlyDays`; the join said).
+Applied in 4.5.1: `spec/planner.md` §Days and times you gave (a later move wins, `InstructionRules.onlyDays`; the join said).
 
 **Q84. If every task an "only" day was for is finished (or gone) before that day, what happens to the day?** Offered: an ordinary day again (recommended); it stays free of work.
 
 > Stays free of work
 
-Applied in 4.5.1: [spec/planner.md](../spec/planner.md) §Days and times you gave (its tasks finished early: a finished task stays in the day's set) and [spec/felix.md](../spec/felix.md) §What he can do (Felix sees them marked done, so he can offer to free the day).
+Applied in 4.5.1: `spec/planner.md` §Days and times you gave (its tasks finished early: a finished task stays in the day's set) and [spec/felix.md](../spec/felix.md) §What he can do (Felix sees them marked done, so he can offer to free the day).
 
 ### Decided without asking
 
@@ -264,13 +264,13 @@ After the plan was pushed, on decided-without-asking 6:
 
 > Another note on '(6) A piece pinned outside your windows still uses up that day's free time': that should not use up the free time for the time it is outside of the hours.
 
-Applied in 4.5.0 (D-114): [spec/planner.md](../spec/planner.md) §A day's time. Decisions 25 and 26 above are the two calls it left open.
+Applied in 4.5.0 (D-114): `spec/planner.md` §A day's time. Decisions 25 and 26 above are the two calls it left open.
 
 On decided-without-asking 12, on 26 Oct, while the breaks outside's plan was made (§Breaks outside below, Q86: Felix to move them, and you on the grid alone), with the ask:
 
 > you should not be able to drag outside events between days
 
-Applied in 4.6.0: [spec/day.md](../spec/day.md) §The blocks and §Moving a piece by hand (a break drags within its own day, by 4.5.2's `OutsideAt`, `Moves.outsideTo`; on a day of the strip it springs back).
+Applied in 4.6.0: `spec/day.md` §The blocks and §Moving a piece by hand (a break drags within its own day, by 4.5.2's `OutsideAt`, `Moves.outsideTo`; on a day of the strip it springs back).
 
 ### What the plan couldn't check
 
@@ -278,7 +278,7 @@ The look of Google Calendar's Day view is described from the app as it's commonl
 
 ## Breaks outside (4.4.1 and 4.5.2, 26 Oct)
 
-The owner's ask, 26 Oct 2026: why the "Outside" events in the calendar keep being pushed back while they're under way; then a fix planned, with Felix able to control breaks outside as he controls tasks, and a break never dragged between days. The plan's Q1 to Q3 are here Q85 to Q87. How it works now is in [spec/slots-and-calendar.md](../spec/slots-and-calendar.md) §Outside breaks, §Kept starts and §Hand moves, and [spec/day.md](../spec/day.md) §Moving a piece by hand; the decisions are D-113 (4.4.1) and D-116 (4.5.2).
+The owner's ask, 26 Oct 2026: why the "Outside" events in the calendar keep being pushed back while they're under way; then a fix planned, with Felix able to control breaks outside as he controls tasks, and a break never dragged between days. The plan's Q1 to Q3 are here Q85 to Q87. How it works now is in `spec/slots-and-calendar.md` §Outside breaks, §Kept starts and §Hand moves, and `spec/day.md` §Moving a piece by hand; the decisions are D-113 (4.4.1) and D-116 (4.5.2).
 
 ### The owner's answers (26 Oct)
 
@@ -326,7 +326,7 @@ Each a routine call the owner may overturn; the alternative is named so the buil
 
 ## Busy times in your calendar (4.5.3, 26 Oct)
 
-Asked in the chat while 4.5.3 was built, on your ask that a busy time Felix sets shows in your calendar. How it works is in [spec/slots-and-calendar.md](../spec/slots-and-calendar.md) §Writing the calendar and §Hand moves, and [spec/day.md](../spec/day.md) §The blocks; the decision is D-117.
+Asked in the chat while 4.5.3 was built, on your ask that a busy time Felix sets shows in your calendar. How it works is in `spec/slots-and-calendar.md` §Writing the calendar and §Hand moves, and `spec/day.md` §The blocks; the decision is D-117.
 
 - **Q88, a busy time's event moved or deleted by hand in Google Calendar**: "Put back, said (Recommended)": put back as it was, and a notification says a busy time is changed by asking Felix, or in Your changes.
 - **Q89, how its event is named**: "Felix names it (Recommended)": Felix, or the instruction reader, names it from your words, else it's "Busy".
@@ -342,7 +342,7 @@ Chosen without asking while it was built, yours to overturn:
 
 ## Asked while 4.5.0 to 4.6.0 were checked (27 Oct)
 
-The first three were asked in a file while you were away, from the reviews of 4.5.0 and 4.6.0 and about their phone checks; the next two at the phone, in 4.6.0's session; the last in 4.6.1's review. How the Day works is in [spec/day.md](../spec/day.md), and how a move in the calendar is read in [spec/slots-and-calendar.md](../spec/slots-and-calendar.md) §Hand moves.
+The first three were asked in a file while you were away, from the reviews of 4.5.0 and 4.6.0 and about their phone checks; the next two at the phone, in 4.6.0's session; the last in 4.6.1's review. How the Day works is in `spec/day.md`, and how a move in the calendar is read in `spec/slots-and-calendar.md` §Hand moves.
 
 - **Q90, a piece under way and a pin given over it** (4.5.0): A, "leave it" (recommended): a piece moved onto the one you're doing is most likely meant, so the one under way goes to the next free time, as before 4.5.0.
 - **Q91, the phone checks that go through Felix's chat** (4.5.1 to 4.6.0): A: they're asked of Felix by the debug `chat-ask`, a paid call each, and every test message, change and memory is taken back after, so your chat and plan are as they were.
@@ -353,7 +353,7 @@ The first three were asked in a file while you were away, from the reviews of 4.
 
 ## The DO NOW card in full (4.6.2, 27 Oct)
 
-You asked for the DO NOW card to show in full at the top, down the whole screen below the date cards, and to fold as before as you scroll up; two questions followed, asked at the phone. How the Day works is in [spec/day.md](../spec/day.md).
+You asked for the DO NOW card to show in full at the top, down the whole screen below the date cards, and to fold as before as you scroll up; two questions followed, asked at the phone. How the Day works is in `spec/day.md`.
 
 - **Q96, how tall the card is at the top**: "As tall as it holds (Recommended)": everything on it shows, up to the whole Day below the strip, scrolling within that only where it holds more; under a short card the day's header and the grid's top show. Offered against the card always filling the screen below the strip, however little it holds. The 200 dp the grid kept under the card (4.6.0) went.
 - **Q97, when a folded card comes back**: "At the grid's top (Recommended)": scrolling back moves the grid to earlier hours first, and only once it's at midnight does more unfold the card; a tap on its line unfolds it at once, as before. Unfolding on any scroll back, as before 4.6.2, would push the grid off the screen under a card that can fill it, so earlier hours couldn't be reached. Offered against unfolding part-way on any scroll back (to what left the grid 200 dp) and the rest at midnight. On its side the Day keeps Q95's way. Replaced the same evening, at your word, below.
@@ -584,7 +584,7 @@ On the owner's phone, each step's stack read from `dumpsys activity`, every one 
 
 ## The Day's two screens (4.9.1, 29 Oct)
 
-Your asks, with the phone connected, recorded as D-122. How the Day works is in [spec/day.md](../spec/day.md).
+Your asks, with the phone connected, recorded as D-122. How the Day works is in `spec/day.md`.
 
 - **The snap:**
 

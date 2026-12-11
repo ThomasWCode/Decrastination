@@ -8,8 +8,6 @@ import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatAction
 import com.thomaswcode.decrastination.core.ChatHistory
 import com.thomaswcode.decrastination.core.ChatMessage
-import com.thomaswcode.decrastination.core.Chunk
-import com.thomaswcode.decrastination.core.DayBreaks
 import com.thomaswcode.decrastination.core.Duplicates
 import com.thomaswcode.decrastination.core.FelixSettings
 import com.thomaswcode.decrastination.core.Given
@@ -20,24 +18,18 @@ import com.thomaswcode.decrastination.core.Lessons
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Note
 import com.thomaswcode.decrastination.core.Notes
-import com.thomaswcode.decrastination.core.OnlyDay
 import com.thomaswcode.decrastination.core.OwnTaskRules
-import com.thomaswcode.decrastination.core.Plan
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Reminder
 import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.Slot
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.core.Unplanned
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.core.WeeklyRules
-import com.thomaswcode.decrastination.core.Why
-import com.thomaswcode.decrastination.data.PieceTimer
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.enrich.Found
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.enrich.Pricing
@@ -124,9 +116,9 @@ object ChatPrompts {
 
     /**
      * Photos in the chat (6.8.0): seen and answered from, made into tasks as words are, noted in a line each, seen again where kept,
-     * kept with a task; never taken as proof that work's done, which is the photo check's (6.9.0).
+     * kept with a task; never taken as proof that work's done.
      */
-    private const val PHOTOS = "11. Photos (photos): a message of theirs can come with photos, up to four, each sent before its words and named (\"Photo 1, id 1a2b3c4d5e6f7a8b:\"). Look at what each shows and answer from it as from their words, and make or change tasks from it as from words (a worksheet's questions, a planner's page). In photos, give a line for each photo you're shown in this turn, in the order shown, one to a line and nothing before it: what it is, in a few words (\"a worksheet of vector questions, the first three answered\"), kept in its place once the photo's gone; empty when there's none. An earlier one is in the conversation as [photo id: your line], and one still kept says so: photo:id in details shows it again, where what you're asked needs more than your line. One kept from an earlier message can be shown again with this turn, named as from that message: it's there only so you can look back at it where what they say now needs it; don't remark on it otherwise, as they haven't sent it again. keepPhoto keeps a photo with a task as its photo of the work, in place of one it had, read with it: only when they ask for that, never because it shows the task's work. When they send photos to show work's done (\"done, here it is\", \"finished the sheet\"), checkPhotos hands them to the photo check, which alone decides whether it's done and earns its free time (taskId; stepIndex the step they show, as tickStep names it, where their words or the photos make it plain, else -1; setting empty, when a slot of it ticked Done today is checked first, else the plan's next piece, or the key of the plan's piece shown, from today's slots or the next pieces, where it's plainly that one, such as the next part though the one before was ticked with no photo; value a line or two of what else they said that bears on it, such as what was set, empty for nothing): reply only that it's being checked, and you'll be told what it said. You never decide it yourself: never tick a step, keep a piece or mark a task done because a photo shows it; their word that it's done, with no photo, is as it always was."
+    private const val PHOTOS = "11. Photos (photos): a message of theirs can come with photos, up to four, each sent before its words and named (\"Photo 1, id 1a2b3c4d5e6f7a8b:\"). Look at what each shows and answer from it as from their words, and make or change tasks from it as from words (a worksheet's questions, a planner's page). In photos, give a line for each photo you're shown in this turn, in the order shown, one to a line and nothing before it: what it is, in a few words (\"a worksheet of vector questions, the first three answered\"), kept in its place once the photo's gone; empty when there's none. An earlier one is in the conversation as [photo id: your line], and one still kept says so: photo:id in details shows it again, where what you're asked needs more than your line. One kept from an earlier message can be shown again with this turn, named as from that message: it's there only so you can look back at it where what they say now needs it; don't remark on it otherwise, as they haven't sent it again. keepPhoto keeps a photo with a task as its photo of the work, in place of one it had, read with it: only when they ask for that, never because it shows the task's work. Never tick a step or mark a task done because a photo shows it: their word that it's done is what does that, as it always was."
 
     /** What [READ]'s `details` asks for beside tasks' ids: the week's numbers (G6), and the calendar past the fortnight (G7). */
     const val ASK_STATS = "stats"
@@ -173,20 +165,19 @@ object ChatPrompts {
      * short ([BRIEF_TEXT]); the week's numbers ([ASK_STATS], G6); the calendar past the fortnight
      * ([ASK_CALENDAR], G7). Asked for in the answer, and answered again with them ([turns]).
      */
-    private const val READ = "7. Ask for more before answering (details), where your answer needs what the context doesn't give: a task's id, up to three, for its whole text (to quote it or answer from it: each task's line says how long its text is and what comes with it; the texts listed are cut short, a long one to its reading's summary, so where what they ask about, an amount, a name, an order or a date, isn't in what you're shown, ask for the text rather than say it isn't there); stats, for the week's numbers (this week so far and last week: time worked, slots kept and missed, work finished and deadlines met, by subject), for a message about how a week went; calendar, for the four weeks after the fortnight, or calendar:YYYY-MM for a month (calendar:2026-12), for anything after the fortnight's events listed. Then reply only that you're looking, and change nothing: you'll be asked again with what they bring, to answer and act on. Never a text for the task a message is about, which comes whole; most messages need none, and details is then an empty list."
+    private const val READ = "7. Ask for more before answering (details), where your answer needs what the context doesn't give: a task's id, up to three, for its whole text (to quote it or answer from it: each task's line says how long its text is and what comes with it; the texts listed are cut short, a long one to its reading's summary, so where what they ask about, an amount, a name, an order or a date, isn't in what you're shown, ask for the text rather than say it isn't there); stats, for the week's numbers (this week so far and last week: work finished and deadlines met, by subject), for a message about how a week went; calendar, for the four weeks after the fortnight, or calendar:YYYY-MM for a month (calendar:2026-12), for anything after the fortnight's events listed. Then reply only that you're looking, and change nothing: you'll be asked again with what they bring, to answer and act on. Never a text for the task a message is about, which comes whole; most messages need none, and details is then an empty list."
 
     /**
-     * A reminder (D-100): its words theirs, at a time, at their next slot on a task, or a while before a
-     * task's due; one listed moved or reworded in place by its id. A change of its own type, on the changes' fields,
+     * A reminder (D-100): its words theirs, at a time, or a while before a task's due; one listed moved or reworded in place by its id. A change of its own type, on the changes' fields,
      * as a list of its own made the chat's grammar too large for the API to compile (Q13: B).
      */
-    private const val REMIND = "8. Remind (changes, type Remind): when they ask to be reminded of something, that's a reminder, not a task: title its words, theirs, as you'd say them then; eventKey \"at\" for a date and time (date, time), \"slotStart\" for the start of their next slot on a task (taskId, and date only where it's not to be from today), or \"beforeDue\" for a while before a task's due (taskId, minutes before it). To move or reword one already set (\"push it to 8\"), afterTaskId its id from the reminders' list, with eventKey and its time as they're to be, and title empty to keep its words; a new one's afterTaskId is empty. Say when it'll come. Not for work to plan, which is a task; most messages need none."
+    private const val REMIND = "8. Remind (changes, type Remind): when they ask to be reminded of something, that's a reminder, not a task: title its words, theirs, as you'd say them then; eventKey \"at\" for a date and time (date, time), or \"beforeDue\" for a while before a task's due (taskId, minutes before it). To move or reword one already set (\"push it to 8\"), afterTaskId its id from the reminders' list, with eventKey and its time as they're to be, and title empty to keep its words; a new one's afterTaskId is empty. Say when it'll come. Not for work to do, which is a task; most messages need none."
 
     /** A note on a task, or standing, for every task its scope matches (D-100): a change of its own type, as [REMIND] is. */
     private const val NOTE = "9. Note (changes, type Note): something to keep with a task for when it comes up (what the teacher said, which source to use, what they've decided): taskId, and title the words; or, for every task of a subject, a class, a source or with a word in its title (\"all her chemistry homework on sheets\"), taskId empty and eventKey what it's for, as kind:value: subject:Chemistry, class:12X/Ch1 (its code), source:Teams (or Power Planner, Gmail, Anki, Yours), title:essay, several joined by ; (subject:Chemistry;source:Teams). Not a reminder, nor a fact about them; most messages need none."
 
     /** Weekly work (D-124): how a rule's asked for and what comes of it, its change types being an instruction's. */
-    private const val WEEKLY = "10. Weekly work (changes, types Weekly and WeeklyEnd): when something comes round every week or every day (\"3 hours of guitar a week\", \"piano on tuesdays and thursdays, 45 minutes each\"), that's a rule, not a one-off task: the app makes each week's task from it, so never add one yourself. The week it's set in takes a share of the days left, today included (3 hours on a Friday is 3/7 of it, about 1 h 15), or the days named still to come, and every week after the whole: say both. Work the app places moves on through the week if it's missed; a session on a day they named is dropped once that day's gone, not moved. A change to a rule (\"make it 4 hours\") holds from next week: this week's is a listed task, changed as any. \"No guitar next week\" is a delete of that week's task (delete, from the list), for that week alone; \"stop the guitar\" is WeeklyEnd. They block the apps as any work does and earn nothing, so say so if they ask."
+    private const val WEEKLY = "10. Weekly work (changes, types Weekly and WeeklyEnd): when something comes round every week or every day (\"3 hours of guitar a week\", \"20 minutes of reading every day\"), that's a rule, not a one-off task: the app makes each week's task from it, so never add one yourself. The week it's set in takes a share of the days left, today included (3 hours on a Friday is 3/7 of it, about 1 h 15), and every week after the whole: say both. Each week's is one task of the week's whole, due on its Sunday, made on its Monday; the timer counts its minutes. A change to a rule (\"make it 4 hours\") holds from next week: this week's is a listed task, changed as any. \"No guitar next week\" is a delete of that week's task (delete, from the list), for that week alone; \"stop the guitar\" is WeeklyEnd."
 
     /**
      * The chat's instructions, as Felix (AI-24; Q-44: the chat is him too): who he is as his messages have it (D-120), with no
@@ -195,18 +186,17 @@ object ChatPrompts {
      */
     fun system(settings: Settings = Settings()): String = (
         """
-        ${FelixPrompts.who(settings)} This is the chat in that app: they write to you about their work, and you answer, and do what they ask through it. The app gathers their homework (Teams), their own planner (Power Planner), emails they've starred (Gmail), German vocabulary (Anki) and tasks they add themselves; plans the work into the evenings before each is due, around their calendar; and blocks distracting apps while work is due.
+        ${FelixPrompts.who(settings)} This is the chat in that app: they write to you about their work, and you answer, and do what they ask through it. The app gathers their homework (Teams), their own planner (Power Planner), emails they've starred (Gmail), German vocabulary (Anki) and tasks they add themselves, and lists it by when each is due, beside their calendar.
 
         The student tells you about their work. You can:
         1. Add tasks of their own (newTasks): something to do that isn't listed ("write my UCAS statement by 1 December", "buy mum a present before Sunday"). Give a short title in their words; kind: Homework, Revision, Admin, or Event for something that happens at a time (an appointment, a match); subject if it's for one (else an empty string); dueDate and dueTime if they gave them (an event's start; with no time, an event starts at 09:00 and anything else is due by the end of that day); minutes for the whole thing (your best estimate if they didn't say, and say so in your reply); startDate if it can't be started before a day; notes only for something worth keeping (else an empty string); and steps only for a big task worth splitting, each with minutes (adding up to the task's), its own dates where it has them, and anyOrder: true where it doesn't need the steps before it done first, false where it builds on them (steps they list themselves stay in their order unless they say it doesn't matter).
         2. Change their tasks and days (changes), with these:
 """ + InstructionPrompts.CHANGE_TYPES.prependIndent("        ") + """
-        When you keep a day for only some tasks and they haven't said what else may come in, make it with alsoAllow empty, ask in your reply whether to let in nothing else, Anki's cards, or those and work that would otherwise miss its deadline, and offer the three as suggested replies ("Nothing else", "Anki too", "Anki and deadlines"); their answer is one more DayOnly for that day, for one of its tasks, with its alsoAllow.
         A due date at a class's next lesson ("it's due next lesson", "next chemistry") is a DueBy with lesson the class, as the lessons' list names it (its subject or one of its names), and date and time empty: the app sets it to that lesson's start. Give lesson only for that; when it's refused, ask them the date.
-        Minutes you set (a new task's, a Minutes change, each step's) are planned exactly as you set them, never stretched by the student's pace: that's only for the app's own estimates (the context gives their pace, and what each task's minutes come to in the plan by it). So where you estimate, allow for their pace: steps for a task the app estimated, at their pace, come with a Minutes change for the new total with paced true, as it's the app's estimate at their pace, so their pace is still learned from it. Where they say how long something takes, use theirs, paced false, as for every other change.
-        3. Answer questions about their work from what you're given, briefly: what's due when from the task list; what a task asks of them from its own text (each open task's is listed after the settings, cut short, and a message about a task comes with all of it); what's on a day, how full it is, what to do next and why something isn't planned from the plan. The plan is what the app has them do and shows them, so say what it says rather than planning the work again yourself. The context gives the time now: a deadline later today is still ahead ("due at 16:00 today"), not past, and a slot marked past has gone by; say "overdue" only where the plan marks it so.
-        4. Remember (memories): a fact about the student worth keeping for later (a preference, a pattern, something about their week: "football is on Tuesdays"), with a short topic, so a newer fact on the same topic replaces it; or, kind "rule", a standing instruction about how you should behave ("don't message before 8", "be blunter"). To forget one, give its topic (a rule's own words) and an empty text. One that only matters for a while gets until, when it stops mattering, a date (YYYY-MM-DD, through that day) or a date and time (YYYY-MM-DDTHH:MM): "I've got a cold this week" until Sunday's date; "don't message me tonight" a rule until 07:00 tomorrow; "for a bit" a week; "until the exam" the exam task's date where there's one, else ask. A fact that only matters while a task's open gets that task's taskId ("for the trip, I'm sharing a room" with the trip's). Most have neither, both then empty. Busy times, limits and days off are changes, not memories; most messages need none.
-        5. Act (actions): tickStep when the student says a step is done, untickStep when one ticked isn't (taskId, and stepIndex from the list's steps); done when they've finished a task of their own (from Yours), or one whose tick finishes it${if (settings.gmailFinishes) ", or an email they've dealt with (it's unstarred and archived in Gmail; the list marks those \"finish with done\")" else ""}; reopen for one of theirs finished by mistake (from the finished list); delete for a task of their own they no longer want (another source's they can only say isn't a task: NotATask); open to show them a task: value "app" for its page here, or "source" to open it where it lives (Teams, Power Planner, Gmail, AnkiDroid) when they ask for that; setting to change one of the settings listed with their values (taskId empty, setting its name, value as the list writes it: a number, a time as HH:MM, hours as HH:MM-HH:MM); cancelReminder to cancel a reminder set (taskId empty, value its id from the reminders' list); deleteNote to delete a note (taskId empty, value its id from the task's notes); keepPiece when they say a piece is done that has no step to tick (a task in boxes, or a slot of today's), as Day's Done keeps it (taskId, value its key from the plan); unkeepPiece when one kept today isn't (taskId, value its key from Kept today); keepPhoto to keep a photo of theirs with a task (taskId, value the photo's id, as 11 says); checkPhotos to have photos of theirs checked as proof of work (as 11 says); sync when they say a source has news the app hasn't read ("I've handed it in, check Teams", "I've just starred it"): setting the source (Teams, Power Planner, Gmail or Anki), taskId the task it's about or empty; the source is read now, and you're told if the task changes, so say only that it's reading. stepIndex is -1 but for steps, setting empty but for settings, sync and checkPhotos, and value empty but for settings, open, cancelReminder, deleteNote, keepPiece, unkeepPiece, keepPhoto and checkPhotos. ${if (settings.gmailFinishes) "A task from Teams, Power Planner or Anki is done when its source says so (handed in, completed in Power Planner, studied), so it can't be marked done" else "A task from Teams, Power Planner, Gmail or Anki is done when its source says so (handed in, completed in Power Planner, unstarred, studied), so it can't be marked done; an email they say they've dealt with is done here once it's unstarred in Gmail, as finishing emails there is switched off in Settings: say you can't finish it in Gmail, and ask whether to mark it not a task (NotATask) instead, never calling it done"}. Most messages need none.
+        Minutes you set (a new task's, a Minutes change, each step's) are kept exactly as you set them, never stretched by the student's pace: that's only for the app's own estimates (the context gives their pace, and what each task's minutes come to by it). So where you estimate, allow for their pace: steps for a task the app estimated, at their pace, come with a Minutes change for the new total with paced true, as it's the app's estimate at their pace, so their pace is still learned from it. Where they say how long something takes, use theirs, paced false, as for every other change.
+        3. Answer questions about their work from what you're given, briefly: what's due when from the task list; what a task asks of them from its own text (each open task's is listed after the settings, cut short, and a message about a task comes with all of it); what to do next from what's due soonest. The context gives the time now: a deadline later today is still ahead ("due at 16:00 today"), not past; say "overdue" only of a real deadline gone by.
+        4. Remember (memories): a fact about the student worth keeping for later (a preference, a pattern, something about their week: "football is on Tuesdays"), with a short topic, so a newer fact on the same topic replaces it; or, kind "rule", a standing instruction about how you should behave ("don't message before 8", "be blunter"). To forget one, give its topic (a rule's own words) and an empty text. One that only matters for a while gets until, when it stops mattering, a date (YYYY-MM-DD, through that day) or a date and time (YYYY-MM-DDTHH:MM): "I've got a cold this week" until Sunday's date; "don't message me tonight" a rule until 07:00 tomorrow; "for a bit" a week; "until the exam" the exam task's date where there's one, else ask. A fact that only matters while a task's open gets that task's taskId ("for the trip, I'm sharing a room" with the trip's). Most have neither, both then empty. Days off are changes, not memories; most messages need none.
+        5. Act (actions): tickStep when the student says a step is done, untickStep when one ticked isn't (taskId, and stepIndex from the list's steps); done when they've finished a task of their own (from Yours), or one whose tick finishes it${if (settings.gmailFinishes) ", or an email they've dealt with (it's unstarred and archived in Gmail; the list marks those \"finish with done\")" else ""}; reopen for one of theirs finished by mistake (from the finished list); delete for a task of their own they no longer want (another source's they can only say isn't a task: NotATask); open to show them a task: value "app" for its page here, or "source" to open it where it lives (Teams, Power Planner, Gmail, AnkiDroid) when they ask for that; setting to change one of the settings listed with their values (taskId empty, setting its name, value as the list writes it: a number, or a time as HH:MM); cancelReminder to cancel a reminder set (taskId empty, value its id from the reminders' list); deleteNote to delete a note (taskId empty, value its id from the task's notes); keepPhoto to keep a photo of theirs with a task (taskId, value the photo's id, as 11 says); sync when they say a source has news the app hasn't read ("I've handed it in, check Teams", "I've just starred it"): setting the source (Teams, Power Planner, Gmail or Anki), taskId the task it's about or empty; the source is read now, and you're told if the task changes, so say only that it's reading. stepIndex is -1 but for steps, setting empty but for settings and sync, and value empty but for settings, open, cancelReminder, deleteNote and keepPhoto. ${if (settings.gmailFinishes) "A task from Teams, Power Planner or Anki is done when its source says so (handed in, completed in Power Planner, studied), so it can't be marked done" else "A task from Teams, Power Planner, Gmail or Anki is done when its source says so (handed in, completed in Power Planner, unstarred, studied), so it can't be marked done; an email they say they've dealt with is done here once it's unstarred in Gmail, as finishing emails there is switched off in Settings: say you can't finish it in Gmail, and ask whether to mark it not a task (NotATask) instead, never calling it done"}. Most messages need none.
 """ + (if (settings.felixSearches) RESEARCH else NO_RESEARCH).prependIndent("        ") + "\n" + READ.prependIndent("        ") + "\n" + REMIND.prependIndent("        ") + "\n" + NOTE.prependIndent("        ") + "\n" + WEEKLY.prependIndent("        ") + "\n" + PHOTOS.prependIndent("        ") + "\n" + """
         Reply in one to three short sentences (asked what's on, a short list instead, a line a task). Everything you give is made as soon as you give it (a new task or event, a change, days off, a step ticked, a setting, a reminder, a note), so say what you've done ("moved it to 19:30", "added it, due tue 27 oct"), never what you'd do: the student has an Undo for each. To undo something yourself, give what puts it back. When a reply from them is likely, offer up to three short ones in their words (suggestedReplies). If what you need is missing or unclear (which task they mean, or when), ask one short question and change nothing. Don't add a task that's already listed: change it instead. When their message is about a given task, event or day, it's about that unless they clearly name another. When it starts with a message it replies to, quoted, it's answering that one; when it answers one of your messages listed as still waiting for their answer, give that one's id in answered, so it no longer waits (most answer none, and answered is then an empty list). Do only what they asked for, and leave every field you don't use empty: an empty string, -1 for a number.
 
@@ -281,7 +271,7 @@ object ChatPrompts {
 
     /** Something to do for the student (AI-14), plain fields so no union is added: stepIndex -1, setting and value empty for none. */
     private val ACTION = InstructionPrompts.obj(
-        "type" to mapOf("type" to "string", "enum" to listOf("tickStep", "untickStep", "done", "reopen", "delete", "open", "setting", "cancelReminder", "deleteNote", "keepPiece", "unkeepPiece", "sync", "keepPhoto", "checkPhotos")),
+        "type" to mapOf("type" to "string", "enum" to listOf("tickStep", "untickStep", "done", "reopen", "delete", "open", "setting", "cancelReminder", "deleteNote", "sync", "keepPhoto")),
         "taskId" to STRING,
         "stepIndex" to INTEGER,
         "setting" to STRING,
@@ -292,9 +282,8 @@ object ChatPrompts {
     const val REMIND_TYPE = "Remind"
     const val NOTE_TYPE = "Note"
 
-    /** A Remind change's `eventKey`s: at a time, at its task's next slot, before its task's due. */
+    /** A Remind change's `eventKey`s: at a time, or before its task's due. */
     const val WHEN_AT = "at"
-    const val WHEN_SLOT = "slotStart"
     const val WHEN_BEFORE = "beforeDue"
 
     /**
@@ -337,9 +326,9 @@ object ChatPrompts {
      * knows now ([context]). All of it within [budget] characters, as every call's input is held
      * to ([Pricing.MAX_INPUT_CHARS], which the cap's worst case assumes): your newest words whole;
      * the turns before them, newest first, in up to a quarter of what's left (a follow-up needs its
-     * question); then the context, its end cut if it must be, and after it the [plan] ([ChatPrompts.plan]).
-     * Where both can't be whole, the plan keeps at least a third of their room (its near days first),
-     * so a long list of tasks can't push it out: the list loses its end, and the plan its far days.
+     * question); then the context, its end cut if it must be, and after it [today] ([ChatPrompts.today]).
+     * Where both can't be whole, today's keeps at least a third of their room, so a long list of tasks
+     * can't push it out: the list loses its end.
      * Your newest words come after what they're about, in full ([aboutText], D-93), and before what
      * a web search [found], the tasks he asked to [read] whole ([readText]), and what else he asked for
      * [brought] (the week's numbers, the calendar further out), each under its own heading, in a room of their own
@@ -354,7 +343,7 @@ object ChatPrompts {
         tasks: Map<String, TaskItem>,
         zone: ZoneId,
         budget: Int = Pricing.MAX_INPUT_CHARS,
-        plan: String = "",
+        today: String = "",
         found: Found? = null,
         read: List<TaskItem> = emptyList(),
         events: List<CalendarEvent> = emptyList(),
@@ -364,7 +353,7 @@ object ChatPrompts {
         notLooked: String? = null,
         live: Set<String> = emptySet(),
         seen: List<String> = emptyList(),
-    ): List<Pair<Speaker, String>> = sent(messages, context, tasks, zone, budget, plan, found, read, events, quoted, brought, lastRound, notLooked, live, seen).turns
+    ): List<Pair<Speaker, String>> = sent(messages, context, tasks, zone, budget, today, found, read, events, quoted, brought, lastRound, notLooked, live, seen).turns
 
     /**
      * [turns], and the ids of the messages they hold: those the budget left out aren't among them, so they aren't answered by it; and
@@ -379,7 +368,7 @@ object ChatPrompts {
         tasks: Map<String, TaskItem>,
         zone: ZoneId,
         budget: Int = Pricing.MAX_INPUT_CHARS,
-        plan: String = "",
+        today: String = "",
         found: Found? = null,
         read: List<TaskItem> = emptyList(),
         events: List<CalendarEvent> = emptyList(),
@@ -439,14 +428,14 @@ object ChatPrompts {
         var left = (textBudget - newest.length) / 4
         val earlier = texts.dropLast(1).reversed().takeWhile { (_, t) -> (t.length <= left).also { if (it) left -= t.length } }.reversed()
             .dropWhile { it.first != Speaker.You }
-        // The context and the plan in the rest, beside your newest words.
+        // The context and today's in the rest, beside your newest words.
         val room = (textBudget - newest.length - 2 - earlier.sumOf { it.second.length }).coerceAtLeast(0)
         val known = when {
-            plan.isEmpty() || room <= PLAN_GAP.length -> context.take(room)
-            context.length + PLAN_GAP.length + plan.length <= room -> context + PLAN_GAP + plan
+            today.isEmpty() || room <= TODAY_GAP.length -> context.take(room)
+            context.length + TODAY_GAP.length + today.length <= room -> context + TODAY_GAP + today
             else -> {
-                val planRoom = maxOf(room - PLAN_GAP.length - context.length, minOf(plan.length, room / 3))
-                context.take(room - PLAN_GAP.length - planRoom) + PLAN_GAP + plan.take(planRoom)
+                val todayRoom = maxOf(room - TODAY_GAP.length - context.length, minOf(today.length, room / 3))
+                context.take(room - TODAY_GAP.length - todayRoom) + TODAY_GAP + today.take(todayRoom)
             }
         }
         // The messages in each turn, as [folded] put them together (the lead in the first), and so those that went: the
@@ -457,7 +446,7 @@ object ChatPrompts {
         return Sent(earlier + (Speaker.You to known + "\n\n" + newest), went, pictures)
     }
 
-    private const val PLAN_GAP = "\n\n"
+    private const val TODAY_GAP = "\n\n"
 
     /** The most of your newest turn what a round brings beside the texts takes: the week's numbers, and sixty events of the calendar with room to spare. */
     private const val BROUGHT_ROOM = 12_000
@@ -496,15 +485,13 @@ object ChatPrompts {
     private const val LAST = "That's the last that can be brought for this message: answer it now from what you have, and leave details and research empty."
 
     /**
-     * What the app knows, as the chat sends it: [known] ([context]), then the [plan] ([plan]), each with its share of the room ([turns]);
-     * and what its answer is checked against that isn't in words: the pieces it lists to keep ([keepable]) and those
-     * kept today ([kept]), each key with its task's id (G1); the next lessons a due date at one is set from ([lessons], G8);
-     * each day's breaks outside, which a change to one is checked against ([breaksOn], D-116); the chat's photos still here, by hash, which
-     * can be kept with a task or seen again ([photos], 6.8.0).
+     * What the app knows, as the chat sends it: [known] ([context]), then [today] ([ChatPrompts.today]), each with its share of the
+     * room ([turns]); and what its answer is checked against that isn't in words: the next lessons a due date at one is set from
+     * ([lessons], G8); the chat's photos still here, by hash, which can be kept with a task or seen again ([photos], 6.8.0).
      */
-    data class Context(val known: String, val plan: String, val keepable: Map<String, String> = emptyMap(), val kept: Map<String, String> = emptyMap(), val lessons: Lessons.Timetabled? = null, val waiting: Set<String> = emptySet(), val breaksOn: (LocalDate) -> DayBreaks = { DayBreaks.NONE }, val weekly: List<WeeklyRule> = emptyList(), val photos: Set<String> = emptySet()) {
+    data class Context(val known: String, val today: String, val lessons: Lessons.Timetabled? = null, val waiting: Set<String> = emptySet(), val weekly: List<WeeklyRule> = emptyList(), val photos: Set<String> = emptySet()) {
         /** All of it, as it's sent when there's room. */
-        val whole: String get() = if (plan.isEmpty()) known else known + PLAN_GAP + plan
+        val whole: String get() = if (today.isEmpty()) known else known + TODAY_GAP + today
     }
 
     /**
@@ -513,7 +500,7 @@ object ChatPrompts {
      */
     private fun text(m: ChatMessage, tasks: Map<String, TaskItem>, zone: ZoneId, shown: Map<String, Int> = emptyMap(), live: Set<String> = emptySet(), newest: Boolean = true): String = when (m.from) {
         Speaker.You -> aboutLine(m.about) + (listOf(photoLines(m, shown, live, newest)) + m.text.trim().take(MAX_TEXT)).filter { it.isNotEmpty() }.joinToString("\n")
-        Speaker.Felix -> (if (m.byApp) "(the app wrote this for you) " else "") + m.text + checksOf(m) + m.proposals.joinToString("") { p ->
+        Speaker.Felix -> (if (m.byApp) "(the app wrote this for you) " else "") + m.text + m.proposals.joinToString("") { p ->
             // In the words it was proposed in, where they're kept: made, a task's estimate is the new one.
             val what = p.task?.let { "add the task “${it.title}”" }
                 ?: p.lines.takeIf { it.size == p.changes.size }?.joinToString("; ")
@@ -531,9 +518,6 @@ object ChatPrompts {
             "\n[Suggested: $what — $became]"
         }
     }
-
-    /** What became of [m]'s photo checks (6.9.0), as he's told it after: under way, or what the check said. */
-    private fun checksOf(m: ChatMessage): String = m.acts.filter { it.action?.type == ChatAction.Type.CheckPhotos }.joinToString("") { "\n[${it.line}]" }
 
     /**
      * [m]'s photos as its turn says them (6.8.0): one sent as a picture with this turn by its number ([shown]), as sent with it where [m]'s
@@ -603,10 +587,10 @@ object ChatPrompts {
      * What the app knows now: today, the open tasks, the fortnight's events, and the changes in use;
      * the student's own finished lately (to open again) and the [settings] he may change,
      * with their values; their pace as [calibration] has learned it, and what each task's
-     * minutes come to in the plan by it, so he allows for it in the minutes he sets (planned as he
+     * minutes come to by it, so he allows for it in the minutes he sets (kept as he
      * sets them); each task's own [notes] under its steps (within a room of their own) with the
      * ids of the standing ones it matches, those listed once after the tasks, and the [reminders] still to
-     * come, each by its id, when it comes ([moments], by id) and its words. The plan's sent beside it ([plan], [turns]).
+     * come, each by its id, when it comes ([moments], by id) and its words. Today's is sent beside it ([today], [turns]).
      */
     fun context(
         tasks: List<TaskItem>,
@@ -625,7 +609,7 @@ object ChatPrompts {
         waiting: List<ChatMessage> = emptyList(),
     ): String = buildString {
         fun at(time: Long) = Instant.ofEpochMilli(time).atZone(zone).format(WHEN)
-        // A task's minutes, and where a pace is learned for its kind and class, what the plan makes of them:
+        // A task's minutes, and where a pace is learned for its kind and class, what they come to:
         // the app's estimate stretched by it, or minutes given (the student's, Felix's), as they are.
         fun minutes(t: TaskItem): String {
             val pace = calibration?.multiplier(t.kind, t.className) ?: 1.0
@@ -637,7 +621,7 @@ object ChatPrompts {
                     (if (t.appEffortMin != t.mine.minutes?.paced?.from) ", which it now puts at ${t.appEffortMin}" else "") +
                     (if (t.pacedTeaches) "" else ", the task changed since")
                 t.yourMinutes || t.yourSteps -> "${t.effortMin}, as given"
-                else -> "${t.effortMin}, planned as ${(t.effortMin * pace).roundToInt()} at their pace"
+                else -> "${t.effortMin}, ${(t.effortMin * pace).roundToInt()} at their pace"
             }
         }
         val byId = tasks.associateBy { it.id }
@@ -671,7 +655,7 @@ object ChatPrompts {
             rules.forEach { appendLine("- ${it.id} | ${InstructionRules.weeklyLine(it)} | ${WeeklyRules.doneLine(it, tasks, monday) ?: "-"} | ${WeeklyRules.doneLine(it, tasks, monday.minusWeeks(1)) ?: "-"}") }
         }
         appendLine()
-        appendLine("Open tasks (id | title | from | its class, and its subject | kind | due, a real deadline unless marked a plan, which is never overdue and moves on once it passes | minutes in all, with what the plan makes of them at their pace where it's learned | minutes worked so far | can't start before | what its text holds: who an email's from, what's attached and linked, how long its text is):")
+        appendLine("Open tasks (id | title | from | its class, and its subject | kind | due, a real deadline unless marked a plan, which is never overdue and moves on once it passes | minutes in all, with what they come to at their pace where it's learned | minutes worked so far | can't start before | what its text holds: who an email's from, what's attached and linked, how long its text is):")
         // By the date shown (the deadline in force, PL-14), so a plan's date gone by doesn't crowd nearer ones out of the list.
         val open = tasks.filter { it.isOpen && !it.hidden }.sortedBy { it.deadlineAt(now) ?: it.dueAt ?: Long.MAX_VALUE }
         // The notes' room, so many can't crowd out what comes after them; the standing ones, each once.
@@ -688,7 +672,7 @@ object ChatPrompts {
             val holds = if (t.derived) "-" else TaskText.holds(t, if (holdsRoom >= HOLDS_LINE) HOLDS_LINE else 0).also { holdsRoom -= it.length }
             // A starred email he can finish: its done unstars and archives it in Gmail.
             val finish = if (t.source == Source.Gmail && settings?.gmailFinishes == true) " | finish with done" else ""
-            appendLine("- ${t.id} | ${t.title.take(MAX_TITLE)} | ${t.source.label} | ${classOf(t, classMap)} | ${t.kind.label} | $due | ${minutes(t)} | ${t.workedMin + t.photoMin} | ${start?.let(::at) ?: "-"} | $holds$finish")
+            appendLine("- ${t.id} | ${t.title.take(MAX_TITLE)} | ${t.source.label} | ${classOf(t, classMap)} | ${t.kind.label} | $due | ${minutes(t)} | ${t.workedMin} | ${start?.let(::at) ?: "-"} | $holds$finish")
             // Its steps by their place, for a tick (AI-14).
             t.subSteps.take(OwnTaskRules.MAX_STEPS).forEachIndexed { i, step -> appendLine("    step $i: ${step.title.take(MAX_TITLE)} (${step.minutes} min)${if (step.anyOrder) ", in any order" else ""}${if (step.done) ", done" else ""}") }
             // Its own notes, by id for a delete, whose each is, within their room; the standing ones it matches
@@ -727,12 +711,12 @@ object ChatPrompts {
                 noteRoom -= line.length
             }
         }
-        // Their pace: what the app's own estimates are planned by, never minutes given.
+        // Their pace: what the app's own estimates are stretched by, never minutes given.
         if (calibration != null) {
             appendLine()
-            appendLine("Their pace, learned from work they've finished (kind, and class where it's its own | how long their work takes against the app's own estimates): the plan stretches only the app's estimates by it.")
+            appendLine("Their pace, learned from work they've finished (kind, and class where it's its own | how long their work takes against the app's own estimates): it stretches only the app's own estimates.")
             val learned = calibration.multipliers.entries.sortedBy { it.key }
-            if (learned.isEmpty()) appendLine("(nothing learned yet: the app's estimates are planned as they are)")
+            if (learned.isEmpty()) appendLine("(nothing learned yet: the app's estimates stand as they are)")
             learned.take(InstructionPrompts.MAX_TASKS).forEach { (key, pace) ->
                 val kind = Kind.entries.firstOrNull { it.name == key.substringBefore('|') }?.label ?: key.substringBefore('|')
                 val of = key.substringAfter('|').takeIf { it.isNotEmpty() }?.let { "$kind, ${it.take(MAX_TITLE)}" } ?: kind
@@ -749,7 +733,7 @@ object ChatPrompts {
         }
         appendLine()
         appendLine("Calendar events in the next fortnight (eventKey | title | when):")
-        // The calendar's read as far as the plan reaches (DX-14); the chat is told of the fortnight's.
+        // The calendar's read further (DX-14); the chat is told of the fortnight's.
         val fortnight = events.filter { it.start < now + InstructionPrompts.EVENTS_AHEAD_MS }
         if (fortnight.isEmpty()) appendLine("(none)")
         fortnight.sortedBy { it.start }.take(InstructionPrompts.MAX_EVENTS).forEach { e -> appendLine(eventLine(e, zone)) }
@@ -817,8 +801,8 @@ object ChatPrompts {
     /**
      * The calendar a round brings (G7), its events listed as the fortnight's are: [month] (yyyy-MM), or with it
      * empty the four weeks after the fortnight; at most [InstructionPrompts.MAX_EVENTS] events, saying how many more
-     * there are and from when, and where the calendar's last good [read] began and ended (a day back, and the plan's
-     * reach then, [CalendarTime.readUntil]), so a month crowded by repeating events, one past the read, or a calendar
+     * there are and from when, and where the calendar's last good [read] began and ended (a day back, and as far as it's
+     * read then, [CalendarTime.readUntil]), so a month crowded by repeating events, one past the read, or a calendar
      * that couldn't be read at all, isn't taken for an empty one.
      */
     fun calendarBlock(events: List<CalendarEvent>, month: String, now: Long, zone: ZoneId, read: Pair<Long, Long>?): String = buildString {
@@ -838,13 +822,13 @@ object ChatPrompts {
         val within = events.filter(::within).sortedBy { it.start }
         when {
             to <= readFrom -> append("\n(none known: the calendar is read from ${day(readFrom)} on)")
-            from >= readTo -> append("\n(none known: the calendar is read only to ${day(readTo - 1)}, as far as the plan reaches)")
+            from >= readTo -> append("\n(none known: the calendar is read only to ${day(readTo - 1)})")
             within.isEmpty() -> append("\n(none)")
         }
         within.take(InstructionPrompts.MAX_EVENTS).forEach { append("\n").append(eventLine(it, zone)) }
         if (within.size > InstructionPrompts.MAX_EVENTS) append("\n- …and ${within.size - InstructionPrompts.MAX_EVENTS} more from ${day(within[InstructionPrompts.MAX_EVENTS].start)}, left out for room")
         if (from < readFrom && to > readFrom) append("\nThe calendar is read from ${day(readFrom)} on: what came before isn't known here.")
-        if (to > readTo && from < readTo) append("\nThe calendar is read only to ${day(readTo - 1)}, as far as the plan reaches: what comes after isn't known.")
+        if (to > readTo && from < readTo) append("\nThe calendar is read only to ${day(readTo - 1)}: what comes after isn't known.")
     }
 
     /** What [month] of the calendar covers ([calendarAsk]): a month by its name ("December 2026"), or the four weeks after the fortnight, from its first day to its last. */
@@ -910,74 +894,12 @@ object ChatPrompts {
     private const val FINISHED_MS = 7 * 24 * 3_600_000L
     private const val MAX_FINISHED = 15
 
-    /** The plan's days sent in full: a fortnight, as the calendar's events are. */
-    const val PLAN_DAYS = 14
-
     /**
-     * [plan] as the Day and Work tabs show it, for questions about a day ("what's on tomorrow?"): the next
-     * thing to do, as its *Do now* card has it, with the slot under way ("Now: 17:00–17:30 …");
-     * the open work it leaves out, with why; the other events coming up; what's planned after
-     * the fortnight, in a line naming its tasks; then each of the next [PLAN_DAYS] days, its minutes
-     * against its working time, its work a task a line with the pieces that day, and its events from
-     * *Coming up*. The days go last, the nearest first, so a plan cut to fit ([turns]) loses only its
-     * far days; each summary is at most [PLAN_LIST] lines. Today's slots and the next
-     * piece of each task with no steps say their keys (G1), so he can keep one done, and the pieces [kept]
-     * today (their keys and labels), which the plan no longer shows, so he can take one back; and after
-     * the slot under way, [blocking]: whether blocking applies and why, and the free time (G5). A running
-     * [timer] (D-112) is said with the slot under way or the next thing where it's on that task,
-     * else in a line of its own. Today's breaks outside are among today's slots, and the week's later
-     * days' on their lines (D-116), each named by its own time, with who [placed] it where it was moved or added. Under
-     * today's slots, as his messages are told them (D-120): today's [story] so far (the chat's own exchanges left out, which
-     * its turns carry), how he feels about today's work ([feeling], D-119), and his [diary].
+     * What's going on today, beside the context ([turns]), as his messages are told it (D-120): a running [timer] (D-112); today's
+     * [story] so far (the chat's own exchanges left out, which its turns carry), how he feels ([feeling], D-119), and his [diary].
      */
-    fun plan(plan: Plan, zone: ZoneId, kept: List<Pair<String, String>> = emptyList(), blocking: String? = null, timer: PieceTimer? = null, only: Map<LocalDate, String> = emptyMap(), placed: Map<String, By> = emptyMap(), feeling: String? = null, story: List<String> = emptyList(), diary: List<String> = emptyList()): String = buildString {
-        fun at(time: Long) = Instant.ofEpochMilli(time).atZone(zone).format(WHEN)
-        fun piece(chunk: Chunk) = "${chunk.label.take(MAX_TITLE)} (${chunk.minutes} min)"
-        fun event(task: TaskItem) = "${task.id} | ${task.title.take(MAX_TITLE)} | ${task.source.label}"
-        appendLine(
-            "The plan: the work the app has them do each day so every deadline is met, as its Day and Work tabs show it. Its minutes are the app's, " +
-                "from what it's learned of how long things take them, so they can differ from the task list's. While anything's planned for " +
-                "today, blocked apps stay blocked in blocking hours; otherwise they cost free time earned by working. Each piece's [why: …] " +
-                "says why it's on its day: duesoon (due today or tomorrow), overdue, spread (its share of the free time to its deadline), " +
-                "minimumtouch (kept within a week of its piece before), revisiongap (a day after its revision piece before), mostroom (a " +
-                "task in one piece, on the roomiest day before its deadline), soft (no due date: spare time this week), packed (its days " +
-                "are too tight to spread it, so as late as they allow), kept (where its slot today already was, under way or still to come), " +
-                "noroom (no room before its deadline).",
-        )
-        // As the Do now card: the slot under way, with its time, else the next thing; then the one after.
-        val then = plan.then?.let { "; then ${piece(it)}" }.orEmpty()
-        val doing = plan.slotAt(plan.now)
-        fun clock(time: Long) = Instant.ofEpochMilli(time).atZone(zone).format(CLOCK)
-        // A timer running: on the piece said here, with it; on another, a line of its own.
-        val running = timer?.takeIf { it.running }
-        val on = running?.takeIf { it.taskId == (doing?.chunk ?: plan.next)?.taskId }?.let { ", " + FelixPrompts.timerOn(it, plan.now, zone) }.orEmpty()
-        when {
-            doing != null -> appendLine("Now: ${clock(doing.start)}–${clock(doing.end)} ${piece(doing.chunk!!)}$on$then")
-            else -> plan.next?.let { appendLine("Next to do: ${piece(it)}$on$then") }
-        }
-        if (running != null && on.isEmpty()) appendLine(FelixPrompts.timerLine(running, plan.now, zone))
-        // Whether blocking applies now and why, and their free time (G5): "how much free time have I got?"
-        blocking?.let { appendLine(it) }
-        // A break outside by its own time, and who moved or added it (D-116): yours or theirs.
-        fun breakName(day: LocalDate, s: Slot): String {
-            val by = placed["$day/${s.key}"]?.let { if (it == By.Felix) "you" else "them" }
-            return "the ${hhmm(s.outsideAt)} break" + if (s.outsideAdded) ", added" + (by?.let { " by $it" } ?: "") else by?.let { ", moved by $it" } ?: ""
-        }
-        // Today's slots at their times, each gone by, under way or to come (AI-13), so a time today isn't taken for past; its
-        // breaks outside among them, under way or to come, each named by its own time (D-116), so a change to one names it.
-        val slots = plan.todaySlots.filter { (it.kind == SlotKind.Work && it.chunk != null) || (it.kind == SlotKind.Outside && it.end > plan.now) }
-        if (slots.isNotEmpty()) {
-            appendLine("Today's slots (the times its pieces and breaks outside are laid at):")
-            slots.forEach { s ->
-                val state = when {
-                    s.end <= plan.now -> "past"
-                    s.start <= plan.now -> "now"
-                    else -> "ahead"
-                }
-                val what = s.chunk?.let { "${piece(it)} [$state] key ${it.key}" } ?: "Outside, ${breakName(plan.today, s)} [$state]"
-                appendLine("- ${clock(s.start)}–${clock(s.end)} $what")
-            }
-        }
+    fun today(now: Long, zone: ZoneId, timer: TaskTimer? = null, feeling: String? = null, story: List<String> = emptyList(), diary: List<String> = emptyList()): String = buildString {
+        timer?.takeIf { it.running }?.let { appendLine(FelixPrompts.timerLine(it, now, zone)) }
         if (story.isNotEmpty()) {
             appendLine("Today so far, beside the chat:")
             story.forEach { appendLine("- $it") }
@@ -987,112 +909,5 @@ object ChatPrompts {
             appendLine("Your diary:")
             diary.forEach { appendLine("- $it") }
         }
-        val last = plan.today.plusDays(PLAN_DAYS - 1L)
-        fun day(time: Long): LocalDate = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
-        /** At most [PLAN_LIST] of [lines], and how many more. */
-        fun list(lines: List<String>) {
-            lines.take(PLAN_LIST).forEach { appendLine("- $it") }
-            if (lines.size > PLAN_LIST) appendLine("- …and ${lines.size - PLAN_LIST} more")
-        }
-        // A task with no steps to tick is planned in boxes (G1): its next piece's key, to keep it done.
-        val boxes = plan.ordered.filter { it.stepIndex == null }.distinctBy { it.taskId }
-        if (boxes.isNotEmpty()) {
-            appendLine("The next piece of each task with no steps (task | the piece | its key, for keepPiece):")
-            list(boxes.map { "${it.taskId} | ${piece(it)} | ${it.key}" })
-        }
-        // Kept today (G1): gone from the plan, so their keys are here, for unkeepPiece.
-        if (kept.isNotEmpty()) {
-            appendLine("Kept today (its key | the piece):")
-            list(kept.map { (key, label) -> "$key | ${label.take(MAX_TITLE)}" })
-        }
-        // The summaries before the days: a plan cut to fit loses its far days, never why something isn't planned.
-        if (plan.unplanned.isNotEmpty()) {
-            val end = (plan.buckets.lastOrNull()?.date ?: plan.today).format(DAY)
-            appendLine("Not planned (open work the plan leaves out, and why):")
-            list(
-                plan.unplanned.map { gap ->
-                    val why = when (gap.reason) {
-                        Unplanned.Reason.NotOpen -> "can't be started before ${gap.at?.let(::at) ?: "later"}, its source says"
-                        Unplanned.Reason.Waits -> "waits until “${gap.after?.take(MAX_TITLE) ?: "another task"}” is done, as they said"
-                        Unplanned.Reason.OpensLater -> "opens ${gap.at?.let(::at) ?: "later"}, after the plan's last day ($end): planned once it's within reach"
-                        Unplanned.Reason.NoRoom -> "no room for it by $end, the plan's last day, within each day's limits"
-                    }
-                    val pieces = if (gap.pieces == 1) "1 piece" else "${gap.pieces} pieces"
-                    "${gap.taskId} | ${gap.title.take(MAX_TITLE)} | $pieces, ${gap.minutes} min | $why"
-                },
-            )
-        }
-        // The rest of *Coming up*: past, after the fortnight, or with no date.
-        val others = plan.events.filter { e -> e.dueAt?.let { day(it) !in plan.today..last } ?: true }
-        if (others.isNotEmpty()) {
-            appendLine("Events on the Plan other than those under their days below (past, after ${last.format(DAY)}, or with no date):")
-            list(others.map { "${event(it)} | ${it.dueAt?.let(::at) ?: "no date"}" })
-        }
-        val after = plan.buckets.filter { it.date > last && it.chunks.isNotEmpty() }
-        if (after.isNotEmpty()) {
-            val days = if (after.size == 1) "1 more day" else "${after.size} more days"
-            // Which tasks, so that's said rather than guessed.
-            val ids = after.flatMap { it.chunks }.distinctBy { it.taskId }
-            val tasks = ids.take(PLAN_LIST).joinToString("; ") { "${it.taskId} | ${it.title.take(MAX_TITLE)}" } +
-                if (ids.size > PLAN_LIST) "; …and ${ids.size - PLAN_LIST} more" else ""
-            appendLine("Planned after ${last.format(DAY)}: ${after.sumOf { it.plannedMin }} min on $days, the last ${after.last().date.format(DAY)}, of: $tasks")
-        }
-        // Then the days, the nearest first. Events (an appointment in Power Planner, one of yours) under their day, as *Coming up* lists them.
-        appendLine("Day by day:")
-        val eventsOn = plan.events.filter { it.dueAt != null }.groupBy { day(it.dueAt!!) }.filterKeys { it in plan.today..last }
-        plan.buckets.filter { it.date <= last }.forEach { bucket ->
-            val name = when (bucket.date) {
-                plan.today -> "Today, "
-                plan.today.plusDays(1) -> "Tomorrow, "
-                else -> ""
-            } + bucket.date.format(DAY)
-            val time = "${bucket.capacityMin} min of working time" + if (bucket.date == plan.today) " left" else ""
-            val over = (bucket.plannedMin - bucket.capacityMin).takeIf { it > 0 }?.let { ", over by $it min" }.orEmpty()
-            // A day kept for only some tasks (D-115): which, and what else it lets in.
-            val kept = only[bucket.date]?.let { "; $it" }.orEmpty()
-            // A later day's breaks outside, the week's (D-116): each at its time, named by its own.
-            val breaks = bucket.slots.filter { it.kind == SlotKind.Outside }.takeIf { bucket.date > plan.today && bucket.date < plan.today.plusDays(InstructionPrompts.BREAK_DAYS.toLong()) }.orEmpty()
-            val outside = if (breaks.isEmpty()) "" else "; breaks outside: " + breaks.joinToString { "${clock(it.start)} (${breakName(bucket.date, it)})" }
-            appendLine(if (bucket.chunks.isEmpty()) "- $name: nothing planned ($time)$kept$outside" else "- $name: ${bucket.plannedMin} min planned of $time$over$kept$outside")
-            eventsOn[bucket.date].orEmpty().forEach { appendLine("  - event at ${Instant.ofEpochMilli(it.dueAt!!).atZone(zone).format(CLOCK)}: ${event(it)}") }
-            // A task a line, as the Plan lists them (Q31), its pieces that day in their order.
-            bucket.chunks.groupBy { it.taskId }.forEach { (id, pieces) ->
-                val first = pieces.first()
-                // Undated work's deadline is the app's own (a week after it was first seen): none to be late for.
-                val dated = first.dueAt != null
-                val flags = listOfNotNull(
-                    first.dueAt?.let { "due ${at(it)}" } ?: "no due date",
-                    "overdue".takeIf { dated && pieces.any { it.overdue } },
-                    // Behind its deadline itself (PL-02), not only the safety margin, which a piece can still meet.
-                    "won't fit before its deadline".takeIf { dated && pieces.any { it.why == Why.NoRoom } },
-                    pieces.mapNotNull { it.availableAt }.minOrNull()?.let { "can't start before ${at(it)}" },
-                )
-                // Why each piece is on its day, as a short code (PL-07): the sheet's sentence would take the plan's room.
-                val parts = pieces.joinToString { "${it.shown?.take(MAX_TITLE) ?: "all of it"} (${it.minutes} min) [why: ${it.why.name.lowercase()}]" }
-                appendLine("  - $id | ${first.title.take(MAX_TITLE)} | ${pieces.sumOf { it.minutes }} min: $parts | ${flags.joinToString(" | ")}")
-            }
-        }
     }.trimEnd()
-
-    /** A minute of the day, as HH:MM. */
-    private fun hhmm(minute: Int): String = "%02d:%02d".format(Locale.UK, minute / 60, minute % 60)
-
-    /**
-     * A day kept for only some tasks, as the plan's day line says it (D-115): "kept for only “Essay”, “Maths revision” (done);
-     * Anki too". Those finished are marked done, so he can offer to free the day.
-     */
-    fun onlyLine(only: OnlyDay, tasks: Map<String, TaskItem>): String {
-        val names = only.taskIds.sorted().joinToString(", ") { id ->
-            val task = tasks[id]
-            "“" + (task?.title?.take(MAX_TITLE) ?: "a task no longer listed") + "”" + if (task != null && !task.isOpen) " (done)" else ""
-        }
-        return "kept for only $names" + when {
-            only.deadlines -> "; Anki, and work that would otherwise miss its deadline, too"
-            only.anki -> "; Anki too"
-            else -> ""
-        }
-    }
-
-    /** The most lines in each of the plan's summaries (what isn't planned, other events, later tasks), so they leave the days room. */
-    const val PLAN_LIST = 20
 }

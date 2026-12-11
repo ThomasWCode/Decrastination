@@ -8,11 +8,8 @@ import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.core.WindowKind
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
-import com.thomaswcode.decrastination.data.SlotOutcome
-import com.thomaswcode.decrastination.data.SlotRecord
 import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CalendarTime
@@ -32,31 +29,18 @@ class ChatAskedTest {
     // A Tuesday evening: this week began yesterday.
     private val now = Fixtures.at("2026-10-20T19:00")
 
-    private fun slot(date: String, outcome: SlotOutcome, minutes: Int, className: String?) = SlotRecord(
-        date = date, key = "teams:t#-1#1", taskId = "teams:t", kind = Kind.Homework, className = className, label = "A piece", plannedMin = minutes,
-        start = Fixtures.at("${date}T17:00"), end = Fixtures.at("${date}T17:00") + minutes * 60_000L, window = WindowKind.Evening, outcome = outcome,
-        workedMin = if (outcome.kept) minutes else 0, at = Fixtures.at("${date}T18:00"),
-    )
-
     private fun done(at: String, className: String?, due: String?, hard: Boolean = true) = CompletionRecord(
         taskId = "teams:$at", title = "Work", source = Source.Teams, kind = Kind.Homework, className = className, estimateMin = 30, workedMin = 30,
         dueAt = due?.let(Fixtures::at), firstSeenAt = Fixtures.at(at) - 86_400_000L, doneAt = Fixtures.at(at), hardDeadline = hard,
     )
 
     private val log = ActivityLog(
-        slots = listOf(
-            slot("2026-10-19", SlotOutcome.Kept, 45, "12X/Ph1"),
-            slot("2026-10-20", SlotOutcome.Missed, 30, "12X/Ph1"),
-            slot("2026-10-13", SlotOutcome.Kept, 60, "12X/Ch1"),
-            slot("2026-10-14", SlotOutcome.KeptLate, 30, "12X/Ph1"),
-            slot("2026-10-15", SlotOutcome.Missed, 30, null),
-            slot("2026-10-16", SlotOutcome.Moved, 30, "12X/Ch1"),
-            // The week before last: in neither.
-            slot("2026-10-09", SlotOutcome.Kept, 90, "12X/Ch1"),
-        ),
         completions = listOf(
             done("2026-10-19T18:00", "12X/Ph1", due = "2026-10-20T09:00"),
             done("2026-10-14T20:00", "12X/Ch1", due = "2026-10-14T09:00"),
+            done("2026-10-13T18:00", "12X/Ch1", due = null),
+            // The week before last: in neither.
+            done("2026-10-09T18:00", "12X/Ch1", due = null),
             // A date the app set is a plan, not a deadline met or missed (PL-14).
             done("2026-10-15T20:00", null, due = "2026-10-16T09:00", hard = false),
         ),
@@ -67,22 +51,21 @@ class ChatAskedTest {
         val lines = Stats.weekLines(log, mapOf("12X/Ph1" to "Physics", "12X/Ch1" to "Chemistry"), now, LONDON)
         assertEquals(
             listOf(
-                "This week so far (Mon 19 Oct to Tue 20 Oct): 45 min worked in 1 slots kept, 1 missed; 1 finished, 1 of 1 deadlines met",
-                "  - Physics: 45 min in 1 slots; 1 finished",
-                "Last week (Mon 12 Oct to Sun 18 Oct): 1 h 30 min worked in 2 slots kept, 1 missed; 2 finished, 0 of 1 deadlines met",
-                "  - Chemistry: 1 h in 1 slots; 1 finished",
-                "  - Physics: 30 min in 1 slots; 0 finished",
-                "  - Other: 0 min in 0 slots; 1 finished",
+                "This week so far (Mon 19 Oct to Tue 20 Oct): 1 finished, 1 of 1 deadlines met",
+                "  - Physics: 1 finished",
+                "Last week (Mon 12 Oct to Sun 18 Oct): 3 finished, 0 of 1 deadlines met",
+                "  - Chemistry: 2 finished",
+                "  - Other: 1 finished",
             ),
             lines,
         )
         // At most twenty lines, however many subjects: the rest counted.
-        val many = ActivityLog(slots = (1..30).map { slot("2026-10-19", SlotOutcome.Kept, 10 + it, "class $it") })
+        val many = ActivityLog(completions = (1..30).map { done("2026-10-19T18:00", "class $it", due = null) })
         val crowded = Stats.weekLines(many, emptyMap(), now, LONDON)
         assertTrue(crowded.size <= Stats.MAX_WEEK_LINES, crowded.joinToString("\n"))
         assertTrue("  - and 22 more subjects" in crowded, crowded.joinToString("\n"))
         // Both weeks crowded: each its share, the count of the rest in it, nothing of either cut.
-        val both = ActivityLog(slots = (1..30).flatMap { listOf(slot("2026-10-19", SlotOutcome.Kept, 10 + it, "class $it"), slot("2026-10-13", SlotOutcome.Kept, 10 + it, "class $it")) })
+        val both = ActivityLog(completions = (1..30).flatMap { listOf(done("2026-10-19T18:00", "class $it", due = null), done("2026-10-13T18:00", "class $it", due = null)) })
         val full = Stats.weekLines(both, emptyMap(), now, LONDON)
         assertEquals(Stats.MAX_WEEK_LINES, full.size)
         assertEquals(2, full.count { it == "  - and 22 more subjects" })
@@ -97,8 +80,8 @@ class ChatAskedTest {
         assertTrue(ChatPrompts.calendarBlock(emptyList(), "2026-12", now, LONDON, read = null).endsWith("(none known: the calendar couldn't be read)"))
         // Its last good read a month ago, to 19 December: January isn't known, and December only to its read's end.
         val old = read(Fixtures.at("2026-09-20T12:00"))
-        assertTrue(ChatPrompts.calendarBlock(emptyList(), "2027-01", now, LONDON, old).endsWith("(none known: the calendar is read only to Saturday 19 December 2026, as far as the plan reaches)"))
-        assertTrue(ChatPrompts.calendarBlock(emptyList(), "2026-12", now, LONDON, old).endsWith("The calendar is read only to Saturday 19 December 2026, as far as the plan reaches: what comes after isn't known."))
+        assertTrue(ChatPrompts.calendarBlock(emptyList(), "2027-01", now, LONDON, old).endsWith("(none known: the calendar is read only to Saturday 19 December 2026)"))
+        assertTrue(ChatPrompts.calendarBlock(emptyList(), "2026-12", now, LONDON, old).endsWith("The calendar is read only to Saturday 19 December 2026: what comes after isn't known."))
     }
 
     private fun event(id: Long, title: String, start: String, hours: Long = 1) = CalendarEvent(id, title, Fixtures.at(start), Fixtures.at(start) + hours * 3_600_000L, allDay = false)
@@ -141,13 +124,13 @@ class ChatAskedTest {
     @Test
     fun `a month the read ends in, and one past it, say where the read ends`() {
         val end = CalendarTime.readUntil(now, LONDON)
-        // The read runs to the plan's reach: 19 January 2027 from 20 October.
+        // The read runs ninety days ahead: 19 January 2027 from 20 October.
         assertEquals(Fixtures.at("2027-01-19T00:00"), end)
         val january = ChatPrompts.calendarBlock(listOf(event(1, "Back to school", "2027-01-05T08:30")), "2027-01", now, LONDON, read())
         assertTrue("| Back to school |" in january, january)
-        assertTrue(january.endsWith("The calendar is read only to Monday 18 January 2027, as far as the plan reaches: what comes after isn't known."), january)
+        assertTrue(january.endsWith("The calendar is read only to Monday 18 January 2027: what comes after isn't known."), january)
         val march = ChatPrompts.calendarBlock(emptyList(), "2027-03", now, LONDON, read())
-        assertTrue(march.endsWith("(none known: the calendar is read only to Monday 18 January 2027, as far as the plan reaches)"), march)
+        assertTrue(march.endsWith("(none known: the calendar is read only to Monday 18 January 2027)"), march)
         // A month gone by is before the read.
         val september = ChatPrompts.calendarBlock(emptyList(), "2026-09", now, LONDON, read())
         assertTrue(september.endsWith("(none known: the calendar is read from Monday 19 October 2026 on)"), september)

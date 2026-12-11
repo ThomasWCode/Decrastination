@@ -9,7 +9,6 @@ import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.ChatArchiveStore
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.enrich.ModelEffort
@@ -21,8 +20,6 @@ import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
 import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.views.Asked
-import com.thomaswcode.decrastination.views.PhotoCheckAsk
-import com.thomaswcode.decrastination.views.PhotoChecked
 import com.thomaswcode.decrastination.views.PhotoRead
 import com.thomaswcode.decrastination.views.SettingsView
 import com.thomaswcode.decrastination.views.StorageView
@@ -31,7 +28,6 @@ import java.io.IOException
 import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.util.Base64
 import java.util.UUID
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands
@@ -178,15 +174,7 @@ class Replica(
         if (sync.value.mode == SyncState.COMMANDS) {
             // The switch's seed first, where its answer's still to come (D-141): nothing else goes till the server's taken it.
             if (sync.value.switching != null && !switchAgain()) return@withLock false
-            // A new parent code ahead of the commands, so one made with it isn't checked against the one before; after them too, where
-            // the server's mode couldn't be told first.
-            sendParentCode(ahead = true)
-            return@withLock exchange().also {
-                if (it) {
-                    sendPushId()
-                    sendParentCode()
-                }
-            }
+            return@withLock exchange().also { if (it) sendPushId() }
         }
         // Again where a send leaves something behind: the server holds less than it should (it's been restored, say), or a store
         // changed while it went, which work already running can't be asked for a second time.
@@ -217,30 +205,6 @@ class Replica(
             return
         }
         if (answer.ok) pushSent = pairing to fid
-    }
-
-    /**
-     * The parent code's secret, to the server, once the two keep in step by commands, as it checks a code typed on the website as the
-     * phone does (W-23): where the one here differs from what the server last took, by its hash, so a new one, or none, goes before
-     * the next exchange's commands ([ahead], the server's mode asked first) or after it, and one that didn't go is tried at the next.
-     * Never while mirroring, so nothing leaves the phone early. Said nowhere when it fails: the phone checks its own codes all the same.
-     */
-    private suspend fun sendParentCode(ahead: Boolean = false) {
-        if (sync.value.mode != SyncState.COMMANDS) return
-        val secret = stores.secrets[Secret.TotpSecret]
-        val held = secret?.let(Protocol::hash) ?: SyncState.NO_CODE
-        if (sync.value.parentCodeSent == held) return
-        val token = stores.secrets[Secret.DeviceToken] ?: return
-        val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $token", Protocol.HEADER to Protocol.VERSION.toString())
-        // Before an exchange has said the server still applies commands: one gone back to mirroring is told nothing.
-        if (ahead && serverMode(headers) != SyncState.COMMANDS) return
-        val answer = try {
-            http.post("${sync.value.server}/api/parent-code", headers, JSON.encodeToString(ParentCode.serializer(), ParentCode(secret)))
-        } catch (failed: IOException) {
-            Log.w(Log.TAG, "Sending the parent code failed: ${failed::class.simpleName}")
-            return
-        }
-        if (answer.ok) sync.update { it.copy(parentCodeSent = held) }
     }
 
     /** Whether this process has been through an exchange: what it found waiting at its start has been looked at. */
@@ -581,9 +545,7 @@ class Replica(
             )
         }
         seedFile?.delete()
-        // The parent code first, as a command made with it may wait (it's never in a seed); then what's been made since, sent, and what
-        // the server's made since pulled.
-        sendParentCode(ahead = true)
+        // What's been made since, sent, and what the server's made since pulled.
         exchange()
         return null
     }
@@ -664,29 +626,6 @@ class Replica(
         // As the server's reader answered: why it read nothing, or what it read, perhaps no task at all, which the sheet says.
         read.why?.let { return@withContext null to it }
         PhotoTasks.Reading(read.tasks.map { it.task }, read.leftOut, read.question) to null
-    }
-
-    /**
-     * [jpegs], the pages of [taskId]'s piece [key], checked by the server, once the two keep in step by commands, as Claude's the
-     * server's to ask then (D-148): what came of it, in its words, or why it didn't go through. On [photoHttp], as a check waits on
-     * Claude's call as a photo's reading does; off the thread it's asked from, as [importOnServer] is.
-     */
-    suspend fun checkPhotoOnServer(taskId: String, key: String, step: String?, takenAt: Long, jpegs: List<ByteArray>, keep: Boolean = false, record: SlotRef? = null): String = withContext(Dispatchers.IO) {
-        val token = stores.secrets[Secret.DeviceToken] ?: return@withContext "The check didn't go through (this phone isn't paired)."
-        // What's waiting first, as the piece may be new, or changed, in it, so the server plans it as this phone does; not held through
-        // the check, which can take minutes.
-        val flushed = sending.withLock { stores.outbox.value.commands.isEmpty() || exchange() }
-        if (!flushed) return@withContext "The check didn't go through (what's changed here hasn't reached the server yet)."
-        val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $token", Protocol.HEADER to Protocol.VERSION.toString())
-        val ask = PhotoCheckAsk(taskId, key, takenAt, jpegs.map { Base64.getEncoder().encodeToString(it) }, step, keep, record)
-        val answer = try {
-            photoHttp.post("${sync.value.server}/api/photos/check", headers, JSON.encodeToString(PhotoCheckAsk.serializer(), ask))
-        } catch (failed: IOException) {
-            Log.w(Log.TAG, "Checking a photo on the server failed: ${failed::class.simpleName}")
-            return@withContext "The check didn't go through (the server can't be reached)."
-        }
-        if (!answer.ok) return@withContext "The check didn't go through (${said(answer.body)?.replaceFirstChar { it.lowercase() } ?: "the server said no, ${answer.code}"})."
-        JSON.decodeFromString(PhotoChecked.serializer(), answer.body).said
     }
 
     /**
@@ -805,7 +744,7 @@ class Replica(
 
         private val EMPTY_MONTH = JSON.encodeToString(ChatArchive.serializer(), ChatArchive())
 
-        /** How long a photo's reading, or its check, is waited for: as long as Claude's call on the server may take, and a minute over. */
-        val PHOTO_WAIT_MS: Int = maxOf(ModelEffort.timeout(ModelEffort.Job.PhotoToTask), ModelEffort.timeout(ModelEffort.Job.PhotoCheck)).plusMinutes(1).toMillis().toInt()
+        /** How long a photo's reading is waited for: as long as Claude's call on the server may take, and a minute over. */
+        val PHOTO_WAIT_MS: Int = ModelEffort.timeout(ModelEffort.Job.PhotoToTask).plusMinutes(1).toMillis().toInt()
     }
 }

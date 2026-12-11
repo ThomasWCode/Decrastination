@@ -9,13 +9,13 @@ The code's structure, as the 4.x plan left the app's (4.3.2, D-107) and the webs
             │ read flows, send actions               │ call functions
             ▼                                        ▼
  ┌──────────────────────────── feature services ────────────────────────────┐
- │ Conversation (felix/)   Planning   Sync   Readings   Instructions   OwnTasks │
- │ Focus      CalendarWriter    Protection     Learning   Backups    Photos    │
+ │ Conversation (felix/)   Sync   Readings   Instructions   OwnTasks   Photos │
+ │ Focus      CalendarWriter    Preferences    Learning   Backups              │
  └──────────────────────────────────────────────────────────────────────────┘
             │ own their stores; call each other's functions, never each other's stores
             ▼
  ┌────────────── platform ──────────────┐   ┌──────────────── core (pure) ────────────────┐
- │ Stores (every file, versions,        │   │ Planner, Slotter, Merge, Sittings, Rebalance │
+ │ Stores (every file, versions,        │   │ Merge, the weekly rules, the deadlines' rules│
  │   migrations)                        │   │ the instructions' fold, the chat's types and │
  │ ModelGateway (Claude)                │   │ acts, memory, notes, reminders, GmailFinish, │
  │ Notifier (ids, channels, policy)     │   │ the calibration's type, the domain types     │
@@ -34,7 +34,7 @@ The state is the server's, and the phone and the website are its two clients (D-
                       +---------------------------------------------------+
    laptop  --------->  /          web/   React + TypeScript SPA (static)   |
                       |  /api/*   -----> :server  Ktor on JVM 21           |
-                      |                    | the owners, the planner,      |
+                      |                    | the owners,                   |
                       |                    | Felix, the readings, the      |
                       |                    | syncs that need no device:    |
                       |                    | :engine + :core               |
@@ -47,18 +47,18 @@ The state is the server's, and the phone and the website are its two clients (D-
    phone  :app        |  its own copy: the JsonStore files                 |
                       |  outbox -> the exchange (ReplicaWorker) <- pull    |
                       |  device duties: Teams rows, AnkiDroid counts,      |
-                      |  the blocker, the calendar, notifications and      |
-                      |  alarms, protection's device parts, the widget     |
+                      |  the accessibility service, the calendar,          |
+                      |  notifications and alarms, the widget              |
                       +---------------------------------------------------+
                       Claude: the Anthropic SDK, from :server only
 ```
 
-Everything that decides something (what the plan is, what Felix says, whether a setting may loosen now) runs in Kotlin that both the phone and the server build; the phone applies its own changes through the same owners first, so what it shows offline is what the server will show once they land ([sync.md](../spec/sync.md)). The website holds no rule: it lays out what the server computes (D-137, [website.md](../spec/website.md)). `web/` is npm's, outside Gradle (Vite, React, TypeScript strict, vitest, Playwright); `deploy/` is the box's files ([hosting.md](../spec/hosting.md)).
+Everything that decides something (what's due, what Felix says, what a reading makes of a task) runs in Kotlin that both the phone and the server build; the phone applies its own changes through the same owners first, so what it shows offline is what the server will show once they land ([sync.md](../spec/sync.md)). The website holds no rule: it lays out what the server computes (D-137, [website.md](../spec/website.md)). `web/` is npm's, outside Gradle (Vite, React, TypeScript strict, vitest, Playwright); `deploy/` is the box's files ([hosting.md](../spec/hosting.md)).
 
 ## The rules
 
 1. **`core` stays pure**: no Android, no stores, no services. It's a module of its own (`:core`, `core/`), so the compiler holds it; a rule or a type that needs neither goes there, tested there. **`:engine` is free of Android** the same way: plain Kotlin, held by its build, which is why code in it can run on the server.
-2. **A store is written only by its named writers.** Each store belongs to one service, which calls `update` on it; others read its `StateFlow`, or call the service. Where several services each write their own part of one store (the tasks', the chat's, the log's, the half-minute state's), `ArchitectureTest` names each with what it writes, so no other can start to. `Stores.replace` is one way round an owner, for a restore or a reset, called by the backup service and nothing else, and `adopt` the other, for what a pull from the server brings, called by `sync/Replica`; the test names both. A single writer for every store isn't planned (D-107).
+2. **A store is written only by its named writers.** Each store belongs to one service, which calls `update` on it; others read its `StateFlow`, or call the service. Where several services each write their own part of one store (the tasks', the chat's, the log's), `ArchitectureTest` names each with what it writes, so no other can start to. `Stores.replace` is one way round an owner, for a restore or a reset, called by the backup service and nothing else, and `adopt` the other, for what a pull from the server brings, called by `sync/Replica`; the test names both. A single writer for every store isn't planned (D-107).
 3. **Services are built like `Focus`**: stores, the clock and small interfaces for Android's effects (notifications, the calendar provider, work, alarms, content resolvers) in the constructor. `AppGraph` passes the real ones; tests pass fakes and stores on temporary files.
 4. **Screens act through commands.** A composable may read flows; a change it makes is an action handed to `graph.act` (D-140), never a call on an owner, and it never calls `update` on a store. The largest screens (the chat, Settings, the task sheet) have a state holder, a plain class tested without Compose (`ChatScreenState`, `SettingsScreenState`, `TaskSheetState`); the composables only draw.
 5. **No cycles.** A service may call another's functions (the Conversation acts on instructions, your own tasks and the focus); none calls back into one that called it. Where two need each other, the later one takes a callback, as `Focus` takes `onOwnTaskDone` and the Conversation takes `requestSync`.
@@ -66,17 +66,16 @@ Everything that decides something (what the plan is, what Felix says, whether a 
 
 ## `AppGraph`
 
-Makes the stores (through `Stores`), the gateway, the notifier, the services, the commands (`Commands`, with the outbox) and the replica; wires the flows that join them (a new plan's hooks: slot alarms, the reminders' alarm, the calendar, the widget, writing ahead; the instructions' values laid when tasks or instructions change); `get(context)`. It's the phone's `Owners`, what an action reaches. Its members are the services (`graph.conversation`, `graph.planning`, `graph.sync`, `graph.instructions`, `graph.ownTasks`, …) and `act`, which every screen's change goes through; its few functions of its own join several owners or the server (the switch, a backup taken in, a reset, what only the phone knows sent as commands). 537 lines at 4.3.2 and 900 at 6.11.0, accepted as wiring whatever its length (D-107). The server's is `ServerGraph`, with `ServerOwners` ([server.md](../spec/server.md) §The state).
+Makes the stores (through `Stores`), the gateway, the notifier, the services, the commands (`Commands`, with the outbox) and the replica; wires the flows that join them (when the tasks, the reminders or the instructions change: the timer settled, the reminders' alarm, the widget; the instructions' values laid when tasks or instructions change); `get(context)`. It's the phone's `Owners`, what an action reaches. Its members are the services (`graph.conversation`, `graph.sync`, `graph.instructions`, `graph.ownTasks`, …) and `act`, which every screen's change goes through; its few functions of its own join several owners or the server (the switch, a backup taken in, a reset, what only the phone knows sent as commands). 537 lines at 4.3.2 and 900 at 6.11.0, accepted as wiring whatever its length (D-107). The server's is `ServerGraph`, with `ServerOwners` ([server.md](../spec/server.md) §The state).
 
 ## The services
 
 | Service | Owns | Called by |
 |---|---|---|
-| **Conversation** (Felix, `felix/`) | `chat.json` (the window) and the archive (`chat-archive-<yyyy-MM>.json`, a file a month); `memory.json`; `felix.json` (notes and reminders); his state (next check, drafts, retry, questions, completions to ask about, the check-in's draft); the outbox | screens, workers, the notification's receiver, the slot and reminder alarms |
-| **Planning** (`plan/`) | the plan watcher, today's slot starts, writing ahead | the focus, the widget, screens, the Conversation |
-| **Focus** (`block/`) | the blocker's session state (`session.json`); Anki's watch (`anki.json`) is `AnkiWatch`'s, beside it | the focus service, screens, the Conversation's ticks and kept pieces |
-| **CalendarWriter** (`calendar/`) | `calendar.json`: what was written where, the calendars to clear, your answers about events | Planning's hooks, the Conversation's event answers |
-| **Protection** (`protect/`) | `settings.json`, every setting's change going through it; `protection.json`: changes waiting, the override, the code's lock, the uptime mark; and `device.json`, what's only this phone's: the device admin's arming, the watchdog's finding (written by the watchdog), forced blocking | screens, the review, the watchdog |
+| **Conversation** (Felix, `felix/`) | `chat.json` (the window) and the archive (`chat-archive-<yyyy-MM>.json`, a file a month); `memory.json`; `felix.json` (notes and reminders); his state (next check, drafts, retry, questions, completions to ask about, the check-in's draft); the outbox | screens, workers, the notification's receiver, the check and reminder alarms |
+| **Focus** (`block/`) | the timer (`session.json`); ticks, finishes and what's done recorded; Anki's watch (`anki.json`) is `AnkiWatch`'s, beside it | the focus service, screens, the widget, the Conversation's ticks |
+| **CalendarWriter** (`calendar/`) | `calendar.json`: what earlier releases wrote and where, left to remove (D-43), the calendars to clear, your answers about events | the graph's start, Sync's calendar reads, the Conversation's event answers |
+| **Preferences** (`settings/`) | `settings.json`, every setting's change going through it | screens, the Conversation |
 | **Instructions** (`tasks/`) | `instructions.json`; the school calendar's days (`school.json`), with the Conversation; your values laid on tasks (`TaskItem.mine`); `Instruction.by` | screens, the Conversation |
 | **OwnTasks** (`tasks/`) | your own tasks | screens, the Conversation, the focus |
 | **Readings** (`enrich/`) | the readings on tasks | Sync, screens |
@@ -86,9 +85,9 @@ Makes the stores (through `Stores`), the gateway, the notifier, the services, th
 | **Backups** (`data/BackupService`) | the backup folder, reset copies | screens, the backup worker |
 | **Replica** and **Commands** (`sync/`, `sync/protocol/`) | `sync.json`: the pairing, the mode and what was sent; `outbox.json`: the commands on their way | `graph.act`, `ReplicaWorker`, the push service |
 
-`model.json` (Claude's month) is the gateway's, writing ahead's part `plan/Ahead`'s; `runtime.json` has no owner of its own: the notifier, the graph's start, the focus service, the briefing and the daily alarms each write their part.
+`model.json` (Claude's month) is the gateway's; `runtime.json` has no owner of its own: the notifier, the graph's start, the focus service, the briefing and the daily alarms each write their part.
 
-Each service is a class in the package that holds its concern; `Slots`, `AnkiWatch`, `Briefing` and `Moves`, smaller, are built the same way. All are in `:engine`. Felix's has a package of its own, `felix/`: the service (`Conversation`), his looks (`Looks`), his rules, how he feels (`Mood`, D-119), prompts and caller, the check-in's flow, the chat's prompts, answers, rounds and reader, the outbox and his words (`FelixWords`), the replies' routing (`Replies`), his notification and his port to Android (`FelixPorts`), and the receiver and workers that carry a reply or a look.
+Each service is a class in the package that holds its concern; `AnkiWatch` and `Briefing`, smaller, are built the same way. All are in `:engine`. Felix's has a package of its own, `felix/`: the service (`Conversation`), his looks (`Looks`), his rules, how he feels (`Mood`, D-119), prompts and caller, the check-in's flow, the chat's prompts, answers, rounds and reader, the outbox and his words (`FelixWords`), the replies' routing (`Replies`), his notification and his port to Android (`FelixPorts`), and the receiver and workers that carry a reply or a look.
 
 ## The platform
 
@@ -116,7 +115,7 @@ Small interfaces for what Android does, so services are tested without it:
 | `StoreBackend` (`data/`) | where a store's text is kept, with the copies that outlast a change | `FileBackend`, a file a store; `SqliteBackend` on the server, a row | `FileBackend` on a temporary folder |
 | `SecretCipher` (`data/`) | seals the secrets' file | `KeystoreCipher`; `MasterKeyCipher` on the server | |
 | `Http` (`net/`) | one HTTP request | its own, over `HttpURLConnection` | canned responses |
-| `CalendarProvider` | read and write the calendar's events | `SlotCalendar` | events in memory |
+| `CalendarProvider` | read the calendar's events, and remove the app's own | `PhoneCalendar` | events in memory |
 | `FelixPorts` | his notification, his look's alarm, the work that outlives what asked, a task opened where it lives | `AndroidFelixPorts` | `FelixHarness`'s |
 | `SyncPorts` | a sync as a job, the Teams widget asked, watched and its state read, the calendar read, the widget drawn | `AndroidSyncPorts` | `SyncTest`'s |
 | `GmailWriter` | the writes a finished email needs | `ImapGmailWriter`, over `ImapWriter`'s commands on the socket | a fake writer, with the commands it was sent |
@@ -132,7 +131,7 @@ Small interfaces for what Android does, so services are tested without it:
 ### Names
 
 - **Claude is the model; Felix is who you talk to.** Code about calling the model says Claude (`ModelGateway`, `ClaudeEnricher`); code about the persona and his messages says Felix (`Speaker.Felix`, `felix/Outbox`). The screens say "Claude" where it's the setting or the service (*Claude on*, *Read again with Claude*).
-- **A service is named for its concern**: `Conversation`, `Planning`, `Sync`, `Instructions`, `OwnTasks`, `CalendarWriter`, `Protection`, `Readings`, `Learning`. A pure object in `core/` doesn't share a service's name (`InstructionRules`, `OwnTaskRules`).
+- **A service is named for its concern**: `Conversation`, `Sync`, `Instructions`, `OwnTasks`, `CalendarWriter`, `Preferences`, `Readings`, `Learning`. A pure object in `core/` doesn't share a service's name (`InstructionRules`, `OwnTaskRules`).
 - **Prompts and their answers by job**: `ReadingPrompts`/`ReadingAnswers`, beside `ChatPrompts`, `InstructionPrompts`, `FelixPrompts`, `SummaryPrompts` and `ResearchPrompts`.
 - **Your values are `mine`**, each with `By.You` or `By.Felix`; derived questions read as questions (`yourSteps`, `pacedTeaches`).
 
@@ -141,7 +140,7 @@ Small interfaces for what Android does, so services are tested without it:
 - **One top-level type a file**, named for it, but for a small sealed family or a type's private helpers. **One test class a file**, but for a file of small rule tests grouped by concern (`BlockingTest.kt`, `ProtectTest.kt`, `LearnTest.kt`, `DailyTest.kt`, `WidgetModelTest.kt`).
 - **Imports, not inline fully qualified names**, but where a name would be ambiguous (`java.time.Duration` beside `kotlin.time.Duration`).
 - **Classes Android holds by their name.** An activity or receiver a notification's tap names (posted, or held to be posted again) and a worker in WorkManager's queue (periodic work's, for good) are named by their class: a move leaves them pointing at nothing, unless the phone holds none under the old name when the build is installed (`private/tools/held_by_name.py` looks first), the old name stays (an `activity-alias`, a forwarding class), or a migration rewrites what names it.
-- **A package a concern**: Felix's code in `felix/`; Planning's in `plan/`; the platform's in `data/` (stores), `enrich/` (the gateway) and `notify/`; services in their concern's package; pure rules in `core/`.
+- **A package a concern**: Felix's code in `felix/`; the platform's in `data/` (stores), `enrich/` (the gateway) and `notify/`; services in their concern's package; pure rules in `core/`.
 
 ### Code
 
@@ -162,7 +161,7 @@ Small interfaces for what Android does, so services are tested without it:
 
 ### The website and the box
 
-- **`web/`**: TypeScript strict, ESLint's flat config, vitest for units, Playwright against a test server; made-up fixtures, no personal data (D-79); comments in the same plain present tense. It holds no rule about a task, a slot or a day (D-137).
+- **`web/`**: TypeScript strict, ESLint's flat config, vitest for units, Playwright against a test server; made-up fixtures, no personal data (D-79); comments in the same plain present tense. It holds no rule about a task or a day (D-137).
 - **`deploy/`**: `compose.yaml`, `Caddyfile`, `bootstrap.sh`, the update timer and `env.production.example`, which lists every name with no secret's value.
 
 ### Tests
@@ -175,14 +174,14 @@ Small interfaces for what Android does, so services are tested without it:
 
 ## How a change is shown to work
 
-A cleanup PR claims to keep behaviour, and shows it four ways: every test passes, none removed but by a stated reason; the plan snapshot is unchanged (`PlanSnapshotTest`: a fixed state planned the same, to the piece and the minute); the goldens are unchanged; the phone check passes after the install (`scripts/phone-check.sh`: the version, the accessibility services enabled and bound, the calendar written to with no stray copies, no crash, what's in front, the stores' sizes), with the PR's own checks after it. A feature PR says what changes, and its tests show it: the pure rules first, the flows on temporary stores, the goldens rewritten on purpose with their diff in the PR, the schemas compiled by the API where one changed, a migration rehearsed on a copy of the phone's data ([data-and-migrations.md](data-and-migrations.md) §On the real data). Reviews and the merge checklist are in [development.md](../development.md) §Changes, pull requests and reviews.
+A cleanup PR claims to keep behaviour, and shows it three ways: every test passes, none removed but by a stated reason; the goldens are unchanged; the phone check passes after the install (`scripts/phone-check.sh`: the version, the accessibility services enabled and bound, the calendar written to with no stray copies, no crash, what's in front, the stores' sizes), with the PR's own checks after it. A feature PR says what changes, and its tests show it: the pure rules first, the flows on temporary stores, the goldens rewritten on purpose with their diff in the PR, the schemas compiled by the API where one changed, a migration rehearsed on a copy of the phone's data ([data-and-migrations.md](data-and-migrations.md) §On the real data). Reviews and the merge checklist are in [development.md](../development.md) §Changes, pull requests and reviews.
 
 ## The docs
 
 | Where | What |
 |---|---|
 | `README.md` | what the app is, how to build and install it, where everything else is |
-| `docs/spec/` | how the app works now, one area a file: `sources.md`, `readings.md`, `planner.md`, `slots-and-calendar.md`, `day.md`, `blocking-and-protection.md`, `felix.md` (with `felix-inputs.md`, everything Felix is sent, written by a test), `learning.md`, `storage-and-backups.md`, `privacy.md`, `sync.md`, `server.md`, `website.md`, `hosting.md`; and `requirement-ids.md`, what each id the code cites asks of the app |
+| `docs/spec/` | how the app works now, one area a file: `sources.md`, `readings.md`, `calendar.md`, `blocking.md`, `felix.md` (with `felix-inputs.md`, everything Felix is sent, written by a test), `learning.md`, `storage-and-backups.md`, `privacy.md`, `sync.md`, `server.md`, `website.md`, `hosting.md`; and `requirement-ids.md`, what each id the code cites asks of the app |
 | `docs/decisions.md` | your decisions, numbered (D-1…), dated, each with what it means for the code and where it applies; and what's still open for you |
 | `docs/development.md` | how changes are made, reviewed, checked on the phone and shipped; the public repository's rules |
 | `docs/plan_v4/` | the 4.x plan's record: this file, the plan's README, the stores and migrations, the questions answered |

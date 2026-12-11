@@ -80,7 +80,7 @@ Three independent copies of the state at all times (D-144), in three places unde
 | Secret | Where |
 |---|---|
 | Claude's key | `ANTHROPIC_API_KEY` in the box's `.env` (D-142) |
-| Power Planner's and Gmail's sign-ins, the parent code's secret | the database's `credentials` table and `secrets.bin`, AES-256-GCM under `MASTER_KEY` from `.env`; the sign-ins entered on the website, never sent from the phone (D-143); the parent code's secret on the phone too, which checks a code offline |
+| Power Planner's and Gmail's sign-ins | the database's `credentials` table and `secrets.bin`, AES-256-GCM under `MASTER_KEY` from `.env`; entered on the website, never sent from the phone (D-143) |
 | A phone's token | the phone's encrypted secrets; its hash in `devices` |
 | GitHub's client id and secret, the allowed user id | `.env` |
 | R2's keys (Litestream's), B2's key (the nightly file's), Cloudflare's analytics token | `.env`, each given to the one service that uses it |

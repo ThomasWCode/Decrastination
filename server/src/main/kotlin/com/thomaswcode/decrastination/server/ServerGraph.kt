@@ -2,11 +2,7 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.core.Ids
-import com.thomaswcode.decrastination.core.Notes
-import com.thomaswcode.decrastination.core.Plan
 import com.thomaswcode.decrastination.core.ReplayClock
-import com.thomaswcode.decrastination.core.SchoolDays
-import com.thomaswcode.decrastination.core.SlotKind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Uptime
@@ -16,12 +12,11 @@ import com.thomaswcode.decrastination.data.BackupNames
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.data.PieceTimer
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.SecretStore
-import com.thomaswcode.decrastination.data.SlotRef
 import com.thomaswcode.decrastination.data.Stores
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.KeyProblem
 import com.thomaswcode.decrastination.enrich.ModelGateway
@@ -33,8 +28,6 @@ import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Export
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
-import com.thomaswcode.decrastination.plan.Planning
-import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sources.gmail.GmailWriter
 import com.thomaswcode.decrastination.sources.gmail.ImapGmailWriter
@@ -50,13 +43,10 @@ import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.EndCheckInFlow
 import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.RecordCheckIn
+import com.thomaswcode.decrastination.tasks.ChangeWatcher
 import com.thomaswcode.decrastination.ui.ChatRows
-import com.thomaswcode.decrastination.ui.Format
-import com.thomaswcode.decrastination.ui.Moves
-import com.thomaswcode.decrastination.ui.PieceSays
 import com.thomaswcode.decrastination.ui.SetupPage
 import com.thomaswcode.decrastination.ui.StatsPage
-import com.thomaswcode.decrastination.ui.TaskSheetModel
 import com.thomaswcode.decrastination.ui.timerOverText
 import com.thomaswcode.decrastination.ui.timerOverTitle
 import com.thomaswcode.decrastination.views.Asked
@@ -65,12 +55,8 @@ import com.thomaswcode.decrastination.views.BackupViews
 import com.thomaswcode.decrastination.views.ChatView
 import com.thomaswcode.decrastination.views.ChatViews
 import com.thomaswcode.decrastination.views.CheckInAsk
-import com.thomaswcode.decrastination.views.DayDrop
-import com.thomaswcode.decrastination.views.DayView
-import com.thomaswcode.decrastination.views.DayViews
 import com.thomaswcode.decrastination.views.NoticesView
 import com.thomaswcode.decrastination.views.OwnTaskEdit
-import com.thomaswcode.decrastination.views.PhotoChecked
 import com.thomaswcode.decrastination.views.PhotoRead
 import com.thomaswcode.decrastination.views.ReviewsView
 import com.thomaswcode.decrastination.views.SettingsView
@@ -92,7 +78,6 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.sql.SQLException
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
@@ -218,21 +203,11 @@ class ServerGraph(
 
     private val gateway = ModelGateway(stores.settings, { claudeKey }, stores.model, stores.tasks, clock, NoAlerts, scope, keyInUse = { true }) {}.apply { endpoint = claudeEndpoint }
 
-    val planning: Planning = Planning(
-        stores.tasks, stores.settings, stores.session, stores.learning, stores.model, stores.log, stores.instructions, stores.school, clock, scope, gateway,
-        calendarTime = { calendarTime() },
-        // The calendar as the phone last saw it, each time it says so (W-24).
-        calendarChanges = calendarRead.state,
-        sweep = { owners.slots.sweep() },
-        // As the phone's, less what's its own: its alarms, its calendar, its widget.
-        hooks = listOf(
-            { _ -> owners.focus.forgetPlan() },
-            { _ -> owners.focus.settleTimer() },
-        ),
-        profile = { owners.conversation.profile(it) },
-        draftAhead = { made, now -> owners.looks.draftAhead(made, now) },
-        onFailure = { Log.w(Log.TAG, "Replanning failed: ${it::class.simpleName}") },
-        notes = { task: TaskItem -> Notes.forTask(task, stores.felix.value.notes, stores.settings.value.classMap).map { it.text } },
+    /** What follows a change of the tasks, as the phone's, less what's its own (its alarms, its widget): the timer on a task done, ended. */
+    val changes: ChangeWatcher = ChangeWatcher(
+        scope, stores.tasks.state,
+        hooks = listOf({ owners.focus.settleTimer() }),
+        onFailure = { Log.w(Log.TAG, "What follows a change failed: ${it::class.simpleName}") },
     )
 
     init {
@@ -247,7 +222,7 @@ class ServerGraph(
 
     /** The owners: what they do is what a command asks, a job, and what [start] has watch the stores. */
     val owners: ServerOwners = ServerOwners(
-        stores, clock, scope, gateway, planning,
+        stores, clock, scope, gateway,
         calendarTime = { calendarTime() },
         photosFolder = taskPhotos,
         // Each nightly file B2 takes noted, as the key can't list what it holds (6.10.0).
@@ -306,8 +281,6 @@ class ServerGraph(
                 // The tasks' photos no task holds let go, as the phone's are (D-148), but a day's: a phone's photo comes ahead of the
                 // command that keeps it, which a stop between the two can hold back till its next try.
                 runCatching { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }.onFailure { Log.w(Log.TAG, "The photos couldn't be swept: ${it::class.simpleName}") }
-                // What photo checks saw of tasks done or gone since (6.4.0), as a task can go without a check.
-                if (mode == COMMANDS) runCatching { owners.focus.tidyChecks() }.onFailure { Log.w(Log.TAG, "The checks' notes couldn't be tidied: ${it::class.simpleName}") }
                 delay(TIDY_EVERY_MS)
             }
         }
@@ -404,14 +377,8 @@ class ServerGraph(
         backend.writable = true
         mode = COMMANDS
         owners.start()
-        planning.watcher.start()
+        changes.start()
     }
-
-    /** What moves a piece, its rules the phone's: it decides, and [ask] applies. */
-    internal val moves = Moves(stores.tasks, owners.instructions, commands, planning, clock, scope)
-
-    /** What's said of a piece as it's done. */
-    private val pieceSays = PieceSays(owners.focus, stores.log, stores.settings, stores.learning, planning, clock)
 
     /** Commands applied as they arrive, one at a time. */
     val applier = CommandApplier(db, backend, commands, owners, clock, reload = { reloadAll() }) { revision, by ->
@@ -423,12 +390,6 @@ class ServerGraph(
     val jobs = ServerJobs(
         db, clock, running = { mode == COMMANDS },
         listOf(
-            ServerJob.every("slots", MINUTE_MS) {
-                owners.slots.sweep()
-                owners.protection.applyDueChanges()
-                // A day with nothing to do's free time (BL-07), as the phone gives it at its ticks: the phone's own would go at its next pull.
-                owners.focus.grantAllowanceIfDue()
-            },
             ServerJob.every("looks", MINUTE_MS) {
                 owners.looks.check()
                 owners.looks.sweepReminders()
@@ -502,26 +463,22 @@ class ServerGraph(
     }
 
     /**
-     * What's come due since the last look, for the browsers that asked: a slot's start, and a timer's zero. Only read: a timer's
-     * being told is the phone's to mark, or its own "time's up" wouldn't sound. A look missed isn't made up past a few minutes,
-     * as what's long past is no use.
+     * What's come due since the last look, for the browsers that asked: a timer's zero. Only read: a timer's being told is the
+     * phone's to mark, or its own "time's up" wouldn't sound. A look missed isn't made up past a few minutes, as what's long past
+     * is no use.
      */
     internal fun pushDue() {
         if (!pushes.on) return
         val now = clock.now()
         val since = maxOf(db.meta(PUSHED)?.toLongOrNull() ?: now, now - PUSH_REACH_MS)
-        due(planning.plan(), stores.session.value.timer, since, now).forEach { (channel, message) -> pushes.push(channel, message) }
+        due(stores.session.value.timer, since, now).forEach { (channel, message) -> pushes.push(channel, message) }
         db.setMeta(PUSHED, now.toString())
     }
 
     /** What's come due after [since], up to [now], by the channel it's told on. */
-    internal fun due(plan: Plan, timer: PieceTimer?, since: Long, now: Long): List<Pair<String, PushMessage>> {
+    internal fun due(timer: TaskTimer?, since: Long, now: Long): List<Pair<String, PushMessage>> {
         fun passed(at: Long) = at > since && at <= now
-        val slots = plan.buckets.flatMap { it.slots }.filter { it.kind == SlotKind.Work && passed(it.start) }.mapNotNull { slot ->
-            slot.chunk?.let { chunk -> Pushes.SLOTS to PushMessage("Now: ${chunk.title}", Format.minutes(chunk.minutes), "/day", Pushes.SLOTS) }
-        }
-        val zero = timer?.takeIf { it.running && passed(it.endsAt) }?.let { Pushes.TIMER to PushMessage(timerOverTitle(it), timerOverText(it), "/day", Pushes.TIMER) }
-        return slots + listOfNotNull(zero)
+        return listOfNotNull(timer?.takeIf { it.running && passed(it.endsAt) }?.let { Pushes.TIMER to PushMessage(timerOverTitle(it), timerOverText(it), "/work", Pushes.TIMER) })
     }
 
     /** Tonight's file, or a failure, so it's tried again rather than the night going without. */
@@ -544,11 +501,11 @@ class ServerGraph(
     /** What it's set going stopped and finished, for a test, before its database is closed under it. */
     internal suspend fun stopForATest() = scope.coroutineContext.job.cancelAndJoin()
 
-    /** What runs by itself: the jobs, and, once the server applies commands, what watches the stores and the plan made again. */
+    /** What runs by itself: the jobs, and, once the server applies commands, what watches the stores. */
     fun start(scope: CoroutineScope) {
         if (mode == COMMANDS) {
             owners.start()
-            planning.watcher.start()
+            changes.start()
         }
         jobs.start(scope)
     }
@@ -648,34 +605,7 @@ class ServerGraph(
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
     }
 
-    /** [date] as the Day shows it, today's if none's given. */
-    fun day(date: LocalDate?): DayView {
-        val now = clock.now()
-        val zone = clock.zone()
-        val plan = planning.plan()
-        val day = date ?: Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val settings = stores.settings.value
-        val tasks = stores.tasks.value
-        val applied = stores.instructions.value.applied
-        val answers = calendarRead.value.answers + InstructionRules.eventAnswers(applied)
-        return DayViews.of(
-            plan, day, calendarRead.value.events, stores.log.value.slots,
-            SchoolDays.windows(day, settings, tasks.timetable, stores.school.value), now, zone,
-            busy = InstructionRules.busyBlocks(applied, day, day),
-            judge = { EventJudge.judge(it, answers) },
-            micro = stores.model.value.microPlans,
-            asOf = devices.lastSeen(),
-            timer = stores.session.value.timer,
-            writable = mode == COMMANDS,
-            tasks = tasks.tasks.associateBy { it.id },
-            answers = answers,
-            // An instruction of yours that isn't a quick answer says how the event counts: its sheet answers nothing, as the phone's.
-            instructed = InstructionRules.eventAnswers(applied.filterNot { it.quick }).keys,
-            photos = readsPhotos,
-        )
-    }
-
-    fun work(): WorkView = WorkViews.of(stores.tasks.value, planning.plan(), stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos)
+    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos)
 
     /** Whether a photo can be read into tasks here: tasks can be saved, Claude's on, and its key's on the box. */
     private val readsPhotos: Boolean get() = mode == COMMANDS && stores.settings.value.aiEnabled && claudeKey != null
@@ -722,49 +652,16 @@ class ServerGraph(
         return true
     }
 
-    /** Whether a photo check's under way: one at a time, as each is a paid call. */
-    private val checkingPhoto = AtomicBoolean()
-
-    /**
-     * [jpegs], a phone's pages of [taskId]'s piece [key], checked (AI-16) here, as Claude's the server's to ask once the phone sends
-     * commands (D-148): what came of it, in its words, its piece ticked off here if it's done, the phone pulling it. The piece as this
-     * server plans it, so one done or planned again since is said so, as the phone says it. Never in a command, as a call can take a
-     * minute. Null while another's being checked.
-     */
-    suspend fun checkPhoto(taskId: String, key: String, step: String?, takenAt: Long, jpegs: List<ByteArray>, keep: Boolean = false, record: SlotRef? = null): PhotoChecked? {
-        if (!checkingPhoto.compareAndSet(false, true)) return null
-        try {
-            // Under the same lock as a check Felix hands it from the chat (6.9.0), so only one is asked at a time: one under way, this
-            // says so at once rather than wait past the phone's wait. The piece found under it, as of when it's checked.
-            return owners.photos.quietOrNull {
-                // A kept slot's, from its sheet (6.5.0): that slot, found in this server's own record, with its task.
-                val piece = if (record != null) {
-                    val slot = stores.log.value.slots.lastOrNull { record.names(it) && it.taskId == taskId } ?: return@quietOrNull PhotoChecked(Photos.SLOT_GONE)
-                    Photos.pieceOf(slot, stores.tasks.value.tasks.firstOrNull { it.id == taskId }) ?: return@quietOrNull PhotoChecked(Photos.SLOT_GONE)
-                } else {
-                    // By its step too, as the phone finds it: a key's only the step's place, which another may have taken here since.
-                    planning.plan().chunksOf(taskId).firstOrNull { it.key == key && it.step == step } ?: return@quietOrNull PhotoChecked(Photos.PIECE_CHANGED)
-                }
-                PhotoChecked(owners.photos.checkJpegs(jpegs, piece, takenAt, keep, record))
-            }
-        } finally {
-            checkingPhoto.set(false)
-        }
-    }
-
     /** Settings as the website draws them. */
     fun settings(): SettingsView {
         val now = clock.now()
         val zone = clock.zone()
         val usage = stores.model.value.aiUsage.forMonth(AiUsage.monthOf(now, zone))
         return SettingsViews.of(
-            owners.protection.asked, owners.protection.pending, stores.tasks.value, stores.school.value, stores.memory.value, usage,
-            credentials(), stores.secrets.has(Secret.TotpSecret), now, zone, writable = mode == COMMANDS, calls = stores.model.value.calls, pushKey = pushKey.takeIf { pushes.on },
+            stores.settings.value, stores.tasks.value, stores.school.value, stores.memory.value, usage,
+            credentials(), now, zone, writable = mode == COMMANDS, calls = stores.model.value.calls, pushKey = pushKey.takeIf { pushes.on },
         ).copy(storage = StorageRules.view(storage.record(), zone))
     }
-
-    /** The parent code's secret, as the phone sends it or takes it away (W-19): held here so a code typed on the website can be checked. */
-    suspend fun setParentCode(secret: String?) = stores.secrets.put(Secret.TotpSecret, secret?.takeIf { it.isNotBlank() })
 
     /**
      * The chat as the website draws it: [earlier] of the archive's newest over the window, or as far back as message [reach], a reply's
@@ -784,8 +681,8 @@ class ServerGraph(
         val quotes = (read.takeLast(shown) + chat.messages).mapNotNull { message -> message.replyTo?.takeIf { it !in known } }.distinct().mapNotNull(archive::find)
         return ChatViews.of(
             chat, read, shown, older = shown == 0 && archive.recent(1).isNotEmpty(), quotes, stores.tasks.value, settings, stores.memory.value, stores.felix.value, stores.instructions.value,
-            owners.conversation.keptAt(now), owners.conversation.answeringSince.value, claudeOn,
-            owners.focus.today(now), now, clock.zone(), writable,
+            owners.conversation.answeringSince.value, claudeOn,
+            Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate(), now, clock.zone(), writable,
             finishing = GmailWrites.standing(stores.gmailWrites.value.writes),
             photoHere = { owners.photos.chatPhotoFile(it).isFile },
         )
@@ -800,12 +697,8 @@ class ServerGraph(
         val now = clock.now()
         val zone = clock.zone()
         val settings = stores.settings.value
-        val credit = stores.session.value.credit.on(owners.focus.today(now))
         val usage = stores.model.value.aiUsage.forMonth(AiUsage.monthOf(now, zone))
         val today = StatsPage.Today(
-            (credit.earnedMs / MINUTE_MS).toInt(),
-            (credit.spentMs / MINUTE_MS).toInt(),
-            (owners.focus.creditLeftMs(now) / MINUTE_MS).toInt(),
             usage.spentUsd,
             usage.calls,
             settings.aiMonthlyCapUsd,
@@ -818,7 +711,7 @@ class ServerGraph(
     fun week(): WeekView = StatsViews.week(stores.log.value, stores.settings.value, clock.now(), clock.zone(), mode == COMMANDS)
 
     /** The reviews, for the website. */
-    fun reviews(): ReviewsView = StatsViews.reviews(stores.log.value, stores.settings.value, stores.memory.value, clock.zone(), mode == COMMANDS)
+    fun reviews(): ReviewsView = StatsViews.reviews(stores.log.value, stores.memory.value, clock.zone(), mode == COMMANDS)
 
     /** The week's [ask]ed check-in, as the phone's form keeps it; and, kept, which is what's said whatever comes of the rest, Felix's questions ended and the review set off, on its own time. */
     suspend fun checkIn(ask: CheckInAsk): Asked {
@@ -887,14 +780,14 @@ class ServerGraph(
         val keyProblem = stores.model.value.aiUsage.keyProblem != null && settings.aiEnabled && settings.aiKeyActive
         // Gmail's writes given up are this server's to say once it makes them.
         val gmailGivenUp = mode == COMMANDS && GmailWrites.givenUp(stores.gmailWrites.value.writes).isNotEmpty()
-        return NoticesView(Outbox.unreadOf(stores.chat.value).size, SetupPage.attention(stores.tasks.value, gmailGivenUp = gmailGivenUp, keyProblem = keyProblem, watchdog = false, unreadable = unreadable().isNotEmpty()), StorageRules.notice(storage.record()))
+        return NoticesView(Outbox.unreadOf(stores.chat.value).size, SetupPage.attention(stores.tasks.value, gmailGivenUp = gmailGivenUp, keyProblem = keyProblem, unreadable = unreadable().isNotEmpty()), StorageRules.notice(storage.record()))
     }
 
     /** Task [id]'s sheet, if there's such a task. */
     fun task(id: String): TaskView? {
         val state = stores.tasks.value
         val task = state.tasks.firstOrNull { it.id == id } ?: return null
-        return TaskViews.of(task, state.tasks.associateBy { it.id }, planning.plan(), stores.settings.value, stores.instructions.value.applied, stores.felix.value.notes, clock.now(), clock.zone(), writable = mode == COMMANDS, timer = stores.session.value.timer, checks = stores.session.value.notes, photos = readsPhotos)
+        return TaskViews.of(task, state.tasks.associateBy { it.id }, stores.settings.value, stores.instructions.value.applied, stores.felix.value.notes, clock.now(), clock.zone(), writable = mode == COMMANDS, timer = stores.session.value.timer)
     }
 
     /**
@@ -910,38 +803,17 @@ class ServerGraph(
     /** [ask] of task [id], made the commands the phone's sheet would make, and applied as the website's. */
     suspend fun ask(id: String, ask: TaskAsk): Asked {
         val task = stores.tasks.value.tasks.firstOrNull { it.id == id } ?: return Asked(false, GONE)
-        val plan = planning.plan()
-        val piece = TaskSheetModel.next(plan, id).takeIf { task.isOpen }
-        if (ask.kind == TaskAsk.DONE) {
-            // The one the page showed, whichever of its task's that is (Do now's can be ahead of the first in its list, a step in any
-            // order laid sooner), or none: done elsewhere since, another's not what was meant.
-            val shown = plan.chunksOf(id).firstOrNull { it.key == ask.key } ?: return Asked(false, Moves.CHANGED)
-            var kept = false
-            val said = pieceSays.kept(shown, ask.at ?: plan.now) { action -> (website(action).state == Outcome.APPLIED).also { kept = it } }
-            return Asked(kept, said)
-        }
-        return made(TaskAsks.decide(task, piece, ask, moves, clock.zone()))
-    }
-
-    /** [drop] on the Day, by the phone's rules: what came of it, a move saying where it's taken back. */
-    suspend fun drop(drop: DayDrop): Asked {
-        val day = runCatching { LocalDate.parse(drop.date) }.getOrNull() ?: return Asked(false, "That needs a date")
-        val plan = planning.plan()
-        val slot = plan.bucket(day)?.slots?.firstOrNull { it.key == drop.key } ?: return Asked(false, Moves.CHANGED)
-        val onto = drop.onto?.let { date -> runCatching { LocalDate.parse(date) }.getOrNull() ?: return Asked(false, "That needs a date") }
-        val decided = moves.dropped(plan, slot, day, onto, drop.minute, ((slot.end - slot.start) / MINUTE_MS).toInt(), clock.zone()) ?: return Asked(false)
-        val moved = made(decided)
-        return if (moved.done) moved.copy(said = "${decided.said}: undone in the chat's Your changes") else moved
+        return made(TaskAsks.decide(task, ask, clock.zone()))
     }
 
     /** What's been [decided], applied as the website's: a step at a time, stopping at the first that doesn't go through. */
-    private suspend fun made(decided: Moves.Decided): Asked {
+    private suspend fun made(decided: TaskAsks.Decided): Asked {
         decided.why?.let { return Asked(false, it) }
         decided.actions.forEachIndexed { step, action ->
             val outcome = (if (step == 0) website(action) else following(action)) ?: return Asked(false, PART_OF_IT)
             if (outcome.state != Outcome.APPLIED) return Asked(false, outcome.why)
         }
-        return Asked(true, decided.said.ifEmpty { null })
+        return Asked(true)
     }
 
     /** [action], following one that's gone through, which no failure here takes back: logged, and none, not thrown for a page to say nothing happened. */
