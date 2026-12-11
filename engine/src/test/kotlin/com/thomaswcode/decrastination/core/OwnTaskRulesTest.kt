@@ -169,11 +169,13 @@ class OwnTaskRulesTest {
     @Test
     fun `one of yours with every step ticked opens again with its last step to do`() {
         val stepped = own(steps = listOf(OwnStep("Draft", 60), OwnStep("Redraft", 30)))
-        val done = stepped.copy(status = Status.Done, doneAt = now, workedMin = 70, subSteps = stepped.subSteps.map { it.copy(done = true, byHand = true) })
+        val done = stepped.copy(status = Status.Done, doneAt = now, workedMin = 70, subSteps = stepped.subSteps.map { it.copy(done = true, byHand = true, timedMin = 35) })
         val again = OwnTaskRules.reopened(done)
         assertTrue(again.isOpen)
         assertEquals(listOf(true, false), again.subSteps.map { it.done })
         assertEquals(70, again.workedMin)
+        // Each step's timed minutes stay with it, so none is shared out to another.
+        assertEquals(listOf(35, 35), again.subSteps.map { it.timedMin })
         // One without steps is just open again.
         assertEquals(Status.Open, OwnTaskRules.reopened(own().copy(status = Status.Done, doneAt = now)).status)
     }
@@ -331,5 +333,15 @@ class OwnTaskRulesTest {
         val left = OwnTaskRules.edited(ticked, draft.copy(steps = draft.steps.drop(1), fromForm = true))
         assertEquals(listOf("Write" to false), left.subSteps.map { it.title to it.done })
         assertEquals(0, left.workedMin)
+    }
+
+    @Test
+    fun `a step to do deleted takes its own timer's minutes with it, not left for the next step ticked`() {
+        val made = OwnTaskRules.create(OwnTask(title = "Essay", steps = listOf(OwnStep("Plan", 20), OwnStep("Write", 30))), "w", now)
+        val timed = made.copy(subSteps = made.subSteps.map { if (it.title == "Plan") it.copy(timedMin = 25) else it }, workedMin = 25)
+        val draft = OwnTaskRules.draftOf(timed)
+        val left = OwnTaskRules.edited(timed, draft.copy(steps = draft.steps.drop(1), fromForm = true))
+        assertEquals(0, left.workedMin)
+        assertEquals(0.0, left.unspentMin(1.0))
     }
 }

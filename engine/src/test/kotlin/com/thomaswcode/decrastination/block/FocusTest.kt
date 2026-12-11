@@ -220,6 +220,58 @@ class FocusTest {
     }
 
     @Test
+    fun `a step timed past its length keeps all its own minutes, so the next step ticked keeps its own`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 50, steps = listOf(SubStep("Q1-5", 30), SubStep("Q6-10", 20))))) }
+        focus.startTimer("teams:sheet", 0)
+        clock.time += 50 * 60_000L
+        focus.stopTimer()
+        assertEquals(50, stored("teams:sheet").subSteps[0].timedMin, "its own, as they ran")
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        focus.tickBlock("teams:sheet", 1, "Q6-10")
+        assertEquals(listOf(50, 0), stored("teams:sheet").subSteps.map { it.timedMin })
+        // 50 timed on the first, and the second's 20 untimed.
+        assertEquals(70, WeeklyRules.doneMin(stored("teams:sheet")))
+    }
+
+    @Test
+    fun `a step unticked keeps the minutes timed on it, so the next step ticked keeps its own and its own tick again keeps them`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 50, steps = listOf(SubStep("Q1-5", 30), SubStep("Q6-10", 20))))) }
+        focus.startTimer("teams:sheet", 0)
+        clock.time += 50 * 60_000L
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        assertTrue(focus.untickBlock("teams:sheet", 0, "Q1-5"))
+        assertEquals(50, stored("teams:sheet").subSteps[0].timedMin)
+        focus.tickBlock("teams:sheet", 1, "Q6-10")
+        assertEquals(70, WeeklyRules.doneMin(stored("teams:sheet")))
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        assertEquals(listOf(50, 0), stored("teams:sheet").subSteps.map { it.timedMin })
+        assertEquals(70, WeeklyRules.doneMin(stored("teams:sheet")))
+    }
+
+    @Test
+    fun `a step's own minutes from several runs of its timer are all its, and another step's are that one's`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 50, steps = listOf(SubStep("Q1-5", 30), SubStep("Q6-10", 20))))) }
+        focus.startTimer("teams:sheet", 0)
+        clock.time += 25 * 60_000L
+        focus.startTimer("teams:sheet", 1)
+        clock.time += 5 * 60_000L
+        focus.startTimer("teams:sheet", 0)
+        clock.time += 25 * 60_000L
+        focus.tickBlock("teams:sheet", 0, "Q1-5")
+        focus.tickBlock("teams:sheet", 1, "Q6-10")
+        assertEquals(listOf(50, 5), stored("teams:sheet").subSteps.map { it.timedMin })
+        // 50 on the first, 5 timed on the second and its other 15 untimed.
+        assertEquals(70, WeeklyRules.doneMin(stored("teams:sheet")))
+    }
+
+    @Test
+    fun `what's left of a task takes off each step's own minutes so far`() = runTest {
+        val steps = listOf(SubStep("Q1-5", 30, timedMin = 10), SubStep("Q6-10", 30))
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 120, steps = steps).copy(workedMin = 10))) }
+        assertEquals(50, focus.startTimer("teams:sheet", null)?.minutes)
+    }
+
+    @Test
     fun `a stop and a settle at the same moment count the run once`() = runTest {
         tasks.update { it.copy(tasks = listOf(task("essay", effort = 60))) }
         focus.startTimer("teams:essay", null)
