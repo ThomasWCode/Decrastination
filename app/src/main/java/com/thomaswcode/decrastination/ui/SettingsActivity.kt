@@ -301,7 +301,6 @@ class SettingsActivity : ComponentActivity() {
                         }
                         item { Section("Anki") }
                         item {
-                            TimeField("Daily cards due by", draft.ankiDeadlineMin, "ankiDeadlineMin", form) { draft = draft.copy(ankiDeadlineMin = it) }
                             // What a card takes in each deck, as learned from time in AnkiDroid (DX-11).
                             AnkiProgress.lines(learning.calibration, graph.tasks.value.tasks).forEach {
                                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp))

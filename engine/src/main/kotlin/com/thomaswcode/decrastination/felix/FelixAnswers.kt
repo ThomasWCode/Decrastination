@@ -88,14 +88,14 @@ object FelixAnswers {
 
     /**
      * [message]'s words as the texts they're shown as (D-120): each line a text of its own, for his messages written
-     * unasked from his prompt, the morning's greeting and its briefing among them; whole for the rest (his chat's answers,
+     * unasked from his prompt, the morning's greeting and its briefing among them, and his note on the week (D-176); whole for the rest (his chat's answers,
      * which can list, what's in the app's words, yours), which keep their lines in one.
      */
     fun texts(message: ChatMessage): List<String> =
         if (message.from == Speaker.Felix && !message.byApp && message.kind in SPLIT) message.text.lines().filter { it.isNotBlank() }.ifEmpty { listOf(message.text) } else listOf(message.text)
 
     /** The kinds of his messages written from his prompt as texts ([FelixPrompts.system]). */
-    private val SPLIT = setOf(MessageKind.Morning, MessageKind.Question, MessageKind.Completions, MessageKind.Reminder)
+    private val SPLIT = setOf(MessageKind.Morning, MessageKind.Question, MessageKind.Completions, MessageKind.Reminder, MessageKind.Week)
 
     /**
      * His message no longer than [max]: over it, ended at its first line's end where that leaves at least half the room

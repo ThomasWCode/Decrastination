@@ -85,7 +85,10 @@ class TaskViewTest {
 
     @Test
     fun `its fields say what they do, an event by its time alone`() {
-        assertEquals(listOf(TaskAsk.DUE, TaskAsk.MINUTES, TaskAsk.START), view(task()).fields.map { it.kind })
+        assertEquals(listOf(TaskAsk.DUE, TaskAsk.START_BY, TaskAsk.MINUTES, TaskAsk.START), view(task()).fields.map { it.kind })
+        val startBy = view(task()).fields.first { it.kind == TaskAsk.START_BY }
+        assertFalse(startBy.changes, "a start-by day is shown, never given")
+        assertTrue(startBy.note!!.endsWith("left at your pace, at an hour a day"))
         val event = view(task(source = Source.Own, kind = Kind.Event)).fields.single()
         assertEquals("When", event.label)
         assertTrue(event.changes)

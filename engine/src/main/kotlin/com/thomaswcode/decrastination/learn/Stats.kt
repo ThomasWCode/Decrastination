@@ -1,8 +1,12 @@
 package com.thomaswcode.decrastination.learn
 
 import com.thomaswcode.decrastination.core.Calibration
+import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.MessageKind
+import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.ActivityLog
+import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.WeekRollup
 import java.time.Instant
 import java.time.LocalDate
@@ -11,8 +15,9 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
- * What the Stats tab shows (docs/spec/learning.md), from the activity log: each recent day's finished work, the period's
- * totals and the deadlines met, and the pace in words. Pure, for the tests.
+ * What the Stats tab shows (docs/spec/learning.md, D-176), from the activity log and the chat: each recent day's finished
+ * work, the period's totals and the deadlines met or missed, the focus sessions' minutes by subject, Felix's messages by why
+ * he wrote, and the pace in words with the answers it came from. Pure, for the tests.
  */
 object Stats {
     /** How far back the tab looks. */
@@ -22,7 +27,10 @@ object Stats {
     data class Day(val date: LocalDate, val completions: Int)
 
     /** The period's days, its work finished, and of that with a real deadline (PL-14), how much by it. */
-    data class Summary(val days: List<Day>, val completions: Int, val dated: Int, val onTime: Int)
+    data class Summary(val days: List<Day>, val completions: Int, val dated: Int, val onTime: Int) {
+        /** Of the work with a real deadline, how much was finished after it. */
+        val late: Int get() = dated - onTime
+    }
 
     /**
      * The [days] to [now] (PL-08): each day's finished work, and the totals, a week's rollup standing for its records where the
@@ -99,6 +107,42 @@ object Stats {
         }.sortedWith(compareByDescending<SubjectRow> { it.finished }.thenBy { it.subject })
     }
 
+    /** A subject's focus sessions over a period (D-175): their minutes and how many. */
+    data class SessionRow(val subject: String, val minutes: Int, val sessions: Int)
+
+    /** Each subject's focus sessions over the [days] to [now], most minutes first, a subject named as [bySubject] names it. */
+    fun sessionsBySubject(log: ActivityLog, classMap: Map<String, String>, now: Long, zone: ZoneId, days: Int = DAYS): List<SessionRow> {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val first = today.minusDays(days - 1L)
+        fun inRange(date: LocalDate) = !date.isBefore(first) && !date.isAfter(today)
+        fun subject(className: String?) = className?.trim()?.takeIf { it.isNotEmpty() }?.let { classMap[it]?.trim()?.takeIf { s -> s.isNotEmpty() } ?: it } ?: OTHER
+        return log.sessions.filter { inRange(Instant.ofEpochMilli(it.startedAt).atZone(zone).toLocalDate()) }
+            .groupBy { subject(it.className) }
+            .map { (s, sessions) -> SessionRow(s, sessions.sumOf { it.minutes }, sessions.size) }
+            .sortedWith(compareByDescending<SessionRow> { it.minutes }.thenBy { it.subject })
+    }
+
+    /** The newest messages of the chat's archive read for [felixByReason], beside the chat's own: a term's at most, in practice. */
+    const val ARCHIVE_READ = 3_000
+
+    /** How many messages Felix wrote for one reason over a period (A-11 of docs/plan_assistant). */
+    data class ReasonRow(val reason: MessageKind, val messages: Int)
+
+    /**
+     * Felix's messages over the [days] to [now] by why he wrote (his own, unasked, and his answers to you), from [messages], the
+     * chat's with what its archive holds: those with words, each once; most first.
+     */
+    fun felixByReason(messages: List<ChatMessage>, now: Long, zone: ZoneId, days: Int = DAYS): List<ReasonRow> {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val first = today.minusDays(days - 1L)
+        fun inRange(date: LocalDate) = !date.isBefore(first) && !date.isAfter(today)
+        return messages.distinctBy { it.id }
+            .filter { it.from == Speaker.Felix && it.text.isNotBlank() && inRange(Instant.ofEpochMilli(it.at).atZone(zone).toLocalDate()) }
+            .groupingBy { it.kind }.eachCount()
+            .map { (kind, n) -> ReasonRow(kind, n) }
+            .sortedWith(compareByDescending<ReasonRow> { it.messages }.thenBy { it.reason.ordinal })
+    }
+
     /** The week from [monday] in totals (PL-10), as its record writes them down. */
     fun rollup(log: ActivityLog, monday: LocalDate, zone: ZoneId): WeekRollup {
         val dates = (0L..6L).map { monday.plusDays(it).toString() }.toSet()
@@ -157,9 +201,10 @@ object Stats {
 
     /**
      * [calibrationLines] as rows (LR-06), each class's figure (and one still coming) with its key, so
-     * it can be forgotten ([Calibration.forgotten]), starting afresh from its kind's.
+     * it can be forgotten ([Calibration.forgotten]), starting afresh from its kind's. A figure from your answers says which,
+     * as [completions] still hold them (the pace with what you said that made it, D-176).
      */
-    fun calibrationRows(calibration: Calibration): List<CalibrationRow> {
+    fun calibrationRows(calibration: Calibration, completions: List<CompletionRecord> = emptyList()): List<CalibrationRow> {
         fun what(key: String): String {
             val kind = key.substringBefore('|')
             val className = key.substringAfter('|', "")
@@ -169,9 +214,16 @@ object Stats {
         // What each figure rests on (IMP-P2-016): its timed pieces, or only your answers.
         fun pieces(n: Int) = "$n timed piece${if (n == 1) "" else "s"}"
         fun forgettable(key: String) = key.takeIf { it.substringAfter('|').isNotEmpty() }
+        // Your answers each figure came from, as the log still holds them: those the pace learns from (Calibrator).
+        val answered = Calibrator.remembered(completions, calibration).filter { it.estimateMin > 0 && !it.yourEstimate }
+        fun answers(key: String): String {
+            val of = answered.filter { Calibration.key(it.kind, if (key.substringAfter('|').isEmpty()) null else it.className) == key }
+            val said = listOf(Calibrator.HARDER, Calibrator.EASIER).mapNotNull { a -> of.count { it.assessment == a }.takeIf { it > 0 }?.let { "$it $a" } }
+            return if (said.isEmpty()) "your answers" else "your answers: " + said.joinToString(", ")
+        }
         val multipliers = calibration.multipliers.entries.sortedBy { it.key }.map { (key, value) ->
             val n = calibration.timed[key] ?: 0
-            CalibrationRow("${what(key)}: takes %.1f× the estimate".format(Locale.UK, value) + if (n > 0) " (from ${pieces(n)})" else " (from your answers)", forgettable(key))
+            CalibrationRow("${what(key)}: takes %.1f× the estimate".format(Locale.UK, value) + if (n > 0) " (from ${pieces(n)})" else " (from ${answers(key)})", forgettable(key))
         }
         // A class with some timed pieces, not yet enough for its own figure.
         val coming = calibration.timed.entries.filter { (key, n) -> key.substringAfter('|').isNotEmpty() && key !in calibration.multipliers && n > 0 }

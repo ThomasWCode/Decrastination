@@ -18,7 +18,7 @@ data class ChatState(
     /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 16,
+    val version: Int = 17,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
@@ -39,10 +39,10 @@ enum class Speaker {
 /**
  * Why a message was written (docs/spec/felix.md §His messages): [Chat] for yours and his answers to you;
  * else why he wrote unasked: the morning, a reading's question, how the day's completions went, the week's
- * check-in, a calendar event's question; a reminder and a note of the app's.
+ * check-in, a calendar event's question; a reminder and a note of the app's; his note on the week (D-176).
  */
 @Serializable
-enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note }
+enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note, Week }
 
 @Serializable
 data class ChatMessage(
@@ -151,7 +151,7 @@ data class WebSource(val title: String, val url: String)
 data class ChatArchive(
     val messages: List<ChatMessage> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 15,
+    val version: Int = 16,
 )
 
 /** The conversation read as a thread. Pure. */

@@ -25,6 +25,7 @@ import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
+import com.thomaswcode.decrastination.core.StartBy
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRule
@@ -105,6 +106,7 @@ object ChatPrompts {
     private val TODAY = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy, HH:mm", Locale.UK)
     private val DAY = DateTimeFormatter.ofPattern("EEEE d MMMM yyyy", Locale.UK)
     private val CLOCK = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
+    private val START_BY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
     /**
      * What looking things up is for, when he may ([Settings.felixSearches]): asked for in
@@ -649,7 +651,7 @@ object ChatPrompts {
             rules.forEach { appendLine("- ${it.id} | ${InstructionRules.weeklyLine(it)} | ${WeeklyRules.doneLine(it, tasks, monday) ?: "-"} | ${WeeklyRules.doneLine(it, tasks, monday.minusWeeks(1)) ?: "-"}") }
         }
         appendLine()
-        appendLine("Open tasks (id | title | from | its class, and its subject | kind | due, a real deadline unless marked a plan, which is never overdue and moves on once it passes | minutes in all, with what they come to at their pace where it's learned | minutes worked so far | can't start before | what its text holds: who an email's from, what's attached and linked, how long its text is):")
+        appendLine("Open tasks (id | title | from | its class, and its subject | kind | due, a real deadline unless marked a plan, which is never overdue and moves on once it passes, and the day to start it by, an hour a day of what's left at their pace, advice and not a plan | minutes in all, with what they come to at their pace where it's learned | minutes worked so far | can't start before | what its text holds: who an email's from, what's attached and linked, how long its text is):")
         // By the date shown (the deadline in force, PL-14), so a plan's date gone by doesn't crowd nearer ones out of the list.
         val open = tasks.filter { it.isOpen && !it.hidden }.sortedBy { it.deadlineAt(now) ?: it.dueAt ?: Long.MAX_VALUE }
         // The notes' room, so many can't crowd out what comes after them; the standing ones, each once.
@@ -663,10 +665,12 @@ object ChatPrompts {
             val start = listOfNotNull(t.availableFrom, t.mine.from?.value, t.notBefore).maxOrNull()?.takeIf { it > now }
             // A date the app or Claude set is a plan, not a deadline (PL-14): said, so it's not called overdue.
             val due = (t.deadlineAt(now) ?: t.dueAt)?.let { at(it) + if (t.hardAt(now)) "" else " (a plan)" } ?: "no date"
+            // Its start-by day (D-173), where it has one: by the pace learned, as Work shows it.
+            val startBy = StartBy.day(t, calibration ?: Calibration(), now, zone)?.let { ", start by " + it.format(START_BY) }.orEmpty()
             val holds = if (t.derived) "-" else TaskText.holds(t, if (holdsRoom >= HOLDS_LINE) HOLDS_LINE else 0).also { holdsRoom -= it.length }
             // A starred email he can finish: its done unstars and archives it in Gmail.
             val finish = if (t.source == Source.Gmail && settings?.gmailFinishes == true) " | finish with done" else ""
-            appendLine("- ${t.id} | ${t.title.take(MAX_TITLE)} | ${t.source.label} | ${classOf(t, classMap)} | ${t.kind.label} | $due | ${minutes(t)} | ${t.workedMin} | ${start?.let(::at) ?: "-"} | $holds$finish")
+            appendLine("- ${t.id} | ${t.title.take(MAX_TITLE)} | ${t.source.label} | ${classOf(t, classMap)} | ${t.kind.label} | $due$startBy | ${minutes(t)} | ${t.workedMin} | ${start?.let(::at) ?: "-"} | $holds$finish")
             // Its steps by their place, for a tick (AI-14).
             t.subSteps.take(OwnTaskRules.MAX_STEPS).forEachIndexed { i, step -> appendLine("    step $i: ${step.title.take(MAX_TITLE)} (${step.minutes} min)${if (step.anyOrder) ", in any order" else ""}${if (step.done) ", done" else ""}") }
             // Its own notes, by id for a delete, whose each is, within their room; the standing ones it matches

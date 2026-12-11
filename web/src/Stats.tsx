@@ -81,6 +81,25 @@ export function StatsPage() {
           </ul>
         </section>
       ) : null}
+      <section className="stat-section" aria-labelledby="stat-sessions">
+        <h2 id="stat-sessions">Focus sessions</h2>
+        {view.noSessions ? <p>{view.noSessions}</p> : null}
+        <ul className="stat-lines">
+          {(view.sessions ?? []).map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      </section>
+      {(view.felix ?? []).length > 0 ? (
+        <section className="stat-section" aria-labelledby="stat-felix">
+          <h2 id="stat-felix">Felix's messages</h2>
+          <ul className="stat-lines">
+            {(view.felix ?? []).map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       <section className="stat-section" aria-labelledby="stat-learned">
         <h2 id="stat-learned">What the app has learned</h2>
         {view.nothingLearned ? <p>{view.nothingLearned}</p> : null}

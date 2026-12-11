@@ -19,6 +19,7 @@ import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.CheckNotesMigration
 import com.thomaswcode.decrastination.data.CreditMigration
 import com.thomaswcode.decrastination.data.EmptyTimetableMigration
+import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
 import com.thomaswcode.decrastination.data.MemoryMigration
@@ -53,10 +54,10 @@ class FocusTest {
     private val dir: File = Files.createTempDirectory("focus").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-10T12:00"), LONDON)
     private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS))
     private val session = JsonStore(File(dir, "session.json"), SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION, NoPlanMigration.SESSION))
     private val learning = JsonStore(File(dir, "learning.json"), LearningState.serializer(), ::LearningState, migrations = listOf(NoPlanMigration.LEARNING))
-    private val log = JsonStore(File(dir, "log.json"), ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
+    private val log = JsonStore(File(dir, "log.json"), ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG))
 
     /** The tasks a tick or an untick said had moved on, or back, in order. */
     private val worked = mutableListOf<String>()
@@ -283,6 +284,25 @@ class FocusTest {
         }
         assertEquals(20, stored("teams:essay").workedMin)
         assertNull(focus.timer)
+    }
+
+    @Test
+    fun `a session blocks while its timer runs, past its zero too, and not once it's stopped or its task is done`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet", effort = 30), task("essay"))) }
+        assertNull(focus.blocking(), "nothing blocks by itself")
+        focus.startTimer("teams:sheet", null)
+        assertEquals("teams:sheet", focus.blocking()?.taskId)
+        clock.time += 45 * 60_000L
+        assertEquals("teams:sheet", focus.blocking()?.taskId, "past its zero it blocks till it's stopped")
+        focus.stopTimer()
+        assertNull(focus.blocking())
+        // Its minutes on record for Stats (D-175), as they're counted on its task.
+        assertEquals(listOf("teams:sheet" to 45), log.value.sessions.map { it.taskId to it.minutes })
+        focus.startTimer("teams:essay", null)
+        assertEquals("teams:essay", focus.blocking()?.taskId)
+        tasks.update { it.copy(tasks = it.tasks.map { t -> if (t.id == "teams:essay") t.copy(status = Status.Done, doneAt = clock.time) else t }) }
+        focus.settleTimer()
+        assertNull(focus.blocking())
     }
 
     @Test

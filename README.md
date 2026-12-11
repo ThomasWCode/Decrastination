@@ -71,7 +71,7 @@ Every night the app saves all it keeps to `Documents/Decrastination` on the phon
 
 ## Setting up the focus service
 
-The focus service is an accessibility service: it offers the automatic Teams syncs with their banner, counts time in AnkiDroid and looks for Felix every half minute; nothing blocks by itself (D-171). A sideloaded app's can only be switched on in Settings after "Allow restricted settings", or from a PC:
+The focus service is an accessibility service: it offers the automatic Teams syncs with their banner, counts time in AnkiDroid, looks for Felix every half minute, and covers blocked apps and sites while the timer runs, a focus session (D-175). A sideloaded app's can only be switched on in Settings after "Allow restricted settings", or from a PC:
 
 ```bash
 adb shell settings put secure enabled_accessibility_services "$(adb shell settings get secure enabled_accessibility_services):com.thomaswcode.decrastination/com.thomaswcode.decrastination.block.FocusService"

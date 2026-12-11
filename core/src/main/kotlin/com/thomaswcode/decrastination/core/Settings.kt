@@ -25,8 +25,6 @@ data class Settings(
     val felixSearches: Boolean = true,
     /** The screens' first-run hints you've put away (UI-17), by name. */
     val hintsSeen: List<String> = emptyList(),
-    /** When the daily Anki quota is due (21:30, D-9). */
-    val ankiDeadlineMin: Int = 21 * 60 + 30,
 
     /** The calendar the app's events are written to (NF-07), by its id on the phone: none till you pick one. */
     val calendarWriteId: Long? = null,
@@ -80,7 +78,7 @@ data class Settings(
     val checkInMin: Int = 19 * 60 + 30,
 
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 5,
+    val version: Int = 6,
 )
 
 /** A stretch of a day, in minutes after midnight; one that ends before it starts crosses midnight. */

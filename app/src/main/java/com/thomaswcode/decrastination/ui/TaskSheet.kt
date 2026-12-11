@@ -64,6 +64,7 @@ import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import com.thomaswcode.decrastination.sync.protocol.AddNote
 import com.thomaswcode.decrastination.sync.protocol.DeleteNote
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
+import com.thomaswcode.decrastination.views.TaskViews
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -276,6 +277,8 @@ fun TaskSheet(
                         else -> null
                     },
                 )
+                // Its start-by day (D-173), as the website's sheet has it.
+                TaskViews.startBy(task, learning.calibration, now, zone)?.let { Field(it.label, it.says, note = it.note) }
                 Field(
                     "Takes",
                     "${Format.minutes(task.effortMin)} in all" + if (task.workedMin > 0) ", ${Format.minutes(task.workedMin)} worked" else "",

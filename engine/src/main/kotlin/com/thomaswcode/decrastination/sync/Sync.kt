@@ -301,10 +301,9 @@ class Sync(
         scope.launch {
             settings.state.map { it.calendarWriteId to it.calendarsExcluded }.distinctUntilChanged().drop(1).collect { refreshCalendar() }
         }
-        // Anki's deadline or textbook changed (saved, or a waiting change fallen due): its tasks are
-        // made with them, so it's read again now.
+        // Anki's textbook changed: its tasks are made with it, so it's read again now.
         scope.launch {
-            settings.state.map { it.ankiDeadlineMin to it.ankiTextbook }.distinctUntilChanged().drop(1).collect { ports.syncNow(setOf(Source.Anki)) }
+            settings.state.map { it.ankiTextbook }.distinctUntilChanged().drop(1).collect { ports.syncNow(setOf(Source.Anki)) }
         }
         runCatching { ports.watchTeams(onList = { teamsChanged.tryEmit(Unit) }, onState = { teamsStateChanged.tryEmit(Unit) }) }
             .onFailure { Log.w(Log.TAG, "Can't watch the Teams widget", it) }

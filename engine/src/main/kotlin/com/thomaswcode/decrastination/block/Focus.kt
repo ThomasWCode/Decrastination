@@ -13,15 +13,16 @@ import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
+import com.thomaswcode.decrastination.data.SessionRecord
 import com.thomaswcode.decrastination.data.SessionState
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.TaskTimer
 import kotlin.math.roundToInt
 
 /**
- * What the blocker covers (its lists, read for a focus session's blocking, stage 2 of docs/plan_assistant), and the
- * bookkeeping that follows from work being done: steps ticked, completions recorded, and the timer on a task or a step
- * (D-112), its minutes counted on the task.
+ * What the blocker covers (its lists) and when: only while a focus session runs, which is the timer on a task or a step
+ * (D-175, D-112); and the bookkeeping that follows from work being done: steps ticked, completions recorded, and the timer's
+ * minutes counted on its task.
  */
 class Focus(
     private val tasks: JsonStore<TaskState>,
@@ -201,6 +202,12 @@ class Focus(
     val timer: TaskTimer? get() = session.value.timer
 
     /**
+     * The focus session that blocks now (D-175): the timer while it runs, past its zero too, till it's stopped or what it's on
+     * is done. Null while none runs, when nothing is blocked (D-171).
+     */
+    fun blocking(): TaskTimer? = session.value.timer?.takeIf { it.running }
+
+    /**
      * A timer started on [taskId], or on its step [stepIndex] (D-112): for a step its own minutes as its sheet shows them,
      * for a task its minutes left at the pace learned ([remaining]), at least one. It replaces whatever timer there was,
      * running or stopped, one running counted first; one already running on that task or step stands, so a second tap
@@ -261,9 +268,10 @@ class Focus(
      * The minutes [t] ran by [end] counted on its task (weekly work's are counted so, D-124), at most twice its own, so one
      * left running overnight doesn't count the night. A task closed while it ran (finished with the timer going) has them
      * up to its close, for its completion ([onCompleted]); one closed before it started is left as it was. On a step still to
-     * do, they're the step's own too ([SubStep.timedMin]).
+     * do, they're the step's own too ([SubStep.timedMin]). A session's minutes are on record in the log as well ([SessionRecord]).
      */
     private suspend fun count(t: TaskTimer, end: Long) {
+        var counted: SessionRecord? = null
         tasks.update { state ->
             state.copy(
                 tasks = state.tasks.map { task ->
@@ -275,10 +283,13 @@ class Focus(
                     val steps = t.stepIndex?.let { i ->
                         task.subSteps.getOrNull(i)?.takeIf { !it.done && it.title == t.step }?.let { s -> task.subSteps.mapIndexed { j, o -> if (j == i) s.copy(timedMin = s.timedMin + ran) else o } }
                     } ?: task.subSteps
+                    counted = SessionRecord(task.id, task.title, task.kind, task.className, t.startedAt, ran)
                     task.copy(workedMin = task.workedMin + ran, subSteps = steps)
                 },
             )
         }
+        // The session's minutes on record too, for Stats' minutes by subject (D-175).
+        counted?.let { record -> log.update { it.copy(sessions = it.sessions + record) } }
     }
 
     /** Whether what [t] is on is done: its task gone, closed or hidden (not a task, the same as another); its step gone, renamed or ticked. */

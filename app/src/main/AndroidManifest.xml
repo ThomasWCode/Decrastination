@@ -80,6 +80,14 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
+        <!-- Shown over a blocked app in a focus session. Its own task, so Back and Recents can't reveal the app behind. -->
+        <activity
+            android:name=".block.BlockedActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.thomaswcode.decrastination.blocked" />
+
         <activity
             android:name=".ui.AskActivity"
             android:exported="false"

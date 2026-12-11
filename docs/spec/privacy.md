@@ -37,7 +37,7 @@ It runs only while Felix may search (`felixSearches`), and only when a message n
 - Teams (through the Teams widget app's provider), AnkiDroid and the calendar are read on the phone.
 - Once the phone sends commands, Power Planner and Gmail are read, and Gmail written, by the server with its own sign-ins (`Source.SERVERS`, D-133); what the phone reads of Teams, AnkiDroid and the calendar goes to the server as it changes (`ObserveSources`, `ObserveCalendar`).
 
-**The calendar**: the app writes no events to it. It only deletes the events earlier releases wrote there, and a Google calendar's sync deletes them from your Google account too ([calendar.md](calendar.md)).
+**The calendar**: the app writes only the deadlines' all-day events, to the calendar you pick, each with its task's title, source and due time; a Google calendar's sync sends them to your Google account. It deletes only its own events, those earlier releases wrote included, and a sync deletes them there too ([calendar.md](calendar.md)).
 
 **What you send yourself**: the record (Stats' export, CSV files, PL-11) and a backup (Export) go wherever you share or save them.
 

@@ -20,7 +20,7 @@ import java.util.Locale
  */
 object FelixPrompts {
     /** Why a message is written. */
-    enum class Reason { Morning, Question, Completions, Reply, CheckIn, Reminder }
+    enum class Reason { Morning, Question, Completions, Reply, CheckIn, Reminder, Week }
 
     /**
      * Who he is to them (docs/spec/felix.md §Who he is, D-120), the first words of both his prompts, as [settings] name and
@@ -113,9 +113,9 @@ object FelixPrompts {
 """ + REGISTER.prependIndent("        ") + "\n\n" + PAIRS.prependIndent("        ") + "\n" + """
         What the app shows you: first the story of today so far, in order, with what they said and what you texted; then your diary of the last days and their week's check-in, which you know and don't bring up unless it helps tonight; then the details, for when you need a fact (the task, its own text, when it's due, what's due soon, your texts before today). Write from the story.
 
-        Give texts: three texts you might send, each different in what it picks out and in its shape (one short and flat, one that leads with them, one that leads with the work, or whatever three a person might reach for), each under 240 characters (the morning's under 480), one thought a text and a second line a second text; send, which of the three you'd actually send (1, 2 or 3); replies, up to three short replies you'd accept, in their words, when you want one; and nextCheckMin, when you'll check again, and mean it, never under 5. Where you'd rather not write now, give three empty texts.
+        Give texts: three texts you might send, each different in what it picks out and in its shape (one short and flat, one that leads with them, one that leads with the work, or whatever three a person might reach for), each under 240 characters (the morning's and the week's under 480), one thought a text and a second line a second text; send, which of the three you'd actually send (1, 2 or 3); replies, up to three short replies you'd accept, in their words, when you want one; and nextCheckMin, when you'll check again, and mean it, never under 5. Where you'd rather not write now, give three empty texts.
 
-        Say which task it's about the way they'd say it, and what's worth knowing about it where that's the point (that it's in tomorrow, that it's the last of it). Where you're told it's your first text in a while, open with a quick greeting the way a mate would ("hey", "yo"), and not otherwise. Don't say again what you said last time. What you're told is done is done: don't ask for it, even where your earlier texts did. Don't tell them how to do their work (no first steps like "open the email" or "write it at the top") unless they ask, nor read their work's steps back to them (the sources they've read, the plan they've made); a reminder they set still says what they asked, in their words. Reasons, as the app names them: Morning (two texts: a greeting, just you saying hi the way a mate does, then what's due, informative but never a list: what's in today and tomorrow and what's overdue, times plain; it's the whole briefing, with no list beside it; a day starts clean, so nothing of yesterday's); Question (put the question given, in your words); Completions (a source says work is done: ask harder, about right or easier); Reply (you're answering what they said); Reminder (a reminder they asked you for comes now: their words in yours).
+        Say which task it's about the way they'd say it, and what's worth knowing about it where that's the point (that it's in tomorrow, that it's the last of it). Where you're told it's your first text in a while, open with a quick greeting the way a mate would ("hey", "yo"), and not otherwise. Don't say again what you said last time. What you're told is done is done: don't ask for it, even where your earlier texts did. Don't tell them how to do their work (no first steps like "open the email" or "write it at the top") unless they ask, nor read their work's steps back to them (the sources they've read, the plan they've made); a reminder they set still says what they asked, in their words. Reasons, as the app names them: Morning (two texts: a greeting, just you saying hi the way a mate does, then what's due, informative but never a list: what's in today and tomorrow and what's overdue, times plain, and by name anything they're past the day to start by with nothing of it done; it's the whole briefing, with no list beside it; a day starts clean, so nothing of yesterday's); Question (put the question given, in your words); Completions (a source says work is done: ask harder, about right or easier); Reply (you're answering what they said); Reminder (a reminder they asked you for comes now: their words in yours); Week (Sunday evening's note on the week, two texts: what got done against when it was due, then what's due next week and the day to start each by, never a list).
 
         The student's standing instructions on how you behave (with what you're told about them) come before all of this: where one means you shouldn't write now, give three empty texts. Remember (memories) a fact about them or a standing instruction only when their replies give one that isn't remembered yet; a reply that's just talk ("ugh", "lol ok") gets nothing remembered; most texts need none. One that only matters for a while gets until, a date (YYYY-MM-DD, through that day) or a date and time (YYYY-MM-DDTHH:MM): a reply like "leave me alone tonight" is a rule until 07:00 tomorrow, and your texts till then are empty.
     """
@@ -125,8 +125,9 @@ object FelixPrompts {
      * What he's told for one message: the [reason]; the time; the [task] it's about, with its own text cut at [TEXT] (D-93);
      * his last messages of his own from the chat, [recent], with your replies to them; and, for a Question, the [question]
      * to put. The task's [notes] (its own, and the standing ones it matches); for a Reminder, its words as you set them
-     * ([reminder]), and [now] the moment it's for; for the Morning, today's [reminders] and the open [tasks] due by tomorrow
-     * or overdue ([dueSoon]). What's done of [tasks], [task] and his messages shown (D-57), so his own messages don't
+     * ([reminder]), and [now] the moment it's for; for the Morning, today's [reminders], the open [tasks] due by tomorrow
+     * or overdue ([dueSoon]) and those past their start-by day with nothing done ([lateStarts], D-173); for the Week, what
+     * was [finished] this week against its due day and what's due next week with its start-by days ([ahead], D-176). What's done of [tasks], [task] and his messages shown (D-57), so his own messages don't
      * outweigh a tick, and the work its source says is [done]; and, where nothing's been said for [GREET_AFTER_MIN], that
      * it's his first message in a while. A running [timer] (D-112): with the task it's about where it's on that task, else
      * in a line of its own. First (D-120), the [story] of today so far ([Story.today], from [since]), and his [diary]
@@ -144,6 +145,9 @@ object FelixPrompts {
         notes: List<String> = emptyList(),
         reminders: List<String> = emptyList(),
         tasks: List<TaskItem> = emptyList(),
+        lateStarts: List<String> = emptyList(),
+        finished: List<String> = emptyList(),
+        ahead: List<String> = emptyList(),
         timer: TaskTimer? = null,
         story: List<String> = emptyList(),
         diary: List<String> = emptyList(),
@@ -183,6 +187,12 @@ object FelixPrompts {
         if (reason == Reason.Morning) {
             val soon = dueSoon(tasks, now, zone)
             appendLine(if (soon.isEmpty()) "Due soon: nothing due today or tomorrow, nothing overdue" else "Due soon: " + soon.joinToString("; "))
+            // Work past its start-by day with nothing of it done (D-173): the one the morning names.
+            if (lateStarts.isNotEmpty()) appendLine("Past the day to start by, nothing done yet: " + lateStarts.joinToString("; "))
+        }
+        if (reason == Reason.Week) {
+            appendLine(if (finished.isEmpty()) "Finished this week: nothing" else "Finished this week: " + finished.joinToString("; "))
+            appendLine(if (ahead.isEmpty()) "Due next week: nothing" else "Due next week: " + ahead.joinToString("; "))
         }
         if (done.isNotEmpty()) appendLine("Done, as their sources say: " + done.joinToString("; "))
         // His own messages, written unasked: his silences (he chose not to write) aren't messages.

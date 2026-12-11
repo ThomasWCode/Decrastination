@@ -1,7 +1,7 @@
 # The calendar
 
-How your calendar is read and judged (`sync/Sync.kt`'s `refreshCalendar`, `learn/CalendarReader.kt`, `learn/CalendarTime.kt`, `learn/EventJudge.kt`), the calendars picked in Settings → Calendar, and how the events earlier releases wrote are taken out (`calendar/CalendarWriter.kt`, `calendar/AppEvents.kt`, through `CalendarProvider`: `calendar/PhoneCalendar.kt` on the phone).
-The app writes no events to the calendar (D-170, D-42).
+How your calendar is read and judged (`sync/Sync.kt`'s `refreshCalendar`, `learn/CalendarReader.kt`, `learn/CalendarTime.kt`, `learn/EventJudge.kt`), the calendars picked in Settings → Calendar, the deadlines' all-day events (`calendar/DeadlineEvents.kt`), and how the events earlier releases wrote are taken out (`calendar/CalendarWriter.kt`, `calendar/AppEvents.kt`, through `CalendarProvider`: `calendar/PhoneCalendar.kt` on the phone).
+The app writes only each dated task's deadline to the calendar, as three all-day events (D-174); none of the plan's (D-170).
 
 ## Reading your calendar
 
@@ -42,17 +42,27 @@ Your answer holds for every event of that name (`CalendarState.eventAnswers`, ke
 
 Settings → Calendar (NF-07, DX-13), saved as they're picked:
 - **The permission**: reading and writing, asked together.
-- **The app's events in Google Calendar**: the calendar the app's events go in (`Settings.calendarWriteId`), picked from those events can be added to, or *None*. Pick one you made at calendar.google.com: a calendar an app makes stays on the phone (D-42). Nothing is written there now, and it's never read.
+- **Deadlines in Google Calendar**: the calendar the deadlines' events go in (`Settings.calendarWriteId`), picked from those events can be added to, or *None*. Pick one you made at calendar.google.com: a calendar an app makes stays on the phone (D-42). It's never read for busy time. Another picked, or *None*, has the events in the one before taken out.
 - **Read for busy time**: a tick for each other calendar (`Settings.calendarsExcluded`).
 
 Setup's *This phone* asks the permission and offers the same pick.
 A backup restored keeps this phone's calendar choices, as their ids are this phone's (`Backups.importedSettings`).
 
+## The deadlines' events (D-174)
+
+`calendar/DeadlineEvents.kt` says what's wanted, pure; `CalendarWriter.writeDeadlines` writes it. It's the phone's alone: the server has no calendar.
+- **Which tasks**: every open task on the list with a date, but an event: its deadline in force (`TaskItem.deadlineAt`) or its due date. A guessed date, weekly work and the daily cards have them too (Q190).
+- **Three a task**, all-day, each on a day of its own so its title never changes: two days before ("DUE 2 DAYS: "), the day before ("DUE TOMORROW: ") and on the day ("DUE TODAY: "), then its title. A deadline before 23:59 has its time after the words ("DUE TODAY 08:30: "). Its description is its source and when it's due ("Teams. Due Fri 11 Dec 08:30."), worded as the app's events are, so a copy is known (below).
+- **The app's own**: its package (`CUSTOM_APP_PACKAGE`) and a URI of its task and day (`decrastination://due/<task>/<day>`), all-day as Android keeps them (UTC midnights, `ALL_DAY`).
+- **Kept as wanted** (`DeadlineEvents.diff`, from the app's events in the calendar, `CalendarProvider.existing`): one missing is written, but only on a day from today on, so a task seen late has only its days to come and one overdue none; one renamed is changed; one no longer wanted (its task done, deleted, hidden or given another date) is deleted, days gone by too; a second of the same is deleted. One you delete by hand on a day to come is written again.
+- **When**: at the app's start, and once the tasks, the calendar picked or the calendar itself have been quiet 5 seconds after a change, so a sync's burst of changes is one write (`CalendarWriter.start`). It runs under the same lock as the clearing below. A write is skipped while neither the calendar nor what's wanted has changed since the last.
+- **Another calendar picked**: the one before (`CalendarState.deadlinesIn`) is put on the list to clear (below), and cleared before the new one's are written.
+
 ## Taking out what earlier releases wrote (D-43)
 
 `CalendarWriter` is `calendar.json`'s owner, built like `Focus`: its store, the clock, the scope, and `CalendarProvider` for the calendar's events (`PhoneCalendar` on the phone). `CalendarWriterTest` drives it on temporary stores, against a calendar in memory. Beside it only `Sync` writes the store, putting the events asked about on record. It's the phone's own store, never sent to the server ([sync.md](sync.md)).
 
-`CalendarState.calendarsToClear` lists the calendars whose events of the app's are still to be taken out. The calendar the plan was last written to is put on it by the store's migration (`NoPlanMigration.CALENDAR`).
+`CalendarState.calendarsToClear` lists the calendars whose events of the app's are still to be taken out. The calendar the plan was last written to is put on it by the store's migration (`NoPlanMigration.CALENDAR`), and the one the deadlines were in when another's picked. `CalendarState.deadlinesIn` names the calendar the deadlines were last written to (`DeadlinesMigration.CALENDAR`: none, at first).
 - `CalendarWriter.clearOldCalendars` takes out of each every event with the app's package (`CUSTOM_APP_PACKAGE`, `PhoneCalendar.deleteOwn`), and the copies of them a calendar's sync brought back (below). Then the calendar leaves the list.
 - It runs at the app's start and at each change of the calendar, once its write permission is given, till it works (the permission back, the provider well). One run at a time, under a lock.
 - The calendar is watched for changes once it may be read (`CalendarWriter.watchCalendar`, `PhoneCalendar.watch`).
@@ -65,5 +75,5 @@ A calendar's sync, run while the app changed an event it was still sending, can 
 - a title and times the app wrote to that calendar, as a fingerprint (`AppEvents.version`: the calendar's id, title, start and end, hashed).
 
 The fingerprints are kept in `calendar.json` (`CalendarState.written`), the last 2,000 the app wrote (`AppEvents.MAX_VERSIONS`).
-They stay once a calendar's cleared, but copies are looked for only while it's still to clear: a copy a sync brought back after that is left.
+They stay once a calendar's cleared, but copies are looked for only while it's still to clear, and in the deadlines' calendar at each write: a copy a sync brought back elsewhere after that is left.
 An event of yours is deleted only if it has both the app's words and the very title and times of an earlier write to that calendar.

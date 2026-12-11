@@ -1,0 +1,18 @@
+{
+  "ankiReadings": [
+    {
+      "at": 1792306800000,
+      "counts": {
+        "1700000000001": {
+          "learn": 2,
+          "review": 10,
+          "new": 20,
+          "top": false
+        }
+      },
+      "entering": true
+    }
+  ],
+  "ankiFrontSince": 1792306800000,
+  "version": 2
+}

@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.ui
 import com.thomaswcode.decrastination.core.Invite
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -14,6 +15,7 @@ object Format {
     private val WEEKDAY = DateTimeFormatter.ofPattern("EEE HH:mm", Locale.UK)
     private val DATE = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.UK)
     private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
+    private val WEEKDAY_ALONE = DateTimeFormatter.ofPattern("EEE", Locale.UK)
 
     /** A slot's time on its day (PL-12): "17:00–17:30". */
     fun span(start: Long, end: Long, zone: ZoneId): String =
@@ -58,6 +60,25 @@ object Format {
         dueAt < now && hard -> "Overdue: due ${at(dueAt, now, zone)}"
         dueAt < now -> "Planned again: its date was ${at(dueAt, now, zone)}"
         else -> "Due ${at(dueAt, now, zone)}"
+    }
+
+    /** A day near [now]: "today", "tomorrow", "yesterday", "Thu" within a week either way, else "Mon 4 Jan". */
+    fun day(day: LocalDate, now: Long, zone: ZoneId): String = when (ChronoUnit.DAYS.between(Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), day)) {
+        0L -> "today"
+        1L -> "tomorrow"
+        -1L -> "yesterday"
+        in -6L..6L -> day.format(WEEKDAY_ALONE)
+        else -> day.format(DAY)
+    }
+
+    /** A task's start-by day (D-173) as Work shows it: "Start today", "Start by Thu", or "Start-by day was Tue" once it's gone by. */
+    fun startBy(day: LocalDate, now: Long, zone: ZoneId): String {
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return when {
+            day == today -> "Start today"
+            day > today -> "Start by ${day(day, now, zone)}"
+            else -> "Start-by day was ${day(day, now, zone)}"
+        }
     }
 
     /** A minute of the day as "16:45". */

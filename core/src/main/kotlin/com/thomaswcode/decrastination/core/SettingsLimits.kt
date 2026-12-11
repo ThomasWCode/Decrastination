@@ -32,7 +32,6 @@ object SettingsLimits {
         }
         with(settings) {
             check("the Anki textbook", ankiTextbook in TEXTBOOK)
-            check("the Anki deadline", ankiDeadlineMin in MINUTE_OF_DAY)
             check("the year you went into Year 12", yearGroupStart in YEAR_GROUP_START)
             check("what you'd have Claude know", profileLines.size <= MAX_PROFILE_LINES && profileLines.all { it.length <= MAX_PROFILE_LINE })
             check("your classes", classMap.size <= MAX_CLASSES && classMap.all { (code, subject) -> code.length <= MAX_NAME && subject.length <= MAX_NAME })

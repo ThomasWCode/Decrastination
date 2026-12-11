@@ -3,11 +3,16 @@ package com.thomaswcode.decrastination.learn
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Calibration
+import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
+import com.thomaswcode.decrastination.data.SessionRecord
 import com.thomaswcode.decrastination.data.WeekRollup
+import com.thomaswcode.decrastination.ui.StatsPage
 import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -43,7 +48,51 @@ class StatsTest {
         assertEquals(Stats.DAYS, stats.days.size)
         assertEquals(listOf(LocalDate.parse("2026-10-09"), LocalDate.parse("2026-10-08")), stats.days.take(2).map { it.date })
         assertEquals(listOf(1, 3), stats.days.take(2).map { it.completions })
-        assertEquals(listOf(4, 2, 1), listOf(stats.completions, stats.dated, stats.onTime))
+        assertEquals(listOf(4, 2, 1, 1), listOf(stats.completions, stats.dated, stats.onTime, stats.late))
+    }
+
+    @Test
+    fun `each subject's focus sessions, most minutes first, and nothing from before the period`() {
+        fun session(className: String?, at: String, minutes: Int) = SessionRecord("teams:$at", "Sheet", Kind.Homework, className, Fixtures.at(at), minutes)
+        val log = ActivityLog(
+            sessions = listOf(
+                session("12Ma", "2026-10-09T17:00", 30), session("12Ph", "2026-10-08T17:00", 50), session("12Ma", "2026-10-07T17:00", 25),
+                session(null, "2026-10-06T17:00", 10), session("12Ph", "2026-09-01T17:00", 90),
+            ),
+        )
+        assertEquals(
+            listOf(Stats.SessionRow("Maths", 55, 2), Stats.SessionRow("12Ph", 50, 1), Stats.SessionRow(Stats.OTHER, 10, 1)),
+            Stats.sessionsBySubject(log, mapOf("12Ma" to "Maths"), now, LONDON),
+        )
+        assertEquals("Maths: 55 min in 2 sessions", StatsPage.session(Stats.SessionRow("Maths", 55, 2)))
+    }
+
+    @Test
+    fun `Felix's messages by why he wrote, those with words, each once, in the period`() {
+        fun his(id: String, kind: MessageKind, at: String, text: String = "hey") = ChatMessage(id, Speaker.Felix, text, Fixtures.at(at), kind = kind)
+        val messages = listOf(
+            his("m1", MessageKind.Morning, "2026-10-09T07:00"), his("m2", MessageKind.Morning, "2026-10-08T07:00"), his("m2", MessageKind.Morning, "2026-10-08T07:00"),
+            his("w1", MessageKind.Week, "2026-10-04T21:00"), his("s1", MessageKind.Question, "2026-10-09T17:00", text = ""),
+            his("old", MessageKind.Morning, "2026-09-01T07:00"), ChatMessage("you", Speaker.You, "hi", Fixtures.at("2026-10-09T08:00")),
+        )
+        assertEquals(listOf(Stats.ReasonRow(MessageKind.Morning, 2), Stats.ReasonRow(MessageKind.Week, 1)), Stats.felixByReason(messages, now, LONDON))
+        assertEquals("Notes on the week: 1", StatsPage.felix(Stats.ReasonRow(MessageKind.Week, 1)))
+    }
+
+    @Test
+    fun `the pace says the answers it came from, as the log still holds them`() {
+        val calibration = Calibration(multipliers = mapOf("Homework|" to 1.1, "Revision|" to 0.9))
+        val answers = listOf(
+            completion("a", "2026-10-09T18:00", null).copy(assessment = Calibrator.HARDER),
+            completion("b", "2026-10-08T18:00", null).copy(assessment = Calibrator.HARDER),
+            completion("c", "2026-10-07T18:00", null).copy(assessment = Calibrator.EASIER),
+            // Your own minutes teach nothing, so they aren't what it came from.
+            completion("d", "2026-10-07T18:00", null).copy(assessment = Calibrator.HARDER, yourEstimate = true),
+        )
+        assertEquals(
+            listOf("Homework: takes 1.1× the estimate (from your answers: 2 harder, 1 easier)", "Revision: takes 0.9× the estimate (from your answers)"),
+            Stats.calibrationRows(calibration, answers).map { it.line },
+        )
     }
 
     @Test

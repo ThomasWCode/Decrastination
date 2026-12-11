@@ -113,18 +113,18 @@ class AnkiRulesTest {
 
     @Test
     fun `homework's vocabulary due by tomorrow leaves the quota its reviews alone, for the rest of the day`() {
-        val (task, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, 21 * 60 + 30, reviewsOnly = true) { it.new }
+        val (task, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, reviewsOnly = true) { it.new }
         assertEquals("Anki: 10 reviews", task!!.title)
         assertTrue("No new cards today" in task.detail)
         assertTrue(day.reviewsOnly)
         // Later that day, the homework gone: still the reviews alone.
-        val (later, _) = AnkiRules.quota(decks, 1, day, NOW + 3_600_000L, LONDON, 21 * 60 + 30, reviewsOnly = false) { it.new }
+        val (later, _) = AnkiRules.quota(decks, 1, day, NOW + 3_600_000L, LONDON, reviewsOnly = false) { it.new }
         assertEquals("Anki: 10 reviews", later!!.title)
         // With no reviews, no quota rather than one done without its new cards.
-        val (none, _) = AnkiRules.quota(decks.map { it.copy(review = 0, learn = 0) }, 1, day, NOW, LONDON, 21 * 60 + 30) { it.new }
+        val (none, _) = AnkiRules.quota(decks.map { it.copy(review = 0, learn = 0) }, 1, day, NOW, LONDON) { it.new }
         assertNull(none)
         // The next day chooses afresh.
-        val (tomorrow, next) = AnkiRules.quota(decks, 1, day, Fixtures.at("2026-10-09T17:00"), LONDON, 21 * 60 + 30) { it.new }
+        val (tomorrow, next) = AnkiRules.quota(decks, 1, day, Fixtures.at("2026-10-09T17:00"), LONDON) { it.new }
         assertTrue("new" in tomorrow!!.title)
         assertTrue(!next.reviewsOnly)
     }
@@ -152,7 +152,7 @@ class AnkiRulesTest {
         // The quota as AnkiSource asks for it: the day's new cards come.
         val asked = AnkiRules.asked(homework, listOf(vocab))
         val ids = asked.filter { !it.done }.mapNotNull { it.extra[AnkiRules.EXTRA_DECK_ID]?.toLongOrNull() }.toSet()
-        val (quota, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, 21 * 60 + 30, ids, AnkiRules.homeworkDueSoon(asked, NOW, LONDON)) { 40 }
+        val (quota, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, ids, AnkiRules.homeworkDueSoon(asked, NOW, LONDON)) { 40 }
         assertTrue("new" in quota!!.title, quota.title)
         assertFalse(day.reviewsOnly)
         // The mark taken back: asked for again.
@@ -161,14 +161,14 @@ class AnkiRulesTest {
     }
 
     private fun quota(decks: List<Deck>, previous: AnkiDay? = null, at: String = "2026-10-08T17:00") =
-        AnkiRules.quota(decks, 1, previous, Fixtures.at(at), LONDON, 21 * 60 + 30) { it.new }
+        AnkiRules.quota(decks, 1, previous, Fixtures.at(at), LONDON) { it.new }
 
     @Test
-    fun `the quota is every review plus the quota deck's new cards, due at 21 30`() {
+    fun `the quota is every review plus the quota deck's new cards, due by the day's end`() {
         val (task, day) = quota(decks)
         task!!
         assertEquals("Anki: 10 reviews + 20 new (1.2)", task.title)
-        assertEquals(Fixtures.at("2026-10-08T21:30"), task.dueAt)
+        assertEquals(Fixtures.at("2026-10-08T23:59"), task.dueAt)
         assertEquals(AnkiRules.effortMin(10, 20), task.sourceEffortMin)
         assertEquals(Kind.Revision, task.kind)
         assertTrue(task.derived)
@@ -177,12 +177,12 @@ class AnkiRulesTest {
     }
 
     @Test
-    fun `a deadline before Anki's day turns over is that night's, after midnight`() {
-        // Cards due by 01:00: the Anki day of the 8th runs to 04:00 on the 9th.
-        val (evening, _) = AnkiRules.quota(decks, 1, null, Fixtures.at("2026-10-08T20:00"), LONDON, 60) { it.new }
-        assertEquals(Fixtures.at("2026-10-09T01:00"), evening!!.dueAt)
-        val (late, _) = AnkiRules.quota(decks, 1, null, Fixtures.at("2026-10-09T02:00"), LONDON, 60) { it.new }
-        assertEquals(Fixtures.at("2026-10-09T01:00"), late!!.dueAt)
+    fun `after midnight the quota is still its Anki day's, due by that day's end`() {
+        // The Anki day of the 8th runs to 04:00 on the 9th: its cards were due by 23:59 on the 8th.
+        val (evening, _) = AnkiRules.quota(decks, 1, null, Fixtures.at("2026-10-08T20:00"), LONDON) { it.new }
+        assertEquals(Fixtures.at("2026-10-08T23:59"), evening!!.dueAt)
+        val (late, _) = AnkiRules.quota(decks, 1, null, Fixtures.at("2026-10-09T02:00"), LONDON) { it.new }
+        assertEquals(Fixtures.at("2026-10-08T23:59"), late!!.dueAt)
     }
 
     @Test
@@ -210,33 +210,33 @@ class AnkiRulesTest {
     @Test
     fun `a quota listed today and studied to nothing due is done, not gone, which the merge would take as missed`() {
         // The reviews alone today (homework's vocabulary due by tomorrow), then studied to nothing due.
-        val (listed, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, 21 * 60 + 30, reviewsOnly = true) { it.new }
+        val (listed, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, reviewsOnly = true) { it.new }
         val studied = decks.map { it.copy(review = 0, learn = 0) }
         val later = NOW + 3_600_000L
-        val (after, _) = AnkiRules.quota(studied, 1, day, later, LONDON, 21 * 60 + 30, open = mapOf(listed!!.sourceId to listed.extra)) { it.new }
+        val (after, _) = AnkiRules.quota(studied, 1, day, later, LONDON, open = mapOf(listed!!.sourceId to listed.extra)) { it.new }
         assertTrue(after!!.done)
         val first = Merge.apply(emptyList(), Source.Anki, listOf(listed), NOW)
         val merged = Merge.apply(first.tasks, Source.Anki, listOf(after), later)
         assertEquals(Status.Done, merged.tasks.single().status)
         assertTrue(merged.missed.isEmpty())
         // Never listed today: no quota, as before, rather than one done without its new cards.
-        assertNull(AnkiRules.quota(studied, 1, day, later, LONDON, 21 * 60 + 30) { it.new }.first)
+        assertNull(AnkiRules.quota(studied, 1, day, later, LONDON) { it.new }.first)
         // No section deck with new cards at all: its reviews listed, then studied, done the same way.
         val noNew = decks.map { it.copy(new = 0) }
-        val (reviews, noNewDay) = AnkiRules.quota(noNew, 1, null, NOW, LONDON, 21 * 60 + 30) { it.new }
-        val (studiedNoNew, _) = AnkiRules.quota(noNew.map { it.copy(review = 0, learn = 0) }, 1, noNewDay, later, LONDON, 21 * 60 + 30, open = mapOf(reviews!!.sourceId to reviews.extra)) { it.new }
+        val (reviews, noNewDay) = AnkiRules.quota(noNew, 1, null, NOW, LONDON) { it.new }
+        val (studiedNoNew, _) = AnkiRules.quota(noNew.map { it.copy(review = 0, learn = 0) }, 1, noNewDay, later, LONDON, open = mapOf(reviews!!.sourceId to reviews.extra)) { it.new }
         assertTrue(studiedNoNew!!.done)
         // Listed with new cards of its own, then homework's vocabulary has the day: the reviews studied, it isn't done
         // early, as its completion would count those cards as studied; no quota rather than one done, as before.
-        val (withNew, newDay) = AnkiRules.quota(decks, 1, null, NOW, LONDON, 21 * 60 + 30) { it.new }
+        val (withNew, newDay) = AnkiRules.quota(decks, 1, null, NOW, LONDON) { it.new }
         assertEquals("true", withNew!!.extra[AnkiRules.EXTRA_NEW_LISTED])
-        val (putOff, offDay) = AnkiRules.quota(decks, 1, newDay, NOW + 60_000L, LONDON, 21 * 60 + 30, reviewsOnly = true, open = mapOf(withNew.sourceId to withNew.extra)) { it.new }
+        val (putOff, offDay) = AnkiRules.quota(decks, 1, newDay, NOW + 60_000L, LONDON, reviewsOnly = true, open = mapOf(withNew.sourceId to withNew.extra)) { it.new }
         assertEquals("true", putOff!!.extra[AnkiRules.EXTRA_NEW_LISTED])
-        assertNull(AnkiRules.quota(studied, 1, offDay, later, LONDON, 21 * 60 + 30, open = mapOf(putOff.sourceId to putOff.extra)) { it.new }.first)
+        assertNull(AnkiRules.quota(studied, 1, offDay, later, LONDON, open = mapOf(putOff.sourceId to putOff.extra)) { it.new }.first)
         // A quota an older build listed carries no mark: taken as having had new cards, so not done early.
         assertEquals("false", listed.extra[AnkiRules.EXTRA_NEW_LISTED])
         val older = listed.extra - AnkiRules.EXTRA_NEW_LISTED
-        assertNull(AnkiRules.quota(studied, 1, day, later, LONDON, 21 * 60 + 30, open = mapOf(listed.sourceId to older)) { it.new }.first)
+        assertNull(AnkiRules.quota(studied, 1, day, later, LONDON, open = mapOf(listed.sourceId to older)) { it.new }.first)
     }
 
     @Test
@@ -327,15 +327,15 @@ class AnkiRulesTest {
     @Test
     fun `the quota's new cards come from a deck homework doesn't name`() {
         // 1.1 is finished; 1.2 is the lowest deck with cards left, but homework names it: it's a task of its own.
-        val (task, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, 21 * 60 + 30, homework = setOf(12L)) { if (it.id == 11L) 0 else 30 }
+        val (task, day) = AnkiRules.quota(decks, 1, null, NOW, LONDON, homework = setOf(12L)) { if (it.id == 11L) 0 else 30 }
         assertEquals(13L, day.deckId)
         assertEquals("Anki: 10 reviews + 20 new (1.3)", task!!.title)
         // Delegated to homework with nothing due: no quota at all, so it can come back if the
         // homework goes before the cards are studied.
-        val (none, _) = AnkiRules.quota(decks.map { it.copy(review = 0, learn = 0) }, 1, AnkiDay("2026-10-08", 12, "Textbook 1::1.2"), NOW, LONDON, 21 * 60 + 30, homework = setOf(12L)) { 30 }
+        val (none, _) = AnkiRules.quota(decks.map { it.copy(review = 0, learn = 0) }, 1, AnkiDay("2026-10-08", 12, "Textbook 1::1.2"), NOW, LONDON, homework = setOf(12L)) { 30 }
         assertNull(none)
         // Chosen this morning, named by homework since: counted there only.
-        val (later, _) = AnkiRules.quota(decks, 1, AnkiDay("2026-10-08", 12, "Textbook 1::1.2"), NOW, LONDON, 21 * 60 + 30, homework = setOf(12L)) { 30 }
+        val (later, _) = AnkiRules.quota(decks, 1, AnkiDay("2026-10-08", 12, "Textbook 1::1.2"), NOW, LONDON, homework = setOf(12L)) { 30 }
         assertEquals("Anki: 10 reviews", later!!.title)
     }
 

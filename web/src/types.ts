@@ -19,6 +19,8 @@ export interface TaskTile {
   source: string;
   line: string;
   tags: string[];
+  /** Its start-by day: "Start by Thu", or "Start-by day was Tue". */
+  startBy?: string | null;
   sameAs?: string | null;
   same?: Action | null;
   different?: Action | null;
@@ -477,6 +479,11 @@ export interface StatsView {
   days: DayBar[];
   foldAfter: number;
   subjects: string[];
+  /** Each subject's focus sessions, and what's said with none. */
+  sessions?: string[];
+  noSessions?: string | null;
+  /** Felix's messages by why he wrote. */
+  felix?: string[];
   learned: { line: string; forget?: ChatButton | null }[];
   nothingLearned?: string | null;
   inFull: string[];

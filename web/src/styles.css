@@ -367,6 +367,7 @@ button {
 }
 
 .task .due,
+.task .start-by,
 .task .line,
 .task .tags,
 .task .same {
@@ -377,6 +378,7 @@ button {
   color: var(--error);
 }
 
+.task .start-by,
 .task .line,
 .task .same {
   font-size: 13px;

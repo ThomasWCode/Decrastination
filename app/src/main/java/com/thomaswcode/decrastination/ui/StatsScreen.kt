@@ -81,7 +81,13 @@ fun StatsScreen(graph: AppGraph) {
     val subjects = remember(log, now, days, settings.classMap) { Stats.bySubject(log, settings.classMap, now, zone, days) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val learned = remember(learning.calibration) { Stats.calibrationRows(learning.calibration) }
+    val learned = remember(learning.calibration, log) { Stats.calibrationRows(learning.calibration, log.completions) }
+    val sessions = remember(log, now, days, settings.classMap) { Stats.sessionsBySubject(log, settings.classMap, now, zone, days) }
+    // Felix's messages by why he wrote: the chat's with its archive's newest, read off the main thread.
+    val chat by graph.chat.state.collectAsStateWithLifecycle()
+    val felix by produceState(emptyList<Stats.ReasonRow>(), chat, now, days) {
+        value = withContext(Dispatchers.IO) { Stats.felixByReason(chat.messages + graph.stores.chatArchive.recent(Stats.ARCHIVE_READ), now, zone, days) }
+    }
     // A class's figure to forget (LR-06), asked first.
     var forgetting by remember { mutableStateOf<Stats.CalibrationRow?>(null) }
     val most = stats.days.maxOf { it.completions }.coerceAtLeast(1)
@@ -145,6 +151,22 @@ fun StatsScreen(graph: AppGraph) {
                             )
                         }
                     }
+                }
+            }
+        }
+        // Each subject's focus sessions (D-175).
+        item(key = "sessions") {
+            Group("Focus sessions") {
+                GroupTile {
+                    if (sessions.isEmpty()) Line(StatsPage.NO_SESSIONS) else sessions.forEach { Line(StatsPage.session(it)) }
+                }
+            }
+        }
+        // Felix's messages by why he wrote (A-11 of docs/plan_assistant).
+        if (felix.isNotEmpty()) {
+            item(key = "felix") {
+                Group("Felix's messages") {
+                    GroupTile { felix.forEach { Line(StatsPage.felix(it)) } }
                 }
             }
         }

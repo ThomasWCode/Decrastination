@@ -177,7 +177,6 @@ object SettingsViews {
                     field("teamsAutoSync", "Sync Teams automatically", SettingField.SWITCH),
                     field("teamsFirstUnlockMin", "First unlock after", SettingField.TIME),
                     number("teamsSyncEveryMin", "Then every (minutes)", SettingsLimits.TEAMS_EVERY_MIN),
-                    field("ankiDeadlineMin", "Daily cards due by", SettingField.TIME),
                 ),
             ),
             SettingsPage("storage", "Storage", "What the box, R2 and B2 hold, beside their free allowances", emptyList()),

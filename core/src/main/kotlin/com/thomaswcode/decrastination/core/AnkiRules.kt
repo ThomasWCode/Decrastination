@@ -38,8 +38,8 @@ data class AnkiDay(
  * The Anki tasks (docs/spec/sources.md), from the deck counts, pure:
  *
  * - **The daily quota**: every due review, plus the new cards of the lowest-numbered section deck
- *   of the current textbook that still has some (Q18). Due at
- *   21:30. Done once nothing is due and that deck has no new cards left today. On a day homework's
+ *   of the current textbook that still has some (Q18). Due by
+ *   the day's end. Done once nothing is due and that deck has no new cards left today. On a day homework's
  *   vocabulary is due by tomorrow, the reviews alone (D-9: [AnkiDay.reviewsOnly]).
  * - **A deck homework names**: "Learn vocabulary column 1.2" in an open German assignment makes
  *   `Textbook 1::1.2` a task with the assignment's deadline, in steps of the deck's own new cards a
@@ -208,7 +208,6 @@ object AnkiRules {
         previous: AnkiDay?,
         now: Long,
         zone: ZoneId,
-        deadlineMin: Int,
         /** Decks homework names: their new cards are their own tasks, so the quota's come from another. */
         homework: Set<Long> = emptySet(),
         /** Homework's vocabulary is due by tomorrow ([homeworkDueSoon]): no new cards today. */
@@ -244,10 +243,8 @@ object AnkiRules {
             if (reviews > 0) add("$reviews review${if (reviews == 1) "" else "s"}")
             if (newLeft > 0) add("$newLeft new${shortName?.let { " ($it)" } ?: ""}")
         }
-        // A deadline before Anki's day turns over (01:00) is that night's, after midnight: the
-        // next calendar date, still within the Anki day.
-        val date = if (deadlineMin < ROLLOVER_HOUR * 60) day.plusDays(1) else day
-        val dueAt = date.atTime(LocalTime.of(deadlineMin / 60, deadlineMin % 60)).atZone(zone).toInstant().toEpochMilli()
+        // Due by the day's end (D-9): its Anki day's date at 23:59, though that day runs on to 04:00.
+        val dueAt = day.atTime(LocalTime.of(23, 59)).atZone(zone).toInstant().toEpochMilli()
         val fetched = Fetched(
             sourceId = QUOTA_PREFIX + day,
             title = if (parts.isEmpty()) "Anki: today's cards" else "Anki: ${parts.joinToString(" + ")}",

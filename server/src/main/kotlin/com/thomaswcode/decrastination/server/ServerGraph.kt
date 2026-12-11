@@ -26,6 +26,7 @@ import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Export
+import com.thomaswcode.decrastination.learn.Stats
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.ports.Log
@@ -605,7 +606,7 @@ class ServerGraph(
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
     }
 
-    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos)
+    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration)
 
     /** Whether a photo can be read into tasks here: tasks can be saved, Claude's on, and its key's on the box. */
     private val readsPhotos: Boolean get() = mode == COMMANDS && stores.settings.value.aiEnabled && claudeKey != null
@@ -704,7 +705,8 @@ class ServerGraph(
             settings.aiMonthlyCapUsd,
             claudeOff = !claudeOn && usage.calls == 0,
         )
-        return StatsViews.of(stores.log.value, stores.learning.value.calibration, stores.school.value, settings, today, period, now, zone, mode == COMMANDS)
+        val messages = stores.chat.value.messages + stores.chatArchive.recent(Stats.ARCHIVE_READ)
+        return StatsViews.of(stores.log.value, stores.learning.value.calibration, stores.school.value, settings, today, period, now, zone, mode == COMMANDS, messages)
     }
 
     /** The week's form and the latest review, for the website. */
@@ -787,7 +789,7 @@ class ServerGraph(
     fun task(id: String): TaskView? {
         val state = stores.tasks.value
         val task = state.tasks.firstOrNull { it.id == id } ?: return null
-        return TaskViews.of(task, state.tasks.associateBy { it.id }, stores.settings.value, stores.instructions.value.applied, stores.felix.value.notes, clock.now(), clock.zone(), writable = mode == COMMANDS, timer = stores.session.value.timer)
+        return TaskViews.of(task, state.tasks.associateBy { it.id }, stores.settings.value, stores.instructions.value.applied, stores.felix.value.notes, clock.now(), clock.zone(), writable = mode == COMMANDS, timer = stores.session.value.timer, calibration = stores.learning.value.calibration)
     }
 
     /**

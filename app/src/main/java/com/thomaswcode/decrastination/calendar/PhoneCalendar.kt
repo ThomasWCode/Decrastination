@@ -17,9 +17,10 @@ import java.time.ZoneId
 
 /**
  * The calendar provider on the phone, as [CalendarWriter] uses it (NF-07): the app's events, known by their URI
- * ([AppEvents]), taken out of a calendar still to clear with the copies a sync brought back of them (D-43), and the
- * calendar watched for changes. Events are written free (so a read never counts them busy, though the calendar's
- * left out of reading anyway, DX-13), with no reminders of their own, in one batch.
+ * ([AppEvents]): the deadlines' all-day events written (D-174), and the app's events taken out of a calendar still to clear
+ * with the copies a sync brought back of them (D-43); and the calendar watched for changes. Events are written free (so a
+ * read never counts them busy, though the calendar's left out of reading anyway, DX-13), with no reminders of their own,
+ * in one batch.
  */
 class PhoneCalendar(private val context: Context) : CalendarProvider {
     /** A calendar on the phone, and whether events can be added to it. */
@@ -35,6 +36,16 @@ class PhoneCalendar(private val context: Context) : CalendarProvider {
         }
         deletes.forEach { ops += ContentProviderOperation.newDelete(ContentUris.withAppendedId(Events.CONTENT_URI, it)).build() }
         if (ops.isNotEmpty()) context.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops)
+    }
+
+    override fun existing(calendarId: Long): List<AppEvents.Existing> {
+        val projection = arrayOf(Events._ID, Events.CUSTOM_APP_URI, Events.DTSTART, Events.DTEND, Events.TITLE, Events.DESCRIPTION)
+        val selection = "${Events.CALENDAR_ID} = ? AND ${Events.CUSTOM_APP_PACKAGE} = ? AND ${Events.DELETED} = 0"
+        val found = mutableListOf<AppEvents.Existing>()
+        context.contentResolver.query(Events.CONTENT_URI, projection, selection, arrayOf(calendarId.toString(), context.packageName), null)?.use { c ->
+            while (c.moveToNext()) found += AppEvents.Existing(c.getLong(0), c.getString(1).orEmpty(), c.getLong(2), c.getLong(3), c.getString(4).orEmpty(), c.getString(5).orEmpty())
+        }
+        return found
     }
 
     override fun deleteOwn(calendarId: Long) {
@@ -72,7 +83,9 @@ class PhoneCalendar(private val context: Context) : CalendarProvider {
         put(Events.DESCRIPTION, want.description)
         put(Events.DTSTART, want.start)
         put(Events.DTEND, want.end)
-        put(Events.EVENT_TIMEZONE, zone.id)
+        // An all-day event's times are its day's midnights in UTC, and the calendar wants UTC as its zone (D-174).
+        put(Events.ALL_DAY, if (want.allDay) 1 else 0)
+        put(Events.EVENT_TIMEZONE, if (want.allDay) "UTC" else zone.id)
         put(Events.AVAILABILITY, if (want.busy) Events.AVAILABILITY_BUSY else Events.AVAILABILITY_FREE)
         put(Events.HAS_ALARM, 0)
         put(Events.CUSTOM_APP_PACKAGE, context.packageName)

@@ -4,12 +4,15 @@ import java.time.ZoneId
 
 /**
  * What [CalendarWriter] asks of the calendar provider (docs/plan_v4/architecture.md §Ports),
- * so its rules are tested without it: the events worded like the app's read; inserts, updates and deletes made in one
- * batch; the app's events in a calendar deleted; and the calendar's changes watched. `PhoneCalendar` on the phone, events in memory in a test.
+ * so its rules are tested without it: the app's events read, and those worded like them; inserts, updates and deletes made
+ * in one batch; the app's events in a calendar deleted; and the calendar's changes watched. `PhoneCalendar` on the phone, events in memory in a test.
  */
 interface CalendarProvider {
     /** Whether events may be written. */
     fun allowed(): Boolean
+
+    /** The app's events in [calendarId] (its package on them), not deleted, whenever they are. */
+    fun existing(calendarId: Long): List<AppEvents.Existing>
 
     /**
      * The events in [calendarId] with no app's marks in its words ([AppEvents.looksWritten]),

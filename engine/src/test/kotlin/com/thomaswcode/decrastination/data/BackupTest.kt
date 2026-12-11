@@ -173,6 +173,10 @@ class BackupTest {
         val week = WeekRollup("2026-09-28", finished = 3, onTime = 2, dated = 3)
         val weeks = Backups.mergeLog(ActivityLog(weeks = listOf(week)), ActivityLog(weeks = listOf(week.copy(finished = 1), week.copy(week = "2026-09-21"))), now).weeks
         assertEquals(listOf("2026-09-21" to 3, "2026-09-28" to 3), weeks.map { it.week to it.finished })
+        // The focus sessions too (D-175), one in both kept once, this phone's own winning.
+        val session = SessionRecord("teams:a", "Essay", Kind.Homework, null, now - 3_600_000L, 30)
+        val sessions = Backups.mergeLog(ActivityLog(sessions = listOf(session)), ActivityLog(sessions = listOf(session.copy(minutes = 20), session.copy(startedAt = now - 7_200_000L))), now).sessions
+        assertEquals(listOf(now - 7_200_000L to 30, now - 3_600_000L to 30), sessions.map { it.startedAt to it.minutes })
         // One the app couldn't have written is refused: not from a Monday, or a count below nothing.
         assertNull(Backups.problem(backup(ActivityLog(weeks = listOf(week)))))
         assertNotNull(Backups.problem(backup(ActivityLog(weeks = listOf(week.copy(week = "2026-09-29"))))))
@@ -339,7 +343,7 @@ class BackupTest {
     @Test
     fun `a backup from version 6 with its day's slots and what photo checks saw reads with them let go`() {
         val older = """{"app":"Decrastination","format":12,"exportedAt":0,"settings":{"boxMin":30,"armed":true},"log":{"slots":[]},"slots":{"date":"2026-10-15"},"checkNotes":[{"taskId":"teams:a"}],"versions":{"session.json":5}}"""
-        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)))
+        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS)))
         val read = assertNotNull(Backups.decode(older, shapes))
         assertNull(Backups.problem(read))
         assertEquals(Settings(), read.settings)
