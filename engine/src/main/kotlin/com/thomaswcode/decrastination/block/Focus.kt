@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
+import com.thomaswcode.decrastination.data.SessionRecord
 import com.thomaswcode.decrastination.data.SessionState
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.TaskTimer
@@ -267,9 +268,10 @@ class Focus(
      * The minutes [t] ran by [end] counted on its task (weekly work's are counted so, D-124), at most twice its own, so one
      * left running overnight doesn't count the night. A task closed while it ran (finished with the timer going) has them
      * up to its close, for its completion ([onCompleted]); one closed before it started is left as it was. On a step still to
-     * do, they're the step's own too ([SubStep.timedMin]).
+     * do, they're the step's own too ([SubStep.timedMin]). A session's minutes are on record in the log as well ([SessionRecord]).
      */
     private suspend fun count(t: TaskTimer, end: Long) {
+        var counted: SessionRecord? = null
         tasks.update { state ->
             state.copy(
                 tasks = state.tasks.map { task ->
@@ -281,10 +283,13 @@ class Focus(
                     val steps = t.stepIndex?.let { i ->
                         task.subSteps.getOrNull(i)?.takeIf { !it.done && it.title == t.step }?.let { s -> task.subSteps.mapIndexed { j, o -> if (j == i) s.copy(timedMin = s.timedMin + ran) else o } }
                     } ?: task.subSteps
+                    counted = SessionRecord(task.id, task.title, task.kind, task.className, t.startedAt, ran)
                     task.copy(workedMin = task.workedMin + ran, subSteps = steps)
                 },
             )
         }
+        // The session's minutes on record too, for Stats' minutes by subject (D-175).
+        counted?.let { record -> log.update { it.copy(sessions = it.sessions + record) } }
     }
 
     /** Whether what [t] is on is done: its task gone, closed or hidden (not a task, the same as another); its step gone, renamed or ticked. */

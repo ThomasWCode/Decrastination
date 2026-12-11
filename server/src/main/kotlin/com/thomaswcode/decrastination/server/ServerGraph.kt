@@ -26,6 +26,7 @@ import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Export
+import com.thomaswcode.decrastination.learn.Stats
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.ports.Log
@@ -704,7 +705,8 @@ class ServerGraph(
             settings.aiMonthlyCapUsd,
             claudeOff = !claudeOn && usage.calls == 0,
         )
-        return StatsViews.of(stores.log.value, stores.learning.value.calibration, stores.school.value, settings, today, period, now, zone, mode == COMMANDS)
+        val messages = stores.chat.value.messages + stores.chatArchive.recent(Stats.ARCHIVE_READ)
+        return StatsViews.of(stores.log.value, stores.learning.value.calibration, stores.school.value, settings, today, period, now, zone, mode == COMMANDS, messages)
     }
 
     /** The week's form and the latest review, for the website. */

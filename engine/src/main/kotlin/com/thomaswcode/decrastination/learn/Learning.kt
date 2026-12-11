@@ -42,6 +42,8 @@ class Learning(
     private val forgetExpired: suspend (now: Long) -> Unit,
     /** Whether the server makes the week's record, the phone keeping in step by commands (D-142). */
     private val byServer: () -> Boolean = { false },
+    /** Felix's note on the week, once its record is kept (D-176, [com.thomaswcode.decrastination.felix.Looks.week]). */
+    private val noteWeek: suspend (now: Long) -> Unit = {},
 ) {
     /** Held through a week's record, whoever started it: what's said to have had one is only known at its end, and the tidy is a paid call. */
     private val reviewing = Mutex()
@@ -50,8 +52,8 @@ class Learning(
      * The week's record (docs/spec/learning.md), unless [ifDue] and the week has had it: on Sunday evening, after the
      * check-in (or without it), the pace is learned afresh from the log, what's run out of what's remembered is let go
      * of, and the facts with neither an until nor a task are tidied once they're past 70 % of the room the rest leave them
-     * (AI-21, [MemoryTidy.due]). It changes no setting (D-170). One at a time: a second
-     * waits, and then finds the week has had it.
+     * (AI-21, [MemoryTidy.due]); then Felix's note on the week ([noteWeek], D-176). It changes no setting (D-170). One at a
+     * time: a second waits, and then finds the week has had it.
      */
     suspend fun review(ifDue: Boolean) {
         // The server's, the phone keeping in step by commands (D-142): its record reaches the phone as it pulls. Looked at again
@@ -89,7 +91,12 @@ class Learning(
             if (resets() != generation) l
             else l.copy(reviews = l.reviews + review, weeks = Stats.refreshedWeeks(l, now, zone).filterNot { w -> w.week == week } + rollup).trimmed(now).also { kept = true }
         }
-        if (!kept) Log.i(Log.TAG, "The record was reset while the week's record was made: it isn't kept")
+        if (!kept) {
+            Log.i(Log.TAG, "The record was reset while the week's record was made: it isn't kept")
+            return
+        }
+        // His note on it (D-176): changes no setting and learns nothing.
+        runCatching { noteWeek(now) }.onFailure { Log.w(Log.TAG, "Felix's note on the week failed", it) }
     }
 
     /**

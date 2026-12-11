@@ -218,6 +218,7 @@ class ServerOwners(
         assess = { taskId, doneAt, answer -> learning.recordAssessment(taskId, doneAt, answer) },
         applyProposal = { messageId, proposalId -> conversation.applyProposal(messageId, proposalId) },
         settled = afterCommands,
+        calibration = { stores.learning.value.calibration },
     )
 
     override val conversation: Conversation = Conversation(
@@ -277,6 +278,7 @@ class ServerOwners(
         resets = { backups.resets.get() },
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
+        noteWeek = { now -> looks.week(now) },
     )
 
     /**

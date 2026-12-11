@@ -57,7 +57,7 @@ class FocusTest {
     private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS))
     private val session = JsonStore(File(dir, "session.json"), SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION, NoPlanMigration.SESSION))
     private val learning = JsonStore(File(dir, "learning.json"), LearningState.serializer(), ::LearningState, migrations = listOf(NoPlanMigration.LEARNING))
-    private val log = JsonStore(File(dir, "log.json"), ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
+    private val log = JsonStore(File(dir, "log.json"), ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG))
 
     /** The tasks a tick or an untick said had moved on, or back, in order. */
     private val worked = mutableListOf<String>()
@@ -296,6 +296,8 @@ class FocusTest {
         assertEquals("teams:sheet", focus.blocking()?.taskId, "past its zero it blocks till it's stopped")
         focus.stopTimer()
         assertNull(focus.blocking())
+        // Its minutes on record for Stats (D-175), as they're counted on its task.
+        assertEquals(listOf("teams:sheet" to 45), log.value.sessions.map { it.taskId to it.minutes })
         focus.startTimer("teams:essay", null)
         assertEquals("teams:essay", focus.blocking()?.taskId)
         tasks.update { it.copy(tasks = it.tasks.map { t -> if (t.id == "teams:essay") t.copy(status = Status.Done, doneAt = clock.time) else t }) }

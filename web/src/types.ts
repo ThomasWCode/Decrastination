@@ -479,6 +479,11 @@ export interface StatsView {
   days: DayBar[];
   foldAfter: number;
   subjects: string[];
+  /** Each subject's focus sessions, and what's said with none. */
+  sessions?: string[];
+  noSessions?: string | null;
+  /** Felix's messages by why he wrote. */
+  felix?: string[];
   learned: { line: string; forget?: ChatButton | null }[];
   nothingLearned?: string | null;
   inFull: string[];

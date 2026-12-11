@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.ui
 
+import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.learn.Stats
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -31,7 +32,7 @@ object StatsPage {
     private fun plural(n: Int) = if (n == 1) "" else "s"
 
     fun tiles(stats: Stats.Summary, today: Today): List<Tile> = listOf(
-        Tile("Finished", "${stats.completions}", if (stats.dated > 0) "${stats.onTime} of ${stats.dated} dated on time" else "none with a deadline"),
+        Tile("Finished", "${stats.completions}", if (stats.dated > 0) "${stats.onTime} on time, ${stats.late} late" else "none with a deadline", warn = stats.late > 0),
         Tile(
             "Claude this month",
             if (today.claudeOff) "Off" else "$%.2f".format(Locale.UK, today.spentUsd),
@@ -43,6 +44,27 @@ object StatsPage {
     fun subject(row: Stats.SubjectRow): String =
         "${row.subject}: ${row.finished} finished" + if (row.dated > 0) ", ${row.onTime} of ${row.dated} on time" else ""
 
+    /** A subject's focus sessions (D-175): "Maths: 1 h 20 min in 3 sessions". */
+    fun session(row: Stats.SessionRow): String = "${row.subject}: ${Format.minutes(row.minutes)} in ${row.sessions} session${plural(row.sessions)}"
+
+    /** Why Felix wrote, as Stats names it. */
+    fun reason(kind: MessageKind): String = when (kind) {
+        MessageKind.Chat -> "Answers to you"
+        MessageKind.Morning -> "Mornings"
+        MessageKind.Question -> "Questions on a task"
+        MessageKind.Completions -> "How work went"
+        MessageKind.CheckIn -> "The check-in"
+        MessageKind.EventQuestion -> "Questions on an event"
+        MessageKind.Reminder -> "Your reminders"
+        MessageKind.Note -> "Notes"
+        MessageKind.Week -> "Notes on the week"
+    }
+
+    /** A reason's line (A-11 of docs/plan_assistant): "Mornings: 14". */
+    fun felix(row: Stats.ReasonRow): String = "${reason(row.reason)}: ${row.messages}"
+
+    const val NO_SESSIONS = "No focus sessions: a timer started on a task is one, blocking while it runs."
+
     /** A day's line under its bar. */
     fun day(day: Stats.Day): String = "${day.completions} done"
 
@@ -51,7 +73,7 @@ object StatsPage {
 
     /** The sentences behind the tiles. */
     fun inFull(stats: Stats.Summary, today: Today, days: Int, term: Boolean): List<String> = listOf(
-        "${stats.completions} finished" + if (stats.dated > 0) "; ${stats.onTime} of the ${stats.dated} with a deadline by it." else ".",
+        "${stats.completions} finished" + if (stats.dated > 0) "; of the ${stats.dated} with a deadline, ${stats.onTime} by it and ${stats.late} after it." else ".",
         "Shown: the last $days days" + if (term) ", this term." else ".",
         "Claude this month: " + if (today.claudeOff) {
             "off: nothing sent."

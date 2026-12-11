@@ -143,7 +143,7 @@ class StoresTest {
         val file = File(dir, "log.json")
         for (i in 0 until 5) {
             file.writeText("bad $i")
-            JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT + i * 1000L }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
+            JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT + i * 1000L }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG))
         }
         val copies = dir.listFiles { f -> f.name.startsWith("log.json.unreadable-") }.orEmpty().map { it.name }.sorted()
         assertEquals(JsonStore.COPIES_KEPT, copies.size)
@@ -155,7 +155,7 @@ class StoresTest {
         val file = File(dir, "log.json").apply { writeText("bad now") }
         // Three from a clock that was ahead: by name, each newer than this one.
         listOf("20270101-000000", "20270102-000000", "20270103-000000").forEach { File(dir, "log.json.unreadable-$it").writeText("bad then") }
-        val store = JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
+        val store = JsonStore(file, ActivityLog.serializer(), ::ActivityLog, clock = { AT }, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG))
         assertEquals("bad now", File(dir, store.problem!!.copy!!).readText())
         assertEquals(JsonStore.COPIES_KEPT, dir.listFiles { f -> f.name.startsWith("log.json.unreadable-") }!!.size)
     }
@@ -167,7 +167,7 @@ class StoresTest {
     }
 
     @Test
-    fun `the state and log a build with focus sessions wrote load whole, their sessions ignored`() {
+    fun `the state and log a build with focus sessions wrote load whole, their sessions let go`() {
         // As 2.0.0 wrote them (AR-09): a session under way, one ending, and the sessions' history.
         val runtime = File(dir, "runtime.json").apply {
             writeText(
@@ -188,9 +188,11 @@ class StoresTest {
                    "blocks": [{"at": 3, "target": "com.google.android.youtube", "reason": "Session"}]}""",
             )
         }
-        val history = JsonStore(log, ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG))
+        val history = JsonStore(log, ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG))
         assertNull(history.problem)
         assertTrue(history.value.completions.isEmpty())
+        // 2.0.0's sessions aren't 7.1.0's record of them (D-175).
+        assertTrue(history.value.sessions.isEmpty())
     }
 
     /** Stands in for the Keystore: reverses the bytes, so the file is at least not the plain JSON. */
@@ -211,7 +213,7 @@ class StoresTest {
         assertEquals(stores.all.size, stores.all.map { it.file }.toSet().size)
         // Every JSON store's shape is known to a backup, at the version its state says, each with a migration from every one before.
         assertEquals(made - "secrets.bin", stores.shapes.keys)
-        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 4, "chat.json" to 16, "chat-archive.json" to 15, "felix.json" to 5, "instructions.json" to 7, "learning.json" to 2, "log.json" to 5, "memory.json" to 2, "model.json" to 2, "outbox.json" to 3, "runtime.json" to 6, "session.json" to 6, "settings.json" to 6, "sync.json" to 6, "tasks.json" to 7), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
+        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 4, "chat.json" to 17, "chat-archive.json" to 16, "felix.json" to 5, "instructions.json" to 7, "learning.json" to 2, "log.json" to 6, "memory.json" to 2, "model.json" to 2, "outbox.json" to 3, "runtime.json" to 6, "session.json" to 6, "settings.json" to 6, "sync.json" to 6, "tasks.json" to 7), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
         assertTrue(stores.shapes.values.all { Migration.complete(it.version, it.migrations) })
         // And each is said in words when it can't be read, not by its file's name.
         for (file in made) assertTrue(!JsonStore.Unreadable(file, null, kept = false, at = 0).says.startsWith(file), file)

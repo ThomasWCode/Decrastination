@@ -110,6 +110,39 @@ class LooksTest {
     }
 
     @Test
+    fun `his note on the week is a message of its own, told what was finished against its due day and what's due next week (D-176)`() = runBlocking {
+        val at = Fixtures.at("2026-10-19T15:00")
+        stores.log.update { it.copy(completions = it.completions + CompletionRecord("teams:essay", "Essay", Source.Teams, Kind.Homework, null, 30, 0, Fixtures.at("2026-10-19T09:00"), 0, at)) }
+        stores.tasks.update {
+            it.copy(tasks = listOf(TaskItem(id = "teams:quiz", source = Source.Teams, sourceId = "quiz", title = "Quiz", dueAt = Fixtures.at("2026-10-27T08:30"), kind = Kind.Homework, sourceEffortMin = 60, firstSeenAt = now, lastSeenAt = now)))
+        }
+        felix.answers("""{"texts":["essay in late but in","quiz tuesday, start it monday"],"send":2,"replies":[],"nextCheckMin":null,"memories":[]}""")
+        felix.looks.week()
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Reason: Week" in asked, asked)
+        assertTrue("Finished this week: Essay, due Mon 19 Oct, 09:00, done Mon 19 Oct: late" in asked, asked)
+        assertTrue("Due next week: Quiz, due Tue 27 Oct, 08:30, start by Mon 26 Oct" in asked, asked)
+        val message = stores.chat.value.messages.single()
+        assertEquals(MessageKind.Week to "quiz tuesday, start it monday", message.kind to message.text)
+        assertFalse(message.byApp)
+    }
+
+    @Test
+    fun `with Claude off, his note on the week is in the app's words, and none on the phone while the server writes it`() = runBlocking {
+        felix.byServer = true
+        felix.failFast()
+        felix.looks.week()
+        assertTrue(stores.chat.value.messages.isEmpty())
+        felix.byServer = false
+        stores.settings.update { it.copy(aiEnabled = false) }
+        felix.looks.week()
+        val message = stores.chat.value.messages.single()
+        assertEquals(MessageKind.Week to true, message.kind to message.byApp)
+        assertEquals("the week: 0 finished\nnothing due next week", message.text)
+        assertEquals(0, felix.server.requestCount)
+    }
+
+    @Test
     fun `his notifications off silence only them, and he still writes in the chat`() = runBlocking {
         questionWaiting()
         felix.shown = false

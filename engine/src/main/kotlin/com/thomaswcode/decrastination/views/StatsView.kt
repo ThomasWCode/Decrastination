@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.core.Calibration
+import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
@@ -30,6 +31,11 @@ data class StatsView(
     /** How many days show before the rest are folded. */
     val foldAfter: Int = StatsPage.WEEK,
     val subjects: List<String>,
+    /** Each subject's focus sessions (D-175), and what's said with none. */
+    val sessions: List<String> = emptyList(),
+    val noSessions: String? = null,
+    /** Felix's messages by why he wrote (A-11 of docs/plan_assistant). */
+    val felix: List<String> = emptyList(),
     val learned: List<LearnedLine>,
     val nothingLearned: String? = null,
     val inFull: List<String>,
@@ -97,14 +103,15 @@ object StatsViews {
     /** The named periods: nothing but these reaches the record. */
     private val PERIODS = listOf("two" to Stats.DAYS, "six" to StatsPage.SIX_WEEKS, "term" to StatsPage.TERM)
 
-    /** The record at [now], for [period] (the shortest, for one that isn't named), with Claude's month ([today]). */
-    fun of(log: ActivityLog, calibration: Calibration, school: SchoolCalendar, settings: Settings, today: StatsPage.Today, period: String?, now: Long, zone: ZoneId, writable: Boolean): StatsView {
+    /** The record at [now], for [period] (the shortest, for one that isn't named), with Claude's month ([today]) and Felix's [messages], the chat's with its archive's. */
+    fun of(log: ActivityLog, calibration: Calibration, school: SchoolCalendar, settings: Settings, today: StatsPage.Today, period: String?, now: Long, zone: ZoneId, writable: Boolean, messages: List<ChatMessage> = emptyList()): StatsView {
         val date = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val chosen = PERIODS.firstOrNull { it.first == period } ?: PERIODS.first()
         val days = StatsPage.days(chosen.second, date) { school.isSchoolDay(it) }
         val stats = Stats.summary(log, now, zone, days)
         val most = stats.days.maxOf { it.completions }.coerceAtLeast(1)
-        val learned = Stats.calibrationRows(calibration)
+        val learned = Stats.calibrationRows(calibration, log.completions)
+        val sessions = Stats.sessionsBySubject(log, settings.classMap, now, zone, days).map(StatsPage::session)
         return StatsView(
             periods = PERIODS.map { (key, value) -> PeriodChoice(key, StatsPage.PERIODS.first { it.first == value }.second, key == chosen.first) },
             heading = "The last $days days",
@@ -113,6 +120,9 @@ object StatsViews {
                 DayBar(if (day.date == date) "Today" else day.date.format(DAY), day.date == date, day.completions / most.toDouble(), StatsPage.day(day), StatsPage.quiet(day))
             },
             subjects = Stats.bySubject(log, settings.classMap, now, zone, days).map(StatsPage::subject),
+            sessions = sessions,
+            noSessions = StatsPage.NO_SESSIONS.takeIf { sessions.isEmpty() },
+            felix = Stats.felixByReason(messages, now, zone, days).map(StatsPage::felix),
             learned = learned.map { row ->
                 LearnedLine(row.line, row.forget?.takeIf { writable }?.let { key -> ChatButton("Forget", ForgetCalibration(key), confirm = StatsPage.FORGET_TITLE, detail = StatsPage.forgetDetail(row), yes = "Forget", no = "Keep") })
             },

@@ -352,6 +352,7 @@ class AppGraph private constructor(context: Context) : Owners {
         assess = { taskId, doneAt, answer -> learning.recordAssessment(taskId, doneAt, answer) },
         applyProposal = { messageId, proposalId -> conversation.applyProposal(messageId, proposalId) },
         byServer = sendsCommands,
+        calibration = { stores.learning.value.calibration },
     )
 
     /**
@@ -479,6 +480,7 @@ class AppGraph private constructor(context: Context) : Owners {
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
         byServer = sendsCommands,
+        noteWeek = { now -> looks.week(now) },
     )
 
     init {

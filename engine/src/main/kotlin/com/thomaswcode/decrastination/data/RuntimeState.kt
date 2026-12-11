@@ -57,7 +57,7 @@ data class RuntimeState(
 
 /**
  * What happened, for calibration and the stats (docs/spec/learning.md): completions, check-ins, the
- * weeks' records and their totals. Kept in `log.json`, trimmed to [KEEP_DAYS] days.
+ * weeks' records and their totals, and the focus sessions' minutes. Kept in `log.json`, trimmed to [KEEP_DAYS] days.
  */
 @Serializable
 data class ActivityLog(
@@ -66,8 +66,10 @@ data class ActivityLog(
     val reviews: List<WeeklyReview> = emptyList(),
     /** Each recorded week's totals (PL-10), kept [WEEKS_KEPT] weeks, past the [KEEP_DAYS] the rest is kept: Stats' longer periods read them. */
     val weeks: List<WeekRollup> = emptyList(),
+    /** Each focus session's minutes on its task (D-175), as the timer counted them: Stats' minutes by subject. */
+    val sessions: List<SessionRecord> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 5,
+    val version: Int = 6,
 ) {
     fun trimmed(now: Long): ActivityLog {
         val since = now - KEEP_DAYS * 24 * 3_600_000L
@@ -76,6 +78,7 @@ data class ActivityLog(
             checkIns = checkIns.filter { it.at >= since },
             reviews = reviews.filter { it.at >= since },
             weeks = weeks.sortedBy { it.week }.takeLast(WEEKS_KEPT),
+            sessions = sessions.filter { it.startedAt >= since },
             version = version,
         )
     }
@@ -92,6 +95,7 @@ data class ActivityLog(
             checkIns = checkIns - copied.checkIns.toSet(),
             reviews = reviews - copied.reviews.toSet(),
             weeks = weeks.filterNot { it.week in reviewed },
+            sessions = sessions - copied.sessions.toSet(),
             version = version,
         )
     }
@@ -103,6 +107,17 @@ data class ActivityLog(
         const val WEEKS_KEPT = 104
     }
 }
+
+/** A focus session's minutes on its task (D-175), as the timer counted them at its stop, its replacing or its task done. */
+@Serializable
+data class SessionRecord(
+    val taskId: String,
+    val title: String,
+    val kind: Kind,
+    val className: String? = null,
+    val startedAt: Long,
+    val minutes: Int,
+)
 
 @Serializable
 data class CompletionRecord(
