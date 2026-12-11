@@ -40,6 +40,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.core.About
+import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Duplicates
@@ -47,6 +48,7 @@ import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.StartBy
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.longFinished
 import com.thomaswcode.decrastination.data.SourceStatus
@@ -72,6 +74,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
+    val learning by graph.stores.learning.state.collectAsStateWithLifecycle()
     // The sections move with the clock as well as the data: deadlines pass, and midnight.
     val now by produceState(graph.clock.now()) {
         while (true) {
@@ -167,7 +170,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
                 item(key = key) { FoldingHeading(title, expanded, { toggle(key) }, summary = "${tasks.size}") }
                 if (expanded) itemsIndexed(tasks, key = { _, it -> it.id }) { index, task ->
                     Column {
-                        TaskTile(task, index, tasks.size, now, zone, byId) { sheetFor = task.id }
+                        TaskTile(task, index, tasks.size, now, zone, byId, learning.calibration) { sheetFor = task.id }
                         alike[task.id]?.firstOrNull()?.let { other -> SameLine(graph, task, other) }
                     }
                 }
@@ -178,14 +181,14 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
             if (notTasks.isNotEmpty()) {
                 val expanded = NOT_TASKS !in folded
                 item(key = NOT_TASKS) { FoldingHeading("Hidden, as you said", expanded, { toggle(NOT_TASKS) }, summary = "${notTasks.size}") }
-                if (expanded) itemsIndexed(notTasks, key = { _, it -> "not-" + it.id }) { index, task -> TaskTile(task, index, notTasks.size, now, zone, byId) { sheetFor = task.id } }
+                if (expanded) itemsIndexed(notTasks, key = { _, it -> "not-" + it.id }) { index, task -> TaskTile(task, index, notTasks.size, now, zone, byId, learning.calibration) { sheetFor = task.id } }
             }
             // Lately: a fortnight's, as before your own were kept for good; older ones are records alone (C-Q3).
             val finished = state.tasks.filter { !it.isOpen && !it.hidden && !it.longFinished(now) && (only == null || it.source.name == only) }.sortedByDescending { it.doneAt ?: it.lastSeenAt }
             if (finished.isNotEmpty()) {
                 val expanded = FINISHED !in folded
                 item(key = FINISHED) { FoldingHeading("Finished or missed lately", expanded, { toggle(FINISHED) }, summary = "${finished.size}") }
-                if (expanded) itemsIndexed(finished, key = { _, it -> "done-" + it.id }) { index, task -> TaskTile(task, index, finished.size, now, zone, byId) { sheetFor = task.id } }
+                if (expanded) itemsIndexed(finished, key = { _, it -> "done-" + it.id }) { index, task -> TaskTile(task, index, finished.size, now, zone, byId, learning.calibration) { sheetFor = task.id } }
             }
             val failing = Source.SYNCED.count { state.status(it).error != null }
             val expanded = SOURCES !in folded
@@ -266,7 +269,7 @@ private fun SourceTile(source: Source, status: SourceStatus, open: Int, now: Lon
 
 /** A task as a tile: its name and minutes, when it's due, its source and kind, and what's out of the ordinary as tags. */
 @Composable
-private fun TaskTile(task: TaskItem, index: Int, count: Int, now: Long, zone: ZoneId, byId: Map<String, TaskItem>, onClick: () -> Unit) {
+private fun TaskTile(task: TaskItem, index: Int, count: Int, now: Long, zone: ZoneId, byId: Map<String, TaskItem>, calibration: Calibration, onClick: () -> Unit) {
     // The deadline in force (a plan's gone by gives way to the real one behind it): only a real one gone by is late (PL-14).
     val due = task.deadlineAt(now) ?: task.dueAt
     val hard = task.hardAt(now)
@@ -299,6 +302,10 @@ private fun TaskTile(task: TaskItem, index: Int, count: Int, now: Long, zone: Zo
             color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 2.dp),
         )
+        // Its start-by day (D-173): advice, never a plan; none once it's overdue.
+        StartBy.day(task, calibration, now, zone)?.takeIf { !overdue && !task.hidden }?.let {
+            Text(Format.startBy(it, now, zone), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         Text(
             listOfNotNull(task.source.label, task.kind.label, task.className, task.extra[GmailThreads.EXTRA_FROM]).joinToString(" · "),
             style = MaterialTheme.typography.bodySmall,

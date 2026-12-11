@@ -33,8 +33,8 @@ class StoresTest {
     @Test
     fun `a store saves and loads its state`() = runTest {
         val file = File(dir, "settings.json")
-        JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)).update { it.copy(ankiTextbook = 2) }
-        assertEquals(2, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)).value.ankiTextbook)
+        JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS)).update { it.copy(ankiTextbook = 2) }
+        assertEquals(2, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS)).value.ankiTextbook)
         assertFalse(File(dir, "settings.json.tmp").exists())
     }
 
@@ -55,7 +55,7 @@ class StoresTest {
             }
         }
         val file = File(dir, "settings.json")
-        val store = JsonStore(file, paused, ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS))
+        val store = JsonStore(file, paused, ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS))
         pause.set(true)
         val saving = launch(Dispatchers.Default) { store.update { it.copy(felixName = "A saved name") } }
         check(entered.await(10, TimeUnit.SECONDS))
@@ -117,14 +117,14 @@ class StoresTest {
         // An app update that can no longer read one field (here, a list that isn't one) loses only it:
         // Teams' syncs stay off, the textbook stays 3.
         val file = File(dir, "settings.json").apply { writeText("""{"teamsAutoSync": false, "ankiTextbook": 3, "blockedApps": "not a list"}""") }
-        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), clock = { AT })
+        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS), clock = { AT })
         assertFalse(store.value.teamsAutoSync)
         assertEquals(3, store.value.ankiTextbook)
         assertEquals(Settings().blockedApps, store.value.blockedApps)
         assertTrue(store.problem!!.kept)
         // Kept, and written back once on record: still so at the next start, and nothing more to say.
         store.keepRecovered()
-        val again = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), clock = { AT + 1000 })
+        val again = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS), clock = { AT + 1000 })
         assertFalse(again.value.teamsAutoSync)
         assertNull(again.problem)
     }
@@ -132,10 +132,10 @@ class StoresTest {
     @Test
     fun `a file that can't be read at all starts from what's safer, where that's given`() {
         val file = File(dir, "settings.json").apply { writeText("garbage") }
-        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), unreadable = { Settings(teamsAutoSync = false) }, clock = { AT })
+        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS), unreadable = { Settings(teamsAutoSync = false) }, clock = { AT })
         assertFalse(store.value.teamsAutoSync)
         // A file that's simply not there yet is the default, as ever.
-        assertFalse(JsonStore(File(dir, "new.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), unreadable = { Settings(teamsAutoSync = false) }).value.teamsAutoSync.not())
+        assertFalse(JsonStore(File(dir, "new.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS), unreadable = { Settings(teamsAutoSync = false) }).value.teamsAutoSync.not())
     }
 
     @Test
@@ -163,7 +163,7 @@ class StoresTest {
     @Test
     fun `unknown keys from another version are ignored`() {
         val file = File(dir, "settings.json").apply { writeText("""{"ankiTextbook": 3, "fromTheFuture": true}""") }
-        assertEquals(3, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS)).value.ankiTextbook)
+        assertEquals(3, JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS)).value.ankiTextbook)
     }
 
     @Test
@@ -343,7 +343,7 @@ class StoresTest {
     fun `a file that can't be read at all, rather than decoded, isn't written over`() {
         // A directory where the file should be: reading it fails, as an I/O error would.
         val file = File(dir, "runtime.json").apply { mkdirs() }
-        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS), clock = { AT })
+        val store = JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS), clock = { AT })
         assertEquals(Settings(), store.value)
         assertTrue(file.isDirectory)
     }

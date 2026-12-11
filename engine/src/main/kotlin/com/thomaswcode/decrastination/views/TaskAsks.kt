@@ -38,6 +38,9 @@ data class TaskAsk(val kind: String, val at: Long? = null, val minutes: Int? = n
         const val HOME = "home"
         const val ANYWHERE = "anywhere"
         const val TIMER = "timer"
+
+        /** A task's start-by day (D-173): shown, never given. */
+        const val START_BY = "startBy"
     }
 }
 

@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.core.About
+import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Ids
@@ -13,8 +14,10 @@ import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.StartBy
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.left
 import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
@@ -32,6 +35,7 @@ import com.thomaswcode.decrastination.ui.ownChange
 import com.thomaswcode.decrastination.ui.stepLine
 import com.thomaswcode.decrastination.ui.timerText
 import java.time.Instant
+import kotlin.math.roundToInt
 import java.time.ZoneId
 import kotlinx.serialization.Serializable
 
@@ -103,7 +107,7 @@ data class OwnTaskEdit(val sourceId: String, val task: OwnTask)
 
 object TaskViews {
     /** [task]'s sheet at [now], with what's in use on it. [writable]: the server applies commands, so it can be changed here. */
-    fun of(task: TaskItem, byId: Map<String, TaskItem>, settings: Settings, applied: List<Instruction>, notes: List<Note>, now: Long, zone: ZoneId, writable: Boolean, timer: TaskTimer? = null): TaskView {
+    fun of(task: TaskItem, byId: Map<String, TaskItem>, settings: Settings, applied: List<Instruction>, notes: List<Note>, now: Long, zone: ZoneId, writable: Boolean, timer: TaskTimer? = null, calibration: Calibration = Calibration()): TaskView {
         val own = task.source == Source.Own
         val changeable = writable && task.isOpen && !task.derived
         val about = About(taskId = task.id, taskTitle = task.title)
@@ -132,7 +136,7 @@ object TaskViews {
             overdue = tile.overdue,
             own = own,
             tags = tile.tags,
-            fields = fields(task, applied, changeable, now, zone),
+            fields = fields(task, applied, changeable, now, zone, calibration),
             steps = task.subSteps.mapIndexed { index, step ->
                 val timed = writable && task.isOpen && !task.hidden && !step.done
                 StepLine(
@@ -156,12 +160,26 @@ object TaskViews {
 
     private fun home(task: TaskItem) = OwnTaskRules.draftOf(task).where == "home"
 
+    /** [task]'s start-by day (D-173) as its sheet shows it, with what it comes from; none where it has none, or it's overdue. */
+    fun startBy(task: TaskItem, calibration: Calibration, now: Long, zone: ZoneId): TaskField? {
+        val day = StartBy.day(task, calibration, now, zone) ?: return null
+        if (task.hardAt(now) && (task.deadlineAt(now) ?: return null) < now) return null
+        val left = task.left(calibration.multiplierFor(task), calibration.stepMultiplierFor(task)).roundToInt()
+        val gone = day < Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return TaskField(
+            TaskAsk.START_BY,
+            "Start by",
+            Format.day(day, now, zone).replaceFirstChar(Char::uppercase) + if (gone) ", gone by" else "",
+            note = "${Format.minutes(left)} left at your pace, at an hour a day",
+        )
+    }
+
     /** Stop for the [timer] running on it, with its time; else Start, on step [step], or on the task where that's null. */
     private fun timerAction(timer: TaskTimer?, step: Int?, now: Long) =
         if (timer != null) TaskAction("Stop (${timerText(timer, now).removePrefix("Timer: ")})", StopTimer) else TaskAction("Start", ask = TaskAsk(TaskAsk.TIMER, step = step))
 
     /** Its values as the sheet has them: an event by its time; the rest by when it's due, how long it takes and when it can start. */
-    private fun fields(task: TaskItem, applied: List<Instruction>, changeable: Boolean, now: Long, zone: ZoneId): List<TaskField> {
+    private fun fields(task: TaskItem, applied: List<Instruction>, changeable: Boolean, now: Long, zone: ZoneId, calibration: Calibration): List<TaskField> {
         val own = task.source == Source.Own
         if (task.kind == Kind.Event) return listOf(TaskField(TaskAsk.DUE, "When", task.dueAt?.let { Format.at(it, now, zone) } ?: "No time", changes = own && changeable))
         fun quick(type: ChangeType) = !own && changeable && InstructionRules.quickInForce(applied, task.id, type)
@@ -191,6 +209,7 @@ object TaskViews {
                     else -> null
                 },
             ),
+        ) + listOfNotNull(startBy(task, calibration, now, zone)) + listOf(
             TaskField(
                 TaskAsk.MINUTES,
                 "Takes",

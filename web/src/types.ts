@@ -19,6 +19,8 @@ export interface TaskTile {
   source: string;
   line: string;
   tags: string[];
+  /** Its start-by day: "Start by Thu", or "Start-by day was Tue". */
+  startBy?: string | null;
   sameAs?: string | null;
   same?: Action | null;
   different?: Action | null;

@@ -48,6 +48,7 @@ function Task({ task, open }: { task: TaskTile; open: Open }) {
       </button>
       <span className="minutes">{task.minutes}</span>
       <span className={task.overdue ? "due overdue" : "due"}>{task.due}</span>
+      {task.startBy ? <span className="start-by">{task.startBy}</span> : null}
       <span className="line" data-testid="task-line">
         {task.line}
       </span>

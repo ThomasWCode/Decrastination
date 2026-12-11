@@ -605,7 +605,7 @@ class ServerGraph(
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
     }
 
-    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos)
+    fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration)
 
     /** Whether a photo can be read into tasks here: tasks can be saved, Claude's on, and its key's on the box. */
     private val readsPhotos: Boolean get() = mode == COMMANDS && stores.settings.value.aiEnabled && claudeKey != null
@@ -787,7 +787,7 @@ class ServerGraph(
     fun task(id: String): TaskView? {
         val state = stores.tasks.value
         val task = state.tasks.firstOrNull { it.id == id } ?: return null
-        return TaskViews.of(task, state.tasks.associateBy { it.id }, stores.settings.value, stores.instructions.value.applied, stores.felix.value.notes, clock.now(), clock.zone(), writable = mode == COMMANDS, timer = stores.session.value.timer)
+        return TaskViews.of(task, state.tasks.associateBy { it.id }, stores.settings.value, stores.instructions.value.applied, stores.felix.value.notes, clock.now(), clock.zone(), writable = mode == COMMANDS, timer = stores.session.value.timer, calibration = stores.learning.value.calibration)
     }
 
     /**

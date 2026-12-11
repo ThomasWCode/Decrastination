@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.views
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.By
+import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Mine
 import com.thomaswcode.decrastination.core.SetBy
@@ -43,6 +44,21 @@ class WorkViewTest {
         assertEquals(tile.sameAs, mirroring.sameAs, "it's still said")
         assertNull(mirroring.same)
         assertNull(mirroring.different)
+    }
+
+    @Test
+    fun `a dated task says its start-by day, at your pace, and none once it's overdue`() {
+        // Monday 12 Oct: 30 minutes due Friday start by Thursday; 3 hours by Tuesday; twice as slow, by Monday, today.
+        val page = view(task("friday", "2026-10-16T12:00"), task("long", "2026-10-16T12:00").copy(sourceEffortMin = 180), task("late", "2026-10-11T12:00"), task("none", null))
+        val tiles = page.byDue.flatMap { it.tasks }.associateBy { it.title }
+        assertEquals("Start by Thu", tiles.getValue("friday").startBy)
+        assertEquals("Start by tomorrow", tiles.getValue("long").startBy)
+        assertNull(tiles.getValue("late").startBy)
+        assertNull(tiles.getValue("none").startBy)
+        val slow = WorkViews.of(TaskState(listOf(task("long", "2026-10-16T12:00").copy(sourceEffortMin = 120))), Settings(), now, LONDON, null, calibration = Calibration(multipliers = mapOf("Homework|" to 2.0)))
+        assertEquals("Start today", slow.byDue.single().tasks.single().startBy)
+        val gone = WorkViews.of(TaskState(listOf(task("long", "2026-10-13T12:00").copy(sourceEffortMin = 180))), Settings(), now, LONDON, null)
+        assertEquals("Start-by day was Sat", gone.byDue.single().tasks.single().startBy)
     }
 
     @Test
