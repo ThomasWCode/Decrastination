@@ -190,6 +190,9 @@ class FelixTest {
         fun said(kind: MessageKind, from: Speaker = Speaker.Felix, byApp: Boolean = false) = ChatMessage("m", from, "a\nb", now, kind = kind, byApp = byApp)
         assertEquals(listOf("a", "b"), FelixAnswers.texts(said(MessageKind.Question)))
         assertEquals(listOf("a", "b"), FelixAnswers.texts(said(MessageKind.Morning)))
+        assertEquals(listOf("a", "b"), FelixAnswers.texts(said(MessageKind.Week)))
+        // His note on the week in the app's words keeps its lines in one (D-176).
+        assertEquals(listOf("a\nb"), FelixAnswers.texts(said(MessageKind.Week, byApp = true)))
         assertEquals(listOf("a\nb"), FelixAnswers.texts(said(MessageKind.Chat)))
         assertEquals(listOf("a\nb"), FelixAnswers.texts(said(MessageKind.Reminder, byApp = true)))
         assertEquals(listOf("a\nb"), FelixAnswers.texts(said(MessageKind.Chat, from = Speaker.You)))
