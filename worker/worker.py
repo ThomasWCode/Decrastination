@@ -10,7 +10,7 @@ job is running, so the lid isn't closed on it.
     python worker/worker.py once                                 one poll, and its job if there is one: for a check
     python worker/worker.py status                               what's paired, and whether the server answers
     python worker/worker.py selftest                             one small job run here, never sent: is Claude Code usable?
-    python worker/worker.py autostart | no-autostart             started at sign-in (Task Scheduler), or not
+    python worker/worker.py autostart | no-autostart             started at sign-in (this account's Run key), or not
 
 Needs Python 3.10+, Claude Code signed in (`claude`, then /login) and, for the tray icon, `pip install pystray pillow`; without
 those two it runs with no icon. The school's mail also needs the Claude in Chrome extension and Outlook signed in in Chrome.
@@ -42,6 +42,10 @@ POLL_SECONDS = 60
 
 RETRY_SECONDS = 20
 """How soon it asks again after the server couldn't be reached."""
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "DecrastinationWorker"
+"""Where Windows keeps what an account starts at its sign-in, and the worker's name there."""
 
 NO_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 """Left out of Claude Code's environment: with one set it would bill the API's key, not use the subscription."""
@@ -490,15 +494,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.command in ("autostart", "no-autostart"):
         if os.name != "nt":
             sys.exit("Windows only.")
-        task = "Decrastination Worker"
-        if args.command == "autostart":
-            python = Path(sys.executable).with_name("pythonw.exe")
-            action = f'"{python if python.is_file() else sys.executable}" "{Path(__file__).resolve()}" run'
-            done = subprocess.run(["schtasks", "/Create", "/F", "/SC", "ONLOGON", "/RL", "LIMITED", "/TN", task, "/TR", action], capture_output=True, text=True)
-        else:
-            done = subprocess.run(["schtasks", "/Delete", "/F", "/TN", task], capture_output=True, text=True)
-        print((done.stdout or done.stderr).strip())
-        return done.returncode
+        import winreg
+
+        # This account's own Run key: started at its sign-in, with no administrator's rights asked (a sign-in task needs them).
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if args.command == "autostart":
+                python = Path(sys.executable).with_name("pythonw.exe")
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, f'"{python if python.is_file() else sys.executable}" "{Path(__file__).resolve()}" run')
+                print("The worker starts when you sign in to Windows.")
+            else:
+                try:
+                    winreg.DeleteValue(key, RUN_NAME)
+                except FileNotFoundError:
+                    pass
+                print("The worker no longer starts by itself.")
+        return 0
 
     server, config = paired()
     if args.command == "once":

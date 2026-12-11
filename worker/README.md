@@ -36,7 +36,7 @@ pythonw worker/worker.py run          the loop, with the tray icon and no consol
 python worker/worker.py status        what it's paired with, and whether the server answers
 python worker/worker.py once          one poll, and its job if there is one
 python worker/worker.py selftest      one small job run here and sent nowhere: is Claude Code usable?
-python worker/worker.py autostart     start it at sign-in (a Task Scheduler task)
+python worker/worker.py autostart     start it at sign-in (this account's Run key, no administrator needed)
 python worker/worker.py no-autostart  take that away
 ```
 
