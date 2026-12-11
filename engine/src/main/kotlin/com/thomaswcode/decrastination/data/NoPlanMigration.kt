@@ -88,7 +88,7 @@ object NoPlanMigration {
 
     /**
      * outbox.json from version 1: a command no build has now let go, as the server's own run of it would find no owner; one that
-     * makes a change of a type gone, likewise; the timer's Start no longer on a piece; a settings change without the settings gone.
+     * makes a change of a type gone, or takes one back, likewise; the timer's Start no longer on a piece; a settings change without the settings gone.
      */
     val OUTBOX = Migration(1) { obj ->
         val commands = obj["commands"] as? JsonArray ?: return@Migration obj
@@ -102,6 +102,7 @@ object NoPlanMigration {
         val kept = when (type) {
             "StartTimer" -> action - "key"
             "AddOwnChange" -> if ((action["change"] as? JsonObject)?.string("type") in CHANGES_GONE) return null else action.mapField("change") { change(it as JsonObject) }
+            "TakeBackQuick" -> if (action.string("kind") in CHANGES_GONE) return null else action
             "ChangeSettings" -> (action["fields"] as? JsonObject)?.let { fields -> fields.minus(SETTINGS_GONE).takeIf { it.isNotEmpty() }?.let { JsonObject(action + ("fields" to it)) } ?: return null } ?: action
             else -> action
         }

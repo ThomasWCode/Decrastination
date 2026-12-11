@@ -73,6 +73,12 @@ class Focus(
      * any task whose steps can be ([tickable]). Marked as ticked by hand. Says whether it was ticked.
      */
     suspend fun tickBlock(taskId: String, index: Int, title: String): Boolean {
+        // The timer still running on that step stopped first, its minutes counted, so the tick keeps them as the step's own
+        // rather than leaving them to be counted again as untimed work.
+        val step = tasks.value.tasks.firstOrNull { it.id == taskId && tickable(it) && it.isOpen }?.subSteps?.getOrNull(index)
+        if (step != null && !step.done && step.title == title) {
+            session.value.timer?.takeIf { it.running && it.taskId == taskId && it.stepIndex == index && it.step == title }?.let { stopTimer() }
+        }
         var ticked = false
         tasks.update { state ->
             state.copy(

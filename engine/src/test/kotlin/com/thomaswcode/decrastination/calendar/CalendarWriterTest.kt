@@ -76,7 +76,7 @@ class CalendarWriterTest {
         writer.clearOldCalendars()
         assertEquals(listOf(7L), versions.value.calendarsToClear)
         assertEquals(3, calendar.events.size)
-        // Allowed: the app's event and its copy go, not yours; the fingerprints stay for a copy that comes back later.
+        // Allowed: the app's event and its copy go, not yours; the fingerprints stay.
         calendar.writable = true
         writer.clearOldCalendars()
         assertEquals(emptyList(), versions.value.calendarsToClear)
@@ -86,7 +86,7 @@ class CalendarWriterTest {
     }
 
     @Test
-    fun `a copy brought back after the calendar was cleared goes at its next change`() = runBlocking {
+    fun `a calendar put on the list again has a copy brought back since taken out at its next change`() = runBlocking {
         versions.update { it.copy(written = listOf(AppEvents.version(7, event.title, event.start, event.end)), calendarsToClear = listOf(7)) }
         writer.watchCalendar()
         writer.start()

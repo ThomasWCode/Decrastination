@@ -201,6 +201,8 @@ class FocusTest {
         focus.tickBlock("teams:sheet", 0, "Q1-5")
         assertNull(focus.timer)
         assertEquals(15, stored("teams:sheet").workedMin)
+        // Counted before the tick, so the step keeps them as its own, not counted again as untimed work.
+        assertEquals(15, stored("teams:sheet").subSteps[0].timedMin)
         focus.startTimer("teams:essay", null)
         val done = stored("teams:essay").copy(status = Status.Done, doneAt = clock.time)
         tasks.update { it.copy(tasks = it.tasks.map { t -> if (t.id == done.id) done else t }) }

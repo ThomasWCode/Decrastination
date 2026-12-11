@@ -65,5 +65,5 @@ A calendar's sync, run while the app changed an event it was still sending, can 
 - a title and times the app wrote to that calendar, as a fingerprint (`AppEvents.version`: the calendar's id, title, start and end, hashed).
 
 The fingerprints are kept in `calendar.json` (`CalendarState.written`), the last 2,000 the app wrote (`AppEvents.MAX_VERSIONS`).
-They stay once a calendar's cleared, as a copy can come back later.
+They stay once a calendar's cleared, but copies are looked for only while it's still to clear: a copy a sync brought back after that is left.
 An event of yours is deleted only if it has both the app's words and the very title and times of an earlier write to that calendar.

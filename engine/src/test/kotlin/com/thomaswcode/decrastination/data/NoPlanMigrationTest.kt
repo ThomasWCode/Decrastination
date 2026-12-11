@@ -164,10 +164,12 @@ class NoPlanMigrationTest {
                 {"id":"c4","action":{"type":"AddOwnChange","id":"i","text":"t","change":{"type":"DueBy","taskId":"teams:a","time":5,"weekday":null}}},
                 {"id":"c5","action":{"type":"ChangeSettings","fields":{"boxMin":30}}},
                 {"id":"c6","action":{"type":"ChangeSettings","fields":{"boxMin":30,"felixName":"Fe"}}},
-                {"id":"c7","action":{"type":"SendMessage","text":"hi"}}]}""",
+                {"id":"c7","action":{"type":"SendMessage","text":"hi"}},
+                {"id":"c8","action":{"type":"TakeBackQuick","taskId":"teams:a","kind":"AtTime"}},
+                {"id":"c9","action":{"type":"TakeBackQuick","taskId":"teams:a","kind":"Minutes"}}]}""",
         )
         val commands = outbox.getValue("commands").jsonArray.map { it.jsonObject }
-        assertEquals(listOf("c2", "c4", "c6", "c7"), commands.map { it.getValue("id").jsonPrimitive.content })
+        assertEquals(listOf("c2", "c4", "c6", "c7", "c9"), commands.map { it.getValue("id").jsonPrimitive.content })
         assertFalse("key" in commands[0].getValue("action").jsonObject)
         assertEquals(json("""{"type":"DueBy","taskId":"teams:a","time":5}"""), commands[1].getValue("action").jsonObject["change"])
         assertEquals(json("""{"felixName":"Fe"}"""), commands[2].getValue("action").jsonObject["fields"])

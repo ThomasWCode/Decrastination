@@ -36,7 +36,7 @@ class CalendarWriter(
     /**
      * The app's events taken out of each calendar still to clear, with the copies of them a sync brought back, each calendar
      * kept on the list till that's done (no permission, or a failure, tries again at the next start or change). The
-     * fingerprints stay, as a copy can come back later.
+     * fingerprints stay (D-43), though once a calendar's let go nothing looks there for a copy again.
      */
     suspend fun clearOldCalendars() = clearing.withLock {
         val waiting = calendar.value.calendarsToClear

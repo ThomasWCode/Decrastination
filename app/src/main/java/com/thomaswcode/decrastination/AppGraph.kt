@@ -42,6 +42,7 @@ import com.thomaswcode.decrastination.felix.AndroidFelixPorts
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixNotifications
 import com.thomaswcode.decrastination.felix.FelixRules
+import com.thomaswcode.decrastination.felix.FelixWorker
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.learn.Assessment
@@ -564,6 +565,12 @@ class AppGraph private constructor(context: Context) : Owners {
         // What follows a change, from now on, and once now: your reminders gone by while the app wasn't running (the phone off)
         // sent, marked late, and their alarm set ([changes]).
         changes.start()
+        // Felix's look (LR-03) at this start, and as a question of his or a "how did it go" is queued or let go: his look sets
+        // his alarm for them, which neither the focus service's tick (it may be off) nor anything else would otherwise do. Not
+        // where the server writes his looks (D-142).
+        scope.launch {
+            chat.state.map { it.felix.questions to it.felix.assessLater }.distinctUntilChanged().collect { if (!sendsCommands()) FelixWorker.enqueue(app) }
+        }
         // A day off added or taken away: the briefing's next time with it, as a day off has the weekends' (D-74).
         scope.launch { school.state.drop(1).collect { runCatching { DailyAlarms.schedule(app) }.onFailure { e -> Log.w(TAG, "Setting the daily alarms failed", e) } } }
         // The files older shapes came from, a week after their migration, at a start that's got this far.

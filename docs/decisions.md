@@ -50,7 +50,7 @@ How the app works in detail is in [spec/](spec/); how the work is done is in [de
 ## The calendar
 
 - **D-42. The app's events go to a calendar you made in Google Calendar** (one the app makes itself wouldn't sync). It writes none there now (D-170); what earlier releases wrote is removed by D-43.
-- **D-43. The app never deletes an event of yours that it can tell from its own** (3.1.1–3.1.2, 17 Oct; 7.0.0, 10 Dec). A copy the calendar's sync makes of one of its events is deleted only when it matches a version the app itself wrote earlier (fingerprints in `calendar.json`, kept once its own events are removed, as a copy can come back later). The limit: one you make later as an exact copy of an earlier slot can't be told from a sync's copy. Applies: `calendar/AppEvents.kt` (`isCopy`), `calendar/CalendarWriter.kt` (`clearOldCalendars`).
+- **D-43. The app never deletes an event of yours that it can tell from its own** (3.1.1–3.1.2, 17 Oct; 7.0.0, 10 Dec). A copy the calendar's sync makes of one of its events is deleted only when it matches a version the app itself wrote earlier (fingerprints in `calendar.json`, kept once its own events are removed; copies are looked for only till a calendar's cleared). The limit: one you make later as an exact copy of an earlier slot can't be told from a sync's copy. Applies: `calendar/AppEvents.kt` (`isCopy`), `calendar/CalendarWriter.kt` (`clearOldCalendars`).
 - **D-44. Calendar events count as busy time, judged one by one**: the app asks when it can't tell, and one answer covers every event of that name (Q7). Until you answer, an event asked about takes all its time (17 Oct). Applies: `learn/EventJudge.kt`.
 
 ## Blocking
