@@ -2,7 +2,7 @@
 <!--
   Events from every app: which app is in front is the whole point. Window-state and windows changes
   say an app has come to the front (the latter about 0.4 s sooner, as measured on the phone); content changes are
-  read only in Chrome and Brave (the address bar, in a focus session); clicks come but aren't read. Interactive windows are
+  read only in Chrome and Brave (the address bar, in a focus session) and in WhatsApp (the chat open, D-180); clicks come but aren't read. Interactive windows are
   needed to see split-screen and picture-in-picture windows.
 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"

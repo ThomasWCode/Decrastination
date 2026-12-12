@@ -382,7 +382,7 @@ private val PAGES = listOf(
     Page(BLOCKING, "Blocking", "The apps, sites and browsers that are blocked"),
     Page(FELIX, "Felix", "His name, when he asks, and what he remembers"),
     Page(CLAUDE, "Claude", "Its key, its cap, how hard it thinks, and this month's cost"),
-    Page(SOURCES, "Sources", "Teams, Power Planner, AnkiDroid and Gmail"),
+    Page(SOURCES, "Sources", "Teams, Power Planner, AnkiDroid, Gmail and WhatsApp"),
     Page(CALENDAR, "Calendar", "The calendars read, and the one the app's events go in"),
     Page(NOTIFICATIONS, "Notifications", "The morning briefing and Sunday's check-in"),
     Page(WEBSITE, "The website", "This phone paired with it, and when it last sent"),
@@ -591,7 +591,7 @@ private fun ResetPage(graph: AppGraph) {
     var asking by remember { mutableStateOf<Reset?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     Column {
-        Note("A copy of everything the app keeps is saved to Documents/Decrastination before each, to import from Backup.")
+        Note("A copy of everything the app keeps but WhatsApp's messages is saved to Documents/Decrastination before each, to import from Backup.")
         Reset.entries.forEach { r ->
             // The page's margin, as its note has (start only: the button's own padding is its end's).
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

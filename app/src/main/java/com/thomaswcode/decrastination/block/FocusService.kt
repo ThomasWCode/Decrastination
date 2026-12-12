@@ -21,6 +21,8 @@ import androidx.core.content.ContextCompat
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.core.Blocklist
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.messages.PhoneWhatsApp
+import com.thomaswcode.decrastination.messages.WhatsAppScreen
 import com.thomaswcode.decrastination.sync.Sync
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -47,13 +49,16 @@ import kotlinx.coroutines.launch
  * - **Picture-in-picture and split screen**: a blocked app floating is brought back and covered; one beside another app has
  *   both left and is covered.
  *
- * It also offers the automatic Teams syncs (with their banner), counts time in AnkiDroid (NF-03), and looks for Felix every
- * half minute. Nothing is blocked outside a session (D-171).
+ * It also offers the automatic Teams syncs (with their banner), counts time in AnkiDroid (NF-03), reads the chat open in WhatsApp
+ * (D-180, [WhatsAppScreen]), and looks for Felix every half minute. Nothing is blocked outside a session (D-171).
  */
 class FocusService : AccessibilityService() {
 
     private lateinit var graph: AppGraph
     private lateinit var banner: CountdownBanner
+
+    /** The chat open in WhatsApp, read as it changes (D-180). Made as the service connects. */
+    private var whatsApp: WhatsAppScreen? = null
     /**
      * The work of one connection. A failure in one piece of it is logged, never allowed to bring
      * the service down. Cancelled when the connection ends; a new one starts its own.
@@ -129,6 +134,7 @@ class FocusService : AccessibilityService() {
         active = true
         if (!scope.isActive) scope = newScope()
         banner = CountdownBanner(this)
+        whatsApp = WhatsAppScreen(this, scope) { graph.messages.heard(it) }
         ContextCompat.registerReceiver(
             this,
             screenReceiver,
@@ -184,6 +190,7 @@ class FocusService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 val pkg = event.packageName?.toString() ?: return
                 if (graph.focus.isCheckedBrowser(pkg)) checkAddressLater(pkg)
+                if (pkg == PhoneWhatsApp.WHATSAPP && graph.messages.state.value.reading) whatsApp?.changed()
             }
             else -> Unit
         }

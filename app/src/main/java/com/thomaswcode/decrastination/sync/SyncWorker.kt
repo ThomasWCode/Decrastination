@@ -44,6 +44,8 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
         )
         // With the network this job holds, what's changed to the server.
         graph.replica.upload()
+        // And WhatsApp's messages, the night's backup read where there's a new one (D-180).
+        graph.messages.step()
         return Result.success()
     }
 

@@ -161,9 +161,9 @@ class ArchitectureTest {
 
     private companion object {
         /** An update of a store, by the name every file holds it by: `tasks.update {`, `graph.stores.model.update(`. */
-        val UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|runtime|session|model|anki|learning|log|instructions|chat|school|memory|felix|calendar|sync|outbox|writes|needs)\.update\s*[({]""")
+        val UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|runtime|session|model|anki|learning|log|instructions|chat|school|memory|felix|calendar|sync|outbox|writes|needs|messages)\.update\s*[({]""")
 
-        /** An update of a store the server holds too: [UPDATE] but for the phone's own (its runtime, calendar, sync and outbox). */
+        /** An update of a store the server holds too: [UPDATE] but for the phone's own (its runtime, calendar, sync, outbox and messages). */
         val HELD_UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|session|model|anki|learning|log|instructions|chat|school|memory|felix|writes|needs)\.update\s*[({]""")
 
         /** An owner's change that has an action (D-140): made through the commands, not called. */
@@ -222,6 +222,7 @@ class ArchitectureTest {
             "outbox" to setOf("sync/protocol/Command.kt", "sync/Replica.kt"),
             "writes" to setOf("sync/GmailFinishes.kt"),
             "needs" to setOf("needs/Needs.kt"),
+            "messages" to setOf("messages/Messages.kt"),
         )
     }
 }

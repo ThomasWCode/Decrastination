@@ -176,6 +176,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
                 SetupPage.gmail(state.status(Source.Gmail), Secret.GmailAppPassword in secrets, graph.settings.value.gmailFinishes, GmailWrites.givenUp(graph.gmailFinishes.value)),
                 action = "Enter" to { editing = Credential.Gmail },
             )
+            MessagesSection(graph, activity)
         }
         if (SetupPart.Claude in parts) Group("Claude") {
             val usage = model.aiUsage.forMonth(AiUsage.monthOf(graph.clock.now(), graph.clock.zone()))

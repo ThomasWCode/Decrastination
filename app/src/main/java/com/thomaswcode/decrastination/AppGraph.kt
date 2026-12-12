@@ -52,6 +52,9 @@ import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
 import com.thomaswcode.decrastination.learn.Learning
+import com.thomaswcode.decrastination.messages.Messages
+import com.thomaswcode.decrastination.messages.MessagesWire
+import com.thomaswcode.decrastination.messages.PhoneWhatsApp
 import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.notify.AndroidTray
@@ -453,6 +456,16 @@ class AppGraph private constructor(context: Context) : Owners {
         chatPhoto = { hash -> photos.chatPhoto(hash) },
     ) { fresh -> outbox.heard(clock.now(), fresh) }
 
+    /** What this phone has of WhatsApp: its backups, their key, your contacts. */
+    val whatsApp = PhoneWhatsApp(app, secrets)
+
+    /** WhatsApp read (D-180): what its notifications and its screen say, and its nightly backup, sent to the server, which keeps them. */
+    val messages = Messages(
+        stores.messages, clock,
+        MessagesWire(UrlConnectionHttp(), server = { stores.sync.value.server }, token = { secrets[Secret.DeviceToken] }),
+        whatsApp,
+    )
+
     /** The tasks' readings ([Readings]): by Claude while it can be asked, by the rules otherwise; one read again on asking. */
     val readings: Readings = Readings(
         tasks, stores.model, clock, scope, gateway,
@@ -779,6 +792,7 @@ class AppGraph private constructor(context: Context) : Owners {
             schedule = { DailyAlarms.schedule(app) },
             reread = { sync.refreshCalendar() },
             cancelFelix = { FelixNotifications.cancel(app) },
+            clearMessages = { messages.clear() },
         )
     }
 
