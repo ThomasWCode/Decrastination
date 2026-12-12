@@ -199,7 +199,7 @@ class MessagesTest {
     @Test
     fun `one heard by the chat's name and again by its tag is one once a backup names the chat, and is sent once`() = runBlocking<Unit> {
         // Two chats of one name in the first backup, told apart only by a notification's tag, till the second has one of them.
-        val other = "333-444@g.us"
+        val other = "3@g.us"
         val twins = mapOf(group to "The netball group", other to "The netball group")
         folder = mapOf(file("msgstore.db.crypt15", night, MadeUpBackup.whole(rows + Row(5, other, "x", night - 60_000, "Elsewhere", sender = sender), twins)))
         messages.step()
