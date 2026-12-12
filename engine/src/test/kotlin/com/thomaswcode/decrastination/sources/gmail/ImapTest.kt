@@ -190,7 +190,7 @@ class ImapTest {
         val listed = StarredConversations.list(script.client, listOf(storedConversation(5, 9)))
         assertEquals(listOf(listOf(5L, 9L)), listed.conversations.map { it.uids })
         assertEquals(
-            listOf("d1 LIST \"\" \"*\"", "d2 EXAMINE \"[Gmail]/All Mail\"", "d3 UID SEARCH FLAGGED", "d4 UID SEARCH NOT DRAFT X-GM-THRID 100"),
+            listOf("d1 LIST \"\" \"*\"", "d2 EXAMINE \"[Gmail]/All Mail\"", "d3 UID SEARCH FLAGGED", "d4 UID SEARCH NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" X-GM-THRID 100"),
             script.commands,
         )
     }

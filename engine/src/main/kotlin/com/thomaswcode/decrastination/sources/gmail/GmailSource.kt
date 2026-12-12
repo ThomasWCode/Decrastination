@@ -106,7 +106,7 @@ object StarredConversations {
         val starred = if (box.exists == 0) emptyList() else imap.uidSearch("FLAGGED")
         describe(starred.filter { it !in knownUids })
         val threads = starred.mapNotNull { knownUids[it]?.sourceId ?: envelopes[it]?.threadId }.distinct()
-        val uids = threads.chunked(THREADS_PER_SEARCH).flatMap { imap.uidSearch("NOT DRAFT " + GmailThreads.anyThread(it)) }.distinct().sorted()
+        val uids = threads.chunked(THREADS_PER_SEARCH).flatMap { imap.uidSearch(GmailThreads.messagesOf(it)) }.distinct().sorted()
         describe(uids.filter { it !in knownUids && it !in envelopes })
         val byThread = uids.groupBy { knownUids[it]?.sourceId ?: envelopes.getValue(it).threadId }
         val stored = GmailThreads.knownBodies(known)

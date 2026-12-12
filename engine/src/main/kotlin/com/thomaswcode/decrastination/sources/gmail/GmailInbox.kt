@@ -128,10 +128,13 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         return known.copy(automated = automated, text = text(imap, uids, ask.zone))
     }
 
-    override suspend fun conversation(threadId: String, zone: ZoneId): String? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap ->
+    override suspend fun conversation(threadId: String, zone: ZoneId): String? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap -> conversation(imap, threadId, zone) }
+
+    /** The conversation over a connection signed in already: apart, for the tests' scripted server. A draft in it is no message of it. */
+    internal fun conversation(imap: ImapClient, threadId: String, zone: ZoneId): String? {
         imap.examine(StarredConversations.allMail(imap.list()))
-        val uids = imap.uidSearch("NOT DRAFT " + GmailThreads.anyThread(listOf(threadId))).sorted()
-        if (uids.isEmpty()) null else text(imap, uids, zone, MAX_MESSAGES_DRAFT)
+        val uids = imap.uidSearch(GmailThreads.messagesOf(listOf(threadId))).sorted()
+        return if (uids.isEmpty()) null else text(imap, uids, zone, MAX_MESSAGES_DRAFT)
     }
 
     /** The text of a conversation's newest [max] messages among [uids] (oldest first), each cut to what a reading needs of it; null where one's gone. */

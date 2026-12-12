@@ -235,7 +235,16 @@ object GmailThreads {
         return if (threadIds.size == 1) key else "OR $key ${anyThread(threadIds.drop(1))}"
     }
 
-    private val HEADER_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.UK)
+    /**
+     * The search for every message of [threadIds]' conversations but their drafts. A draft is told by Gmail's label: in All Mail
+     * it carries no `\Draft` flag, so `NOT DRAFT` alone lists it as a message of its conversation.
+     */
+    fun messagesOf(threadIds: List<String>): String = "NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" ${anyThread(threadIds)}"
+
+    /** Whether one FETCH response is a draft's, by Gmail's label. */
+    fun draft(attributes: Map<String, ImapValue>): Boolean = attributes["X-GM-LABELS"]?.list.orEmpty().any { it.string.equals("\\Draft", ignoreCase = true) }
+
+    private val HEADER_TIME =DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.UK)
 
     /**
      * A conversation's text, from each of its messages' ([messages], with their texts): one

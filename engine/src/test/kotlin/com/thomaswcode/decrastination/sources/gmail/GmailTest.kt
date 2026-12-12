@@ -400,6 +400,10 @@ class GmailTest {
         assertEquals("X-GM-THRID 1", GmailThreads.anyThread(listOf("1")))
         assertEquals("OR X-GM-THRID 1 OR X-GM-THRID 2 X-GM-THRID 3", GmailThreads.anyThread(listOf("1", "2", "3")))
         assertFailsWith<IllegalArgumentException> { GmailThreads.anyThread(listOf("1 OR ALL")) }
+        // Their messages, drafts aside: by Gmail's label, as a draft in All Mail carries no flag.
+        assertEquals("NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" X-GM-THRID 1", GmailThreads.messagesOf(listOf("1")))
+        assertEquals("NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" OR X-GM-THRID 1 X-GM-THRID 2", GmailThreads.messagesOf(listOf("1", "2")))
+        assertFailsWith<IllegalArgumentException> { GmailThreads.messagesOf(emptyList()) }
     }
 
     @Test

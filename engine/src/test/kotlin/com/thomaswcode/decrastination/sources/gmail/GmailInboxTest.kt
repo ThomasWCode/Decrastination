@@ -64,7 +64,7 @@ class GmailInboxTest {
         * 2 FETCH (UID 2 INTERNALDATE "10-Dec-2026 10:00:00 +0000" X-GM-MSGID 102 X-GM-THRID 100 X-GM-LABELS ("\\Sent") FLAGS (\Seen))
         * 3 FETCH (UID 3 INTERNALDATE "08-Dec-2026 09:00:00 +0000" X-GM-MSGID 201 X-GM-THRID 200 X-GM-LABELS ("\\Inbox" "\\Starred") FLAGS (\Flagged))
         * 4 FETCH (UID 4 INTERNALDATE "07-Dec-2026 09:00:00 +0000" X-GM-MSGID 301 X-GM-THRID 300 X-GM-LABELS () FLAGS ())
-        * 5 FETCH (UID 5 INTERNALDATE "11-Dec-2026 09:00:00 +0000" X-GM-MSGID 302 X-GM-THRID 300 X-GM-LABELS ("\\Draft") FLAGS (\Draft))
+        * 5 FETCH (UID 5 INTERNALDATE "11-Dec-2026 09:00:00 +0000" X-GM-MSGID 302 X-GM-THRID 300 X-GM-LABELS ("\\Draft") FLAGS (\Seen))
         * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox" "\\Important") FLAGS ())
         d4 OK Success
     """.trimIndent()
@@ -171,7 +171,7 @@ class GmailInboxTest {
         )
         drafts.reply(script.client, "me@example.com", "500", "Hi,\n\nYes, I can come.")
         val sent = script.sent.toString()
-        assertEquals(listOf("d1 LIST \"\" \"*\"", "d2 EXAMINE \"[Gmail]/All Mail\"", "d3 UID SEARCH NOT DRAFT X-GM-THRID 500"), script.commands.take(3))
+        assertEquals(listOf("d1 LIST \"\" \"*\"", "d2 EXAMINE \"[Gmail]/All Mail\"", "d3 UID SEARCH NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" X-GM-THRID 500"), script.commands.take(3))
         // The mailbox Gmail keeps drafts in, whatever it's called, and a draft's flags.
         val append = "d5 APPEND \"[Gmail]/Entwurf\" (\\Draft \\Seen) {"
         assertTrue(append in sent)
@@ -184,6 +184,68 @@ class GmailInboxTest {
         assertEquals("Hi,\r\n\r\nYes, I can come.\r\n", Base64.getMimeDecoder().decode(message.substringAfter("\r\n\r\n")).decodeToString())
         // Nothing sends: IMAP can't, and no other command went.
         assertEquals(5, sent.split("\r\n").count { line -> line.startsWith("d") && line.drop(1).substringBefore(' ').all(Char::isDigit) })
+    }
+
+    @Test
+    fun `a draft already in the conversation is never what a reply answers`() {
+        // Gmail's All Mail gives a draft its label and no flag: should the search list one, it's left aside by the label.
+        val script = Script(
+            """
+            * LIST (\All \HasNoChildren) "/" "[Gmail]/All Mail"
+            * LIST (\Drafts \HasNoChildren) "/" "[Gmail]/Drafts"
+            d1 OK Success
+            * 2 EXISTS
+            d2 OK [READ-ONLY] [Gmail]/All Mail selected. (Success)
+            * SEARCH 11 13
+            d3 OK SEARCH completed (Success)
+            * 1 FETCH (UID 11 INTERNALDATE "10-Dec-2026 10:00:00 +0000" X-GM-MSGID 501 X-GM-THRID 500 X-GM-LABELS ("\\Inbox") ENVELOPE ("Thu, 10 Dec 2026 10:00:00 +0000" "Saturday's session" (("A club organiser" NIL "organiser" "example.org")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m1@example.org>") BODY[HEADER.FIELDS (REFERENCES)] "")
+            * 2 FETCH (UID 13 INTERNALDATE "11-Dec-2026 12:00:00 +0000" X-GM-MSGID 503 X-GM-THRID 500 X-GM-LABELS ("\\Draft") ENVELOPE ("Fri, 11 Dec 2026 12:00:00 +0000" "Re: Saturday's session" (("Me" NIL "me" "example.com")) NIL NIL (("A club organiser" NIL "organiser" "example.org")) NIL NIL "<m1@example.org>" "<d1@example.com>") BODY[HEADER.FIELDS (REFERENCES)] "References: <m1@example.org>")
+            d4 OK Success
+            + go ahead
+            d5 OK [APPENDUID 9 78] (Success)
+            """.trimIndent() + "\n",
+        )
+        drafts.reply(script.client, "me@example.com", "500", "Yes.")
+        val sent = script.sent.toString()
+        assertTrue("To: \"A club organiser\" <organiser@example.org>\r\nSubject: Re: Saturday's session\r\n" in sent)
+        assertTrue("In-Reply-To: <m1@example.org>\r\nReferences: <m1@example.org>\r\n" in sent)
+        assertFalse("d1@example.com" in sent)
+        // Nothing but drafts listed: no message to answer, and nothing appended.
+        val only = Script(
+            """
+            * LIST (\All) "/" "[Gmail]/All Mail"
+            * LIST (\Drafts) "/" "[Gmail]/Drafts"
+            d1 OK Success
+            * 1 EXISTS
+            d2 OK [READ-ONLY] selected
+            * SEARCH 13
+            d3 OK Success
+            * 1 FETCH (UID 13 INTERNALDATE "11-Dec-2026 12:00:00 +0000" X-GM-MSGID 503 X-GM-THRID 500 X-GM-LABELS ("\\Draft") ENVELOPE ("Fri, 11 Dec 2026 12:00:00 +0000" "A note" (("Me" NIL "me" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<d1@example.com>") BODY[HEADER.FIELDS (REFERENCES)] "")
+            d4 OK Success
+            """.trimIndent() + "\n",
+        )
+        assertFailsWith<IOException> { drafts.reply(only.client, "me@example.com", "500", "x") }
+        assertFalse("APPEND" in only.sent.toString())
+    }
+
+    @Test
+    fun `a conversation a reply is written from is its messages, its drafts aside`() {
+        val script = Script(
+            boxes + "\n" + """
+            * SEARCH 6
+            d3 OK SEARCH completed (Success)
+            * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox") ENVELOPE ("Fri, 11 Dec 2026 08:00:00 +0000" "Saturday's session" (("A club organiser" NIL "organiser" "example.org")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m6@example.org>"))
+            d4 OK Success
+            * 6 FETCH (UID 6 BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 17 1))
+            d5 OK Success
+            * 6 FETCH (UID 6 BODY[1]<0> "Can you come?")
+            d6 OK Success
+            """.trimIndent() + "\n",
+        )
+        assertTrue("Can you come?" in assertNotNull(inbox.conversation(script.client, "400", Fixtures.LONDON)))
+        assertEquals("d3 UID SEARCH NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" X-GM-THRID 400", script.commands[2])
+        // Gone from Gmail: nothing to write from.
+        assertEquals(null, inbox.conversation(Script(boxes + "\n* SEARCH\nd3 OK SEARCH completed (Success)\n").client, "400", Fixtures.LONDON))
     }
 
     @Test
