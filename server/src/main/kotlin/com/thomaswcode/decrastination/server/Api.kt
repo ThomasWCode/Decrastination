@@ -397,6 +397,12 @@ private fun Route.signedInRoutes(web: Web) {
         if (call.tooLong(MAX_MESSAGES_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
         call.respond(graph.messages.take(call.receive<MessageBatch>()))
     }
+    // A reset on the phone: by the phone itself, as one mirroring sends no command.
+    post("/messages/clear") {
+        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
+        graph.messages.clear()
+        call.respond(graph.messages.held())
+    }
     post("/messages/heard") {
         if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
         if (call.tooLong(MAX_MESSAGES_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))

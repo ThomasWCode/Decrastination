@@ -72,5 +72,6 @@
     "heard": 1
   },
   "problem": "The server can't be reached",
+  "clearing": true,
   "version": 1
 }

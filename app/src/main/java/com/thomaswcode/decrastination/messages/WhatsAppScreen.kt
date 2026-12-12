@@ -1,12 +1,14 @@
 package com.thomaswcode.decrastination.messages
 
 import android.accessibilityservice.AccessibilityService
+import android.graphics.Rect
 import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.core.ScreenChat
 import com.thomaswcode.decrastination.core.ScreenRow
+import com.thomaswcode.decrastination.core.ScreenRules
 import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.messages.PhoneWhatsApp.Companion.WHATSAPP
 import kotlinx.coroutines.CoroutineScope
@@ -62,20 +64,24 @@ class WhatsAppScreen(private val service: AccessibilityService, private val scop
         val id = node.viewIdResourceName?.removePrefix(IDS) ?: return null
         if (!id.startsWith(ROW)) return null
         val texts = HashMap<String, String>()
-        var mine = false
+        var ticks = false
+        val chat = Rect().also(node::getBoundsInScreen)
+        var bubble: Rect? = null
         var looked = 0
         fun walk(at: AccessibilityNodeInfo) {
             if (looked++ >= MAX_NODES) return
             val name = at.viewIdResourceName?.removePrefix(IDS)
-            if (name == STATUS) mine = true
+            if (name == STATUS) ticks = true
+            if (name == BUBBLE && bubble == null) bubble = Rect().also(at::getBoundsInScreen)
             if (name != null) at.text?.toString()?.takeIf { it.isNotBlank() }?.let { texts.putIfAbsent(name, it) }
             for (i in 0 until at.childCount) at.getChild(i)?.let(::walk)
         }
         walk(node)
         val kind = kindOf(id.removePrefix(ROW))
         val divider = texts[DIVIDER]
-        // A call's row, or a notice's, is no message here; its divider still starts a day.
-        if (kind == null || DATE !in texts) return divider?.let { ScreenRow(it, mine = false, time = "") }
+        val mine = ScreenRules.mine(ticks, bubble?.let { it.left - chat.left }, bubble?.let { chat.right - it.right })
+        // A call's row, a notice's, or one whose side isn't sure is no message here; its divider still starts a day.
+        if (kind == null || mine == null || DATE !in texts) return divider?.let { ScreenRow(it, mine = false, time = "") }
         return ScreenRow(divider, mine, if (mine) null else SENDERS.firstNotNullOfOrNull(texts::get), texts.getValue(DATE), kind, texts[TEXT].orEmpty())
     }
 
@@ -87,6 +93,7 @@ class WhatsAppScreen(private val service: AccessibilityService, private val scop
 
         /** The ticks, on your messages alone. */
         private const val STATUS = "status"
+        private const val BUBBLE = "main_layout"
         private const val DIVIDER = "conversation_row_date_divider"
 
         /** Who wrote a message in a group, over the first of a run of theirs. */

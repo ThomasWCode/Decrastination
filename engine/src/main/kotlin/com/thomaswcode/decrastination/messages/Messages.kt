@@ -62,7 +62,7 @@ class Messages(
 
     /** WhatsApp read, or not: off, none of the three reads, and nothing of it stays here; what the server holds stays till it's reset. */
     suspend fun read(on: Boolean) {
-        messages.update { if (on) it.copy(reading = true, problem = null) else MessagesState(reading = false) }
+        messages.update { if (on) it.copy(reading = true, problem = null) else MessagesState(reading = false, clearing = it.clearing) }
     }
 
     /** A notification of WhatsApp's: its messages heard. */
@@ -101,25 +101,29 @@ class Messages(
         if (heard.isEmpty()) return
         val before = messages.value.heard
         // One the last backup stood for isn't heard again: WhatsApp posts a chat's unread messages afresh with each new one.
-        val after = messages.update { state -> state.copy(heard = HeardRules.added(state.heard, heard.filter { it.id !in state.covered }, now)) }.heard
+        // Whether it's read is looked at again as it's kept: switched off since it was heard, it isn't.
+        val after = messages.update { state -> if (state.reading) state.copy(heard = HeardRules.added(state.heard, heard.filter { it.id !in state.covered }, now)) else state }.heard
         if (after != before) ports.sendSoon()
     }
 
     /**
-     * What's been heard sent, and the backup read where there's a new one, or where the server's lost what it held (cleared, or a box
+     * The server's copy cleared first, where a reset here asked for it. Then what's been heard sent, and the backup read where there's a new one, or where the server's lost what it held (cleared, or a box
      * made afresh). Cheap with nothing new: a question of a few bytes and a look at the folder. With [again], the backup read
      * whatever's known of it. Never throws: what went wrong is in the state, and it's tried at the next.
      */
     suspend fun step(again: Boolean = false) = one.withLock {
         withContext(Dispatchers.IO) { ports.reader.tidy() }
-        if (!messages.value.reading) return@withLock
+        if (!messages.value.let { it.reading || it.clearing }) return@withLock
         // What no backup came for, let go in its time, whether or not anything new is heard.
         messages.update { state -> state.copy(heard = HeardRules.kept(state.heard, clock.now())) }
         if (!wire.paired) return@withLock
         val problem = withContext(Dispatchers.IO) {
             try {
-                val held = sendHeard(wire.held())
-                readBackup(held, again)
+                if (messages.value.clearing) {
+                    wire.clear()
+                    messages.update { it.copy(clearing = false) }
+                }
+                if (messages.value.reading) readBackup(sendHeard(wire.held()), again) else null
             } catch (stopped: CancellationException) {
                 throw stopped
             } catch (refused: MessagesWire.Refused) {
@@ -207,9 +211,14 @@ class Messages(
         return parts.filter { it.isNotEmpty() }
     }
 
-    /** Everything here of WhatsApp's let go (a reset): what's been heard, and what the last backup named. Whether it's read stays as you set it. */
+    /**
+     * Everything of WhatsApp's let go (a reset): here at once, what's been heard and what the last backup named, and on the server at the
+     * next [step], within the minute where it can be reached. A phone that sends commands has the server clear it by the reset's own
+     * command too; one mirroring sends none. Whether it's read stays as you set it.
+     */
     suspend fun clear() {
-        messages.update { MessagesState(reading = it.reading) }
+        messages.update { MessagesState(reading = it.reading, clearing = true) }
+        ports.sendSoon()
     }
 
     private companion object {

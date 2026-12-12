@@ -29,7 +29,7 @@ Both give `Messages` what they hear, kept in `messages.json` and sent to the ser
 
 **Notifications.** A chat's notification lists its unread messages (Android's `MessagingStyle`), each with its sender and time. It carries a tag, the SHA-256 of the chat's id in base64 (`HeardRules.tag`), which says exactly which chat it's of once a backup has named them; before that, or with a tag not known, the chat's name does, where only one has it. Android gives a listener every app's notifications: any but WhatsApp's is left unread.
 
-**The screen.** `FocusService` hears WhatsApp's window change, and `WhatsAppScreen` reads the chat open at most every second and a half, off the main thread: its name, and each row's words, time, ticks (on yours alone), sender's name and the day over it, by the ids WhatsApp gives its views. A row says its time and not its day (`ScreenRules`):
+**The screen.** `FocusService` hears WhatsApp's window change, and `WhatsAppScreen` reads the chat open at most every second and a half, off the main thread: its name, and each row's words, time, ticks (on yours alone), sender's name and the day over it, by the ids WhatsApp gives its views. One you've just sent has no ticks for a moment: a row at the right without them is left till the next look. An edited message is heard again as it then reads, the two held till the next backup. A row says its time and not its day (`ScreenRules`):
 
 - a row under a day's divider in sight has that day, *Today* or *Yesterday*; an older day's is left, as a backup has it;
 - with no divider in sight, the rows' day is that of one of them heard already, or today where the chat is at its end and its last row is within five minutes of now;
@@ -73,7 +73,7 @@ A backup with less than half the messages the server holds is taken for WhatsApp
 
 ## On the way
 
-Four routes, the phone's alone ([server.md](server.md) §The API), and no commands: a command is kept 90 days and streamed to R2 with the database, which these mustn't be.
+Five routes, the phone's alone ([server.md](server.md) §The API), and no commands: a command is kept 90 days and streamed to R2 with the database, which these mustn't be.
 
 | Route | Does |
 |---|---|
@@ -81,13 +81,14 @@ Four routes, the phone's alone ([server.md](server.md) §The API), and no comman
 | `GET /messages/days` | each day's count and digest |
 | `POST /messages/days` | some days, each whole; with the last, the names and how far the backup stands |
 | `POST /messages/heard` | what the live readers heard |
+| `POST /messages/clear` | all of it let go, at a reset on the phone |
 
 A part is two thousand messages at most, a day never split between two. No log line on either side holds a word, a name or a number: counts, times and the kind of a failure.
 
 ## Resets and backups
 
 - **In no backup** of the app's, and none of the server's (Q203): WhatsApp's own gives the messages back.
-- *Settings → Reset → WhatsApp's messages*, on the phone or the website, clears every message on the server, and from the phone what it holds too; *Everything learned* does as well. No copy is made of them first. While the phone reads WhatsApp, its next sync fills the server again: switch that off first to be rid of them.
+- *Settings → Reset → WhatsApp's messages*, on the phone or the website, clears every message on the server, and from the phone what it holds too; *Everything learned* does as well. Reset on the phone, the phone clears the server itself, within the minute or once it can reach it, before it sends anything else (`MessagesState.clearing`): a phone that sends commands has the reset's command clear it too, but one mirroring sends none. Reset on the website, the server's copy goes and the phone's few heard since its last backup stay there till the next. No copy is made of them first. While the phone reads WhatsApp, its next sync fills the server again: switch that off first to be rid of them.
 
 ## From a PC
 

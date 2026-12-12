@@ -24,6 +24,8 @@ data class MessagesState(
     val held: MessagesHeld? = null,
     /** What went wrong at the last try, in words, or null. */
     val problem: String? = null,
+    /** The server's copy still to be cleared, at your word here (a reset): done before anything else is sent, read or not. */
+    val clearing: Boolean = false,
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
     val version: Int = 1,
 )

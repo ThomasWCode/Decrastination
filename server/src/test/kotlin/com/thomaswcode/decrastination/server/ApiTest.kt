@@ -565,13 +565,18 @@ class ApiTest {
             assertEquals(HttpStatusCode.Forbidden, plain().get(path) { header(HttpHeaders.Cookie, cookie) }.status, path)
             assertEquals(HttpStatusCode.Unauthorized, plain().get(path).status, path)
         }
-        for (path in listOf("/api/messages/days", "/api/messages/heard")) {
+        for (path in listOf("/api/messages/days", "/api/messages/heard", "/api/messages/clear")) {
             assertEquals(HttpStatusCode.Forbidden, plain().post(path) { header(HttpHeaders.Cookie, cookie); header("X-Requested-With", "test"); contentType(ContentType.Application.Json); setBody("{}") }.status, path)
+        }
+        for (path in listOf("/api/messages/days", "/api/messages/heard")) {
             // One that says it's past what a part ever comes to isn't read.
             assertEquals(HttpStatusCode.PayloadTooLarge, plain().post(path) { asPhone(); setBody(TextContent(" ".repeat(16 * 1024 * 1024 + 1), ContentType.Application.Json)) }.status, path)
         }
         assertEquals(1, graph.messages.held().count)
         assertNull(graph.backend.read("messages.json"), "no store holds them")
+        // A phone's reset, in mirror mode too, where no command would reach the server.
+        assertEquals(0, json.decodeFromString<MessagesHeld>(plain().post("/api/messages/clear") { asPhone(); setBody("{}") }.bodyAsText()).count)
+        assertEquals(MessagesHeld(0, WhatsAppDays.whole(emptyList()), null, 0), graph.messages.held())
     }
 
     @Test

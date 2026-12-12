@@ -54,6 +54,9 @@ class MessagesWire(private val http: Http, private val server: () -> String, pri
 
     fun heard(messages: List<HeardMessage>): MessagesHeld = post("heard", json.encodeToString(HeardBatch.serializer(), HeardBatch(messages)))
 
+    /** All of it let go, at your word on the phone. */
+    fun clear(): MessagesHeld = post("clear", "{}")
+
     private fun post(route: String, body: String): MessagesHeld = json.decodeFromString(MessagesHeld.serializer(), asked(http.post("${server()}/api/messages/$route", headers() + ("Content-Type" to "application/json"), body)))
 
     private fun headers() = mapOf("Authorization" to "Bearer ${token()}", Protocol.HEADER to Protocol.VERSION.toString())

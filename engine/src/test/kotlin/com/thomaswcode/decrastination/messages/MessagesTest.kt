@@ -8,6 +8,7 @@ import com.thomaswcode.decrastination.core.HeardMessage
 import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.ScreenChat
 import com.thomaswcode.decrastination.core.ScreenRow
+import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.MessagesState
@@ -64,7 +65,10 @@ class MessagesTest {
         }
 
         override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse = answer(url, headers) {
-            if (url.endsWith("/heard")) {
+            if (url.endsWith("/clear")) {
+                days.clear()
+                heard.clear()
+            } else if (url.endsWith("/heard")) {
                 json.decodeFromString(HeardBatch.serializer(), body).messages.forEach { heard[it.id] = it }
                 duringHeard?.also { duringHeard = null }?.invoke()
             } else {
@@ -95,16 +99,14 @@ class MessagesTest {
     private var soon = 0
     private var reads = 0
 
-    private val messages = Messages(
-        store, clock, MessagesWire(server, { "https://server.example" }, { token }),
-        object : Messages.Ports {
-            override fun files() = folder?.keys?.toList()
-            override fun read(file: BackupFile): ByteArray = folder!!.getValue(file).also { reads++ }
-            override fun key() = key
-            override val reader = BackupReader(JdbcSql, File(dir, "open")) { emptyMap() }
-            override fun sendSoon() { soon++ }
-        },
-    )
+    private val ports = object : Messages.Ports {
+        override fun files() = folder?.keys?.toList()
+        override fun read(file: BackupFile): ByteArray = folder!!.getValue(file).also { reads++ }
+        override fun key() = key
+        override val reader = BackupReader(JdbcSql, File(dir, "open")) { emptyMap() }
+        override fun sendSoon() { soon++ }
+    }
+    private val messages = Messages(store, clock, MessagesWire(server, { "https://server.example" }, { token }), ports)
 
     @AfterTest
     fun tidy() {
@@ -306,16 +308,50 @@ class MessagesTest {
         folder = mapOf(whole())
         messages.heard(notice(line("Hello")))
         messages.step()
+        val asked = soon
         messages.clear()
-        assertEquals(MessagesState(), store.value)
-        server.days.clear()
-        server.heard.clear()
+        assertEquals(MessagesState(clearing = true), store.value)
+        assertEquals(asked + 1, soon)
+        server.asked.clear()
         messages.step()
+        assertEquals("/clear", server.asked.first(), "before anything's sent")
         assertEquals(3, server.days.values.sumOf { it.messages.size })
-        // Off stays off.
-        messages.read(on = false)
-        messages.clear()
-        assertFalse(store.value.reading)
+        assertTrue(server.heard.isEmpty() && !store.value.clearing)
+    }
+
+    @Test
+    fun `a reset clears the server with the reading off, and once it can be reached`() = runBlocking<Unit> {
+        folder = mapOf(whole())
+        messages.step()
+        // As the reset's own words say to be rid of them, and either way round.
+        for (offFirst in listOf(true, false)) {
+            server.down = true
+            if (offFirst) messages.read(on = false)
+            messages.clear()
+            messages.read(on = false)
+            messages.step()
+            assertEquals(MessagesState(reading = false, clearing = true), store.value, "still to be done")
+            assertEquals(3, server.days.values.sumOf { it.messages.size })
+            server.down = false
+            messages.step()
+            assertTrue(server.days.isEmpty())
+            assertEquals(MessagesState(reading = false), store.value)
+            server.asked.clear()
+            messages.step()
+            assertTrue(server.asked.isEmpty(), "nothing more is asked of it")
+            messages.read(on = true)
+            messages.step()
+        }
+    }
+
+    @Test
+    fun `one on its way in as the reading's switched off isn't kept`() = runBlocking<Unit> {
+        // Heard while it was on; switched off before it could be kept.
+        val late = object : WallClock by clock {
+            override fun now(): Long = clock.now().also { runBlocking { messages.read(on = false) } }
+        }
+        Messages(store, late, MessagesWire(server, { "https://server.example" }, { token }), ports).heard(notice(line("Hello")))
+        assertEquals(MessagesState(reading = false), store.value)
     }
 
     @Test

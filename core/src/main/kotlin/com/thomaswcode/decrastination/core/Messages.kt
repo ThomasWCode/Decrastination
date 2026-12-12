@@ -196,6 +196,17 @@ object ScreenRules {
     /** How far back a row is taken from: older ones are in a backup, or will be. */
     const val BACK_MS = 2 * 86_400_000L
 
+    /**
+     * Whose a row is: yours where it has its ticks, theirs where it has none and its bubble is at the left, nearer that edge of the chat
+     * than the right ([toLeft], [toRight]). Null where that isn't sure: one of yours has no ticks for the moment it takes to go, so one
+     * at the right without them is left till they're there.
+     */
+    fun mine(ticks: Boolean, toLeft: Int?, toRight: Int?): Boolean? = when {
+        ticks -> true
+        toLeft != null && toRight != null && toLeft < toRight -> false
+        else -> null
+    }
+
     private val TIME = Regex("""(\d{1,2})[:.](\d{2})\s*([ap])?\.?\s*m?\.?""", RegexOption.IGNORE_CASE)
 
     /** [shown], a row's time, as minutes after midnight; null for what isn't one. */

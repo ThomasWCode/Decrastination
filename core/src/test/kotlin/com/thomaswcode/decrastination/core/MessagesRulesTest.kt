@@ -186,6 +186,16 @@ class MessagesRulesTest {
     }
 
     @Test
+    fun `a row is yours by its ticks and theirs by its place, and one of yours still going is neither yet`() {
+        assertEquals(true, ScreenRules.mine(ticks = true, toLeft = 320, toRight = 28))
+        assertEquals(false, ScreenRules.mine(ticks = false, toLeft = 28, toRight = 371))
+        // Just sent: at the right, its ticks not there yet.
+        assertNull(ScreenRules.mine(ticks = false, toLeft = 320, toRight = 28))
+        assertNull(ScreenRules.mine(ticks = false, toLeft = null, toRight = null))
+        assertEquals(true, ScreenRules.mine(ticks = true, toLeft = null, toRight = null))
+    }
+
+    @Test
     fun `a row's time is read on either clock`() {
         assertEquals(listOf<Int?>(0, 789, 789, 0, 720, 789), listOf("00:00", "13:09", "1:09 pm", "12:00 am", "12:00 PM", "1:09 p.m.").map(ScreenRules::minute))
         assertEquals(listOf<Int?>(null, null, null, null, null), listOf("", "24:00", "13:60", "13:00 pm", "Yesterday").map(ScreenRules::minute))
