@@ -170,6 +170,13 @@ object HeardRules {
     /** A name as both readers can say it: WhatsApp puts `~` before one that's the sender's own choice, not your contact's. */
     fun name(shown: String): String = shown.replace(' ', ' ').replace(' ', ' ').trim().removePrefix("~").trim()
 
+    /**
+     * Whether a notification's message is yours, sent from the notification itself: its sender's [key] beside the notification's own
+     * [userKey], or, where either has none, their names.
+     */
+    fun yours(key: String?, name: String?, userKey: String?, userName: String?): Boolean =
+        if (key != null && userKey != null) key == userKey else !name.isNullOrBlank() && name == userName
+
     /** [known]'s chat a notification is of: by its [tag], else by its [name] where only one has it. */
     fun chatOf(known: List<KnownChat>, tag: String?, name: String): KnownChat? =
         known.firstOrNull { tag != null && tag in it.tags } ?: known.filter { !it.left && it.name == name }.singleOrNull()

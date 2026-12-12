@@ -672,7 +672,8 @@ class ServerGraph(
         val now = clock.now()
         backend.trimHistory(before = now - SqliteBackend.HISTORY_MS, thinBefore = now - SqliteBackend.HISTORY_WHOLE_MS)
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
-        messages.tidy(now)
+        // On its own: a fault in a database that's no one's only copy mustn't stop the rest being tidied, today or after.
+        runCatching { messages.tidy(now) }.onFailure { Log.w(Log.TAG, "What's been heard from WhatsApp couldn't be tidied: ${it::class.simpleName}") }
     }
 
     fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration, needs = stores.needs.value)
@@ -839,7 +840,7 @@ class ServerGraph(
         val zone = clock.zone()
         val usage = stores.model.value.aiUsage.forMonth(AiUsage.monthOf(now, zone))
         val givenUp = if (mode == COMMANDS) GmailWrites.givenUp(stores.gmailWrites.value.writes) else emptyList()
-        return SetupViews.of(stores.tasks.value, unreadable(), stores::holds, stores.settings.value, usage, credentials(), claudeKey != null, now, zone, mode == COMMANDS, givenUp, messages.held())
+        return SetupViews.of(stores.tasks.value, unreadable(), stores::holds, stores.settings.value, usage, credentials(), claudeKey != null, now, zone, mode == COMMANDS, givenUp, runCatching { messages.held() }.getOrNull())
     }
 
     /** What couldn't be read at this start: the calendar's copy is a store of the server's own, beside the rest. */

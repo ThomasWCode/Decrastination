@@ -36,6 +36,7 @@ import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import java.io.File
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.util.Collections
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -197,6 +198,14 @@ class ServerBackupTest {
         graph.messages.hear(listOf(heard(now - HeardRules.KEPT_MS - 60_000), heard(now - 60_000)))
         graph.tidy()
         assertEquals(listOf(now - 60_000), graph.messages.heard().map { it.at })
+    }
+
+    @Test
+    fun `a messages' database that can't be read stops neither the tidy nor Setup`() = runBlocking<Unit> {
+        assertTrue(graph.setup().sources.any { "WhatsApp" in it.title })
+        DriverManager.getConnection("jdbc:sqlite:${File(dir, "messages.db").path}").use { c -> c.createStatement().use { s -> listOf("heard", "days").forEach { s.executeUpdate("DROP TABLE $it") } } }
+        graph.tidy()
+        assertFalse(graph.setup().sources.any { "WhatsApp" in it.title })
     }
 
     @Test

@@ -6,6 +6,7 @@ import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.thomaswcode.decrastination.AppGraph
+import com.thomaswcode.decrastination.core.HeardRules
 import kotlinx.coroutines.launch
 
 /**
@@ -46,8 +47,8 @@ class WhatsAppListener : NotificationListenerService() {
             return NoticeSeen(
                 tag, title, style.isGroupConversation,
                 style.messages.map { message ->
-                    // Yours, sent from the notification itself, name nobody, or you by your own key.
-                    val sender = message.person?.takeIf { it.key == null || it.key != style.user.key }
+                    // Yours, sent from the notification itself, name nobody, or you.
+                    val sender = message.person?.takeUnless { HeardRules.yours(it.key, it.name?.toString(), style.user.key, style.user.name?.toString()) }
                     NoticeSeen.Line(sender?.let { it.name?.toString() ?: title }, message.text?.toString().orEmpty(), message.timestamp)
                 },
             )

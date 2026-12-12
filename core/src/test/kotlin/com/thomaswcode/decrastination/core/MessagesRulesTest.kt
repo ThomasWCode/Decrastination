@@ -186,6 +186,19 @@ class MessagesRulesTest {
     }
 
     @Test
+    fun `a notification's message is yours by your key, or by your name where one's missing`() {
+        assertTrue(HeardRules.yours("me", "You", "me", "You"))
+        assertFalse(HeardRules.yours("aunt", "You", "me", "You"))
+        assertFalse(HeardRules.yours(null, "Aunt Example", "me", "You"))
+        assertFalse(HeardRules.yours("aunt", "Aunt Example", null, "You"))
+        assertTrue(HeardRules.yours(null, "You", null, "You"))
+        assertFalse(HeardRules.yours(null, "Aunt Example", null, "You"))
+        assertTrue(HeardRules.yours("me", "You", null, "You"))
+        assertTrue(HeardRules.yours(null, "You", "me", "You"))
+        assertFalse(HeardRules.yours(null, "", null, ""))
+    }
+
+    @Test
     fun `a row is yours by its ticks and theirs by its place, and one of yours still going is neither yet`() {
         assertEquals(true, ScreenRules.mine(ticks = true, toLeft = 320, toRight = 28))
         assertEquals(false, ScreenRules.mine(ticks = false, toLeft = 28, toRight = 371))
