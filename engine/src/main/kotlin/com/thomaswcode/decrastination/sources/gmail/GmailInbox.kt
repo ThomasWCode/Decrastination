@@ -37,7 +37,10 @@ interface MailReader {
      */
     suspend fun read(ask: Ask): List<MailThread>
 
-    /** Conversation [threadId] whole, as a reply to it is written from: its newest messages, oldest first; null where it's gone. */
+    /**
+     * Conversation [threadId] whole, as a reply to it is written from: its newest messages, oldest first; null where it's gone.
+     * Throws [DraftThere] where it holds a draft already, as no reply is written for one that does.
+     */
     suspend fun conversation(threadId: String, zone: ZoneId): String?
 
     companion object {
@@ -130,9 +133,10 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
 
     override suspend fun conversation(threadId: String, zone: ZoneId): String? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap -> conversation(imap, threadId, zone) }
 
-    /** The conversation over a connection signed in already: apart, for the tests' scripted server. A draft in it is no message of it. */
+    /** The conversation over a connection signed in already: apart, for the tests' scripted server. */
     internal fun conversation(imap: ImapClient, threadId: String, zone: ZoneId): String? {
         imap.examine(StarredConversations.allMail(imap.list()))
+        if (imap.uidSearch(GmailThreads.draftsOf(listOf(threadId))).isNotEmpty()) throw DraftThere()
         val uids = imap.uidSearch(GmailThreads.messagesOf(listOf(threadId))).sorted()
         return if (uids.isEmpty()) null else text(imap, uids, zone, MAX_MESSAGES_DRAFT)
     }

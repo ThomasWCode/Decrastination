@@ -241,8 +241,8 @@ object GmailThreads {
      */
     fun messagesOf(threadIds: List<String>): String = "NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" ${anyThread(threadIds)}"
 
-    /** Whether one FETCH response is a draft's, by Gmail's label. */
-    fun draft(attributes: Map<String, ImapValue>): Boolean = attributes["X-GM-LABELS"]?.list.orEmpty().any { it.string.equals("\\Draft", ignoreCase = true) }
+    /** The search for the drafts in [threadIds]' conversations, by Gmail's label. */
+    fun draftsOf(threadIds: List<String>): String = "X-GM-LABELS \"\\\\Draft\" ${anyThread(threadIds)}"
 
     private val HEADER_TIME =DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.UK)
 

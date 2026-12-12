@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 3 are built (7.0.0 to 7.2.0, 11 Dec 2026): what they built is D-170 to D-179, with the questions building them asked (Q187 to Q198); stages 4 to 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 3 are built (7.0.0 to 7.2.0, 11 Dec 2026): what they built is D-170 to D-179, with the questions building them asked (Q187 to Q199); stages 4 to 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -276,6 +276,7 @@ Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image bef
 - **Q196, fresh emails** (stage 3): *drafts only, asked via Felix in stage 5*: never sent (D-179).
 - **Q197, the school's mail read when asked** (stage 3, your word, unasked): "Decrastination, probably through me asking in the chat, should be able to trigger the computer to read in outlook if it is on, outside of the usual 3-hour schedule." Felix's `sync` of Outlook, and *Read school mail now* on Work (D-177).
 - **Q198, emails from scratch** (stage 3, your word, unasked): "Decrastination should be able to send gmail and outlook emails from scratch if I tell it to", taken with Q196 as drafts: the writer and its prompt take a fresh email as well as a reply (`MailDrafts.fresh`, `NeedsPrompts.fresh`), and the asking comes with Felix's tools in stage 5.
+- **Q199, a conversation that holds a draft already** (7.2.1, 12 Dec, found checking 7.2.0's drafts: Gmail's page shows one draft in a conversation, the newest, so one made here hid the draft there before it): *refuse to draft and say so* (D-179).
 
 ## Still open
 

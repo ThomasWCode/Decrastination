@@ -404,6 +404,8 @@ class GmailTest {
         assertEquals("NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" X-GM-THRID 1", GmailThreads.messagesOf(listOf("1")))
         assertEquals("NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" OR X-GM-THRID 1 X-GM-THRID 2", GmailThreads.messagesOf(listOf("1", "2")))
         assertFailsWith<IllegalArgumentException> { GmailThreads.messagesOf(emptyList()) }
+        // And the drafts in them, by the same label.
+        assertEquals("X-GM-LABELS \"\\\\Draft\" X-GM-THRID 1", GmailThreads.draftsOf(listOf("1")))
     }
 
     @Test

@@ -9,12 +9,18 @@ import java.io.IOException
 
 /** A draft put where its mail is (D-179), never sent: a port, so what asks for one is tested without a server. */
 interface MailDrafts {
-    /** [body], a reply to conversation [threadId], saved as a draft in it; throws where it couldn't be. */
+    /** [body], a reply to conversation [threadId], saved as a draft in it; throws where it couldn't be, [DraftThere] where it holds one already. */
     suspend fun reply(threadId: String, body: String)
 
     /** A fresh email [to] an address, saved as a draft; throws where it couldn't be. */
     suspend fun fresh(to: String, subject: String, body: String)
 }
+
+/**
+ * A conversation that holds a draft already: no reply is written for it or put into it (D-179). Gmail's page shows one draft in a
+ * conversation, the newest, so another would hide the one that's there.
+ */
+class DraftThere : IOException("That conversation holds a draft already")
 
 /**
  * Drafts in Gmail over IMAP with the app password (D-179): the message appended to the mailbox Gmail keeps drafts in (`\Drafts`,
@@ -29,12 +35,12 @@ class GmailDrafts(private val secrets: SecretStore, private val now: () -> Long 
     internal fun reply(imap: ImapClient, mine: String, threadId: String, body: String) {
         val boxes = imap.list()
         imap.examine(StarredConversations.allMail(boxes))
+        if (imap.uidSearch(GmailThreads.draftsOf(listOf(threadId))).isNotEmpty()) throw DraftThere()
         val uids = imap.uidSearch(GmailThreads.messagesOf(listOf(threadId)))
         if (uids.isEmpty()) throw IOException("That conversation has gone from Gmail")
         val messages = imap.uidFetch(uids, "${StarredConversations.ENVELOPE} BODY.PEEK[HEADER.FIELDS (REFERENCES)]")
-        // What's answered: their newest message, or the newest of all where every one is yours. Never a draft, should one be
-        // listed all the same: a reply to it would be addressed to you, and wouldn't show in its conversation.
-        val answered = messages.filterNot(GmailThreads::draft).mapNotNull { attributes -> GmailThreads.message(attributes)?.let { it to attributes } }
+        // What's answered: their newest message, or the newest of all where every one is yours.
+        val answered = messages.mapNotNull { attributes -> GmailThreads.message(attributes)?.let { it to attributes } }
             .sortedWith(compareBy({ it.first.sent }, { -it.first.receivedAt })).firstOrNull() ?: throw IOException("That conversation couldn't be read")
         val envelope = answered.second["ENVELOPE"]?.list.orEmpty()
         val from = addresses(envelope.getOrNull(REPLY_TO)).ifEmpty { addresses(envelope.getOrNull(FROM)) }
