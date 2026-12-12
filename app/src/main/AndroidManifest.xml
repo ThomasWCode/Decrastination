@@ -32,6 +32,14 @@
     <!-- The app's events in the calendar you pick (NF-07): the slots it wrote there before 7.0.0 taken out (D-43). -->
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
 
+    <!-- WhatsApp's nightly backup, in its own folder (docs/spec/messages.md): nothing narrower reaches another app's files there. Given on
+         Android's own page, from Settings → Sources. A sideloaded app, not on Play. -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <!-- Names for WhatsApp's chats, whose backup holds only numbers. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
     <!-- A focus session ends on time even when the focus service isn't running: a timer's alarm. -->
     <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission
@@ -161,6 +169,19 @@
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
+        </service>
+        <!-- WhatsApp's messages as they arrive (docs/spec/messages.md): every other app's notifications are left unread. Only the system can bind it. -->
+        <service
+            android:name=".messages.WhatsAppListener"
+            android:exported="true"
+            android:label="@string/whatsapp_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.notification.default_filter_types"
+                android:value="conversations|alerting|silent" />
         </service>
         <receiver
             android:name=".learn.DailyReceiver"

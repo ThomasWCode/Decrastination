@@ -70,6 +70,7 @@ class BackupServiceTest {
             reread = { reread++ },
             cancelFelix = { cancelled++ },
             backupCap = cap,
+            clearMessages = { stores.messages.update { MessagesState() } },
         )
 
         /** Every JSON store's state, by file. */
@@ -79,6 +80,7 @@ class BackupServiceTest {
             "anki.json" to stores.anki.value, "learning.json" to stores.learning.value,
             "instructions.json" to stores.instructions.value, "chat.json" to stores.chat.value, "chat-archive.json" to stores.chatArchive.value, "school.json" to stores.school.value,
             "memory.json" to stores.memory.value, "felix.json" to stores.felix.value, "calendar.json" to stores.calendar.value,
+            "messages.json" to stores.messages.value,
         )
     }
 
@@ -403,6 +405,21 @@ class BackupServiceTest {
         phone.service.restoreResetCopy(name)
         assertEquals(memory, phone.stores.memory.value)
         assertEquals("That copy isn't there.", phone.service.restoreResetCopy("reset-elsewhere.json"))
+    }
+
+    @Test
+    fun `a reset of WhatsApp's messages keeps no copy of them, as WhatsApp has them, and no backup holds any`() = runTest {
+        val phone = Phone(full = true)
+        val heard = phone.stores.messages.value.heard.first()
+        assertFalse(heard.text in phone.service.exportBackup())
+        assertEquals("WhatsApp's messages: reset. WhatsApp still has them.", phone.service.reset(Reset.Messages))
+        assertEquals(MessagesState(), phone.stores.messages.value)
+        assertTrue(phone.folder.files.isEmpty() && phone.service.resetCopies().isEmpty())
+        // With everything else, its copy without them.
+        val other = Phone(full = true)
+        other.service.reset(Reset.Everything)
+        assertEquals(MessagesState(), other.stores.messages.value)
+        assertTrue(other.folder.files.values.none { heard.text in it })
     }
 
     @Test

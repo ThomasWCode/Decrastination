@@ -147,6 +147,8 @@ class ServerOwners(
     private val askPhoneToRead: (Set<Source>) -> Boolean = { false },
     /** What a draft asked for and a read of the school's mail asked for set going: the queue's jobs ([MailWork.ports]). */
     needsPorts: Needs.Ports = Needs.Ports.None,
+    /** WhatsApp's messages let go, at a reset (D-181). */
+    clearMessages: suspend () -> Unit = {},
 ) : Owners {
     override val tasks: JsonStore<TaskState> = stores.tasks
 
@@ -307,6 +309,7 @@ class ServerOwners(
         settled = settled,
         restoredFrom = "the Backup page",
         sendCopy = { name, text -> nightly?.let { folder -> scope.launch(Dispatchers.IO) { folder.write(name, text) } } },
+        clearMessages = clearMessages,
     )
 
     /**

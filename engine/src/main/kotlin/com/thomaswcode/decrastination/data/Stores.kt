@@ -110,7 +110,10 @@ class Stores(
     /** What's waiting on you, from every place it can wait: the server's to make, as it reads the mail (D-178). */
     val needs = store("needs.json", NeedsState.serializer(), ::NeedsState)
 
-    private val json = listOf(tasks, settings, runtime, session, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites, needs)
+    /** What this phone keeps of WhatsApp: what's been heard that no backup has yet, and the last backup read (D-180). The messages are the server's. */
+    val messages = store("messages.json", MessagesState.serializer(), ::MessagesState)
+
+    private val json = listOf(tasks, settings, runtime, session, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites, needs, messages)
 
     init {
         // The stores no build keeps now let go, with their copies, at the start that finds one holding anything: nothing reads
@@ -155,6 +158,7 @@ class Stores(
         Kept("outbox.json", backup = null, why = "commands on their way to the server: a restored phone starts from what it's restored to"),
         Kept("gmail-writes.json", backup = "the receipts of writes made to Gmail, while their Undo can stand (a write still to make is this hour's)"),
         Kept("needs.json", backup = null, why = "what's waiting on you is read again from the mail, as a source's tasks are"),
+        Kept("messages.json", backup = null, why = "WhatsApp's own backup gives its messages back the next night", resets = setOf(Reset.Messages)),
     )
 
     /**
@@ -232,7 +236,7 @@ class Stores(
 
         /**
          * What the server holds a copy of (docs/spec/sync.md §What's sent), the chat's archive's months among them: not
-         * `runtime.json` and `calendar.json`, which are this phone's, nor the sync's own. The Gmail journal from
+         * `runtime.json`, `calendar.json` and `messages.json`, which are this phone's, nor the sync's own. The Gmail journal from
          * 5.15.0, as its writes are the server's once the phone sends commands: sent while mirroring, its writes still to come
          * among it, so the server takes them over at the switch. What's waiting on you from 7.2.0, the server's to
          * make and the phone's to show.

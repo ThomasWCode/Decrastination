@@ -1,0 +1,113 @@
+{
+  "completions": [
+    {
+      "taskId": "teams:as-done",
+      "title": "Chemistry practical write-up",
+      "source": "Teams",
+      "kind": "Homework",
+      "className": "12X/Ch1",
+      "estimateMin": 50,
+      "workedMin": 55,
+      "dueAt": 1791964800000,
+      "firstSeenAt": 1790870400000,
+      "doneAt": 1791918000000,
+      "assessment": "Harder",
+      "note": "The graph took ages",
+      "byHand": true,
+      "yourEstimate": true,
+      "hardDeadline": false
+    },
+    {
+      "taskId": "gmail:thr-done",
+      "title": "Library book due",
+      "source": "Gmail",
+      "kind": "Admin",
+      "className": null,
+      "estimateMin": 5,
+      "workedMin": 0,
+      "dueAt": null,
+      "firstSeenAt": 1791187200000,
+      "doneAt": 1791532800000,
+      "assessment": null,
+      "note": null,
+      "byHand": false,
+      "yourEstimate": false,
+      "hardDeadline": true
+    }
+  ],
+  "checkIns": [
+    {
+      "weekOf": "2026-10-05",
+      "at": 1791744000000,
+      "feel": 4,
+      "avoided": "the essay",
+      "inTheWay": "football",
+      "change": "start earlier",
+      "energy": "ok"
+    }
+  ],
+  "reviews": [
+    {
+      "at": 1791744300000,
+      "lines": [
+        "The margin is two days now",
+        "Undated work: 45 minutes a day"
+      ],
+      "week": "2026-10-05",
+      "memoryTidy": {
+        "before": [
+          {
+            "topic": "football",
+            "text": "Training on Tuesdays",
+            "at": 1790874000000,
+            "until": null,
+            "taskId": null
+          },
+          {
+            "topic": "sport",
+            "text": "Plays football",
+            "at": 1790960400000,
+            "until": null,
+            "taskId": null
+          }
+        ],
+        "after": [
+          {
+            "topic": "football",
+            "text": "Plays football; training on Tuesdays",
+            "at": 1791744300000,
+            "until": null,
+            "taskId": null
+          }
+        ]
+      }
+    },
+    {
+      "at": 1791139500000,
+      "lines": [
+        "Nothing to change"
+      ],
+      "week": "2026-09-28",
+      "memoryTidy": null
+    }
+  ],
+  "weeks": [
+    {
+      "week": "2026-10-05",
+      "finished": 6,
+      "onTime": 4,
+      "dated": 5
+    }
+  ],
+  "version": 6,
+  "sessions": [
+    {
+      "taskId": "teams:as-done",
+      "title": "Chemistry practical write-up",
+      "kind": "Homework",
+      "className": "12X/Ch1",
+      "startedAt": 1791910800000,
+      "minutes": 40
+    }
+  ]
+}

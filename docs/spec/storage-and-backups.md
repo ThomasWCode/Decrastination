@@ -41,6 +41,7 @@ Under the app's `files/` folder:
 | `felix.json` | `FelixStore`, the Conversation's (4.1.0): Felix's notes, on a task or standing for every task a scope matches, and your reminders, each with what's become of it (sent, snoozed, done, cancelled) and his words written ahead for it; a deleted note and a cancelled reminder kept while their act's Undo can bring them back, the rest a month once done, pruned each morning ([felix.md](felix.md)); version 4 |
 | `gmail-writes.json` | `GmailWriteStore`, `GmailFinishes`' (4.3.0, D-106): each write to Gmail an email finished here makes, journaled before it's made, with which of the conversation was starred and in the inbox before it (by Gmail's message ids) and each command's success; and its Undo's, after the grace. Kept as a receipt while its Undo can stand (30 days, or till a read finds its email starred again), one given up till it's sorted, taken back or finished again, and one an Undo still to make takes back till that's made. The receipts of writes made go in a backup; a write still to make doesn't (this hour's, made where the journal's kept: restored later it would be made again), nor one given up (this phone's to sort); no reset clears it |
 | `needs.json` | `NeedsState`, `Needs`' (7.2.0, D-178): what's waiting on you in your mail, a conversation an item, open or closed within 30 days, a draft's words with its item; which conversations have been judged; how Gmail and the school's mail were last read; whether the PC's worker is there ([needs.md](needs.md)). The server makes it and the phone pulls it. In no backup, as it's read again from the mail, as a source's tasks are; cleared by no reset |
+| `messages.json` | `MessagesState`, `Messages`' (7.3.0, D-180): whether WhatsApp's read; what this phone has heard from it that no backup has yet; the chats by name and their notifications' tags; the last backup read, and what the server said it holds ([messages.md](messages.md)). This phone's alone. In no backup, as WhatsApp's own gives it back (Q203); cleared by its own reset and by *Everything learned* |
 | `chat.json` | `ChatState`: the chat's live window (every message of yours and Felix's, the newest 200 or those of the last 14 days, whichever keeps more, and every one of his unread), where you'd read up to, and Felix's state (his next check, what waits to be asked, the check-in's answers so far); version 15 (`data/NoPlanMigration.kt`), the archive's months at 14; each version before is in [data-and-migrations.md](../plan_v4/data-and-migrations.md) §The shapes, release by release |
 | `chat-archive-<yyyy-MM>.json` | `ChatArchive`, a month's each (`ChatArchiveStore`, by each message's time in UTC): the chat's messages past its window, oldest first, kept for you; none is sent to him but one a reply of yours quotes (its first 300 characters). Each month's file is read only when it's wanted, never at start: the window's move into it, scrolling back (the newest months, as far as the pages go), a reply to one of its messages, a backup, a restore, a reset and the export. As a whole it's `chat-archive.json` still, one part of a backup. 4.0.0 to 4.0.3 kept it in that one file, split into its months at 4.0.4's first start, in the shape its months have then (`ChatArchiveStore.SPLIT`; one that can't be read is set aside and said as any store's file, what can be kept of it split); a move made again after a stop keeps the window's copy, the newer; a clear waits for a month being read, as a month's first read can write it again in this build's shape ([felix.md](felix.md)) |
 | `school.json` | `SchoolCalendar`: days with no school, and half-days |
@@ -56,7 +57,7 @@ Beside them:
 - `<name>.v<n>`: the file a migration came from, kept a week (above), a month of the chat's archive's among them (`chat-archive-<yyyy-MM>.json.v<n>`);
 - the debug commands' files: `credentials.import` (only until it's imported), `ai-prompts.json`, `chat-context.txt` and `chat-turns.txt`.
 
-The cache holds the record exported from Stats to share (PL-11).
+The cache holds the record exported from Stats to share (PL-11), and, for the seconds it's read, WhatsApp's backup unpacked (`whatsapp/`, [messages.md](messages.md)).
 
 ## A file that can't be read
 
@@ -110,7 +111,7 @@ It then says what came back, and what was left out.
 
 ## Resets
 
-Settings → Reset (LR-08, `BackupService.reset`) clears one part, after saving a copy of everything as `reset-<date>-<time>.json` in `Documents/Decrastination` (in the app's own `backups/` where that can't be written, which Settings → Backup restores from). Where the chat goes and that copy has no room for its earliest messages (past 8 MB), they're kept whole beside it as `chat-archive-<date>-<time>.json`, so none is lost; it isn't a backup to import. Restored, a copy leaves out your messages still waiting for an answer, as any restore does (above): the copy holds them, but one kept in the app's own files can't be opened on the phone. A copy over 8 MB even without them couldn't be read back, so then nothing is reset; nor where Import would refuse the copy (something in it the app never writes), checked as Import checks it.
+Settings → Reset (LR-08, `BackupService.reset`) clears one part, after saving a copy of everything but WhatsApp's messages as `reset-<date>-<time>.json` in `Documents/Decrastination` (in the app's own `backups/` where that can't be written, which Settings → Backup restores from). Where the chat goes and that copy has no room for its earliest messages (past 8 MB), they're kept whole beside it as `chat-archive-<date>-<time>.json`, so none is lost; it isn't a backup to import. Restored, a copy leaves out your messages still waiting for an answer, as any restore does (above): the copy holds them, but one kept in the app's own files can't be opened on the phone. A copy over 8 MB even without them couldn't be read back, so then nothing is reset; nor where Import would refuse the copy (something in it the app never writes), checked as Import checks it.
 Nothing goes until its copy is saved. What the copy holds is what goes: what lands while it's made and saved (an answer of Felix's to a call in flight, a completion, a note, a fact) is in no copy, so it stays, record by record (a week's totals by their week, as they're rewritten in place), rather than being erased unrecoverably. None touches Claude's key or the sources.
 
 | Reset | What goes |
@@ -120,6 +121,7 @@ Nothing goes until its copy is saved. What the copy holds is what goes: what lan
 | What Felix remembers | His facts and standing instructions, and your profile lines |
 | The chat and Felix's history | The chat and its earlier messages, Felix's among them, what he's waiting to say, and his notes and reminders (Q12: A) |
 | Your changes | Every change, in use or not (one still being read or left unclear among them); the copy saved first holds every one, and its restore brings back those not in use as they were |
+| WhatsApp's messages | Every message the server holds and, reset on the phone, what's heard there; no copy is saved first, as WhatsApp's own backup has them. While the phone reads WhatsApp they're filled in again at its next sync ([messages.md](messages.md)) |
 | Everything learned | All of these |
 
 Each asks first, naming what goes, your changes listed. A reset's copy is never pruned: import it to undo the reset.
@@ -163,6 +165,7 @@ On a debug build the menu's *Debug* page (AR-03) has a button for each command t
 - `setting --es name <field> --es value <value>` (one Felix may change); `gmail-finishes --ez on <true|false>` (finishing emails in Gmail, as Settings → Sources → Gmail's switch); `briefing`; `check-in`; `review`; `assess --es task <id>`; `backup-now`.
 
 **The server** ([sync.md](sync.md))
+- `whatsapp-read` [`--ez again true`] (what's been heard sent and WhatsApp's backup read, as the sync does; again, whatever's known of it); `whatsapp-state`. Counts and times alone ([messages.md](messages.md)).
 - `sync-server` [`--es url <address>`]; `sync-pair --es code <code>`; `sync-forget` (unpaired, the address the real server's again); `sync-send`; `sync-state`.
 - `sync-switch` (the switch to commands); `sync-take-servers-copy`; `sync-mirror-again`; `sync-push-test`.
 

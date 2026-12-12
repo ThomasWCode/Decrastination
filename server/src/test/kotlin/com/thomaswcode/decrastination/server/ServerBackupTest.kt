@@ -2,6 +2,9 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.Fact
+import com.thomaswcode.decrastination.core.HeardBy
+import com.thomaswcode.decrastination.core.HeardMessage
+import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Rule
@@ -9,6 +12,7 @@ import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.Backups
@@ -19,6 +23,8 @@ import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.SourceStatus
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.learn.CheckIn
+import com.thomaswcode.decrastination.messages.MessageBatch
+import com.thomaswcode.decrastination.messages.MessageDay
 import com.thomaswcode.decrastination.sync.SeedBatch
 import com.thomaswcode.decrastination.sync.StoreText
 import com.thomaswcode.decrastination.sync.protocol.Action
@@ -30,6 +36,7 @@ import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import java.io.File
 import java.nio.file.Files
+import java.sql.DriverManager
 import java.util.Collections
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -165,6 +172,40 @@ class ServerBackupTest {
         val left = db.read { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM store_history WHERE json LIKE '%A made-up word%'").use { it.next(); it.getInt(1) } } }
         assertEquals(0, left)
         assertEquals(1, copies().size)
+    }
+
+    @Test
+    fun `WhatsApp's messages go with a reset of them, and with everything, and are in no file that leaves the box`() = runBlocking<Unit> {
+        fun hold() = graph.messages.take(MessageBatch(listOf(MessageDay(1, listOf(WhatsAppMessage("1@g.us", "a", false, at = 86_400_000, text = "A made-up message"))))))
+        assertEquals(1, hold().count)
+        assertFalse("A made-up message" in assertNotNull(graph.backup()))
+        val outcome = send(ResetData(Reset.Messages))
+        assertEquals(Outcome.APPLIED, outcome.state, outcome.why)
+        assertEquals("WhatsApp's messages: reset. WhatsApp still has them.", outcome.said)
+        assertEquals(0, graph.messages.held().count)
+        assertTrue(copies().isEmpty())
+        hold()
+        assertEquals(Outcome.APPLIED, send(ResetData(Reset.Chat)).state)
+        assertEquals(1, graph.messages.held().count, "another reset leaves them")
+        assertEquals(Outcome.APPLIED, send(ResetData(Reset.Everything)).state)
+        assertEquals(0, graph.messages.held().count)
+    }
+
+    @Test
+    fun `the daily tidy lets go of what was heard from WhatsApp that no backup came for`() = runBlocking<Unit> {
+        val now = graph.clock.now()
+        fun heard(at: Long) = HeardMessage("$at", "1@g.us", "The group", at = at, heardAt = at, text = "A made-up message", by = HeardBy.Notification)
+        graph.messages.hear(listOf(heard(now - HeardRules.KEPT_MS - 60_000), heard(now - 60_000)))
+        graph.tidy()
+        assertEquals(listOf(now - 60_000), graph.messages.heard().map { it.at })
+    }
+
+    @Test
+    fun `a messages' database that can't be read stops neither the tidy nor Setup`() = runBlocking<Unit> {
+        assertTrue(graph.setup().sources.any { "WhatsApp" in it.title })
+        DriverManager.getConnection("jdbc:sqlite:${File(dir, "messages.db").path}").use { c -> c.createStatement().use { s -> listOf("heard", "days").forEach { s.executeUpdate("DROP TABLE $it") } } }
+        graph.tidy()
+        assertFalse(graph.setup().sources.any { "WhatsApp" in it.title })
     }
 
     @Test

@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SourceStatus
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.AiUsage
+import com.thomaswcode.decrastination.messages.MessagesHeld
 import com.thomaswcode.decrastination.enrich.KeyProblem
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
@@ -63,6 +64,26 @@ class BackupViewTest {
         assertTrue("“Made-up change”" in detail(Reset.Instructions), detail(Reset.Instructions))
         assertTrue("“Made-up change”" in detail(Reset.Everything))
         assertFalse("Made-up change" in detail(Reset.Chat))
+    }
+
+    @Test
+    fun `what's asked before WhatsApp's messages go says no copy's made of them`() {
+        fun detail(what: Reset) = assertNotNull(backup().resets.single { it.title == what.title }.button.detail)
+        assertTrue(detail(Reset.Messages).endsWith(" Nothing in WhatsApp changes."), detail(Reset.Messages))
+        assertEquals("Reset WhatsApp's messages?", backup().resets.single { it.title == Reset.Messages.title }.button.confirm)
+        assertTrue(detail(Reset.Everything).endsWith(" A copy of everything but WhatsApp's messages is saved first."))
+        assertTrue(detail(Reset.Chat).endsWith(" A copy of everything is saved first."))
+    }
+
+    @Test
+    fun `WhatsApp has its row where the server says what it holds of it`() {
+        fun row(held: MessagesHeld) = SetupViews.of(TaskState(), emptyList(), { false }, Settings(), AiUsage(), emptySet(), false, now, zone, true, messages = held).source("WhatsApp")
+        assertNull(row(MessagesHeld()).done)
+        assertEquals("Nothing yet: the phone reads it (its Settings → Sources).", row(MessagesHeld()).detail)
+        val held = row(MessagesHeld(12_345, "x", now - 3_600_000, 2))
+        assertEquals(true, held.done)
+        assertTrue(held.detail.startsWith("Read by the phone: 12,345 messages from WhatsApp's backup, the newest from ") && held.detail.endsWith(", and 2 heard live."), held.detail)
+        assertEquals(false, row(MessagesHeld(12_345, "x", now - 4 * 86_400_000L, 0)).done, "nothing new for days")
     }
 
     @Test

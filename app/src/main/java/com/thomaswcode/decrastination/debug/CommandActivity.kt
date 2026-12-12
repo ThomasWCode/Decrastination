@@ -22,6 +22,7 @@ import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.FelixSettings
+import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
@@ -94,6 +95,8 @@ import kotlinx.serialization.json.JsonPrimitive
  *   values, written there with `run-as`) into the encrypted store, then deletes it. The values
  *   are never logged; `scripts/load_credentials.py` writes the file from your Windows user
  *   environment without printing them.
+ * - `whatsapp-read` (with `--ez again true`, whatever's known of it): what's been heard sent and WhatsApp's backup read, as the
+ *   15-minute sync does; `whatsapp-state`: what's held of it. Both log counts and times alone.
  * - `sync`, optionally `--es sources teams,gmail`: reads the sources now, as a job (see SyncWorker).
  * - `state`: logs each source's status and the open tasks' titles (`adb logcat -s Decrastination`).
  * - `open --es task <id>`: opens that task where it lives, as the widget's tap does.
@@ -189,6 +192,12 @@ class CommandActivity : Activity() {
                 graph.replica.server(SyncState.DEFAULT_SERVER)
                 Log.i(TAG, "Unpaired; the server: ${graph.replica.state.value.server}")
             }
+            // WhatsApp (D-180): its backup read now, and what's held, by counts alone, never a word or a name. With `again`, whatever's known of it.
+            "whatsapp-read" -> {
+                graph.messages.step(again = intent.getBooleanExtra("again", false))
+                logWhatsApp(graph)
+            }
+            "whatsapp-state" -> logWhatsApp(graph)
             "sync-send" -> {
                 ReplicaWorker.now(this)
                 Log.i(TAG, "Sending asked for; last error ${graph.replica.state.value.lastError}")
@@ -584,6 +593,16 @@ class CommandActivity : Activity() {
             }
             else -> Log.w(TAG, "Unknown command $command")
         }
+    }
+
+    private fun logWhatsApp(graph: AppGraph) = graph.messages.state.value.let { s ->
+        Log.i(
+            TAG,
+            "WhatsApp: read ${s.reading}; heard ${s.heard.groupingBy { it.by }.eachCount()}, sent ${s.heard.count { it.sent }}, mine ${s.heard.count { it.mine }}, " +
+                "of chats known ${s.heard.count { !it.chat.startsWith(HeardRules.BY_NAME) }}; " +
+                "backup ${s.backup?.let { "${it.count} messages in ${it.files.size} files, newest ${Instant.ofEpochMilli(it.newest)}, written ${Instant.ofEpochMilli(it.at)}" }}; " +
+                "chats ${s.chats.size}; the server holds ${s.held?.count}, heard ${s.held?.heard}; problem ${s.problem}",
+        )
     }
 
     private suspend fun importCredentials(graph: AppGraph) {

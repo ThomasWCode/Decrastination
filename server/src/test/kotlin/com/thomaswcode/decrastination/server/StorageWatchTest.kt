@@ -119,12 +119,13 @@ class StorageWatchTest {
         File(dir, "photos").mkdirs()
         File(dir, "photos/a.jpg").writeBytes(ByteArray(300))
         val said = mutableListOf<String>()
-        val watch = StorageWatch(File(dir, "storage.json"), dir, r2 = null, clock = clock) { said += it }
+        val watch = StorageWatch(File(dir, "storage.json"), dir, r2 = null, clock = clock, messages = { 700 }) { said += it }
         watch.noteB2(400_000)
         watch.read()
         val reading = watch.record().readings.single()
         assertEquals(1_000, reading.database)
         assertEquals(300, reading.photos)
+        assertEquals(700, reading.messages)
         assertEquals(400_000, reading.b2Kept)
         assertEquals("no analytics token is set on the box", reading.r2Problem)
         // Read back as it was written, after a start.

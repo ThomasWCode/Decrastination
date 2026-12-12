@@ -78,6 +78,8 @@ class BackupService(
      * only be written, can't be read back, and a send can take minutes that a reset mustn't wait.
      */
     private val sendCopy: ((name: String, text: String) -> Unit)? = null,
+    /** WhatsApp's messages let go, wherever they're kept here (D-181). In no copy: WhatsApp's own backup holds them. */
+    private val clearMessages: suspend () -> Unit = {},
 ) {
     /** Where backups go: Documents/Decrastination, through MediaStore on the phone; a map in a test. */
     interface Folder {
@@ -326,6 +328,12 @@ class BackupService(
      * lost. What happened, in words.
      */
     suspend fun reset(what: Reset): String = withContext(NonCancellable) {
+        // No copy of these (Q203): WhatsApp has them, and its backup gives them back.
+        if (what == Reset.Messages) {
+            clearMessages()
+            stores.letGoOfCopies(what)
+            return@withContext "${what.title}: reset. WhatsApp still has them."
+        }
         val now = clock.now()
         // To the second: two resets the same day each keep their copy.
         val stamp = Instant.ofEpochMilli(now).atZone(clock.zone()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.UK))
@@ -388,6 +396,7 @@ class BackupService(
             stores.replace(stores.instructions) { i -> InstructionState(instructions = i.instructions.filterNot { it.id in copied }) }
             layInstructions()
         }
+        if (all) clearMessages()
         // The copies kept of every store it cleared with them (D-94): what's reset isn't kept in one.
         stores.letGoOfCopies(what)
         "${what.title}: reset. A copy of everything from before is in ${saved.where}${if (saved.own) ", which $restoredFrom can restore" else ""}.$archived"

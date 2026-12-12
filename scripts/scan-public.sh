@@ -47,6 +47,8 @@ HITS=$(awk -v words="$WORDS" '
       a = substr(rest, RSTART, RLENGTH); rest = substr(rest, RSTART + RLENGTH)
       # The Kotlin labels the code holds or held, in Kotlin files alone: any other reads as an address, a new label too until it is listed here.
       if (file ~ /\.kts?$/ && a ~ /^this@(AppGraph|AnkiSource)\./) continue
+      # The WhatsApp ids the tests make up, by their exact shapes: any other is somebody.
+      if (a ~ /^([0-9]|441234|44000000000[0-9](-1700000000)?|111-222)@(g[.]us|s[.]whatsapp[.]net)$/) continue
       if (tolower(a) !~ /@(example\.(com|org|net)|users\.noreply\.github\.com)$/) print "  an email address: " file ": " a
     }
     rest = text

@@ -7,6 +7,8 @@ Reads, from the process environment or (on Windows) your user environment in the
   DECRASTINATION_GMAIL_APP_PASSWORD                        Gmail app password (with --gmail-address)
   DECRASTINATION_ANTHROPIC_API_KEY                         Claude API key (optional; the AI stays off
                                                            until you switch it on in Settings)
+  DECRASTINATION_WHATSAPP_KEY                              the 64 digits of WhatsApp's end-to-end
+                                                           encrypted backup (optional)
 
 and pipes them as JSON into the app's private storage with `adb exec-in run-as` (debug builds
 only), then asks the app to move them into its encrypted store and delete the file
@@ -29,6 +31,7 @@ VARIABLES = {
     "PowerPlannerPassword": "DECRASTINATION_PP_PASSWORD",
     "GmailAppPassword": "DECRASTINATION_GMAIL_APP_PASSWORD",
     "AnthropicApiKey": "DECRASTINATION_ANTHROPIC_API_KEY",
+    "WhatsAppKey": "DECRASTINATION_WHATSAPP_KEY",
 }
 
 

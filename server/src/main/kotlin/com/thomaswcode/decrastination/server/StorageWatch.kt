@@ -35,7 +35,7 @@ import kotlinx.serialization.json.put
 
 /**
  * A day's reading of what the server's storage comes to (6.10.0, D-161): the box's own (the database's file and its write-ahead log,
- * the photos' folder, the disk and its free room), R2's from Cloudflare's analytics (stored, and this month's requests by class, null
+ * the photos' folder, the messages' database, the disk and its free room), R2's from Cloudflare's analytics (stored, and this month's requests by class, null
  * where they couldn't be read, [r2Problem] why), and B2's as the server knows it (what it's written there that B2 still keeps, as its
  * key can't list the bucket).
  */
@@ -52,6 +52,8 @@ data class StorageReading(
     val r2ClassB: Long? = null,
     val r2Problem: String? = null,
     val b2Kept: Long = 0,
+    /** WhatsApp's messages' database (D-181): 0 in a reading from before there was one. */
+    val messages: Long = 0,
 )
 
 /** A nightly file written to B2: when, and how many bytes. */
@@ -231,6 +233,7 @@ object StorageRules {
         val lines = Allowance.entries.mapNotNull { line(it, latest, record.readings, zone) }
         val box = listOf(
             "The database: ${size(latest.database)}, and its log ${size(latest.log)}",
+            "WhatsApp's messages: ${size(latest.messages)}",
             "Photos: ${size(latest.photos)}",
         )
         val problems = listOfNotNull(latest.r2Problem?.let { "R2 couldn't be read: $it" })
@@ -350,6 +353,8 @@ class StorageWatch(
     private val dataDir: File,
     private val r2: R2Reader?,
     private val clock: WallClock,
+    /** What the messages' database takes. */
+    private val messages: () -> Long = { 0 },
     private val alert: (String) -> Unit,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -386,6 +391,7 @@ class StorageWatch(
                 r2ClassB = requests?.second,
                 r2Problem = problem,
                 b2Kept = kept,
+                messages = messages(),
             )
         }
         val (said, alerted) = synchronized(this) {

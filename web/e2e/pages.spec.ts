@@ -59,13 +59,14 @@ test("a backup can be had while the phone writes, with nothing else to press", a
 test("Setup says how each source reads, and Claude", async ({ page }) => {
   await page.goto("/setup");
   const sources = page.getByRole("region", { name: "Sources" }).getByRole("listitem");
-  // The four sources, and the timetable's row: the made-up stores hold an empty one held back, kept at your word.
-  await expect(sources).toHaveCount(5);
+  // The four sources, the timetable's row (the made-up stores hold an empty one held back, kept at your word), and WhatsApp.
+  await expect(sources).toHaveCount(6);
   await expect(sources.first()).toContainText("Teams Assignments widget");
   const timetable = sources.filter({ hasText: "Power Planner's timetable" });
   await expect(timetable).toContainText("Kept as it was before");
   // This server mirrors, and applies nothing sent: the row says it, with nothing to press (writes.spec.ts has the button).
   await expect(timetable.getByRole("button")).toHaveCount(0);
+  await expect(sources.last()).toContainText("Nothing yet: the phone reads it");
   await expect(page.getByRole("region", { name: "Claude" }).getByRole("listitem")).toHaveCount(1);
 });
 

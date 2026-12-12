@@ -1,7 +1,7 @@
 # Sources
 
 Where tasks come from, how each place is read, and how a read is merged into the tasks the app keeps.
-Four places are read (Teams, Power Planner, AnkiDroid, Gmail); your own tasks are made in the app. Each source alone says when its tasks are done, but for feedback to read, which your tick finishes (below).
+Four places are read (Teams, Power Planner, AnkiDroid, Gmail); your own tasks are made in the app. WhatsApp is read too, and makes no task ([messages.md](messages.md)). Each source alone says when its tasks are done, but for feedback to read, which your tick finishes (below).
 A task's steps can be ticked by hand, any task's but Anki's, whose steps are its cards (`Focus.tickable`). Ticking the last of them finishes the task only where that's yours to say: an email (in Gmail, below) or one of your own.
 
 ## At a glance

@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 3 are built (7.0.0 to 7.2.0, 11 Dec 2026): what they built is D-170 to D-179, with the questions building them asked (Q187 to Q199); stages 4 to 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 4 are built (7.0.0 to 7.3.0, 11 and 12 Dec 2026): what they built is D-170 to D-181, with the questions building them asked (Q187 to Q204); stages 5 and 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -170,7 +170,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 1 | The removal: the planner, the slotter and Day deleted, and with them Felix's messages about slots, work in the calendar (what was written is removed), blocking by itself, earned free time, protection, the week's review and all that's learned from slots; their stores migrated. What's left is made to stand without them: the widget a list of deadlines, the timer on a task or a step, weekly work a task that returns | disarmed before the install, and installed before the merge; checked: every store read after its migration, the calendar clean with no copy left, the watchdog's work gone from WorkManager, no device admin, no settings change left waiting, the service bound, the widget's list and a timer started from it |
 | 2 | Start-by days, the all-day events, focus sessions; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts (built, 7.2.0: [below](#what-stage-3-built)) | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
-| 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
+| 4 | WhatsApp's three readers and the messages' own storage (built, 7.3.0: [below](#what-stage-4-built)) | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
 
@@ -239,6 +239,25 @@ Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image bef
 - **The school's mail**: *Read school mail now* was read by the PC through Chrome in a little over two minutes and listed one item; a draft asked for it was typed into Outlook's own reply and left in its drafts in two minutes, nothing sent.
 - Not checked: TalkBack; Felix's `sync` of Outlook from the chat; the tray icon's look.
 
+## What stage 4 built
+
+7.3.0, 12 Dec 2026: D-180 (WhatsApp's three readers) and D-181 (the messages' own storage). How both work is in [spec/messages.md](../spec/messages.md). Built otherwise than planned above:
+
+- **The server's copy is kept the same by day, not filled past its newest** (Q201). "Every message after the newest" would miss what changes behind it: of 40,671 messages on the phone, 904 had come more than an hour after they were sent and 50 more than a day after, and one can be taken back up to two days later. Each day has a digest, and a day that differs is sent whole. So what's deleted in WhatsApp goes from the server too.
+- **A backup of far fewer messages takes nothing away.** A phone set up afresh would otherwise clear the server's history the first night.
+- **An increment holds the changes since the one before it**, which stage 0 left unseen: two nights' were read beside each other. A night's messages can come in several chunks.
+- **No contact's name is in the backup**, which the plan didn't know: a third permission, contacts, names the chats (Q204).
+- **A notification says which chat it's of.** Its tag is the SHA-256 of the chat's id, so a chat of the same name as another is told apart.
+- **The provisional rows are in no backup** (Q203), where the plan had the backups take them in. The resets clear them.
+- **No line of a chat makes an item in "Needs you" yet** (Q200): that's stage 5's, with the readings it takes.
+
+Checked on 12 Dec 2026, the phone on 7.3.0 and the box on the branch's image before the merge (D-138):
+
+- **A message from each reader**: one sent in a group was heard off the screen, with five earlier ones of the day; one received was heard by its notification within a second. All seven matched what the backup then held, by chat, minute, words and sender.
+- **A backup taking their place**: one made on demand sent the one day that had changed. Five of the seven gave way to it, and the two inside its last three minutes waited for the next.
+- **The server cleared and filled again**: the reset left nothing on either side, and the next 15-minute sync sent all of it back in about five seconds.
+- Not checked: a photo's notification, and how its words sit beside the screen's row of it.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
@@ -246,7 +265,7 @@ Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image bef
 - **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91): one is set before stage 5, and a job the server runs because the PC is away is counted like any other. The PC's jobs cost nothing a call and aren't under the cap, so they're recorded apart (above), not left unseen.
 - **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps every message, with none aged out (Q184): the whole history on the phone on 10 Dec 2026 was 22 MB as WhatsApp keeps it, against the box's 200 GB, so it costs nothing. They're kept out of the server's copies all the same, for their size there: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so each night's would hold the whole history again, against B2's free 10 GB. The messages are a copy of what the phone's backup holds, sent again whenever the server holds fewer than it should (above), so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
 - **The screen reader.** It reads another app's layout, which changes. It fails without a word, and it must never take the accessibility service down: Android drops a service that crashes as it connects.
-- **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small store on the phone for the provisional rows and the last backup read, which the backups take in; the resets clear both.
+- **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small store on the phone for the provisional rows and the last backup read, in no backup (Q203); the resets clear both.
 - **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the queue's job carries it to whichever runs it.
 
 ## The questions
@@ -277,6 +296,12 @@ Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image bef
 - **Q197, the school's mail read when asked** (stage 3, your word, unasked): "Decrastination, probably through me asking in the chat, should be able to trigger the computer to read in outlook if it is on, outside of the usual 3-hour schedule." Felix's `sync` of Outlook, and *Read school mail now* on Work (D-177).
 - **Q198, emails from scratch** (stage 3, your word, unasked): "Decrastination should be able to send gmail and outlook emails from scratch if I tell it to", taken with Q196 as drafts: the writer and its prompt take a fresh email as well as a reply (`MailDrafts.fresh`, `NeedsPrompts.fresh`), and the asking comes with Felix's tools in stage 5.
 - **Q199, a conversation that holds a draft already** (7.2.1, 12 Dec, found checking 7.2.0's drafts: Gmail's page shows one draft in a conversation, the newest, so one made here hid the draft there before it): *refuse to draft and say so* (D-179).
+
+- **Q200, chats in "Needs you"** (stage 4): *stage 5*, with Felix's tools: this stage reads and stores, and makes no call to Claude.
+- **Q201, a message deleted in WhatsApp** (stage 4): *it goes from the server too*, where the plan had the server keep what it had been sent (D-181).
+- **Q202, locked chats** (stage 4): *read*, like any other (D-180).
+- **Q203, what's heard live in the app's own backups** (stage 4): *left out*, where the plan had them taken in (D-181).
+- **Q204, the permissions** (stage 4): *all three*: notifications, all files, and contacts, which the plan hadn't seen was needed (D-180).
 
 ## Still open
 
