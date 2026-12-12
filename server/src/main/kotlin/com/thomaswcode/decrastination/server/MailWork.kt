@@ -25,6 +25,7 @@ import com.thomaswcode.decrastination.sources.gmail.MailDrafts
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import java.io.IOException
 import java.time.ZoneId
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -77,6 +78,12 @@ class MailWork(
      */
     @Volatile
     private var lastRead: Map<String, MailThread>? = null
+
+    /**
+     * The jobs whose answers are being taken in. A worker sends its answer again when the first is slow to be answered, and
+     * taking one in can be a whole session with Gmail: only one is taken, or a draft would be put there twice.
+     */
+    private val answering: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Whether the PC's worker is there: heard from within the last few minutes, as it says so each minute. */
     fun pcThere(now: Long = clock.now()): Boolean = workerSeen()?.let { it > now - PC_AWAY_MS } == true
@@ -250,17 +257,38 @@ class MailWork(
 
     /**
      * The worker [worker]'s [answer] for job [id], taken in as the server's own would be, and put on record beside Claude's
-     * calls, as it cost none (D-177). Whether the job was theirs to answer: one given back for running late isn't.
+     * calls, as it cost none (D-177). Whether the job was theirs to answer: one given back for running late isn't, nor one
+     * whose answer is being taken in already ([answering]).
      */
     suspend fun answered(id: String, worker: String, answer: WorkAnswer): Boolean {
-        val work = queue.taken(id, worker) ?: return false
-        val outcome = when {
-            !answer.ok -> failed(work, answer.why.ifBlank { "The PC couldn't run it" })
-            taken(work, answer.answer) -> "used".also { queue.done(work.id, it, clock.now()) }
-            else -> failed(work, "Its answer couldn't be read")
+        if (!answering.add(id)) return false
+        try {
+            val work = queue.taken(id, worker) ?: return false
+            val outcome = if (answer.ok) settled(work, answer.answer, "Its answer couldn't be read") else failed(work, answer.why.ifBlank { "The PC couldn't run it" })
+            gateway.pcJob(TITLES[work.kind] ?: work.kind, answer.seconds.coerceIn(0, MAX_SECONDS), outcome)
+            return true
+        } finally {
+            answering.remove(id)
         }
-        gateway.pcJob(TITLES[work.kind] ?: work.kind, answer.seconds.coerceIn(0, MAX_SECONDS), outcome)
-        return true
+    }
+
+    /**
+     * [text], [work]'s answer, taken in ([taken]), and how the job went, for the record: done, or failed, [unread] why where
+     * it can't be read as an answer. Something going wrong in the taking in (a store that can't be written, Gmail failing
+     * some new way) fails the job too: it's never left taken with nobody running it, which nothing but a restart would undo.
+     */
+    private suspend fun settled(work: Work, text: String?, unread: String): String {
+        val used = try {
+            text != null && taken(work, text)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            Log.w(Log.TAG, "A job's answer couldn't be taken in (${work.kind}): ${failed::class.simpleName}")
+            return failed(work, "Its answer couldn't be taken in")
+        }
+        if (!used) return failed(work, unread)
+        queue.done(work.id, "used", clock.now())
+        return "used"
     }
 
     /**
@@ -297,9 +325,11 @@ class MailWork(
         when (called) {
             is Called.Held -> queue.release(work.id)
             is Called.Failed -> failed(work, "Claude couldn't be asked")
-            is Called.Answered -> {
-                val text = called.value.text
-                if (text != null && taken(work, text)) queue.done(work.id, "used", clock.now()) else failed(work, if (called.value.refused) "Claude declined it" else "Its answer couldn't be read")
+            is Called.Answered -> try {
+                settled(work, called.value.text, if (called.value.refused) "Claude declined it" else "Its answer couldn't be read")
+            } catch (cancelled: CancellationException) {
+                queue.release(work.id)
+                throw cancelled
             }
         }
     }

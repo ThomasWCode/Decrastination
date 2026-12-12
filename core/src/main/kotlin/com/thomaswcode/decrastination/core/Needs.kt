@@ -167,10 +167,4 @@ object NeedRules {
 
     /** Whether [text] is a day as a reading writes one. */
     fun isDay(text: String): Boolean = DAY.matches(text) && runCatching { LocalDate.parse(text) }.isSuccess
-
-    /** Whether [need] is one a store may hold: what a backup or a client could send is held to it. */
-    fun wellFormed(need: Need): Boolean =
-        need.key.startsWith(need.place.name.lowercase() + ":") && need.key.length <= MAX_NAME && need.who.length <= MAX_NAME && need.subject.length <= MAX_NAME &&
-            need.what.isNotBlank() && need.what.length <= MAX_WHAT && need.quote.length <= MAX_QUOTE && (need.by.isEmpty() || isDay(need.by)) &&
-            (need.closed == null) == (need.closedAt == null) && (need.draft?.text?.length ?: 0) <= MAX_DRAFT
 }

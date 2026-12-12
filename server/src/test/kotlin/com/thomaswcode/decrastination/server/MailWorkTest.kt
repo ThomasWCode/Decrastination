@@ -37,6 +37,9 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -62,6 +65,13 @@ class MailWorkTest {
         val drafts: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
         var refuses = false
 
+        /** Gmail failing some way nobody wrote for. */
+        var breaks = false
+
+        /** Held shut, a draft's being put into Gmail waits on it: a slow session. [putting] says one's begun. */
+        var slow: CompletableDeferred<Unit>? = null
+        val putting = CompletableDeferred<Unit>()
+
         // As the real one: only a conversation that's wanted comes with who it's from and its text.
         override suspend fun read(ask: MailReader.Ask): List<MailThread> = threads.map { thread ->
             if (ask.wanted(thread)) thread.also { textsAskedOf += it.key } else thread.copy(who = "", address = null, subject = "", automated = null, text = null)
@@ -71,6 +81,9 @@ class MailWorkTest {
 
         override suspend fun reply(threadId: String, body: String) {
             if (refuses) throw IOException("refused")
+            if (breaks) throw IllegalStateException("broken")
+            putting.complete(Unit)
+            slow?.await()
             drafts += threadId to body
         }
 
@@ -397,6 +410,54 @@ class MailWorkTest {
         fromThePhone("c-2", AskDraft("gmail:9"))
         withTimeout(10_000) { while (needs.needs.single().draft?.state != NeedDraft.State.Failed) delay(20) }
         assertEquals("its conversation couldn't be read in Gmail", needs.needs.single().draft?.why)
+    }
+
+    @Test
+    fun `an answer sent again while the first is still being taken in is nobody's, so one draft goes into Gmail`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        val job = next(pc)
+        mail.slow = CompletableDeferred()
+        val answer = WorkAnswer(true, """{"body":"Yes, I can come."}""")
+        val first = async(Dispatchers.Default) { graph.mail.answered(job.id, pc.id, answer) }
+        withTimeout(10_000) { mail.putting.await() }
+        // The worker's given up waiting and sends it again, as it does: not taken, and nothing's put there twice.
+        assertFalse(withTimeout(5_000) { graph.mail.answered(job.id, pc.id, answer) })
+        assertNotNull(mail.slow).complete(Unit)
+        assertTrue(first.await())
+        assertEquals(listOf("1" to "Yes, I can come."), mail.drafts)
+        assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
+        // And once it's taken in, a late copy is nobody's either.
+        assertFalse(graph.mail.answered(job.id, pc.id, answer))
+        assertEquals(1, mail.drafts.size)
+    }
+
+    @Test
+    fun `an answer that can't be taken in fails its job, the PC's or the server's own, never leaving it taken`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
+        signedIn()
+        mail.threads = listOf(thread())
+        graph.mail.readGmail()
+        graph.mail.runHere()
+        // The server's own run: Gmail breaks as the draft's put there, twice, and the item says it wasn't made.
+        answer = """{"body":"Yes, I can come."}"""
+        mail.breaks = true
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        withTimeout(10_000) {
+            while (needs.needs.single().draft?.state != NeedDraft.State.Failed) { graph.mail.runHere(); delay(50) }
+        }
+        assertEquals("its answer couldn't be taken in", needs.needs.single().draft?.why)
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        // The PC's: the same, with its answer still said to be taken.
+        val pc = worker()
+        fromThePhone("c-2", AskDraft("gmail:1"))
+        repeat(2) { assertTrue(graph.mail.answered(next(pc).id, pc.id, WorkAnswer(true, answer))) }
+        assertEquals("its answer couldn't be taken in", needs.needs.single().draft?.why)
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        assertTrue(mail.drafts.isEmpty())
     }
 
     @Test

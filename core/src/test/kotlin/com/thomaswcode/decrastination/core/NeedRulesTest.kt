@@ -98,14 +98,11 @@ class NeedRulesTest {
     }
 
     @Test
-    fun `an item a store may hold is keyed by its place, within its lengths, and closed with its time`() {
-        assertTrue(NeedRules.wellFormed(need()))
-        assertTrue(NeedRules.wellFormed(need(by = "2026-12-18")))
-        assertFalse(NeedRules.wellFormed(need().copy(key = "school:1")))
-        assertFalse(NeedRules.wellFormed(need().copy(what = " ")))
-        assertFalse(NeedRules.wellFormed(need().copy(what = "x".repeat(NeedRules.MAX_WHAT + 1))))
-        assertFalse(NeedRules.wellFormed(need(by = "2026-13-40")))
-        assertFalse(NeedRules.wellFormed(need().copy(closed = Need.Closed.Replied)))
-        assertFalse(NeedRules.wellFormed(need().copy(draft = NeedDraft(NeedDraft.State.Saved, now, "x".repeat(NeedRules.MAX_DRAFT + 1)))))
+    fun `a day is one the calendar has, written as a reading writes it`() {
+        assertTrue(NeedRules.isDay("2026-12-18"))
+        assertFalse(NeedRules.isDay("2026-13-40"))
+        assertFalse(NeedRules.isDay("18 Dec 2026"))
+        assertFalse(NeedRules.isDay("+12026-12-18"), "a year a date can hold but nobody writes")
+        assertFalse(NeedRules.isDay(""))
     }
 }
