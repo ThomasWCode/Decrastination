@@ -251,6 +251,13 @@ Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image bef
 - **The provisional rows are in no backup** (Q203), where the plan had the backups take them in. The resets clear them.
 - **No line of a chat makes an item in "Needs you" yet** (Q200): that's stage 5's, with the readings it takes.
 
+Checked on 12 Dec 2026, the phone on 7.3.0 and the box on the branch's image before the merge (D-138):
+
+- **A message from each reader**: one sent in a group was heard off the screen, with five earlier ones of the day; one received was heard by its notification within a second. All seven matched what the backup then held, by chat, minute, words and sender.
+- **A backup taking their place**: one made on demand sent the one day that had changed. Five of the seven gave way to it, and the two inside its last three minutes waited for the next.
+- **The server cleared and filled again**: the reset left nothing on either side, and the next 15-minute sync sent all of it back in about five seconds.
+- Not checked: a photo's notification, and how its words sit beside the screen's row of it.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
