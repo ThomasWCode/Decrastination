@@ -388,7 +388,7 @@ private val PAGES = listOf(
     Page(WEBSITE, "The website", "This phone paired with it, and when it last sent"),
     Page(BACKUP, "Backup", "The settings, the log and what's learned, saved or restored"),
     Page(STORAGE, "Storage", "What the box, R2 and B2 hold, beside their free allowances"),
-    Page(RESET, "Reset", "Stats, what's learned, what Felix remembers, the chat, your changes"),
+    Page(RESET, "Reset", "Stats, what's learned, what Felix remembers, the chat, your changes, WhatsApp's messages"),
 )
 
 @Composable

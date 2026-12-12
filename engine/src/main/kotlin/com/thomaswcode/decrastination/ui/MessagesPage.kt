@@ -10,7 +10,7 @@ import java.util.Locale
 object MessagesPage {
     const val TITLE = "WhatsApp"
     const val SWITCH = "Read WhatsApp"
-    const val NOTE = "From its notifications, the chat open on the screen and its nightly backup, for Felix to look things up in. Nothing's ever sent, and nothing's written to WhatsApp. " +
+    const val NOTE = "From its notifications, the chat open on the screen and its nightly backup, for Felix to look things up in. Nothing is ever sent or changed in WhatsApp. " +
         "The messages are kept on your server alone, in no backup."
     const val KEY_NOTE = "The 64 digits WhatsApp gave you when you switched on end-to-end encrypted backup (its Settings → Chats → Chat backup), with a key rather than a password. Stored encrypted on this phone, and never shown again."
     const val NOT_A_KEY = "That isn't 64 digits (0 to 9, a to f)"
@@ -40,7 +40,7 @@ object MessagesPage {
     fun notifications(allowed: Boolean) = SetupPage.Line(
         "WhatsApp's notifications",
         allowed,
-        if (allowed) "Messages are heard as they arrive, but a muted chat's." else "Needs access to notifications. Only WhatsApp's are read.",
+        if (allowed) "Messages are heard as they arrive, except a muted chat's." else "Needs access to notifications. Only WhatsApp's are read.",
     )
 
     fun contacts(allowed: Boolean) = SetupPage.Line(
@@ -56,11 +56,11 @@ object MessagesPage {
         if (serviceOn) "What you send is heard as you send it." else "Read by the focus service, which is off.",
     )
 
-    /** What's held and what's heard since, for a line under them. */
+    /** What's held and what's been heard live, for a line under them. */
     fun held(state: MessagesState, now: Long, zone: ZoneId): String? = state.held?.let { held ->
         val heard = state.heard
         "The server holds ${what(held, now, zone)}" + if (heard.isEmpty()) "." else
-            " and ${heard.size} heard since (${heard.count { it.by == HeardBy.Notification }} by notification, ${heard.count { it.by == HeardBy.Screen }} on the screen)."
+            ", and ${heard.size} heard live (${heard.count { it.by == HeardBy.Notification }} by notification, ${heard.count { it.by == HeardBy.Screen }} on the screen)."
     }
 
     /** The website's row: what the server holds, which the phone alone fills. */
@@ -68,7 +68,7 @@ object MessagesPage {
         TITLE,
         if (held.count == 0 && held.heard == 0) null else held.newest != null && now - held.newest < STALE_MS,
         if (held.count == 0 && held.heard == 0) "Nothing yet: the phone reads it (its Settings → Sources)." else
-            "Read by the phone: ${what(held, now, zone)}" + if (held.heard == 0) "." else ", and ${count(held.heard)} heard since.",
+            "Read by the phone: ${what(held, now, zone)}" + if (held.heard == 0) "." else ", and ${count(held.heard)} heard live.",
     )
 
     private fun what(held: MessagesHeld, now: Long, zone: ZoneId) = "${count(held.count)} messages from WhatsApp's backup" + (held.newest?.let { ", the newest from ${Format.at(it, now, zone)}" } ?: "")

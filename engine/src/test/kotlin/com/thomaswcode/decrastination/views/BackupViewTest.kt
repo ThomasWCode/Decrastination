@@ -70,6 +70,7 @@ class BackupViewTest {
     fun `what's asked before WhatsApp's messages go says no copy's made of them`() {
         fun detail(what: Reset) = assertNotNull(backup().resets.single { it.title == what.title }.button.detail)
         assertTrue(detail(Reset.Messages).endsWith(" Nothing in WhatsApp changes."), detail(Reset.Messages))
+        assertEquals("Reset WhatsApp's messages?", backup().resets.single { it.title == Reset.Messages.title }.button.confirm)
         assertTrue(detail(Reset.Everything).endsWith(" A copy of everything but WhatsApp's messages is saved first."))
         assertTrue(detail(Reset.Chat).endsWith(" A copy of everything is saved first."))
     }
@@ -81,7 +82,7 @@ class BackupViewTest {
         assertEquals("Nothing yet: the phone reads it (its Settings → Sources).", row(MessagesHeld()).detail)
         val held = row(MessagesHeld(12_345, "x", now - 3_600_000, 2))
         assertEquals(true, held.done)
-        assertTrue(held.detail.startsWith("Read by the phone: 12,345 messages from WhatsApp's backup, the newest from ") && held.detail.endsWith(", and 2 heard since."), held.detail)
+        assertTrue(held.detail.startsWith("Read by the phone: 12,345 messages from WhatsApp's backup, the newest from ") && held.detail.endsWith(", and 2 heard live."), held.detail)
         assertEquals(false, row(MessagesHeld(12_345, "x", now - 4 * 86_400_000L, 0)).done, "nothing new for days")
     }
 

@@ -17,7 +17,8 @@ object BackupPage {
         else -> null
     }
 
-    fun resetTitle(what: Reset) = "Reset ${what.title.replaceFirstChar(Char::lowercase)}?"
+    /** A name keeps its capital: "Reset WhatsApp's messages?". */
+    fun resetTitle(what: Reset) = "Reset ${if (what == Reset.Messages) what.title else what.title.replaceFirstChar(Char::lowercase)}?"
 
     /** What's asked before [what] is reset, with your changes in use, [applied], where they'd go. */
     fun resetAsks(what: Reset, applied: List<Instruction>): String {

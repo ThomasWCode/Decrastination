@@ -37,7 +37,7 @@ Both give `Messages` what they hear, kept in `messages.json` and sent to the ser
 
 Nothing older than the last backup's newest message is taken off the screen, so scrolling back hears nothing twice.
 
-**One message heard twice** is one: the same chat, side, kind and words within three minutes, whichever reader (`HeardRules.same`). The first heard stands. Two of the same words that close together are taken for one too, which can be wrong till the next backup and no longer.
+**One message heard twice** is one: the same chat, side, kind and words within three minutes, whichever reader (`HeardRules.same`). The first heard stands. Two of the same words that close together are taken for one too, which can be wrong till the next backup and no longer. The other way about, a photo or a recording heard by both can be held twice till then, as its notification says it in WhatsApp's words and the screen's row in none.
 
 WhatsApp can change its notifications or its views without a word. A reader then hears less, never something wrong by design, and the backup still has it all.
 
