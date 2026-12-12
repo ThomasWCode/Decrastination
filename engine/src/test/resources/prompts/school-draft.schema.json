@@ -1,0 +1,20 @@
+{
+    "type": "object",
+    "properties": {
+        "saved": {
+            "type": "boolean"
+        },
+        "body": {
+            "type": "string"
+        },
+        "why": {
+            "type": "string"
+        }
+    },
+    "required": [
+        "saved",
+        "body",
+        "why"
+    ],
+    "additionalProperties": false
+}

@@ -3,7 +3,7 @@ package com.thomaswcode.decrastination.sources.gmail
 /**
  * The writes a finished email needs (docs/spec/sources.md §Gmail, D-7 as amended), over [imap]'s
  * connection and tags: a mailbox opened for writing (SELECT), and flags or Gmail's labels stored on
- * UIDs, silently. Nothing is deleted, moved, sent or marked read: [ImapClient] keeps every other
+ * UIDs, silently; and a draft put into the drafts' mailbox ([append], D-179). Nothing is deleted, moved, sent or marked read: [ImapClient] keeps every other
  * command, and its own only read. Each command is logged as [ImapClient]'s are, by name and UIDs,
  * never a subject or an address.
  */
@@ -35,7 +35,15 @@ class ImapWriter(private val imap: ImapClient) {
         }
     }
 
+    /** [message], a whole email, put into [mailbox] as a draft, read already: APPEND, which sends nothing. */
+    fun append(mailbox: String, message: ByteArray) {
+        imap.sendLiteral("APPEND ${ImapClient.quote(mailbox)} ($DRAFT)", message, "APPEND")
+    }
+
     companion object {
+        /** A draft's flags: a draft, and seen, so it isn't counted unread. */
+        const val DRAFT = "\\Draft \\Seen"
+
         /** The star taken off: Gmail's star is IMAP's `\Flagged`. */
         const val UNSTAR = "-FLAGS.SILENT (\\Flagged)"
 

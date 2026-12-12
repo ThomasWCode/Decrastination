@@ -1,0 +1,527 @@
+"""The PC's worker for Decrastination (docs/spec/server.md, The queue; D-177).
+
+While the PC is on it says so to the server each minute, takes the queue's jobs one at a time and runs each with Claude Code,
+headless, under the subscription this PC is signed in to; its answer goes back to the server, which takes it in exactly as it
+would its own. A job that drives the browser (the school's mail) is the PC's alone. An icon in the taskbar's tray says when a
+job is running, so the lid isn't closed on it.
+
+    python worker/worker.py pair --server https://your.server    type the code the website's Phone page shows for the PC
+    python worker/worker.py run                                  the loop, with the tray icon (pythonw for no console)
+    python worker/worker.py once                                 one poll, and its job if there is one: for a check
+    python worker/worker.py status                               what's paired, and whether the server answers
+    python worker/worker.py selftest                             one small job run here, never sent: is Claude Code usable?
+    python worker/worker.py autostart | no-autostart             started at sign-in (this account's Run key), or not
+
+Needs Python 3.10+, Claude Code signed in (`claude`, then /login) and, for the tray icon, `pip install pystray pillow`; without
+those two it runs with no icon. The school's mail also needs the Claude in Chrome extension and Outlook signed in in Chrome.
+
+Nothing a job holds is written here: the log has each job's kind, how long it took and how it went, never a word of a prompt
+or an answer, and no token. The token is kept encrypted for this Windows account (DPAPI).
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import json
+import logging
+import logging.handlers
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+POLL_SECONDS = 60
+"""How often the worker says it's there. The server takes it for gone after three minutes of nothing."""
+
+RETRY_SECONDS = 20
+"""How soon it asks again after the server couldn't be reached."""
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+RUN_NAME = "DecrastinationWorker"
+"""Where Windows keeps what an account starts at its sign-in, and the worker's name there."""
+
+NO_KEYS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+"""Left out of Claude Code's environment: with one set it would bill the API's key, not use the subscription."""
+
+
+def home() -> Path:
+    """Where the worker keeps its own: this account's local app data, or a folder a test names."""
+    named = os.environ.get("DECRASTINATION_WORKER_HOME")
+    if named:
+        return Path(named)
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home() / ".local" / "share")
+    return Path(base) / "Decrastination" / "worker"
+
+
+# --- The token, kept for this account alone -----------------------------------------------------------------------------
+
+
+class _Blob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def _dpapi(data: bytes, protect: bool) -> bytes:
+    """[data] encrypted, or decrypted, by Windows for the account signed in (DPAPI): no key of the worker's own to keep."""
+    crypt32 = ctypes.windll.crypt32  # type: ignore[attr-defined]
+    kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+    buffer = ctypes.create_string_buffer(data, len(data))
+    given = _Blob(len(data), ctypes.cast(buffer, ctypes.POINTER(ctypes.c_char)))
+    made = _Blob()
+    call = crypt32.CryptProtectData if protect else crypt32.CryptUnprotectData
+    if not call(ctypes.byref(given), None, None, None, None, 0, ctypes.byref(made)):
+        raise OSError("Windows couldn't " + ("encrypt" if protect else "decrypt") + " the worker's token")
+    try:
+        return ctypes.string_at(made.pbData, made.cbData)
+    finally:
+        kernel32.LocalFree(made.pbData)
+
+
+def save_token(token: str) -> None:
+    path = home() / "token.bin"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        path.write_bytes(_dpapi(token.encode(), protect=True))
+    else:
+        # No DPAPI off Windows (a test's run): the file is this user's alone.
+        path.write_bytes(token.encode())
+        path.chmod(0o600)
+
+
+def load_token() -> str | None:
+    path = home() / "token.bin"
+    if not path.is_file():
+        return None
+    data = path.read_bytes()
+    return (_dpapi(data, protect=False) if os.name == "nt" else data).decode()
+
+
+def load_config() -> dict:
+    path = home() / "config.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def save_config(config: dict) -> None:
+    path = home() / "config.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+
+
+def logger() -> logging.Logger:
+    log = logging.getLogger("decrastination-worker")
+    if not log.handlers:
+        home().mkdir(parents=True, exist_ok=True)
+        handler = logging.handlers.RotatingFileHandler(home() / "worker.log", maxBytes=500_000, backupCount=2, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%Y-%m-%d %H:%M:%S"))
+        log.addHandler(handler)
+        log.setLevel(logging.INFO)
+    return log
+
+
+# --- The server -----------------------------------------------------------------------------------------------------------
+
+
+class Unreachable(Exception):
+    """The server gave no answer, or one that wasn't its own."""
+
+
+class Unpaired(Exception):
+    """The server no longer knows this worker's token: revoked on the Phone page, so pair again."""
+
+
+class Server:
+    def __init__(self, url: str, token: str | None):
+        self.url = url.rstrip("/")
+        self.token = token
+
+    def _post(self, path: str, body: dict, timeout: float = 30) -> tuple[int, bytes]:
+        request = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), method="POST")
+        request.add_header("Content-Type", "application/json")
+        if self.token:
+            request.add_header("Authorization", "Bearer " + self.token)
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as answer:
+                return answer.status, answer.read()
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, refused.read()
+        except (urllib.error.URLError, OSError, TimeoutError) as failed:
+            raise Unreachable(type(failed).__name__) from None
+
+    def claim(self, code: str, name: str) -> dict:
+        status, body = self._post("/api/devices/claim", {"code": code, "name": name})
+        if status != 200:
+            raise Unreachable(f"the server refused the code ({status}): is it the PC's code, and under five minutes old?")
+        return json.loads(body)
+
+    def poll(self, busy: bool) -> dict | None:
+        """Says the worker's there; the job to run, if it's free and one waits."""
+        status, body = self._post("/api/worker/poll", {"busy": busy})
+        if status in (401, 403):
+            raise Unpaired()
+        if status != 200:
+            raise Unreachable(f"HTTP {status}")
+        try:
+            return json.loads(body).get("job")
+        except (ValueError, AttributeError):
+            raise Unreachable("not the server's answer") from None
+
+    def answer(self, job_id: str, ok: bool, answer: str, seconds: int, why: str) -> bool:
+        """The job's answer sent: whether the server took it (a job given back for running late is no longer this worker's)."""
+        status, _ = self._post(f"/api/worker/jobs/{job_id}", {"ok": ok, "answer": answer, "seconds": seconds, "why": why}, timeout=60)
+        if status in (401, 403):
+            raise Unpaired()
+        if status not in (204, 404):
+            raise Unreachable(f"HTTP {status}")
+        return status == 204
+
+
+# --- A job, run with Claude Code ------------------------------------------------------------------------------------------
+
+
+def claude_command(config: dict) -> list[str]:
+    """How Claude Code is started: a test's stand-in, what the config names, or `claude` where it's installed."""
+    named = os.environ.get("DECRASTINATION_CLAUDE")
+    if named:
+        return json.loads(named)
+    if config.get("claude"):
+        return list(config["claude"])
+    found = shutil.which("claude") or str(Path.home() / ".local" / "bin" / ("claude.exe" if os.name == "nt" else "claude"))
+    return [found]
+
+
+def run_job(job: dict, config: dict) -> tuple[bool, str, str]:
+    """[job] run headless: whether it worked, its answer (the JSON its schema asks for) and, where it didn't, why in a few words.
+
+    The words are the job's own, so the same job gives the same kind of answer here as on the server. A job with no browser
+    gets no tools at all; one with the browser gets the browser's alone.
+    """
+    with tempfile.TemporaryDirectory(prefix="decrastination-job-") as folder:
+        system = job["system"] + ("\n\n" + job["second"] if job.get("second") else "")
+        system_file = Path(folder) / "system.txt"
+        system_file.write_text(system, encoding="utf-8")
+        prompt = job["prompt"]
+        command = claude_command(config) + [
+            "-p",
+            "--output-format", "json",
+            "--json-schema", json.dumps(job["schema"]),
+            "--system-prompt-file", str(system_file),
+            "--max-turns", str(max(int(job.get("maxTurns", 1)), 3)),
+            "--permission-mode", "dontAsk",
+            "--no-session-persistence",
+            # None of this account's own settings: its CLAUDE.md, output style and hooks are for its own sessions, and
+            # would colour a job's answer (a draft's voice above all).
+            "--setting-sources", "",
+            "--model", config.get("model", "opus"),
+        ]
+        if job.get("chrome"):
+            command += ["--chrome", "--allowedTools", "mcp__claude-in-chrome__*"]
+            if config.get("chrome_device"):
+                prompt += "\n\nThe browser's deviceId: " + config["chrome_device"]
+        else:
+            command += ["--tools", "", "--strict-mcp-config"]
+        env = {name: value for name, value in os.environ.items() if name not in NO_KEYS}
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
+        try:
+            # In the job's own empty folder: no project's instructions or settings are found from there.
+            done = subprocess.run(
+                command, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=folder, env=env,
+                timeout=int(job.get("minutes", 5)) * 60, creationflags=flags,
+            )
+        except subprocess.TimeoutExpired:
+            return False, "", "it ran out of time"
+        except OSError:
+            return False, "", "Claude Code couldn't be started"
+    return read_result(done.returncode, done.stdout)
+
+
+def read_result(code: int, stdout: str) -> tuple[bool, str, str]:
+    """Claude Code's printed result as a job's answer: the structured output, or the result's text where it's the JSON itself."""
+    try:
+        result = json.loads(stdout.strip().splitlines()[-1]) if stdout.strip() else None
+    except ValueError:
+        result = None
+    if not isinstance(result, dict):
+        return False, "", f"Claude Code gave no result (exit {code})"
+    if result.get("is_error") or result.get("subtype") not in (None, "success"):
+        # Its own word for what went wrong ("error_max_turns"), never the text of what it was doing.
+        return False, "", "Claude Code: " + str(result.get("subtype") or "an error")[:60]
+    structured = result.get("structured_output")
+    if isinstance(structured, dict):
+        return True, json.dumps(structured), ""
+    text = result.get("result")
+    if isinstance(text, str) and text.strip().startswith("{"):
+        return True, text.strip(), ""
+    return False, "", "Claude Code's answer wasn't in the job's shape"
+
+
+# --- The loop -------------------------------------------------------------------------------------------------------------
+
+IDLE, WORKING, OFFLINE, UNPAIRED, PAUSED = "idle", "working", "offline", "unpaired", "paused"
+
+KINDS = {"mail-triage": "reading what's waiting on you", "mail-draft": "writing a reply's draft", "school-mail": "reading school mail", "school-draft": "writing a draft in school mail"}
+
+
+class Worker:
+    """The loop: a poll a minute, a job at a time on a thread of its own, and what it's doing said to whatever shows it."""
+
+    def __init__(self, server: Server, config: dict, show=lambda state, text: None, run=run_job, sleep=None):
+        self.server = server
+        self.config = config
+        self.show = show
+        self.run = run
+        self.stop = threading.Event()
+        self.paused = False
+        self.job: threading.Thread | None = None
+        self.sleep = sleep or (lambda seconds: self.stop.wait(seconds))
+        # Set as a job ends, so the next is asked for at once.
+        self.wake = threading.Event()
+        self.log = logger()
+
+    def busy(self) -> bool:
+        return self.job is not None and self.job.is_alive()
+
+    def step(self) -> float:
+        """One poll, and a job begun if one's given: how long to wait before the next."""
+        if self.paused and not self.busy():
+            # Paused, it isn't there: saying so would have the server wait for it.
+            self.show(PAUSED, "Decrastination: paused")
+            return POLL_SECONDS
+        try:
+            job = self.server.poll(busy=self.busy())
+        except Unreachable:
+            if not self.busy():
+                self.show(OFFLINE, "Decrastination: can't reach the server")
+            return RETRY_SECONDS
+        except Unpaired:
+            self.show(UNPAIRED, "Decrastination: this PC isn't paired any more")
+            self.stop.set()
+            return 0
+        if job and not self.busy():
+            self.job = threading.Thread(target=self.work, args=(job,), daemon=True)
+            self.job.start()
+        elif not self.busy():
+            self.show(IDLE, "Decrastination: nothing running")
+        return POLL_SECONDS
+
+    def work(self, job: dict) -> None:
+        kind = str(job.get("kind"))
+        self.show(WORKING, f"Decrastination is {KINDS.get(kind, 'working')}: keep the lid open")
+        started = time.monotonic()
+        with awake():
+            try:
+                ok, answer, why = self.run(job, self.config)
+            except Exception as failed:  # A job must never take the loop down with it.
+                ok, answer, why = False, "", "the worker failed: " + type(failed).__name__
+        seconds = int(time.monotonic() - started)
+        taken = None
+        for _ in range(3):
+            try:
+                taken = self.server.answer(job["id"], ok, answer, seconds, why)
+                break
+            except Unreachable:
+                self.sleep(RETRY_SECONDS)
+            except Unpaired:
+                break
+        self.log.info("%s %ss %s%s", kind, seconds, "ok" if ok else "failed: " + why, "" if taken else " (answer not taken)")
+        self.show(IDLE, "Decrastination: nothing running")
+        # Straight on to the next, if one waits, rather than a minute from now.
+        self.wake.set()
+
+    def loop(self) -> None:
+        while not self.stop.is_set():
+            wait = self.step()
+            self.wake.clear()
+            # Woken early by a job's end, or by a stop.
+            deadline = time.monotonic() + wait
+            while not self.stop.is_set() and not self.wake.is_set() and time.monotonic() < deadline:
+                self.sleep(min(1.0, deadline - time.monotonic()))
+
+
+class awake:
+    """While a job runs the PC isn't let go to sleep by itself (the lid's still yours to keep open)."""
+
+    CONTINUOUS, SYSTEM_REQUIRED = 0x80000000, 0x00000001
+
+    def __enter__(self):
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetThreadExecutionState(self.CONTINUOUS | self.SYSTEM_REQUIRED)  # type: ignore[attr-defined]
+
+    def __exit__(self, *_):
+        if os.name == "nt":
+            ctypes.windll.kernel32.SetThreadExecutionState(self.CONTINUOUS)  # type: ignore[attr-defined]
+
+
+# --- The tray icon --------------------------------------------------------------------------------------------------------
+
+COLOURS = {IDLE: (124, 110, 168), WORKING: (240, 160, 32), OFFLINE: (140, 140, 146), UNPAIRED: (190, 60, 50), PAUSED: (140, 140, 146)}
+
+
+def picture(state: str):
+    """The icon for [state]: a disc in its colour, with a white dot while a job is running."""
+    from PIL import Image, ImageDraw
+
+    image = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((4, 4, 60, 60), fill=COLOURS.get(state, COLOURS[IDLE]) + (255,))
+    if state == WORKING:
+        draw.ellipse((22, 22, 42, 42), fill=(255, 255, 255, 255))
+    return image
+
+
+def run_with_tray(worker: Worker) -> None:
+    """The loop behind a tray icon; with no pystray or Pillow, the loop alone, saying what it's doing on the console."""
+    try:
+        import pystray
+    except ImportError:
+        print("No tray icon: pip install pystray pillow. Running without one; Ctrl+C stops it.")
+        worker.show = lambda state, text: print(time.strftime("%H:%M:%S"), text, flush=True)
+        try:
+            worker.loop()
+        except KeyboardInterrupt:
+            pass
+        return
+
+    def quit_(icon, _item):
+        worker.stop.set()
+        icon.stop()
+
+    def pause(_icon, _item):
+        worker.paused = not worker.paused
+        worker.wake.set()
+
+    def open_log(_icon, _item):
+        if os.name == "nt":
+            os.startfile(home() / "worker.log")  # type: ignore[attr-defined]
+
+    menu = pystray.Menu(
+        pystray.MenuItem(lambda _: icon.title, None, enabled=False),
+        pystray.MenuItem("Pause (take no jobs)", pause, checked=lambda _: worker.paused),
+        pystray.MenuItem("Open the log", open_log),
+        pystray.MenuItem("Quit", quit_),
+    )
+    icon = pystray.Icon("decrastination-worker", picture(IDLE), "Decrastination: starting", menu)
+
+    def show(state: str, text: str) -> None:
+        icon.icon = picture(state)
+        icon.title = text[:120]
+
+    worker.show = show
+
+    def started(icon) -> None:
+        icon.visible = True
+        worker.loop()
+        icon.stop()
+
+    icon.run(started)
+
+
+# --- The commands ---------------------------------------------------------------------------------------------------------
+
+
+def paired() -> tuple[Server, dict]:
+    config = load_config()
+    token = load_token()
+    if not config.get("server") or not token:
+        sys.exit("This PC isn't paired: python worker/worker.py pair --server https://your.server")
+    return Server(config["server"], token), config
+
+
+def single_instance():
+    """One worker at a time for this account: a second would take jobs the first is there for."""
+    if os.name != "nt":
+        return None
+    handle = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\DecrastinationWorker")  # type: ignore[attr-defined]
+    if ctypes.windll.kernel32.GetLastError() == 183:  # type: ignore[attr-defined]
+        sys.exit("The worker is already running (look in the taskbar's tray).")
+    return handle
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="The PC's worker for Decrastination.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    pair = commands.add_parser("pair", help="pair this PC with the server, by the code the website's Phone page shows for the PC")
+    pair.add_argument("--server", help="the server's address, https://…")
+    pair.add_argument("--code", help="the six-digit code (asked for if not given)")
+    pair.add_argument("--chrome-device", help="the Claude in Chrome deviceId of this PC's browser, for the school's mail")
+    for name, text in (("run", "the loop, with the tray icon"), ("once", "one poll, and its job if there is one"), ("status", "what's paired, and whether the server answers"),
+                       ("selftest", "one small job run here, never sent"), ("autostart", "start at sign-in"), ("no-autostart", "don't start at sign-in")):
+        commands.add_parser(name, help=text)
+    args = parser.parse_args(argv)
+
+    if args.command == "pair":
+        config = load_config()
+        server = args.server or config.get("server") or input("The server's address (https://…): ").strip()
+        code = args.code or input("The code on the website's Phone page, under Pair the PC: ").strip()
+        answer = Server(server, None).claim(code, "PC")
+        save_token(answer["token"])
+        config.update({"server": server.rstrip("/"), "device": answer["id"]})
+        if args.chrome_device:
+            config["chrome_device"] = args.chrome_device
+        save_config(config)
+        print("Paired. Start it with: python worker/worker.py run")
+        return 0
+
+    if args.command == "status":
+        server, config = paired()
+        try:
+            server.poll(busy=True)
+            print(f"Paired with {config['server']}; the server answers.")
+        except Unpaired:
+            print("The server no longer knows this PC: pair it again.")
+            return 1
+        except Unreachable as failed:
+            print(f"Paired with {config['server']}, which can't be reached now ({failed}).")
+            return 1
+        return 0
+
+    if args.command == "selftest":
+        job = {
+            "system": "You sort messages. Answer in the shape asked.", "second": "", "prompt": "Message: 'Can you confirm by Friday?' Is someone waiting on a reply?",
+            "schema": {"type": "object", "properties": {"waiting": {"type": "boolean"}}, "required": ["waiting"], "additionalProperties": False}, "chrome": False, "maxTurns": 1, "minutes": 3,
+        }
+        started = time.monotonic()
+        ok, answer, why = run_job(job, load_config())
+        print(f"{'OK' if ok else 'FAILED'} in {int(time.monotonic() - started)} s: {answer if ok else why}")
+        return 0 if ok else 1
+
+    if args.command in ("autostart", "no-autostart"):
+        if os.name != "nt":
+            sys.exit("Windows only.")
+        import winreg
+
+        # This account's own Run key: started at its sign-in, with no administrator's rights asked (a sign-in task needs them).
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            if args.command == "autostart":
+                python = Path(sys.executable).with_name("pythonw.exe")
+                winreg.SetValueEx(key, RUN_NAME, 0, winreg.REG_SZ, f'"{python if python.is_file() else sys.executable}" "{Path(__file__).resolve()}" run')
+                print("The worker starts when you sign in to Windows.")
+            else:
+                try:
+                    winreg.DeleteValue(key, RUN_NAME)
+                except FileNotFoundError:
+                    pass
+                print("The worker no longer starts by itself.")
+        return 0
+
+    server, config = paired()
+    if args.command == "once":
+        worker = Worker(server, config, show=lambda state, text: print(text, flush=True))
+        worker.step()
+        if worker.job:
+            worker.job.join()
+        return 0
+
+    lock = single_instance()  # noqa: F841 (held till the process ends)
+    run_with_tray(Worker(server, config))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

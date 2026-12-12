@@ -227,49 +227,27 @@ class GmailSource(private val secrets: SecretStore) : TaskSource {
      * [GmailThreads.MAX_BODY_CHARS]: empty if it has none, null if it couldn't be read (gone from
      * the mailbox since it was listed); its attachments, from the same structure (DX-01); and its
      * calendar invite, where it has one (DX-02), its times read in [zone] where they name none. The
-     * part is fetched whole, up to [MAX_PART_BYTES]: HTML's text can come after 50 KB of markup and
+     * part is fetched whole, up to [MessageTexts.MAX_PART_BYTES]: HTML's text can come after 50 KB of markup and
      * styles (Warwick's Open Day email's did).
      */
     private fun textAndAttachments(imap: ImapClient, message: MailMessage, quotesCut: Boolean, zone: ZoneId): Triple<String?, List<Mime.Attachment>, Invite?> {
         val structure = imap.uidFetch(listOf(message.uid), "UID BODYSTRUCTURE").firstOrNull()?.get("BODYSTRUCTURE") ?: return Triple(null, emptyList(), null)
         val attachments = Mime.attachments(structure)
-        val text = text(imap, message, structure, quotesCut)
+        val text = MessageTexts.text(imap, message, structure, quotesCut)
         val invite = if (text == null) null else Mime.invitePart(structure)?.let { invite(imap, message, it, zone) }
         return Triple(text, attachments, invite)
     }
 
     /** [part], a message's calendar, as its invite: a small part, fetched as a text is. */
     private fun invite(imap: ImapClient, message: MailMessage, part: Mime.TextPart, zone: ZoneId): Invite? {
-        val response = imap.uidFetch(listOf(message.uid), "UID BODY.PEEK[${part.section}]<0.$MAX_PART_BYTES>").firstOrNull() ?: return null
+        val response = imap.uidFetch(listOf(message.uid), "UID BODY.PEEK[${part.section}]<0.${MessageTexts.MAX_PART_BYTES}>").firstOrNull() ?: return null
         val body = response.entries.firstOrNull { it.key.startsWith("BODY[") }?.value as? ImapValue.Str ?: return null
         return Mime.invite(Mime.decode(body.bytes, part), zone)
-    }
-
-    private fun text(imap: ImapClient, message: MailMessage, structure: ImapValue, quotesCut: Boolean): String? {
-        val part = Mime.textPart(structure) ?: return ""
-        val response = imap.uidFetch(listOf(message.uid), "UID BODY.PEEK[${part.section}]<0.$MAX_PART_BYTES>").firstOrNull() ?: return null
-        val body = response.entries.firstOrNull { it.key.startsWith("BODY[") }?.value ?: return null
-        // NIL: a part with nothing in it. A forward by its subject keeps what it forwards (DX-06).
-        val read = (body as? ImapValue.Str)?.let { Mime.readable(it.bytes, part, GmailThreads.MAX_BODY_CHARS, forwarded = Mime.isForward(message.subject), cut = quotesCut) }
-        // What it quotes and its signature left out, and said (DX-06).
-        val text = read?.let { if (it.cutChars > 0) (it.text + "\n\n" + GmailThreads.CUT_QUOTED.format(Locale.UK, it.cutChars)).trim() else it.text }.orEmpty()
-        // A part longer than a read takes, its text short of the most kept: the rest wasn't read
-        // (styles can fill the part's start), and the model and you are told (BUG-P2-022).
-        return if ((part.size ?: 0) > MAX_PART_BYTES && (read?.text?.length ?: 0) < GmailThreads.MAX_BODY_CHARS) (text + "\n\n" + CUT).trim() else text
     }
 
     private companion object {
         /** Messages whose texts a read fetches at most: a conversation counts all of its. */
         const val MAX_BODIES = 60
-
-        /**
-         * Enough for [GmailThreads.MAX_BODY_CHARS] characters however they're sent (quoted-printable
-         * takes nine bytes for a three-byte UTF-8 character), and for HTML's markup before its text.
-         */
-        const val MAX_PART_BYTES = 200_000
-
-        /** Said at the end of a text whose part ran past [MAX_PART_BYTES]. */
-        const val CUT = "[The rest of this email is too long to be read here.]"
 
         /** How long a read spends fetching texts, once the conversations are listed: half the sync's 90 s wait. */
         const val TEXTS_FOR_NS = 45_000_000_000L
@@ -283,6 +261,31 @@ class GmailSource(private val secrets: SecretStore) : TaskSource {
         /** How long logging out is waited for: the snapshot is read, so it's only good manners. */
         const val LOGOUT_MS = 3_000
     }
+}
+
+/** A message's text, read over [ImapClient]: a sync's read of a starred conversation and the inbox's read for what's waiting on you (D-178) read it alike. */
+internal object MessageTexts {
+    fun text(imap: ImapClient, message: MailMessage, structure: ImapValue, quotesCut: Boolean): String? {
+        val part = Mime.textPart(structure) ?: return ""
+        val response = imap.uidFetch(listOf(message.uid), "UID BODY.PEEK[${part.section}]<0.$MAX_PART_BYTES>").firstOrNull() ?: return null
+        val body = response.entries.firstOrNull { it.key.startsWith("BODY[") }?.value ?: return null
+        // NIL: a part with nothing in it. A forward by its subject keeps what it forwards (DX-06).
+        val read = (body as? ImapValue.Str)?.let { Mime.readable(it.bytes, part, GmailThreads.MAX_BODY_CHARS, forwarded = Mime.isForward(message.subject), cut = quotesCut) }
+        // What it quotes and its signature left out, and said (DX-06).
+        val text = read?.let { if (it.cutChars > 0) (it.text + "\n\n" + GmailThreads.CUT_QUOTED.format(Locale.UK, it.cutChars)).trim() else it.text }.orEmpty()
+        // A part longer than a read takes, its text short of the most kept: the rest wasn't read
+        // (styles can fill the part's start), and the model and you are told (BUG-P2-022).
+        return if ((part.size ?: 0) > MAX_PART_BYTES && (read?.text?.length ?: 0) < GmailThreads.MAX_BODY_CHARS) (text + "\n\n" + CUT).trim() else text
+    }
+
+    /**
+     * Enough for [GmailThreads.MAX_BODY_CHARS] characters however they're sent (quoted-printable
+     * takes nine bytes for a three-byte UTF-8 character), and for HTML's markup before its text.
+     */
+    const val MAX_PART_BYTES = 200_000
+
+    /** Said at the end of a text whose part ran past [MAX_PART_BYTES]. */
+    const val CUT = "[The rest of this email is too long to be read here.]"
 }
 
 /** The connection to Gmail's IMAP server: a sync's read and a finished email's write each open their own. */

@@ -4,18 +4,35 @@ import { Asking } from "./AskFirst";
 import { ago, useLive } from "./live";
 import type { PairingCode } from "./types";
 
-/** Pairing a phone: a code to type into its Settings, good for five minutes; and what's paired, each able to be revoked. */
+/**
+ * Pairing a phone or the PC's worker: a code to type in, good for five minutes; and what's paired, each able to be revoked.
+ * Only the newest code works, whichever it's for, so showing one takes the other off the page.
+ */
 export function PhonePage() {
   const load = useCallback(() => api.devices(), []);
   const { value: devices, failed } = useLive(load);
   const [code, setCode] = useState<PairingCode | null>(null);
+  const [pcCode, setPcCode] = useState<PairingCode | null>(null);
   const [revoked, setRevoked] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   const pair = () => {
     setProblem(null);
     api
       .pair()
-      .then(setCode)
+      .then((made) => {
+        setCode(made);
+        setPcCode(null);
+      })
+      .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."));
+  };
+  const pairPc = () => {
+    setProblem(null);
+    api
+      .pair("worker")
+      .then((made) => {
+        setPcCode(made);
+        setCode(null);
+      })
       .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."));
   };
   const revoke = (id: string) => {
@@ -42,6 +59,21 @@ export function PhonePage() {
         {problem ? <p className="problem">{problem}</p> : null}
       </section>
       <section>
+        <h2>Pair the PC</h2>
+        <p>
+          The PC's worker runs the heavy work while the PC is on, and is the only thing that reaches school mail. On the PC, run <code>python worker/worker.py pair</code> and type this code. It works once, for five
+          minutes.
+        </p>
+        {pcCode ? (
+          <p className="code" data-testid="pc-pairing-code">
+            {pcCode.code}
+          </p>
+        ) : null}
+        <button className="button" onClick={pairPc}>
+          {pcCode ? "Show another PC code" : "Show a PC code"}
+        </button>
+      </section>
+      <section>
         <h2>Paired</h2>
         {failed ? <p className="problem">The list couldn't be read.</p> : null}
         <ul className="devices">
@@ -49,13 +81,16 @@ export function PhonePage() {
             ?.filter((device) => !revoked.includes(device.id))
             .map((device) => (
               <li key={device.id}>
-                <span className="title">{device.name}</span>
+                <span className="title">
+                  {device.name}
+                  {device.kind === "worker" ? " (the PC's worker)" : ""}
+                </span>
                 <span className="line">{device.lastSeenAt ? `Last heard from ${ago(device.lastSeenAt)}` : "Not heard from yet"}</span>
                 <Asking label="Revoke" title={`Revoke ${device.name}?`} detail="It stops reaching the server at once, and has to be paired again." yes="Revoke" no="Keep it" go={() => revoke(device.id)} />
               </li>
             ))}
         </ul>
-        {devices?.length === 0 ? <p>No phone is paired yet.</p> : null}
+        {devices?.length === 0 ? <p>Nothing is paired yet.</p> : null}
       </section>
     </main>
   );

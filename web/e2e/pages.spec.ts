@@ -188,6 +188,33 @@ test("the Phone page gives a code and lists what's paired", async ({ page }) => 
   await expect(page.getByTestId("pairing-code")).toHaveText(/^\d{6}$/);
 });
 
+test("the Phone page gives the PC's worker a code of its own", async ({ page }) => {
+  await page.goto("/phone");
+  await page.getByRole("button", { name: "Show a PC code" }).click();
+  await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
+  await expect(page.getByTestId("pairing-code")).toBeHidden();
+  // Only the newest code works, so a phone's code takes the PC's off the page, and the PC's the phone's.
+  await page.getByRole("button", { name: "Show a code" }).click();
+  await expect(page.getByTestId("pairing-code")).toHaveText(/^\d{6}$/);
+  await expect(page.getByTestId("pc-pairing-code")).toBeHidden();
+  await page.getByRole("button", { name: "Show a PC code" }).click();
+  await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
+  await expect(page.getByTestId("pairing-code")).toBeHidden();
+});
+
+test("Work says what's waiting on you in your mail, with nothing to press while the phone writes", async ({ page }) => {
+  await page.goto("/work");
+  await expect(page.getByRole("heading", { name: /^Needs you/ })).toBeVisible();
+  const need = page.getByTestId("need").first();
+  await expect(need).toContainText("Confirm you can come on Saturday");
+  await expect(need).toContainText("Draft saved in Gmail");
+  await need.getByRole("button", { name: "Read the draft" }).click();
+  await expect(need).toContainText("Yes, I can come on Saturday.");
+  await expect(page.getByRole("button", { name: "Not waiting on me" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Read school mail now" })).toBeHidden();
+  await expect(page.getByTestId("needs-status")).toContainText("School mail");
+});
+
 test("a task's sheet takes the keyboard as it opens, and gives it back to the task as Escape shuts it", async ({ page }) => {
   await page.goto("/work");
   const title = page.getByTestId("task").first().getByRole("button").first();

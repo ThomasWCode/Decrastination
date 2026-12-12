@@ -36,7 +36,7 @@ export const api = {
   settings: () => read<SettingsView>("/api/views/settings"),
   setCredentials: (given: Record<string, string>) => read<{ held: string[] }>("/api/credentials", posting(given)),
   devices: () => read<DeviceLine[]>("/api/devices"),
-  pair: () => read<PairingCode>("/api/devices/pair", { method: "POST", headers: CHANGING }),
+  pair: (kind: "phone" | "worker" = "phone") => read<PairingCode>(`/api/devices/pair?kind=${kind}`, { method: "POST", headers: CHANGING }),
   revoke: (id: string) => read<undefined>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE", headers: CHANGING }),
   signOut: () => read<{ signedIn: boolean }>("/api/auth/logout", { method: "POST", headers: CHANGING }),
   pushKeep: (asked: { endpoint: string; p256dh: string; auth: string; channels: string[] }) => read<undefined>("/api/push/subscription", posting(asked)),

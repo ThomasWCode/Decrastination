@@ -8,11 +8,13 @@ import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.ports.Log
+import com.thomaswcode.decrastination.sync.DeviceLine
 import com.thomaswcode.decrastination.sync.DeviceToken
 import com.thomaswcode.decrastination.sync.PairingCode
 import com.thomaswcode.decrastination.sync.Protocol
@@ -72,6 +74,9 @@ import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class ApiTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -214,6 +219,83 @@ class ApiTest {
         }
         assertEquals(HttpStatusCode.Forbidden, plain().get("/api/devices") { asPhone() }.status)
         assertEquals(HttpStatusCode.Forbidden, plain().delete("/api/devices/${phone.id}") { asPhone() }.status)
+    }
+
+    /** A PC's worker paired, as the website's page pairs one: by a code asked for with its kind. */
+    private suspend fun ApplicationTestBuilder.pairedWorker(): DeviceToken {
+        val code = json.decodeFromString<PairingCode>(plain().post("/api/devices/pair?kind=worker") { header(HttpHeaders.Cookie, signIn()); header("X-Requested-With", "test") }.bodyAsText())
+        val claim = plain().post("/api/devices/claim") {
+            contentType(ContentType.Application.Json)
+            setBody("""{"code":"${code.code}","name":"the PC"}""")
+        }
+        assertEquals(HttpStatusCode.OK, claim.status, claim.bodyAsText())
+        return json.decodeFromString(claim.bodyAsText())
+    }
+
+    /** The job a poll's answer holds, or null where it holds none. */
+    private fun jobOf(answer: String): JsonObject? = json.parseToJsonElement(answer).jsonObject["job"] as? JsonObject
+
+    @Test
+    fun `the PC's worker takes jobs and answers them, and its token opens nothing a phone's does`() = server {
+        graph.commandsForATest()
+        // No quiet hours: the school's mail is queued whatever the hour this runs at.
+        graph.stores.settings.update { it.copy(quietHours = Window(0, 0)) }
+        val phone = paired()
+        val pc = pairedWorker()
+        suspend fun poll(token: String, body: String = "{}") = plain().post("/api/worker/poll") {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        // No job waits: it's there, and told so with none. It sends no protocol version, as it speaks none of the phone's.
+        assertNull(jobOf(poll(pc.token).bodyAsText()))
+        assertTrue(graph.mail.pcThere())
+        assertTrue(graph.stores.needs.value.pc.there)
+        // The school's mail queued for it: none while it's busy, then taken once, with what to run and nothing of what it's about.
+        graph.mail.schoolDue()
+        assertNull(jobOf(poll(pc.token, """{"busy":true}""").bodyAsText()))
+        val job = assertNotNull(jobOf(poll(pc.token).bodyAsText()))
+        assertEquals(MailWork.SCHOOL_MAIL, job.getValue("kind").jsonPrimitive.content)
+        assertEquals("true", job.getValue("chrome").toString())
+        assertFalse("about" in job)
+        assertNull(jobOf(poll(pc.token).bodyAsText()))
+        val id = job.getValue("id").jsonPrimitive.content
+        suspend fun answer(token: String, job: String) = plain().post("/api/worker/jobs/$job") {
+            bearerAuth(token)
+            contentType(ContentType.Application.Json)
+            setBody("""{"ok":true,"answer":"{\"signedIn\":true,\"read\":true,\"why\":\"\",\"conversations\":[]}","seconds":30}""")
+        }
+        assertEquals(HttpStatusCode.NoContent, answer(pc.token, id).status)
+        assertNotNull(graph.stores.needs.value.school.readAt)
+        // Answered already, or never its: not this worker's to answer.
+        assertEquals(HttpStatusCode.NotFound, answer(pc.token, id).status)
+        assertEquals(HttpStatusCode.NotFound, answer(pc.token, "no-such-job").status)
+        // A phone and the website take no jobs; the worker reads no state, sends no command, and pairs nothing.
+        assertEquals(HttpStatusCode.Forbidden, plain().post("/api/worker/poll") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()); contentType(ContentType.Application.Json); setBody("{}") }.status)
+        assertEquals(HttpStatusCode.Forbidden, plain().post("/api/worker/poll") { header(HttpHeaders.Cookie, signIn()); header("X-Requested-With", "test"); contentType(ContentType.Application.Json); setBody("{}") }.status)
+        for (path in listOf("/api/state", "/api/views/work", "/api/devices")) {
+            assertEquals(HttpStatusCode.Forbidden, plain().get(path) { bearerAuth(pc.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status, path)
+        }
+        assertEquals(HttpStatusCode.Forbidden, plain().post("/api/commands") { bearerAuth(pc.token); header(Protocol.HEADER, Protocol.VERSION.toString()); contentType(ContentType.Application.Json); setBody("""{"commands":[]}""") }.status)
+        assertEquals(HttpStatusCode.Forbidden, plain().post("/api/devices/pair") { bearerAuth(pc.token) }.status)
+        // What's listed says which each is, and the worker's being there is no word of the phone.
+        val listed = json.decodeFromString<List<DeviceLine>>(plain().get("/api/devices") { header(HttpHeaders.Cookie, signIn()) }.bodyAsText())
+        assertEquals(listOf("phone", "worker"), listed.map { it.kind })
+        assertEquals(listed.single { it.kind == "phone" }.lastSeenAt, graph.devices.lastSeen())
+        assertEquals(listed.single { it.kind == "worker" }.lastSeenAt, graph.devices.workerSeen())
+    }
+
+    @Test
+    fun `a worker isn't given a job while the server mirrors, and a code is a phone's unless asked for a worker`() = server {
+        val pc = pairedWorker()
+        val polled = plain().post("/api/worker/poll") { bearerAuth(pc.token); contentType(ContentType.Application.Json); setBody("{}") }
+        assertEquals(HttpStatusCode.OK, polled.status)
+        assertNull(jobOf(polled.bodyAsText()))
+        assertFalse(graph.stores.needs.value.pc.there, "nothing's written of it while the phone's the one that writes")
+        assertNull(graph.devices.lastSeen(), "a worker seen is no phone seen")
+        paired()
+        assertEquals(listOf("worker", "phone"), graph.devices.list().map { it.kind })
+        assertTrue(graph.devices.hasWorker())
     }
 
     @Test

@@ -48,6 +48,9 @@ data class Settings(
      */
     val gmailFinishes: Boolean = true,
 
+    /** How you write (D-179), in your own words: a reply drafted for you is written by it. Not one of Felix's settings. */
+    val mailVoice: String = "",
+
     /** Automatic Teams syncs (Q21): on the first unlock after [teamsFirstUnlockMin], and every so often. */
     val teamsAutoSync: Boolean = true,
     val teamsFirstUnlockMin: Int = 16 * 60 + 45,
@@ -78,7 +81,7 @@ data class Settings(
     val checkInMin: Int = 19 * 60 + 30,
 
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 6,
+    val version: Int = 7,
 )
 
 /** A stretch of a day, in minutes after midnight; one that ends before it starts crosses midnight. */

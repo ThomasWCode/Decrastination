@@ -35,6 +35,7 @@ import io.ktor.server.plugins.statuspages.StatusPages
 import io.ktor.server.request.contentLength
 import io.ktor.server.request.header
 import io.ktor.server.request.httpMethod
+import io.ktor.server.request.path
 import io.ktor.server.request.receive
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
@@ -66,11 +67,14 @@ import kotlinx.serialization.json.JsonElement
 /** What the routes need beside the graph. */
 class Web(val graph: ServerGraph, val github: GitHub, val sessions: Sessions, val secure: Boolean = true, val testing: Boolean = false)
 
-/** Who's asking: the website, signed in, or a phone by its token. */
+/** Who's asking: the website, signed in, or a device by its token, a phone or the PC's worker (D-177). */
 sealed interface Client {
     data object Website : Client
 
     data class Phone(val id: String) : Client
+
+    /** The PC's worker: it takes the queue's jobs and answers them, and nothing else is its to ask. */
+    data class Worker(val id: String) : Client
 
     companion object {
         /** What the commands' record calls the website. */
@@ -91,6 +95,14 @@ private data class Me(val signedIn: Boolean)
 @Serializable
 private data class StoreOut(val name: String, val version: Int, val revision: Long, val json: JsonElement)
 
+/** What the PC's worker says each minute: whether it's running a job already, so is given no other. */
+@Serializable
+private data class WorkerPoll(val busy: Boolean = false)
+
+/** What it's answered: a job to run, or none. */
+@Serializable
+private data class WorkerPolled(val job: WorkJob? = null)
+
 /** Which credentials the server holds, by name: never a value. */
 @Serializable
 private data class Credentials(val held: Set<String>)
@@ -109,6 +121,12 @@ private const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024L
 
 /** Whether [bytes] starts as a JPEG does. */
 private fun isJpeg(bytes: ByteArray) = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
+
+/** Where the PC's worker asks: the only routes its token opens. */
+private const val WORKER_ROUTES = "/api/worker/"
+
+/** More than a job's answer ever comes to: a read of the school's mail is some tens of kilobytes. */
+private const val MAX_ANSWER_BYTES = 2 * 1024 * 1024L
 
 private const val SESSION = "__Host-session"
 private const val OAUTH = "__Host-oauth"
@@ -134,16 +152,24 @@ private object SignedInSelector : RouteSelector() {
 private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
     onCall { call ->
         val bearer = call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
-        val phone = web.graph.devices.check(bearer)
+        val device = web.graph.devices.check(bearer)
         when {
-            phone != null -> {
+            // A worker's token passes for a phone's nowhere: only the queue's routes are its own, which are no part of what a phone speaks.
+            device != null && device.kind == Devices.WORKER -> {
+                if (!call.request.path().startsWith(WORKER_ROUTES)) {
+                    call.respond(HttpStatusCode.Forbidden, Problem("That isn't the PC's worker's to ask"))
+                    return@onCall
+                }
+                call.attributes.put(CLIENT, Client.Worker(device.id))
+            }
+            device != null -> {
                 // A client behind what the server speaks is told so, and carries on from what it holds till it's installed (W-16).
                 val protocol = call.request.header(Protocol.HEADER)?.toIntOrNull()
                 if (protocol == null || protocol > Protocol.VERSION || protocol < Protocol.VERSION - 1) {
                     call.respond(HttpStatusCode.Conflict, Problem("This client speaks protocol $protocol and the server ${Protocol.VERSION}"))
                     return@onCall
                 }
-                call.attributes.put(CLIENT, Client.Phone(phone))
+                call.attributes.put(CLIENT, Client.Phone(device.id))
             }
             web.sessions.check(call.session(web)) -> {
                 // A cross-site form can't send this header: what changes something needs it.
@@ -262,7 +288,8 @@ private fun Route.signedInRoutes(web: Web) {
     val graph = web.graph
     post("/devices/pair") {
         if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("A device is paired from the website"))
-        call.respond(graph.devices.pair())
+        // A phone's, unless the page asks for the PC's worker's (D-177): what a device is, is given at its pairing.
+        call.respond(graph.devices.pair(if (call.request.queryParameters["kind"] == Devices.WORKER) Devices.WORKER else Devices.PHONE))
     }
     get("/devices") {
         if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("What's paired is the website's to see"))
@@ -283,6 +310,20 @@ private fun Route.signedInRoutes(web: Web) {
     post("/devices/push/test") {
         val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone is told through Firebase"))
         call.respond(graph.phones.test(phone.id, graph.db.currentRevision()))
+    }
+
+    // The PC's worker saying it's there, each minute, and taking a job if one waits and it's free (D-177): none while the server mirrors.
+    post("/worker/poll") {
+        val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker takes jobs"))
+        call.respond(WorkerPolled(graph.polled(worker.id, call.receive<WorkerPoll>().busy)))
+    }
+    // A job's answer, taken in as the server's own run of it would be: a 404 for one that's no longer the worker's.
+    post("/worker/jobs/{id}") {
+        val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker answers jobs"))
+        val length = call.request.contentLength()
+        if (length == null || length > MAX_ANSWER_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That answer's too big"))
+        if (!graph.mail.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
+        call.respond(HttpStatusCode.NoContent)
     }
 
     get("/state") {

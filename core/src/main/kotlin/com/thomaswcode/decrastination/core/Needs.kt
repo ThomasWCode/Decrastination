@@ -1,0 +1,170 @@
+package com.thomaswcode.decrastination.core
+
+import java.time.LocalDate
+import kotlinx.serialization.Serializable
+
+/** Where something can wait on you (D-178): each place is read its own way, and its conversations keyed apart. */
+@Serializable
+enum class Place(val label: String) {
+    Gmail("Gmail"),
+
+    /** The school's mail, which only the PC reads, through the browser it's signed in to (D-177). */
+    School("School mail"),
+}
+
+/**
+ * Something waiting on you (D-178): one for each conversation, by its [key], so the same email is never listed twice, and
+ * never beside a task made from it. [what] they want and the [quote] of their words that asks it are a reading's; [by] the
+ * day it's wanted by where the conversation gives one (`YYYY-MM-DD`), else empty. [version] says which of the conversation's
+ * messages it was made from. Closed, it's kept a while ([NeedRules.KEEP_CLOSED_MS]), so one put away by hand can be put back.
+ */
+@Serializable
+data class Need(
+    val key: String,
+    val place: Place,
+    val who: String,
+    val subject: String,
+    val what: String,
+    val by: String = "",
+    val quote: String = "",
+    /** When their newest message came. */
+    val receivedAt: Long,
+    val version: String,
+    val madeAt: Long,
+    val closed: Closed? = null,
+    val closedAt: Long? = null,
+    val draft: NeedDraft? = null,
+) {
+    val open: Boolean get() = closed == null
+
+    /**
+     * Why one is closed: your reply seen, the conversation out of the inbox, your word, a task made of it, its mail too old to be
+     * read, or a later message of theirs that wants nothing of you.
+     */
+    @Serializable
+    enum class Closed { Replied, Archived, Dismissed, Task, Aged, Settled }
+}
+
+/**
+ * A reply drafted for a [Need] at your asking (D-179): asked for, then saved where its mail is, as a draft, with its [text]; or
+ * not, and [why]. Never sent.
+ */
+@Serializable
+data class NeedDraft(val state: State, val at: Long, val text: String = "", val why: String = "") {
+    @Serializable
+    enum class State { Asked, Saved, Failed }
+}
+
+/** Whether the PC's worker is there (D-177), and since when: it changes as the worker comes and goes, never each minute. */
+@Serializable
+data class PcSeen(val there: Boolean = false, val since: Long = 0)
+
+/**
+ * A conversation as a read of its place finds it: whose turn it is, where it is, and, only for one that may be waiting on you,
+ * what it says ([text]) and whether its sender is a machine ([automated]; null where its headers weren't fetched).
+ */
+data class MailThread(
+    val key: String,
+    val place: Place,
+    /** Which messages it holds now: its newest's id. A new message makes a new one. */
+    val version: String,
+    val who: String,
+    val address: String?,
+    val subject: String,
+    /** When its newest message came. */
+    val receivedAt: Long,
+    /** Its newest message is yours: your reply, seen in the sent mail. */
+    val newestMine: Boolean,
+    val inInbox: Boolean,
+    val starred: Boolean,
+    val automated: Boolean? = null,
+    val text: String? = null,
+)
+
+/** What a reading made of a conversation: whether they're waiting on you, and for what. */
+data class Judged(val key: String, val version: String, val waiting: Boolean, val what: String = "", val by: String = "", val quote: String = "")
+
+/** The rules of what's waiting on you (D-178). Pure, for the tests. */
+object NeedRules {
+    /** How long a closed one is kept: while it can be put back, and so the record shows what became of it. */
+    const val KEEP_CLOSED_MS = 30 * 24 * 3_600_000L
+
+    /** The most kept open: far more than there are. */
+    const val MAX_OPEN = 100
+    const val MAX_WHAT = 160
+    const val MAX_QUOTE = 300
+    const val MAX_NAME = 120
+    const val MAX_DRAFT = 6_000
+
+    /** A key's start for each place: `gmail:` and Gmail's thread id, `school:` and a hash of who and what about. */
+    fun key(place: Place, id: String): String = "${place.name.lowercase()}:$id"
+
+    /**
+     * Whether [thread] may be waiting on you, so is worth its text being read: someone else wrote last, it's in the inbox, it isn't
+     * a task already (starred, or the task [taskKeys] names), and it hasn't been judged as it now is ([judged], key to version).
+     */
+    fun candidate(thread: MailThread, judged: Map<String, String>, taskKeys: Set<String>): Boolean =
+        !thread.newestMine && thread.inInbox && !thread.starred && thread.key !in taskKeys && judged[thread.key] != thread.version
+
+    /**
+     * [needs] after a read of [place] found [threads], every conversation it reads: an open one closed where your reply is its
+     * newest message, it's left the inbox, it's a task now ([taskKeys]), or the read no longer reaches it: Gmail's, as its mail is
+     * older than is read; the school's, as only its inbox is read, so it's been moved out of it.
+     */
+    fun settled(needs: List<Need>, place: Place, threads: List<MailThread>, taskKeys: Set<String>, now: Long): List<Need> {
+        val byKey = threads.associateBy { it.key }
+        return needs.map { need ->
+            if (!need.open || need.place != place) return@map need
+            val thread = byKey[need.key]
+            val closed = when {
+                need.key in taskKeys || thread?.starred == true -> Need.Closed.Task
+                thread == null -> if (place == Place.School) Need.Closed.Archived else Need.Closed.Aged
+                thread.newestMine -> Need.Closed.Replied
+                !thread.inInbox -> Need.Closed.Archived
+                else -> null
+            }
+            if (closed == null) need else need.copy(closed = closed, closedAt = now)
+        }
+    }
+
+    /**
+     * [needs] with what a reading [judged] of [threads]: one waiting on you made, in place of any there was of its conversation,
+     * its draft kept where it's of the same messages; one that isn't, closed if it was open (a later message settled it).
+     */
+    fun judged(needs: List<Need>, threads: List<MailThread>, judged: List<Judged>, now: Long): List<Need> {
+        val byKey = threads.associateBy { it.key }
+        var out = needs
+        for (one in judged) {
+            val thread = byKey[one.key]?.takeIf { it.version == one.version } ?: continue
+            val before = out.firstOrNull { it.key == one.key }
+            out = out.filterNot { it.key == one.key }
+            if (one.waiting && one.what.isNotBlank()) {
+                out = out + Need(
+                    key = one.key, place = thread.place, who = thread.who.take(MAX_NAME), subject = thread.subject.take(MAX_NAME),
+                    what = one.what.trim().take(MAX_WHAT), by = one.by.takeIf(::isDay).orEmpty(), quote = one.quote.trim().take(MAX_QUOTE),
+                    receivedAt = thread.receivedAt, version = one.version, madeAt = before?.madeAt ?: now,
+                    draft = before?.draft?.takeIf { before.version == one.version },
+                )
+            } else if (before != null) {
+                out = out + if (before.open) before.copy(closed = Need.Closed.Settled, closedAt = now) else before
+            }
+        }
+        return pruned(out, now)
+    }
+
+    /** [needs] without those closed longer ago than they're kept, the open ones oldest first within [MAX_OPEN]. */
+    fun pruned(needs: List<Need>, now: Long): List<Need> {
+        val kept = needs.filter { it.open || (it.closedAt ?: 0) > now - KEEP_CLOSED_MS }
+        val open = kept.filter { it.open }.sortedBy { it.receivedAt }.takeLast(MAX_OPEN).mapTo(HashSet()) { it.key }
+        return kept.filter { !it.open || it.key in open }
+    }
+
+    /** The open ones as they're listed: those with a day to be done by first, the soonest first; then the newest. */
+    fun listed(needs: List<Need>): List<Need> =
+        needs.filter { it.open }.sortedWith(compareBy<Need> { it.by.isEmpty() }.thenBy { it.by }.thenByDescending { it.receivedAt })
+
+    private val DAY = Regex("""\d{4}-\d{2}-\d{2}""")
+
+    /** Whether [text] is a day as a reading writes one. */
+    fun isDay(text: String): Boolean = DAY.matches(text) && runCatching { LocalDate.parse(text) }.isSuccess
+}

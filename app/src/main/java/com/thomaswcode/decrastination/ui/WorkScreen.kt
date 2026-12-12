@@ -75,6 +75,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
     val learning by graph.stores.learning.state.collectAsStateWithLifecycle()
+    val needs by graph.needs.state.collectAsStateWithLifecycle()
     // The sections move with the clock as well as the data: deadlines pass, and midnight.
     val now by produceState(graph.clock.now()) {
         while (true) {
@@ -133,6 +134,8 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
                     )
                 }
             }
+            // What's waiting on you in your mail (D-178), over the tasks: the server's list, pulled.
+            if (needs.shown()) needsSection(needs, now, zone, expanded = NEEDS !in folded, onToggle = { toggle(NEEDS) }) { action -> graph.scope.launch { said = graph.needAct(action) } }
             said?.let { text -> item(key = "said") { Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(horizontal = 28.dp, vertical = 8.dp)) } }
             // By due date or by subject; from every source, or one.
             item(key = "ways") {
@@ -250,6 +253,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
 private const val FINISHED = "finished"
 private const val NOT_TASKS = "not-tasks"
 private const val SOURCES = "sources"
+private const val NEEDS = "needs"
 
 /** How reading [source] last went: when, its data's age, and why it failed, in red. */
 @Composable

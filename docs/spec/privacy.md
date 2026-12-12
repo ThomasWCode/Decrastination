@@ -1,7 +1,7 @@
 # Privacy
 
 What leaves the phone, what's kept on it and for how long, how secrets are kept, what the activity log holds, and the rules for the public repository.
-Until it's paired with the website, the app runs on the phone and talks to Claude and to the sources' own services, and, built with the Firebase project's file, to Firebase Cloud Messaging, paired or not (below); it talks to nothing else. Paired and sending commands (D-141), the state is held by the owner's own server and the phone keeps a copy ([server.md](server.md), [sync.md](sync.md)): the server calls Claude, reads Power Planner and Gmail and writes to Gmail, and the phone reads only what's on it (Teams, AnkiDroid, the calendar) and sends that on. The PC is used only to build and test it.
+Until it's paired with the website, the app runs on the phone and talks to Claude and to the sources' own services, and, built with the Firebase project's file, to Firebase Cloud Messaging, paired or not (below); it talks to nothing else. Paired and sending commands (D-141), the state is held by the owner's own server and the phone keeps a copy ([server.md](server.md), [sync.md](sync.md)): the server calls Claude, reads Power Planner and Gmail and writes to Gmail, and the phone reads only what's on it (Teams, AnkiDroid, the calendar) and sends that on. The PC builds and tests it, and, paired as the server's worker (D-177), runs the server's heavy work while it's on and reads the school's mail (below, *The PC's worker*).
 
 ## What leaves the phone
 
@@ -27,13 +27,20 @@ Each call's text is cut to 40 000 characters, the profile to 16 000. What else e
 | Felix's messages | The reason and the time, the task it's about and a timer running, work its source confirmed, his story of today (the work finished today and what was said, yours and his, his feelings noted), his diary (the last seven days, the week before, the week's check-in in your words), his texts before today with your replies, a reading's question; the task's own text (1 500 characters), with its attachments' names and links, and the notes kept with it; a reminder's words (the one coming, or in the morning today's); in the morning, the open tasks due by the end of tomorrow or overdue |
 | An instruction | Your words; what they're about (a task's title, sender, class, due date, minutes and details); the open tasks and the fortnight's events; for a reply to his question about a reading, that question |
 | The memory tidy | The facts Felix remembers with neither an until nor a task, with the day of each, beside a profile without the facts |
+| What's waiting on you (`mail-triage`, D-178) | Today's date, and up to eight Gmail conversations that may be waiting on you (in the inbox, not starred, someone else's the newest message, not a list's or a machine's): for each, who its newest message is from with their address, its subject, when it came, and the text of its newest four messages, 3,000 characters each at most. No other mail's text is fetched at all |
+| A reply's draft (`mail-draft`, D-179) | Today's date, which account it's from, who it's to, the conversation's subject and what they want of you, the conversation's newest eight messages, and your notes on how you write (*How you write emails*, up to 12,000 characters) |
 
 **The web search** (`enrich/WebResearcher.kt`): what to look up, your message's words and today's date go to Claude, with your year group in its instructions and your time zone given to the search tool, but no profile. Claude's web search tool then searches the web (at most three searches, located in the UK) and reads the pages it finds.
 It runs only while Felix may search (`felixSearches`), and only when a message needs facts neither you nor the app have given ([felix.md](felix.md)).
 
+**The PC's worker** (D-177, [server.md](server.md) §The queue). While the PC is on and paired, a job of the two above is run there in place of the server's call: the same words go to Claude through Claude Code, headless, under the subscription the PC is signed in to, never the API's key, which the worker leaves out of what it starts. Claude Code adds what it tells every session of its own (the folder it runs in, an empty one made for the job; the system; the date; the account it's signed in with); the worker starts it with none of the account's own settings, so no instructions or memory of that account's go with a job. Two jobs are the PC's alone, as only its browser is signed in to the school's mail: reading it, where Claude Code drives the browser (the Claude in Chrome extension) through Outlook's inbox, opening what may want something of you, and answers each conversation's sender, subject, time and whether it's waiting on you; and writing a reply into it as a draft, from your notes on how you write. Those tools are given only to those jobs; the others have none. What the worker sends the server is each job's answer, how long it took and how it went.
+
+**Drafts are never sent** (D-179). A draft is appended to Gmail's Drafts by IMAP, which can't send, or typed into Outlook by the PC and left there: yours to open, edit and send.
+
 **The sources** ([sources.md](sources.md)):
 - Power Planner's web API, with your login (`sources/powerplanner/PowerPlannerApi.kt`);
-- Gmail over IMAP with an app password, read with `EXAMINE` and `BODY.PEEK` (`sources/gmail/Imap.kt`), so a read changes nothing in the mailbox; its one write, an email finished here unstarred and archived (D-106, `ImapWriter`), changes those two and nothing else, logged by command, never a subject or an address;
+- Gmail over IMAP with an app password, read with `EXAMINE` and `BODY.PEEK` (`sources/gmail/Imap.kt`), so a read changes nothing in the mailbox; its two writes are an email finished here unstarred and archived (D-106, `ImapWriter`), which changes those two and nothing else, and a draft appended to Drafts (D-179), each logged by command, never a subject, an address or a word of a draft;
+- all of Gmail, on the server alone, for what's waiting on you (D-178, `GmailInbox`): every message of the last 21 days by its flags and labels, and the text only of the conversations in the row above;
 - Teams (through the Teams widget app's provider), AnkiDroid and the calendar are read on the phone.
 - Once the phone sends commands, Power Planner and Gmail are read, and Gmail written, by the server with its own sign-ins (`Source.SERVERS`, D-133); what the phone reads of Teams, AnkiDroid and the calendar goes to the server as it changes (`ObserveSources`, `ObserveCalendar`).
 
@@ -64,6 +71,7 @@ Nothing else: no analytics, no crash reports (crashes are written down on the ph
 | Daily backups | `Documents/Decrastination` | The newest 14; a reset's copy till you delete it |
 | Copies of unreadable files | `files/` | The newest three of each |
 | The file a migration came from | `files/` (`<name>.v<n>`) | A week from the migration, then let go at the next start |
+| What's waiting on you in your mail | `needs.json`, on the phone and the server | Each conversation's sender's name, its subject, what they want in a line, a sentence of theirs, and a draft's words once one's saved: while it's open, then 30 days; which conversations have been judged, by Gmail's ids or a hash, while a read still reaches them. In no backup; no reset clears it |
 | Writes to Gmail for emails finished here | `gmail-writes.json` | Each with its email's subject and Gmail's ids: till it's made; its receipt a month, or till a read finds the email starred again; one given up till *It's sorted*. No reset clears it |
 | Your answers about calendar events | `calendar.json` | By each event's name, till you change them |
 | Days off school and half-days | `school.json` | Till you take them away |
@@ -78,6 +86,8 @@ Apps with access to all files (a file manager, a sync app) can read it, and so c
 - It holds the Power Planner login and its session, the Gmail address and app password, Claude's API key, and, paired, the website's device token. A parent code's authenticator secret an earlier release set stays in it, read by nothing.
 - Values are never logged, shown or exported: screens and the `state` command show only which are set, and backups never hold them.
 - They're typed into Setup, or loaded from the PC's user environment by `scripts/load_credentials.py` through a file the app imports and deletes (`import-credentials`).
+
+The PC's worker keeps its own device token under `%LOCALAPPDATA%\Decrastination\worker`, encrypted for the Windows account (DPAPI), with the server's address and the browser's id beside it in plain; its log holds each job's kind, time and outcome, never a word of a prompt or an answer. On the server a job's words are in the queue's table only till it's done or given up, then let go ([server.md](server.md) §The queue); nothing of the mail is logged there either. The table is in the server's database, so what was in it is also in the database's copies for as long as those are kept, as every store's past is ([hosting.md](hosting.md) §Litestream): a row emptied isn't emptied from a copy already made. The nightly file holds no queue.
 
 Two keys are in the code, neither of them yours: Power Planner's web API is called with the development key its open-source web app uses, and every build is signed with the committed debug keystore that the Teams widget app shares, which grants its signature-level permission.
 

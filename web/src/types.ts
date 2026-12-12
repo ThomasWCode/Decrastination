@@ -50,6 +50,39 @@ export interface WorkView {
   canChange: boolean;
   form?: OwnTaskFormView | null;
   photoSide?: number | null;
+  needs?: NeedsView | null;
+}
+
+/** A button the server gave: what it's called, and what it sends. */
+export interface NeedButton {
+  label: string;
+  action: Action;
+}
+
+/** A conversation someone's waiting on you in. */
+export interface NeedLine {
+  key: string;
+  what: string;
+  subject: string;
+  line: string;
+  by?: string | null;
+  quote: string;
+  draft?: string | null;
+  draftText: string;
+  askDraft?: NeedButton | null;
+  dismiss?: NeedButton | null;
+  reopen?: NeedButton | null;
+}
+
+/** What's waiting on you in your mail, and how the mail and the PC stand. */
+export interface NeedsView {
+  items: NeedLine[];
+  putAway: NeedLine[];
+  pc: string;
+  gmail: string;
+  school: string;
+  readSchool?: Action | null;
+  readSchoolLabel: string;
 }
 
 /** A photo read into tasks to check, or why not. */
@@ -81,6 +114,8 @@ export interface DeviceLine {
   name: string;
   createdAt: number;
   lastSeenAt?: number | null;
+  /** `phone`, or `worker` for the PC's. */
+  kind: string;
 }
 
 export interface PairingCode {

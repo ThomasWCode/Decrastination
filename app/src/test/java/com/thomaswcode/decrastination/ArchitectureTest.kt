@@ -161,13 +161,13 @@ class ArchitectureTest {
 
     private companion object {
         /** An update of a store, by the name every file holds it by: `tasks.update {`, `graph.stores.model.update(`. */
-        val UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|runtime|session|model|anki|learning|log|instructions|chat|school|memory|felix|calendar|sync|outbox|writes)\.update\s*[({]""")
+        val UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|runtime|session|model|anki|learning|log|instructions|chat|school|memory|felix|calendar|sync|outbox|writes|needs)\.update\s*[({]""")
 
         /** An update of a store the server holds too: [UPDATE] but for the phone's own (its runtime, calendar, sync and outbox). */
-        val HELD_UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|session|model|anki|learning|log|instructions|chat|school|memory|felix|writes)\.update\s*[({]""")
+        val HELD_UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|session|model|anki|learning|log|instructions|chat|school|memory|felix|writes|needs)\.update\s*[({]""")
 
         /** An owner's change that has an action (D-140): made through the commands, not called. */
-        val DIRECT = Regex("""\.(saveOwnTask|finishOwnTask|reopenOwnTask|deleteOwnTask|addOwnChange|takeBackQuick|applyInstruction|deleteInstruction|rereadInstruction|notSame|answerTimetable|addSchoolDays|deleteSchoolDays|tickBlock|startTimer|stopTimer|replyFromNotification|withdrawQuestion|cancelAnswer|markAnswered|unmarkAnswered|clearChat|applyProposal|undoProposal|discardProposal|undoAct|undoMemory|remember|deleteRule|deleteFact|addNote|deleteNote|endCheckInFlow|noteActivity|recordCheckIn|forgetCalibration|undoTidy)\(|preferences\.change\(|conversation\.(ask|rate|read)\(""")
+        val DIRECT = Regex("""\.(saveOwnTask|finishOwnTask|reopenOwnTask|deleteOwnTask|addOwnChange|takeBackQuick|applyInstruction|deleteInstruction|rereadInstruction|notSame|answerTimetable|addSchoolDays|deleteSchoolDays|tickBlock|startTimer|stopTimer|replyFromNotification|withdrawQuestion|cancelAnswer|markAnswered|unmarkAnswered|clearChat|applyProposal|undoProposal|discardProposal|undoAct|undoMemory|remember|deleteRule|deleteFact|addNote|deleteNote|endCheckInFlow|noteActivity|recordCheckIn|forgetCalibration|undoTidy)\(|needs\.(dismiss|reopen|askDraft|askSchoolRead)\(|preferences\.change\(|conversation\.(ask|rate|read)\(""")
 
         /** The owners' changes the debug commands call that have no action: an instruction written, a task's traces forgotten, the memory tidied, a message sent round the chat's box. */
         val DEBUG_DIRECT = Regex("""\.(addInstruction|forgetAsks|tidyMemory)\(|conversation\.send\(""")
@@ -221,6 +221,7 @@ class ArchitectureTest {
             "sync" to setOf("sync/Replica.kt"),
             "outbox" to setOf("sync/protocol/Command.kt", "sync/Replica.kt"),
             "writes" to setOf("sync/GmailFinishes.kt"),
+            "needs" to setOf("needs/Needs.kt"),
         )
     }
 }

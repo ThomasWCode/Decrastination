@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.enrich
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
+import com.thomaswcode.decrastination.needs.NeedsPrompts
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
@@ -59,6 +60,10 @@ class SchemaLimitsTest {
             "memory tidy" to MemoryTidy.SCHEMA,
             "Felix" to FelixPrompts.SCHEMA,
             "photo to tasks" to PhotoTasks.SCHEMA,
+            "mail triage" to NeedsPrompts.TRIAGE_SCHEMA,
+            "mail draft" to NeedsPrompts.DRAFT_SCHEMA,
+            "school mail" to NeedsPrompts.SCHOOL_READ_SCHEMA,
+            "school draft" to NeedsPrompts.SCHOOL_DRAFT_SCHEMA,
         ) + Enrichments.Job.entries.associate { "enrichment ${it.name}" to ReadingPrompts.schema(it) }
     }
 }

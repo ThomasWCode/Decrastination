@@ -412,6 +412,75 @@ button {
   padding: 4px 0;
 }
 
+/* What's waiting on you, over the tasks. */
+.needs {
+  display: grid;
+  gap: 8px;
+  max-width: 760px;
+  margin-bottom: 28px;
+}
+
+.needs h2 {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.need {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.need .title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.need .line,
+.need .quote,
+.need .draft {
+  font-size: 13px;
+  color: var(--quiet);
+}
+
+.need .by {
+  justify-self: start;
+  font-size: 12px;
+  padding: 0 6px;
+  border-radius: 3px;
+  background: var(--band);
+}
+
+.need .draft-text {
+  font-family: var(--font);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  background: var(--wash);
+  border-radius: 4px;
+  margin: 4px 0;
+}
+
+.need .buttons {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.put-away summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--quiet);
+}
+
+.put-away li {
+  font-size: 13px;
+  padding: 4px 0;
+}
+
 /* The Phone page. */
 .phone-page {
   padding: 24px;

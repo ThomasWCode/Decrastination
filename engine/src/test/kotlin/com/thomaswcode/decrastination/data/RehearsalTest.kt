@@ -183,6 +183,7 @@ class RehearsalTest {
             before(files, "sync.json", SyncState.serializer()),
             before(files, "outbox.json", OutboxState.serializer()),
             before(files, "gmail-writes.json", GmailWriteStore.serializer()),
+            before(files, "needs.json", NeedsState.serializer()),
         )
         // Every file the app keeps there is one of those read: a store added and not here would go unrehearsed.
         val unread = unaccounted(files)
@@ -235,6 +236,7 @@ class RehearsalTest {
             after(stores.sync, SyncState.serializer(), "sync.json"),
             after(stores.outbox, OutboxState.serializer(), "outbox.json"),
             after(stores.gmailWrites, GmailWriteStore.serializer(), "gmail-writes.json"),
+            after(stores.needs, NeedsState.serializer(), "needs.json"),
         )
         val ran = stores.shapes.filter { (name, shape) -> (versions[name] ?: shape.version) < shape.version }.map { (name, shape) -> "$name ${versions[name]} to ${shape.version}" }
         val was = describe(reads)
@@ -428,7 +430,7 @@ class RehearsalTest {
         val REQUIRED = listOf("tasks.json", "settings.json", "runtime.json", "log.json")
 
         /** Every store's file, the secrets aside (they can't be read off the phone), the archive's months found as they're read. */
-        val STORES = REQUIRED + listOf("instructions.json", "chat.json", "chat-archive.json", "school.json", "memory.json", "calendar.json") + listOf("session.json", "model.json", "anki.json", "learning.json") + listOf("felix.json", "sync.json", "outbox.json", "gmail-writes.json")
+        val STORES = REQUIRED + listOf("instructions.json", "chat.json", "chat-archive.json", "school.json", "memory.json", "calendar.json") + listOf("session.json", "model.json", "anki.json", "learning.json") + listOf("felix.json", "sync.json", "outbox.json", "gmail-writes.json", "needs.json")
 
         /** The JSON files in the folder that aren't stores: the debug commands' (`ai-prompts`, a list). */
         val NOT_STORES = setOf("ai-prompts.json")

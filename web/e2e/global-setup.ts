@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { request } from "@playwright/test";
 
-const STORES = ["tasks.json", "settings.json", "session.json", "log.json", "instructions.json", "school.json", "model.json", "learning.json"];
+const STORES = ["tasks.json", "settings.json", "session.json", "log.json", "instructions.json", "school.json", "model.json", "learning.json", "needs.json"];
 
 const HOUR = 3_600_000;
 
@@ -80,7 +80,18 @@ async function seeded(server: string, sessionFile: string, commands: boolean) {
   const held = JSON.parse(tasks.text);
   const now = Date.now();
   held.tasks = [...held.tasks, { id: "own:seed", source: "Own", sourceId: "seed", title: "A task he shows you", kind: "Homework", firstSeenAt: now, lastSeenAt: now, status: "Open" }];
-  const stores = [...given.filter((store) => store !== tasks), { ...tasks, text: JSON.stringify(held) }, ...chatFrom(readFileSync(join(shape, "chat.json"), "utf-8"), now)];
+  // The school's mail with no read waiting, so one can be asked for, and no PC there: none is paired here.
+  const needs = given.find((store) => store.name === "needs.json");
+  if (!needs) throw new Error("No needs.json");
+  const waiting = JSON.parse(needs.text);
+  waiting.school.askedAt = null;
+  waiting.pc = { there: false, since: waiting.pc.since };
+  const stores = [
+    ...given.filter((store) => store !== tasks && store !== needs),
+    { ...tasks, text: JSON.stringify(held) },
+    { ...needs, text: JSON.stringify(waiting) },
+    ...chatFrom(readFileSync(join(shape, "chat.json"), "utf-8"), now),
+  ];
   const seeded = await api.post("/api/stores/seed", {
     headers: { Authorization: `Bearer ${token}`, "X-Protocol": "1" },
     data: { zone: ZONE, build: "e2e", stores },

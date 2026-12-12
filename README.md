@@ -2,7 +2,7 @@
 
 An Android app that gathers everything outstanding (Teams assignments, Power Planner, starred Gmail conversations, AnkiDroid decks and tasks of your own) into one list by due date, and lists the deadlines on a home-screen widget, each with a timer to start. Claude reads the work into steps and estimates, and Felix, a persona you chat with, makes changes and messages you about what's due. The app opens on that chat, its home; Work and Stats sit behind its Plan button.
 
-Since 4 Nov 2026 the state is held by a Kotlin server (`server/`, Ktor and SQLite, on one box). The phone and the website (`web/`, React) send each change as a command and take back what came of it. The server reads Power Planner and Gmail, asks Claude and writes Felix's messages; the phone reads Teams, AnkiDroid and the calendar, and goes on working offline from its own copy ([`server.md`](docs/spec/server.md), [`sync.md`](docs/spec/sync.md), [`website.md`](docs/spec/website.md), [`hosting.md`](docs/spec/hosting.md)).
+Since 4 Nov 2026 the state is held by a Kotlin server (`server/`, Ktor and SQLite, on one box). The phone and the website (`web/`, React) send each change as a command and take back what came of it. The server reads Power Planner and Gmail, asks Claude and writes Felix's messages; the phone reads Teams, AnkiDroid and the calendar, and goes on working offline from its own copy. The server also reads all of Gmail for what's waiting on you, listed over Work as *Needs you*, each with a reply to draft, saved in your mail and never sent; and a worker on the PC (`worker/`, Python), while the PC is on, runs the server's heavy work under Claude Code and reads the school's mail, which only its browser reaches ([`needs.md`](docs/spec/needs.md), [`server.md`](docs/spec/server.md), [`sync.md`](docs/spec/sync.md), [`website.md`](docs/spec/website.md), [`hosting.md`](docs/spec/hosting.md)).
 
 A personal, sideloaded app for one phone, with its own server and website; its version is `versionName` in `app/build.gradle.kts`.
 
@@ -10,7 +10,7 @@ A personal, sideloaded app for one phone, with its own server and website; its v
 
 | | |
 |---|---|
-| [`docs/spec/`](docs/spec/) | How the app works now, an area a file: sources, Claude's readings, the calendar, blocking, Felix (and everything he's sent), learning, storage and backups, privacy, the server, how the phone and the server talk, the website, the hosting; and the requirement ids the code cites |
+| [`docs/spec/`](docs/spec/) | How the app works now, an area a file: sources, Claude's readings, the calendar, blocking, Felix (and everything he's sent), learning, storage and backups, privacy, what's waiting on you in your mail, the server, how the phone and the server talk, the website, the hosting; and the requirement ids the code cites |
 | [`docs/decisions.md`](docs/decisions.md) | The owner's decisions that govern how the app is developed, numbered |
 | [`docs/development.md`](docs/development.md) | How changes are made, reviewed, checked on the phone and shipped; the public repository's rules |
 | [`docs/plan_v4/`](docs/plan_v4/README.md) | The 4.x plan's record (done, Oct 2026): what was built release by release and what's left to check; the structure the code has and its conventions; the stores and their migrations; every question put to the owner, with their answer and the choices made in building, a section a release (4.4.0 to 4.11.0, 6.3.0 to 6.12.0) |

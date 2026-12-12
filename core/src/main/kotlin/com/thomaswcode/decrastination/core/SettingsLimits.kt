@@ -18,6 +18,7 @@ object SettingsLimits {
     const val MAX_HINTS = 20
     val FELIX_CHECK_MIN = 5..240
     const val MAX_NAME = 60
+    const val MAX_VOICE = 12_000
 
     private val MINUTE_OF_DAY = 0 until 24 * 60
 
@@ -37,6 +38,7 @@ object SettingsLimits {
             check("your classes", classMap.size <= MAX_CLASSES && classMap.all { (code, subject) -> code.length <= MAX_NAME && subject.length <= MAX_NAME })
             check("Felix's name and line", felixName.isNotBlank() && felixName.length <= MAX_NAME && felixLine.isNotBlank() && felixLine.length <= MAX_FELIX_LINE)
             check("when Felix checks again", felixDefaultCheckMin in FELIX_CHECK_MIN)
+            check("how you write", mailVoice.length <= MAX_VOICE)
             check("the hints seen", hintsSeen.size <= MAX_HINTS && hintsSeen.all { it.length <= MAX_NAME })
             check("the calendars", (calendarWriteId == null || calendarWriteId > 0) && calendarsExcluded.size <= MAX_CALENDARS_EXCLUDED && calendarsExcluded.all { it > 0 })
             check("the quiet hours", window(quietHours, overnight = true))

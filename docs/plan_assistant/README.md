@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 2 are built (7.0.0 to 7.1.0, 11 Dec 2026): what they built is D-170 to D-176, with the questions building them asked (Q187 to Q192); stages 3 to 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 3 are built (7.0.0 to 7.2.0, 11 Dec 2026): what they built is D-170 to D-179, with the questions building them asked (Q187 to Q198); stages 4 to 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -169,7 +169,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 0 | The unknowns: the backup's increments, the app's reach to the backup folder, WhatsApp's screen as the service sees it, a draft put into Gmail by IMAP, a PC paired as a client | a test build, nothing kept |
 | 1 | The removal: the planner, the slotter and Day deleted, and with them Felix's messages about slots, work in the calendar (what was written is removed), blocking by itself, earned free time, protection, the week's review and all that's learned from slots; their stores migrated. What's left is made to stand without them: the widget a list of deadlines, the timer on a task or a step, weekly work a task that returns | disarmed before the install, and installed before the merge; checked: every store read after its migration, the calendar clean with no copy left, the watchdog's work gone from WorkManager, no device admin, no settings change left waiting, the service bound, the widget's list and a timer started from it |
 | 2 | Start-by days, the all-day events, focus sessions; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
-| 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
+| 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts (built, 7.2.0: [below](#what-stage-3-built)) | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
@@ -212,6 +212,33 @@ Not tried: a group chat's rows (whose sender's name is on each message), a photo
 - **Freshness.** The website's "From the phone … ago" is the newest contact of any device (`Devices.lastSeen`), so a worker saying it's there each minute would hide a phone that's gone quiet. During the test it said "just now", when the phone's last contact was five minutes before.
 - **What a phone alone may do.** A worker's token would pass for a phone's on the routes only a phone uses: a seed, the switch, Firebase's id, the parent code, a task's photo. And the time zone the server keeps is whatever a device says in `X-Zone`. So a device has a kind, given at its pairing.
 
+## What stage 3 built
+
+7.2.0, 11 Dec 2026: D-177 (the queue and the PC's worker), D-178 ("Needs you", all of Gmail) and D-179 (drafts). How each works is in [spec/needs.md](../spec/needs.md) and [spec/server.md](../spec/server.md) §The queue, §Devices. Built otherwise than planned above:
+
+- **The read of Gmail** is of All Mail's last 21 days by flags and labels alone, where the plan had the inbox and the sent mail read by their headers: a message's labels say whether it's yours, in the inbox or starred, so one listing places every conversation, and a text is fetched only for one that may be waiting on you. A list's or a machine's mail is told by four headers and never read.
+- **What closes an item** is more than your reply seen (Q193): the conversation archived, a task made of it, a later message of theirs that wants nothing, and *Not waiting on me*, which *Bring back* undoes.
+- **The worker is a device of its own kind, not a client that sends commands.** It takes a job and sends back its answer on two routes of its own; its token opens nothing else, so it reads no state. What stage 0 found is settled that way: a worker seen is no phone seen, and no route of a phone's takes its token.
+- **A job carries its own words.** The plan had the worker fetch a job's prompt from this repository; the queue's job holds its instructions, its question and the shape of its answer, so the worker holds none and the server runs the same job from the same row.
+- **The worker is a new script** (`worker/worker.py`), not the mail brief's skill changed: the brief goes on as it was until stage 6 (Q186).
+- **A school conversation's key** is a hash of its sender and subject, as Outlook's page shows no id; two conversations from one sender under one subject are one item.
+- **A fresh email** (Q198) is built as far as writing and saving it; nothing asks for one until Felix's tools (stage 5).
+
+Measured on this PC, with Claude Code 2.1.346:
+
+- A job with no tools, its answer held to a schema (`--json-schema`), ran headless in about 2 seconds; one that picks the browser and lists its tabs through Claude in Chrome, in about 8.
+- `--setting-sources ""` is needed. Without it every job was given the account's own `CLAUDE.md` and output style, which would have coloured a draft's voice; with `project` alone the `CLAUDE.md` still came. With it empty, Claude Code still says the folder, the system, the date and the account it's signed in with, so a draft's instructions say to take no name or address from anywhere but the conversation and your notes.
+- `--bare` can't be used: it never reads the subscription's sign-in, only an API key.
+- The worker leaves `ANTHROPIC_API_KEY` out of what it starts, so a job never bills the API, whatever the PC's environment holds.
+
+Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image before the merge (D-138):
+
+- **An item appearing**: the first read of Gmail judged twelve conversations and listed two; the phone pulled them, and Work showed them on the phone and the website. The server ran those two readings itself through the API, as no worker was paired yet.
+- **A draft in Gmail**: *Draft a reply* was written by the PC's worker in about five seconds and appended to Gmail's drafts, in its conversation, flagged a draft, unsent. With *How you write emails* filled in, a second came out in that voice.
+- **An item closing**: *Not waiting on me* put one away and *Bring back* brought it back, on the website, the phone following. Closing by a reply seen and by an archive is left to use.
+- **The school's mail**: *Read school mail now* was read by the PC through Chrome in a little over two minutes and listed one item; a draft asked for it was typed into Outlook's own reply and left in its drafts in two minutes, nothing sent.
+- Not checked: TalkBack; Felix's `sync` of Outlook from the chat; the tray icon's look.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
@@ -220,7 +247,7 @@ Not tried: a group chat's rows (whose sender's name is on each message), a photo
 - **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps every message, with none aged out (Q184): the whole history on the phone on 10 Dec 2026 was 22 MB as WhatsApp keeps it, against the box's 200 GB, so it costs nothing. They're kept out of the server's copies all the same, for their size there: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so each night's would hold the whole history again, against B2's free 10 GB. The messages are a copy of what the phone's backup holds, sent again whenever the server holds fewer than it should (above), so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
 - **The screen reader.** It reads another app's layout, which changes. It fails without a word, and it must never take the accessibility service down: Android drops a service that crashes as it connects.
 - **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small store on the phone for the provisional rows and the last backup read, which the backups take in; the resets clear both.
-- **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the worker fetches it.
+- **Two places a job can run.** The PC's worker and the server must do the same job from the same words, or what Felix knows depends on whether the PC was on. A job's prompt lives in this repository, and the queue's job carries it to whichever runs it.
 
 ## The questions
 
@@ -243,8 +270,15 @@ Not tried: a group chat's rows (whose sender's name is on each message), a photo
 - **Q190, which tasks have the calendar's events** (stage 2): *every dated task*, where the plan had real deadlines and weekly work: a guessed email date and the daily cards too, the cards a "DUE TODAY" event every day (D-174).
 - **Q191, how the week's note is written** (stage 2): *Felix writes it*, a message of his at the week's record, one call a week; with Claude off, the same in the app's words (D-176).
 - **Q192, the daily cards' time** (stage 2, your word, unasked): "anki should be due per day now, not specifically before 21:30". Then *the day's end, the setting gone*: due at 23:59 of their Anki day, the time taken out of Settings, the website and Felix's settings (D-9).
+- **Q193, what closes an item** (stage 3): *reply, button or archive*: your reply seen in the sent mail, a *Not waiting on me* button, or the conversation archived out of the inbox (D-178).
+- **Q194, how often the school's mail is read** (stage 3): *every 3 hours*, while the PC is on (D-177).
+- **Q195, the voice a draft is written in** (stage 3): *a Settings field, filled from voice.md*: your own words on how you write, on the phone and the website (D-179). Later that day, of the mail brief's `voice.md`: "it is not how I want the email voice to be", and a new one asked for, worked out from your sent mail in Gmail and Outlook, by who it's to, for you to check. Nothing is put in the field until you have.
+- **Q196, fresh emails** (stage 3): *drafts only, asked via Felix in stage 5*: never sent (D-179).
+- **Q197, the school's mail read when asked** (stage 3, your word, unasked): "Decrastination, probably through me asking in the chat, should be able to trigger the computer to read in outlook if it is on, outside of the usual 3-hour schedule." Felix's `sync` of Outlook, and *Read school mail now* on Work (D-177).
+- **Q198, emails from scratch** (stage 3, your word, unasked): "Decrastination should be able to send gmail and outlook emails from scratch if I tell it to", taken with Q196 as drafts: the writer and its prompt take a fresh email as well as a reply (`MailDrafts.fresh`, `NeedsPrompts.fresh`), and the asking comes with Felix's tools in stage 5.
 
 ## Still open
 
 - The monthly cap's figure, set before stage 5 from what stages 3 and 4 are recorded as spending: one chosen now would be a guess.
+- *How you write emails*: empty until the notes worked out from your sent mail have been read by you (Q195); till then a draft is short and plain.
 - The plan's own defaults, each said where it stands and yours to change: a due time in an event's title, a finished task's events removed from days gone by too (both built in 7.1.0), and "longer" with no figure counted as a *harder*.

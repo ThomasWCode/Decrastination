@@ -42,7 +42,7 @@ class Stores(
 
     val tasks = store("tasks.json", TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS), onWrite = TaskState::withStepIds)
 
-    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS))
+    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS))
     val runtime = store("runtime.json", RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
 
     /** What the phone keeps from moment to moment: the timer (Focus's). */
@@ -107,7 +107,10 @@ class Stores(
     /** The writes to Gmail a finished email makes, journaled before they're made, and their receipts while their Undo stands. */
     val gmailWrites = store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore)
 
-    private val json = listOf(tasks, settings, runtime, session, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites)
+    /** What's waiting on you, from every place it can wait: the server's to make, as it reads the mail (D-178). */
+    val needs = store("needs.json", NeedsState.serializer(), ::NeedsState)
+
+    private val json = listOf(tasks, settings, runtime, session, model, anki, learning, log, instructions, chat, school, memory, felix, calendar, sync, outbox, gmailWrites, needs)
 
     init {
         // The stores no build keeps now let go, with their copies, at the start that finds one holding anything: nothing reads
@@ -151,6 +154,7 @@ class Stores(
         Kept("sync.json", backup = null, why = "this phone's pairing with the server, and what it's sent"),
         Kept("outbox.json", backup = null, why = "commands on their way to the server: a restored phone starts from what it's restored to"),
         Kept("gmail-writes.json", backup = "the receipts of writes made to Gmail, while their Undo can stand (a write still to make is this hour's)"),
+        Kept("needs.json", backup = null, why = "what's waiting on you is read again from the mail, as a source's tasks are"),
     )
 
     /**
@@ -230,9 +234,10 @@ class Stores(
          * What the server holds a copy of (docs/spec/sync.md §What's sent), the chat's archive's months among them: not
          * `runtime.json` and `calendar.json`, which are this phone's, nor the sync's own. The Gmail journal from
          * 5.15.0, as its writes are the server's once the phone sends commands: sent while mirroring, its writes still to come
-         * among it, so the server takes them over at the switch.
+         * among it, so the server takes them over at the switch. What's waiting on you from 7.2.0, the server's to
+         * make and the phone's to show.
          */
-        val MIRRORED: Set<String> = setOf("tasks.json", "settings.json", "session.json", "model.json", "anki.json", "learning.json", "log.json", "instructions.json", "chat.json", "school.json", "memory.json", "felix.json", "gmail-writes.json")
+        val MIRRORED: Set<String> = setOf("tasks.json", "settings.json", "session.json", "model.json", "anki.json", "learning.json", "log.json", "instructions.json", "chat.json", "school.json", "memory.json", "felix.json", "gmail-writes.json", "needs.json")
 
         /** How long the file an older shape came from is kept after its migration. */
         const val OLD_SHAPE_KEPT_MS = 7 * 24 * 3_600_000L

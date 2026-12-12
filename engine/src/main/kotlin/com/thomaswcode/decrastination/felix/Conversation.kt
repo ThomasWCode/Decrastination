@@ -133,6 +133,8 @@ class Conversation(
      * what only the phone reads isn't where no phone can be reached.
      */
     private val requestSync: (Set<Source>) -> Boolean = { true },
+    /** The school's mail asked to be read now by the PC (D-177): whether the PC's there to read it. On a phone, which asks nothing of it, it isn't. */
+    private val readSchoolMail: suspend () -> Boolean = { false },
     /**
      * The Teams widget asked to sync Teams itself, as a tap on its refresh asks it (D-11,
      * [com.thomaswcode.decrastination.sync.Sync.requestTeamsSync]): why it didn't start, or null where it did.
@@ -1088,6 +1090,8 @@ class Conversation(
                 ChatAction.Type.SetReminder, ChatAction.Type.MoveReminder, ChatAction.Type.AddNote -> null
                 // A source read now (G2), said with no Undo; the task asked about watched, so its change is said when it's read.
                 ChatAction.Type.Sync -> {
+                    // The school's mail, the PC's to read (D-177): asked for now, and read as soon as the PC's there.
+                    if (a.setting == FelixWords.SCHOOL_MAIL) return@mapNotNull if (readSchoolMail()) Act(FelixWords.SCHOOL_READING) else Act(Act.NOT_MADE + FelixWords.SCHOOL_WAITS, problem = true)
                     val source = Source.entries.firstOrNull { it.name == a.setting } ?: return@mapNotNull null
                     task?.let { watching[it.id] = Watch(source, it, clock.now() + WATCH_MS) }
                     if (!requestSync(setOf(source))) return@mapNotNull Act(Act.NOT_MADE + FelixWords.notAsked(source.label), problem = true)

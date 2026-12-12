@@ -252,6 +252,15 @@ class ModelGateway(
     }
 
     /**
+     * A job the PC's worker ran under Claude Code (D-177), put on record beside the calls: what it was, how long it took and how it
+     * went. It made no call to the API, so it costs nothing here and the cap doesn't count it.
+     */
+    suspend fun pcJob(title: String, seconds: Int, outcome: String) {
+        val call = CallRecord(at = clock.now() - seconds * 1000L, job = CallRecord.PC_JOB, title = title.take(MAX_CALL_TITLE), effort = CallRecord.ON_PC, latencyMs = seconds * 1000L, outcome = outcome)
+        model.update { it.copy(calls = it.calls.plusCall(call)) }
+    }
+
+    /**
      * Whether the model can be asked now: on with its key in use, not resting after a failed call,
      * and with room under this month's cap for another. When it can't, what only the rules have
      * seen isn't due for it, so it isn't redone every sync while the cap is used up.

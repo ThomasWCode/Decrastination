@@ -26,7 +26,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Check the Python scripts compile
-        run: python3 -m py_compile scripts/*.py
+        run: python3 -m py_compile scripts/*.py worker/*.py worker/tests/*.py
+
+      - name: The PC worker's tests
+        run: python3 -m unittest discover -s worker/tests
 
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --console=plain

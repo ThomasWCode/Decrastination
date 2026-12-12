@@ -77,6 +77,13 @@ function Input({ field, value, change, off }: { field: SettingField; value: Valu
           <textarea disabled={off} rows={4} value={(value as string[]).join("\n")} onChange={(event) => change(event.target.value.split("\n"))} />
         </label>
       );
+    case "longText":
+      return (
+        <label className="long">
+          {label}
+          <textarea disabled={off} rows={14} maxLength={field.max ?? undefined} value={(value as string | null) ?? ""} onChange={(event) => change(event.target.value)} />
+        </label>
+      );
     case "classes": {
       const classes = value as Record<string, string>;
       return (
@@ -147,7 +154,7 @@ function Fields({ page, canChange }: { page: SettingsPage; canChange: boolean })
       }}
     >
       {page.fields.map((field) => (
-        <div className={field.kind === "lines" || field.kind === "classes" ? "setting long" : "setting"} key={field.name}>
+        <div className={field.kind === "lines" || field.kind === "longText" || field.kind === "classes" ? "setting long" : "setting"} key={field.name}>
           <Input
             field={field}
             value={field.name in edits ? edits[field.name] : field.value}

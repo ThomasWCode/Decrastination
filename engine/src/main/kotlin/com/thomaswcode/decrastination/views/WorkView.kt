@@ -16,6 +16,7 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.StartBy
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.longFinished
+import com.thomaswcode.decrastination.data.NeedsState
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sync.protocol.Action
@@ -45,6 +46,8 @@ data class WorkView(
     val form: OwnTaskFormView? = null,
     /** The longest side a photo of homework is sent at, while one can be read here. */
     val photoSide: Int? = null,
+    /** What's waiting on you in your mail, over the tasks (D-178). */
+    val needs: NeedsView? = null,
 )
 
 /** A photo read into tasks to check, each as the form opens it; what couldn't be kept; Claude's question; or why there's nothing. */
@@ -92,7 +95,7 @@ object WorkViews {
     )
 
     /** The page at [now], of [state], your classes in [settings], your pace in [calibration]. [writable]: the server applies commands, so it can be changed here. */
-    fun of(state: TaskState, settings: Settings, now: Long, zone: ZoneId, asOf: Long?, writable: Boolean = false, readsPhotos: Boolean = false, calibration: Calibration = Calibration()): WorkView {
+    fun of(state: TaskState, settings: Settings, now: Long, zone: ZoneId, asOf: Long?, writable: Boolean = false, readsPhotos: Boolean = false, calibration: Calibration = Calibration(), needs: NeedsState? = null): WorkView {
         val byId = state.tasks.associateBy { it.id }
         val pairs = Duplicates.candidates(state.tasks, settings.classMap, state.notSame)
         val alike = pairs.flatMap { (a, b) -> listOf(a.id to b, b.id to a) }.groupBy({ it.first }, { it.second })
@@ -115,6 +118,7 @@ object WorkViews {
             canChange = writable,
             form = if (writable) FORM else null,
             photoSide = Photos.MAX_SIDE.takeIf { readsPhotos },
+            needs = needs?.let { NeedsViews.of(it, now, zone, writable) },
         )
     }
 

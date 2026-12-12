@@ -8,7 +8,7 @@ Settings → The website, or the same row on Setup. The website's Phone page sho
 
 ## What's sent
 
-The stores the two share are `Stores.MIRRORED`, sent whole as their files hold them while the phone mirrors, and pulled whole once it sends commands (§The exchange): tasks, settings, session, model, anki, learning, log, instructions, chat, school, memory, felix, and Gmail's journal (`gmail-writes.json`), its writes still to come among it, so the server takes them over at the switch ([sources.md](sources.md) §Gmail). With them:
+The stores the two share are `Stores.MIRRORED`, sent whole as their files hold them while the phone mirrors, and pulled whole once it sends commands (§The exchange): tasks, settings, session, model, anki, learning, log, instructions, chat, school, memory, felix, Gmail's journal (`gmail-writes.json`), its writes still to come among it, so the server takes them over at the switch ([sources.md](sources.md) §Gmail), and what's waiting on you in your mail (`needs.json`, 7.2.0), which the server makes and the phone only pulls ([needs.md](needs.md)). With them:
 
 - each month of the chat's archive, once one has changed, and a month that's gone sent empty, so a chat cleared here is cleared there;
 - `calendar-read.json`: the calendar as last read, and your answers about its events, which the server can't read for itself (`CalendarRead`, from `Sync.calendarRead`).
@@ -67,6 +67,8 @@ So that the same command does the same on the phone and the server, each is appl
 - Every id made on the way is drawn from its own (`Ids.next`, `newStepId`), so both ends make the same ones, and a later command can name them.
 - What a change to the settings carries is the fields it touched (`SettingsChanges.changed`), laid over whatever's there when it lands, so a change made elsewhere to any other field stands. `Commands.changeSettings` makes one from a change as a screen writes it.
 - `OwnTask` keeps two things only in memory, which of its steps each was and that it came from the form. `SaveOwnTask` carries them, so a renamed step keeps its tick across the wire.
+
+What's waiting on you is the server's to make, so its commands (`DismissNeed`, `ReopenNeed`, `AskDraft`, `ReadSchoolMail`, 7.2.0) change the phone's copy alone as they're made here, the tap showing at once, and set nothing going: the draft's job and the school's read are queued by the server as it applies them, and what comes of them is pulled ([needs.md](needs.md)). While mirroring, nothing makes or answers one.
 
 What isn't a command, and why: a change that's only of this phone (its pairing, what `calendar.json` holds), one that starts a job rather than changes the state (a sync, a reading), housekeeping that runs by itself (what Felix remembers past its date let go as its page opens), and what asks Claude at your word, which is a route of the server's (§The exchange, *Asked of the server*). What a sync or the focus service finds is a command (§Observations).
 
@@ -138,6 +140,9 @@ A command that ran and came to nothing is `refused`, by what its owner answered 
 | `RecordCheckIn` | That week's check-in is done |
 | `ApplyInstruction` | It couldn't be applied |
 | `FinishGmail` | That email can't be finished now |
+| `DismissNeed` | That's no longer waiting on you |
+| `ReopenNeed` | That can't be brought back now |
+| `AskDraft` | A draft can't be written for that now |
 
 A command's moment is the server's where a client's clock would decide something (`CommandApplier.stamped`): the website's is always the moment it lands, as it has no queue to send late and a browser can say anything, and a phone's may be earlier but never later, so neither can say a moment that hasn't come.
 
