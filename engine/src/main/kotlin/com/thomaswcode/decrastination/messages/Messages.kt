@@ -147,7 +147,7 @@ class Messages(
         val state = messages.value
         val lost = held.heard < state.heard.count { it.sent }
         var last = held
-        for (batch in state.heard.filter { lost || !it.sent }.chunked(HEARD_AT_ONCE)) {
+        for (batch in state.heard.filter { lost || !it.sent }.inParts(HEARD_AT_ONCE) { MessagesWire.room(it.id, it.chat, it.chatName, it.sender, it.text) }) {
             // Switched off part-way, at your word: no more is sent.
             if (!messages.value.reading) return last
             last = wire.heard(batch)
@@ -184,8 +184,8 @@ class Messages(
             val (covered, left) = s.heard.map { HeardRules.placed(it, backup.chats) }.distinctBy { it.id }.partition { HeardRules.covered(it.at, it.heardAt, backup.newest, backup.at) }
             s.copy(
                 heard = left,
-                // Read again as it was, what it stood for before it still does.
-                covered = if (files == s.backup?.files) (s.covered + covered.map { it.id }).distinct() else covered.map { it.id },
+                // What an earlier backup stood for this one does too: a chat can stay unread over several.
+                covered = (s.covered + covered.map { it.id }).distinct().takeLast(HeardRules.MAX_KEPT),
                 chats = backup.known,
                 backup = BackupSeen(files, backup.newest, backup.messages.size, backup.at, last.mark, plan.shrunk),
                 held = last,
@@ -195,20 +195,47 @@ class Messages(
         return null
     }
 
-    /** The [days] to send, in parts of so many messages, a day never split, as each is taken whole. */
+    /**
+     * The [days] to send, in parts of so many messages and so many bytes. A day goes in one, as it's taken whole; one too long for that
+     * goes over several, each after the first adding to it. Stopped between them, its digest isn't the backup's, so it's sent again.
+     */
     private fun parts(days: List<Long>, of: Map<Long, List<WhatsAppMessage>>): List<List<MessageDay>> {
         val parts = mutableListOf(mutableListOf<MessageDay>())
         var size = 0
+        var room = 0L
         for (day in days) {
-            val messages = of[day].orEmpty()
-            if (size > 0 && size + messages.size > MESSAGES_AT_ONCE) {
-                parts += mutableListOf<MessageDay>()
-                size = 0
+            val pieces = of[day].orEmpty().inParts(Int.MAX_VALUE, ::room).ifEmpty { listOf(emptyList()) }
+            pieces.forEachIndexed { at, messages ->
+                val needs = messages.sumOf(::room)
+                if (size > 0 && (size + messages.size > MESSAGES_AT_ONCE || room + needs > MessagesWire.ROOM)) {
+                    parts += mutableListOf<MessageDay>()
+                    size = 0
+                    room = 0
+                }
+                parts.last() += MessageDay(day, messages, more = at > 0)
+                size += messages.size
+                room += needs
             }
-            parts.last() += MessageDay(day, messages)
-            size += messages.size
         }
         return parts.filter { it.isNotEmpty() }
+    }
+
+    private fun room(message: WhatsAppMessage): Long = MessagesWire.room(message.chat, message.id, message.sender, message.text)
+
+    /** In parts of [most] at most, each inside what's sent at once by what each [needs]. */
+    private fun <T> List<T>.inParts(most: Int, needs: (T) -> Long): List<List<T>> {
+        val parts = mutableListOf<MutableList<T>>()
+        var room = 0L
+        for (one in this) {
+            val of = needs(one)
+            if (parts.isEmpty() || parts.last().size == most || room + of > MessagesWire.ROOM) {
+                parts += mutableListOf<T>()
+                room = 0
+            }
+            parts.last() += one
+            room += of
+        }
+        return parts
     }
 
     /**

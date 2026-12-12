@@ -69,7 +69,7 @@ A backup with less than half the messages the server holds is taken for WhatsApp
 
 **Filled again by itself.** At each sync the phone asks what the server holds: a count and one digest of all its days. A server that's been cleared, or made afresh, says another digest than it did when it last took the backup, so the phone reads the backup again and sends what's missing, and all it has heard since.
 
-**The backup takes the provisional rows' place.** Once its days are on the server, what was heard before it goes, on the phone and the server alike (`HeardRules.covered`): a message older than the backup's newest by three minutes, and heard before the backup was written. One inside the three minutes waits for the next night's, and so does one that reached the phone after the backup was written, as the backup can't have it. What was heard by a chat's name is put under the chat once the backup names it (`HeardRules.placed`). Where no backup comes, what's heard is kept a fortnight, five thousand messages at most, on the phone (looked at each sync) and on the server (daily, beside its other tidying).
+**The backup takes the provisional rows' place.** Once its days are on the server, what was heard before it goes, on the phone and the server alike (`HeardRules.covered`): a message older than the backup's newest by three minutes, and heard before the backup was written. One inside the three minutes waits for the next night's, and so does one that reached the phone after the backup was written, as the backup can't have it. What a backup has stood for isn't heard again, though WhatsApp says a chat's unread messages afresh with each new one, over several nights if it stays unread (`MessagesState.covered`, the latest five thousand). What was heard by a chat's name is put under the chat once the backup names it (`HeardRules.placed`). Where no backup comes, what's heard is kept a fortnight, five thousand messages at most, on the phone (looked at each sync) and on the server (daily, beside its other tidying).
 
 ## On the way
 
@@ -79,11 +79,11 @@ Five routes, the phone's alone ([server.md](server.md) §The API), and no comman
 |---|---|
 | `GET /messages` | what's held: the count, the digest, the newest message's time, how many heard |
 | `GET /messages/days` | each day's count and digest |
-| `POST /messages/days` | some days, each whole; with the last, the names and how far the backup stands |
+| `POST /messages/days` | some days, each in place of what was held of it; with the last, the names and how far the backup stands |
 | `POST /messages/heard` | what the live readers heard |
 | `POST /messages/clear` | all of it let go, at a reset on the phone |
 
-A part is two thousand messages at most, a day never split between two. No log line on either side holds a word, a name or a number: counts, times and the kind of a failure.
+A part is two thousand messages at most and well inside the 16 MB the server takes (`MessagesWire.ROOM`). A day goes in one part; one too long for that goes over several, each after the first adding to it (`MessageDay.more`), and one stopped between them has another digest than the backup's, so it's sent again. No log line on either side holds a word, a name or a number: counts, times and the kind of a failure.
 
 ## Resets and backups
 

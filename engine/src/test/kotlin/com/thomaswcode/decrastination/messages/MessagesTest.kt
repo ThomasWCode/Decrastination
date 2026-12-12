@@ -64,7 +64,7 @@ class MessagesTest {
             if (url.endsWith("/days")) json.encodeToString(ListSerializer(DayMark.serializer()), marks()) else json.encodeToString(MessagesHeld.serializer(), held())
         }
 
-        override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse = answer(url, headers) {
+        override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse = if (body.toByteArray().size > MessagesWire.MAX_BYTES) HttpResponse(413, "") else answer(url, headers) {
             if (url.endsWith("/clear")) {
                 days.clear()
                 heard.clear()
@@ -73,7 +73,9 @@ class MessagesTest {
                 duringHeard?.also { duringHeard = null }?.invoke()
             } else {
                 val batch = json.decodeFromString(MessageBatch.serializer(), body)
-                batch.days.forEach { if (it.messages.isEmpty()) days.remove(it.day) else days[it.day] = it }
+                batch.days.forEach {
+                    if (it.messages.isEmpty()) days.remove(it.day) else days[it.day] = if (it.more) MessageDay(it.day, days.getValue(it.day).messages + it.messages) else it
+                }
                 batch.names?.let { named ->
                     names = named
                     heard.values.toList().also { heard.clear() }.map { HeardRules.placed(it, named.chats) }.forEach { heard[it.id] = it }
@@ -175,6 +177,40 @@ class MessagesTest {
         assertEquals(2, reads)
         messages.step(again = true)
         assertEquals(3, reads)
+    }
+
+    @Test
+    fun `what's too long to go at once goes in parts, a day's or what's been heard`() = runBlocking<Unit> {
+        // One day of more than the server takes at once, and one after it.
+        val long = (1..300).map { Row(it.toLong() + 10, group, "l$it", night - day + it * 1_000L, "$it ".padEnd(60_000, 'é'), sender = sender) }
+        folder = mapOf(whole(rows + long))
+        messages.heard(notice(*(1..300).map { line("$it ".padEnd(60_000, 'é'), at = clock.time - it * 1_000L) }.toTypedArray()))
+        messages.step()
+        assertNull(store.value.problem)
+        assertEquals(303, server.days.values.sumOf { it.messages.size })
+        assertEquals(300, server.heard.size)
+        // What's held is the backup's, so nothing's sent again.
+        server.asked.clear()
+        messages.step()
+        assertEquals(listOf("held"), server.asked)
+    }
+
+    @Test
+    fun `what one backup stood for isn't heard again after the next, its chat still unread`() = runBlocking<Unit> {
+        folder = mapOf(whole())
+        messages.step()
+        val unread = line("Still unread", at = clock.time)
+        messages.heard(notice(unread))
+        // Two nights, each with a backup that has it.
+        for (n in 1..2) {
+            clock.time = night + n * day + 6 * 3_600_000
+            folder = mapOf(whole(rows + Row(5, group, "u", unread.at, "Still unread", sender = sender) + Row(5L + n, group, "n$n", night + n * day - 60_000, "Night $n", sender = sender), at = night + n * day))
+            messages.step()
+            assertTrue(store.value.heard.isEmpty())
+            // A new one in the chat, and WhatsApp says all that's unread in it again.
+            messages.heard(notice(unread, line("New $n")))
+            assertEquals(listOf("New $n"), store.value.heard.map { it.text })
+        }
     }
 
     @Test

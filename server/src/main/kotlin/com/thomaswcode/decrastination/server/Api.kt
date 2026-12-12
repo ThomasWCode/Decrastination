@@ -4,6 +4,7 @@ import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.messages.HeardBatch
 import com.thomaswcode.decrastination.messages.MessageBatch
+import com.thomaswcode.decrastination.messages.MessagesWire
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.Protocol
@@ -123,9 +124,6 @@ private const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024L
 
 /** Whether [bytes] starts as a JPEG does. */
 private fun isJpeg(bytes: ByteArray) = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
-
-/** More than a part of WhatsApp's messages ever comes to (D-181): the phone sends two thousand at most, or one day. */
-private const val MAX_MESSAGES_BYTES = 16 * 1024 * 1024L
 
 /** Where the PC's worker asks: the only routes its token opens. */
 private const val WORKER_ROUTES = "/api/worker/"
@@ -394,7 +392,7 @@ private fun Route.signedInRoutes(web: Web) {
     }
     post("/messages/days") {
         if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
-        if (call.tooLong(MAX_MESSAGES_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
+        if (call.tooLong(MessagesWire.MAX_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
         call.respond(graph.messages.take(call.receive<MessageBatch>()))
     }
     // A reset on the phone: by the phone itself, as one mirroring sends no command.
@@ -405,7 +403,7 @@ private fun Route.signedInRoutes(web: Web) {
     }
     post("/messages/heard") {
         if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
-        if (call.tooLong(MAX_MESSAGES_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
+        if (call.tooLong(MessagesWire.MAX_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
         call.respond(graph.messages.hear(call.receive<HeardBatch>().messages))
     }
 

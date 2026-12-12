@@ -16,7 +16,7 @@ import kotlinx.serialization.Serializable
 data class MessagesState(
     val reading: Boolean = true,
     val heard: List<HeardMessage> = emptyList(),
-    /** The messages heard that the last backup stood for, by id, so one WhatsApp says again isn't heard afresh. */
+    /** The messages heard that a backup has stood for, by id, the latest of them: one WhatsApp says again, its chat still unread, isn't heard afresh. */
     val covered: List<String> = emptyList(),
     val chats: List<KnownChat> = emptyList(),
     val backup: BackupSeen? = null,

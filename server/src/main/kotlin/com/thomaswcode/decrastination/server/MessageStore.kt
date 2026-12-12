@@ -6,6 +6,7 @@ import com.thomaswcode.decrastination.core.HeardMessage
 import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.core.WhatsAppKind
+import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.messages.MessageDay
 import com.thomaswcode.decrastination.messages.MessageNames
@@ -69,7 +70,7 @@ class MessageStore(private val file: File) {
     }
 
     /**
-     * [batch] taken, all of it or none: each day in place of what was held of it, then the names, what was heard by a chat's name put
+     * [batch] taken, all of it or none: each day in place of what was held of it, or beside it where it's the rest of one, then the names, what was heard by a chat's name put
      * under the chat ([HeardRules.placed]), and then what was heard that the backup stands for let go.
      */
     @Synchronized
@@ -93,10 +94,10 @@ class MessageStore(private val file: File) {
     }
 
     private fun take(day: MessageDay) {
-        for (table in listOf("messages", "days")) connection.prepareStatement("DELETE FROM $table WHERE day = ?").use { it.setLong(1, day.day); it.executeUpdate() }
+        for (table in if (day.more) listOf("days") else listOf("messages", "days")) connection.prepareStatement("DELETE FROM $table WHERE day = ?").use { it.setLong(1, day.day); it.executeUpdate() }
         // A message says its own day: one put under another would never be found there again.
         val messages = day.messages.filter { WhatsAppDays.of(it.at) == day.day }
-        if (messages.isEmpty()) return
+        if (messages.isEmpty() && !day.more) return
         connection.prepareStatement("INSERT OR REPLACE INTO messages(day, chat, id, mine, sender, at, kind, text) VALUES(?, ?, ?, ?, ?, ?, ?, ?)").use { q ->
             for (m in messages) {
                 q.setLong(1, day.day)
@@ -111,12 +112,20 @@ class MessageStore(private val file: File) {
             }
             q.executeBatch()
         }
-        val mark = WhatsAppDays.mark(day.day, messages)
+        val mark = WhatsAppDays.mark(day.day, if (day.more) of(day.day) else messages)
         connection.prepareStatement("INSERT INTO days(day, count, hash) VALUES(?, ?, ?)").use { q ->
             q.setLong(1, mark.day)
             q.setInt(2, mark.count)
             q.setString(3, mark.hash)
             q.executeUpdate()
+        }
+    }
+
+    /** All that's held of [day]. */
+    private fun of(day: Long): List<WhatsAppMessage> = connection.prepareStatement("SELECT chat, id, mine, sender, at, kind, text FROM messages WHERE day = ?").use { q ->
+        q.setLong(1, day)
+        q.executeQuery().use { r ->
+            buildList { while (r.next()) add(WhatsAppMessage(r.getString(1), r.getString(2), r.getInt(3) == 1, r.getString(4), r.getLong(5), WhatsAppKind.valueOf(r.getString(6)), r.getString(7))) }
         }
     }
 

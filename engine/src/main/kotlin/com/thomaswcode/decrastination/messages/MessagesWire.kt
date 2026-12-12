@@ -19,9 +19,12 @@ import kotlinx.serialization.json.Json
 @Serializable
 data class MessagesHeld(val count: Int = 0, val mark: String = "", val newest: Long? = null, val heard: Int = 0)
 
-/** A day's messages, all of them: what the server holds of the day after. Empty, a day gone. */
+/**
+ * A day's messages, all of them: what the server holds of the day after. Empty, a day gone. With [more], the rest of a day too long to
+ * go at once, beside what was sent of it just before.
+ */
 @Serializable
-data class MessageDay(val day: Long, val messages: List<WhatsAppMessage> = emptyList())
+data class MessageDay(val day: Long, val messages: List<WhatsAppMessage> = emptyList(), val more: Boolean = false)
 
 /** The chats and the people of a backup by name, in place of those before. */
 @Serializable
@@ -71,7 +74,16 @@ class MessagesWire(private val http: Http, private val server: () -> String, pri
     /** The server answered, and it was no. */
     class Refused(val why: String) : IOException(why)
 
-    private companion object {
-        val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    companion object {
+        /** The most the server takes at once, in bytes. */
+        const val MAX_BYTES = 16 * 1024 * 1024L
+
+        /** The most sent at once, by [room]: well inside it. */
+        const val ROOM = MAX_BYTES / 2
+
+        /** The most a message of these [texts] can come to on the way: a character is six bytes at worst, and its fields' names a few hundred. */
+        fun room(vararg texts: String): Long = 400L + 6L * texts.sumOf { it.length }
+
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     }
 }

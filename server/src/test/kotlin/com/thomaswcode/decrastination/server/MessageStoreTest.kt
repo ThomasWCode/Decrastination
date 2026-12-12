@@ -66,6 +66,16 @@ class MessageStoreTest {
     }
 
     @Test
+    fun `the rest of a day too long to go at once is beside what came first, the day's digest all of it`() {
+        store.take(MessageBatch(listOf(MessageDay(day, listOf(message("old"))))))
+        store.take(MessageBatch(listOf(MessageDay(day, listOf(message("a"))))))
+        assertEquals(WhatsAppDays.mark(day, listOf(message("a"))), store.days().single())
+        store.take(MessageBatch(listOf(MessageDay(day, listOf(message("b"), message("c", text = "")), more = true))))
+        assertEquals(WhatsAppDays.mark(day, listOf(message("a"), message("b"), message("c", text = ""))), store.days().single())
+        assertEquals(3, store.held().count)
+    }
+
+    @Test
     fun `a message under another day than its own isn't kept there`() {
         store.take(MessageBatch(listOf(MessageDay(day, listOf(message("a"), message("b", at = noon - 86_400_000))))))
         assertEquals(WhatsAppDays.mark(day, listOf(message("a"))), store.days().single())
