@@ -295,6 +295,111 @@ class MailWorkTest {
     }
 
     @Test
+    fun `a draft written for messages no longer the newest is nobody's, and the asking made again has a job of its own`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        val old = next(pc)
+        // While it's written they write again: the item's of the newer message, with no draft asked of it.
+        mail.threads = listOf(thread(version = "m2"))
+        graph.mail.readGmail()
+        val reading = assertNotNull(poll(pc))
+        assertTrue(graph.mail.answered(reading.id, pc.id, WorkAnswer(true, triage)))
+        assertNull(needs.needs.single().draft)
+        // Asked again, it's queued beside the old job; the old job's words aren't put into Gmail or onto the item.
+        fromThePhone("c-2", AskDraft("gmail:1"))
+        val new = next(pc)
+        assertTrue(old.id != new.id)
+        assertTrue(graph.mail.answered(old.id, pc.id, WorkAnswer(true, """{"body":"An answer to what they first wrote."}""")))
+        assertTrue(mail.drafts.isEmpty())
+        assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
+        // Nor does the old job's failing fail the new asking.
+        assertTrue(graph.mail.answered(new.id, pc.id, WorkAnswer(true, """{"body":"An answer to what they wrote last."}""")))
+        assertEquals(listOf("1" to "An answer to what they wrote last."), mail.drafts)
+        assertEquals("An answer to what they wrote last.", needs.needs.single().draft?.text)
+    }
+
+    @Test
+    fun `a draft's job overtaken before it's run is let go, never run, and its giving up fails nothing`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        // Put away before the worker takes it: nothing's given to run, and the job's let go.
+        withTimeout(10_000) { while (!graph.queue.any(MailWork.DRAFT)) delay(20) }
+        fromThePhone("c-2", DismissNeed("gmail:1"))
+        assertNull(poll(pc))
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        // One the worker's taken, overtaken as it's written, then failed by it twice: the item's draft isn't said to have failed.
+        graph.stores.needs.update { state -> state.copy(needs = state.needs.map { it.copy(closed = null, closedAt = null, draft = null) }) }
+        fromThePhone("c-3", AskDraft("gmail:1"))
+        val job = next(pc)
+        mail.threads = listOf(thread(version = "m2"))
+        graph.mail.readGmail()
+        val reading = assertNotNull(poll(pc))
+        assertTrue(graph.mail.answered(reading.id, pc.id, WorkAnswer(true, triage)))
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(false, why = "no")))
+        assertNull(poll(pc), "failed once it waits again, but overtaken it's let go, not handed out")
+        assertNull(needs.needs.single().draft)
+        // One taken a second time, then overtaken and asked again, then failed for good: the new asking isn't the one that failed.
+        fromThePhone("c-4", AskDraft("gmail:1"))
+        val first = next(pc)
+        assertTrue(graph.mail.answered(first.id, pc.id, WorkAnswer(false, why = "no")))
+        assertEquals(first.id, next(pc).id)
+        mail.threads = listOf(thread(version = "m3"))
+        graph.mail.readGmail()
+        val third = assertNotNull(poll(pc))
+        assertTrue(graph.mail.answered(third.id, pc.id, WorkAnswer(true, triage)))
+        fromThePhone("c-5", AskDraft("gmail:1"))
+        assertTrue(graph.mail.answered(first.id, pc.id, WorkAnswer(false, why = "no")))
+        assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
+    }
+
+    @Test
+    fun `the server runs no draft that's been overtaken`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
+        signedIn()
+        mail.threads = listOf(thread())
+        graph.mail.readGmail()
+        graph.mail.runHere()
+        assertEquals(1, asked.size)
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        withTimeout(10_000) { while (!graph.queue.any(MailWork.DRAFT)) delay(20) }
+        fromThePhone("c-2", DismissNeed("gmail:1"))
+        graph.mail.runHere()
+        assertEquals(1, asked.size, "Claude wasn't asked for words nobody wants")
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        assertTrue(mail.drafts.isEmpty())
+    }
+
+    @Test
+    fun `a draft asked for is queued once, again after a stop that lost its job, and not at all where its conversation can't be read`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        val job = next(pc)
+        // Its job's there: a start's look for askings with none queues no second, which would be written beside the first.
+        graph.mail.rearm()
+        assertNull(poll(pc))
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
+        // An asking whose job a stop lost (kept on the item, nothing in the queue) is queued by the start's look.
+        val now = System.currentTimeMillis()
+        graph.stores.needs.update { state -> state.copy(needs = state.needs.map { it.copy(draft = NeedDraft(NeedDraft.State.Asked, now)) }) }
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        graph.mail.rearm()
+        assertEquals(MailWork.DRAFT, assertNotNull(poll(pc)).kind)
+        // The conversation gone from Gmail as the draft's asked for: said on the item, and nothing queued.
+        graph.stores.needs.update { state -> state.copy(needs = state.needs.map { it.copy(key = "gmail:9", draft = null) }) }
+        mail.conversation = null
+        fromThePhone("c-2", AskDraft("gmail:9"))
+        withTimeout(10_000) { while (needs.needs.single().draft?.state != NeedDraft.State.Failed) delay(20) }
+        assertEquals("its conversation couldn't be read in Gmail", needs.needs.single().draft?.why)
+    }
+
+    @Test
     fun `a draft Gmail won't take, or a worker that can't write one twice, says so on the item`() = runBlocking {
         signedIn()
         val pc = worker()
@@ -406,8 +511,15 @@ class MailWorkTest {
         assertFalse(graph.queue.any(MailWork.SCHOOL_MAIL))
         graph.stores.settings.update { it.copy(quietHours = Window(0, 0)) }
         graph.mail.schoolDue()
+        // One read waiting is enough: asked for meanwhile, no second is queued.
+        graph.mail.schoolDue()
+        fromThePhone("c-0", ReadSchoolMail)
+        withTimeout(10_000) { while (needs.school.askedAt == null) delay(20) }
+        graph.mail.schoolDue()
+        assertEquals(1, graph.queue.waitingForPc())
         val job = assertNotNull(poll(pc))
         assertEquals(MailWork.SCHOOL_MAIL, job.kind)
+        assertNull(poll(pc))
         assertTrue(job.chrome)
         assertEquals(NeedsPrompts.SCHOOL_READ, job.system)
         val read = """{"signedIn":true,"read":true,"why":"","conversations":[{"from":"A teacher","subject":"The trip's form","received":"2026-12-10 15:10","mine":false,"waiting":true,"what":"Send back the form","by":"","quote":"Please return it."}]}"""
@@ -429,13 +541,42 @@ class MailWorkTest {
         assertTrue(needs.needs.single().open)
         // A draft in it is the PC's too, which writes it there itself.
         fromThePhone("c-2", AskDraft(need.key))
+        val stale = next(pc)
+        assertEquals(MailWork.SCHOOL_DRAFT, stale.kind)
+        assertTrue(stale.chrome)
+        // The same asking's job isn't queued twice by a start's look.
+        graph.mail.rearm()
+        assertNull(poll(pc))
+        // While the PC writes it they write again, and a draft's asked of the newer message: the old job's words aren't that draft.
+        fromThePhone("c-2a", ReadSchoolMail)
+        val reread = next(pc)
+        assertTrue(graph.mail.answered(reread.id, pc.id, WorkAnswer(true, read.replace("15:10", "16:40"))))
+        assertNull(needs.needs.single().draft)
+        fromThePhone("c-2b", AskDraft(need.key))
         val draft = next(pc)
-        assertEquals(MailWork.SCHOOL_DRAFT, draft.kind)
-        assertTrue(draft.chrome)
+        assertTrue(graph.mail.answered(stale.id, pc.id, WorkAnswer(true, """{"saved":true,"body":"An answer to what they first wrote.","why":""}""")))
+        assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
         assertTrue(graph.mail.answered(draft.id, pc.id, WorkAnswer(true, """{"saved":true,"body":"Dear Sir,\n\nHere it is.","why":""}""")))
         assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
+        assertEquals("Dear Sir,\n\nHere it is.", needs.needs.single().draft?.text)
         // Put away by hand: a command, as on the phone.
         fromThePhone("c-3", DismissNeed(need.key))
         assertEquals(Need.Closed.Dismissed, needs.needs.single().closed)
+        // A read the PC can't do twice is given up: said, with nothing left waiting.
+        fromThePhone("c-4", ReadSchoolMail)
+        repeat(2) { assertTrue(graph.mail.answered(next(pc).id, pc.id, WorkAnswer(false, why = "Chrome isn't open"))) }
+        assertEquals("The school's mail couldn't be read: chrome isn't open", needs.school.note)
+        assertNull(needs.school.askedAt)
+    }
+
+    @Test
+    fun `the PC's there while its worker's been heard from in the last few minutes`() = runBlocking {
+        val pc = worker()
+        assertFalse(graph.mail.pcThere())
+        poll(pc, busy = true)
+        val now = System.currentTimeMillis()
+        assertTrue(graph.mail.pcThere(now))
+        assertTrue(graph.mail.pcThere(now + MailWork.PC_AWAY_MS - 30_000))
+        assertFalse(graph.mail.pcThere(now + MailWork.PC_AWAY_MS + 30_000))
     }
 }

@@ -42,8 +42,12 @@ class Needs(
 
     val state: StateFlow<NeedsState> get() = needs.state
 
-    /** [key]'s put away at your word: not waiting on you. Whether there was an open one. */
-    suspend fun dismiss(key: String): Boolean = changed(key, { it.open }) { it.copy(closed = Need.Closed.Dismissed, closedAt = clock.now()) }
+    /**
+     * [key]'s put away at your word: not waiting on you. Whether there was an open one. A draft still being written for it is
+     * no longer asked for, so brought back it can be asked for afresh; one saved or failed stays to read.
+     */
+    suspend fun dismiss(key: String): Boolean =
+        changed(key, { it.open }) { it.copy(closed = Need.Closed.Dismissed, closedAt = clock.now(), draft = it.draft?.takeIf { draft -> draft.state != NeedDraft.State.Asked }) }
 
     /** [key]'s brought back, where it was put away by hand. Whether it was. */
     suspend fun reopen(key: String): Boolean = changed(key, { it.closed == Need.Closed.Dismissed }) { it.copy(closed = null, closedAt = null) }

@@ -106,8 +106,8 @@ class MailWork(
             return needs.readFailed(Place.Gmail, "Gmail's inbox isn't read: ${unavailable.message}")
         }
         lastRead = threads.associate { it.key to it.copy(text = null) }
-        val toJudge = needs.observed(Place.Gmail, threads, taskKeys).filter { it.key !in pending }
-        batches(toJudge, now, zone).forEach { batch ->
+        // Those in a job already came with no text (they weren't wanted), so they aren't among these.
+        batches(needs.observed(Place.Gmail, threads, taskKeys), now, zone).forEach { batch ->
             val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt) }
             queue.add(
                 TRIAGE,
@@ -187,22 +187,25 @@ class MailWork(
     /**
      * [key]'s draft queued (D-179). Gmail's: its conversation read now, and the writing a job anyone can run, its answer put into
      * Gmail's drafts here. The school's: the PC's alone, which finds the conversation in Outlook, writes the reply and leaves it there.
+     * A job is one asking's ([asking]): asked again of newer messages while an old job waits, it's queued again, and the old
+     * job's answer is nobody's ([asked]).
      */
     private suspend fun queueDraft(key: String) {
         val need = stores.needs.value.needs.firstOrNull { it.key == key && it.open && it.draft?.state == NeedDraft.State.Asked } ?: return
         val now = clock.now()
         val zone = clock.zone()
         val voice = NeedsPrompts.voice(stores.settings.value.mailVoice)
+        val about = mapOf(KEY to key, ASKED to need.draft?.at.toString())
         if (need.place == Place.School) {
-            if (key in queue.pending(SCHOOL_DRAFT)) return
+            if (asking(need) in queue.pending(SCHOOL_DRAFT)) return
             queue.add(
                 SCHOOL_DRAFT,
-                WorkPayload(NeedsPrompts.SCHOOL_DRAFT, voice, NeedsPrompts.schoolDraft(need, now, zone), schema(NeedsPrompts.SCHOOL_DRAFT_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES, about = mapOf(KEY to key)),
-                needsPc = true, keys = listOf(key), now = now,
+                WorkPayload(NeedsPrompts.SCHOOL_DRAFT, voice, NeedsPrompts.schoolDraft(need, now, zone), schema(NeedsPrompts.SCHOOL_DRAFT_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES, about = about),
+                needsPc = true, keys = listOf(asking(need)), now = now,
             )
             return
         }
-        if (key in queue.pending(DRAFT)) return
+        if (asking(need) in queue.pending(DRAFT)) return
         val conversation = try {
             reader.conversation(key.substringAfter(':'), zone)
         } catch (failed: IOException) {
@@ -212,13 +215,38 @@ class MailWork(
         } ?: return needs.draftFailed(key, "its conversation couldn't be read in Gmail")
         queue.add(
             DRAFT,
-            WorkPayload(NeedsPrompts.DRAFT, listOf(profile(), voice).filter { it.isNotBlank() }.joinToString("\n\n"), NeedsPrompts.draft(need, conversation, now, zone), schema(NeedsPrompts.DRAFT_SCHEMA), about = mapOf(KEY to key)),
-            needsPc = false, keys = listOf(key), now = now,
+            WorkPayload(NeedsPrompts.DRAFT, listOf(profile(), voice).filter { it.isNotBlank() }.joinToString("\n\n"), NeedsPrompts.draft(need, conversation, now, zone), schema(NeedsPrompts.DRAFT_SCHEMA), about = about),
+            needsPc = false, keys = listOf(asking(need)), now = now,
         )
     }
 
-    /** The oldest job waiting, for the PC's worker [worker] to run: what to run, never what it's about. */
-    fun forPc(worker: String): WorkJob? = queue.takeForPc(worker, clock.now())?.let { WorkJob(it.id, it.kind, it.payload.system, it.payload.second, it.payload.prompt, it.payload.schema, it.payload.chrome, it.payload.maxTurns, it.payload.minutes) }
+    /** What a draft's job is queued under: its item and that asking of it, so each asking has a job of its own. */
+    private fun asking(need: Need): String = "${need.key}@${need.draft?.at}"
+
+    /**
+     * The item [work], a draft's job, was asked for, while it's still the asking the job answers: open, and that request
+     * still waiting. Null once it's been overtaken: it was closed, or a newer message came, which drops what was asked of the
+     * older ones ([NeedRules.judged]), whether or not a draft's been asked for again since.
+     */
+    private fun asked(work: Work): Need? {
+        val about = work.payload.about
+        return stores.needs.value.needs.firstOrNull { it.key == about[KEY] && it.open && it.draft?.state == NeedDraft.State.Asked && it.draft?.at.toString() == about[ASKED] }
+    }
+
+    /** Whether [work] is a draft's job that's been overtaken ([asked]): not worth running, as its words would answer nothing. */
+    private fun overtaken(work: Work): Boolean = (work.kind == DRAFT || work.kind == SCHOOL_DRAFT) && asked(work) == null
+
+    /** The oldest job waiting, for the PC's worker [worker] to run: what to run, never what it's about. A draft's overtaken is let go, never run. */
+    fun forPc(worker: String): WorkJob? {
+        while (true) {
+            val work = queue.takeForPc(worker, clock.now()) ?: return null
+            if (overtaken(work)) {
+                queue.done(work.id, OVERTAKEN, clock.now())
+                continue
+            }
+            return WorkJob(work.id, work.kind, work.payload.system, work.payload.second, work.payload.prompt, work.payload.schema, work.payload.chrome, work.payload.maxTurns, work.payload.minutes)
+        }
+    }
 
     /**
      * The worker [worker]'s [answer] for job [id], taken in as the server's own would be, and put on record beside Claude's
@@ -248,7 +276,7 @@ class MailWork(
             val now = clock.now()
             // With the PC there a job is left to it for a few minutes: past that it's busy (the school's mail has it a quarter of an hour) or paused.
             val work = queue.takeForServer(now, queuedBy = if (pcThere(now)) now - LEFT_TO_PC_MS else now) ?: return
-            run(work)
+            if (overtaken(work)) queue.done(work.id, OVERTAKEN, now) else run(work)
         }
     }
 
@@ -286,7 +314,7 @@ class MailWork(
     private suspend fun gaveUp(work: Work, why: String) {
         Log.w(Log.TAG, "A job of the queue was given up (${work.kind})")
         when (work.kind) {
-            DRAFT, SCHOOL_DRAFT -> work.payload.about[KEY]?.let { needs.draftFailed(it, why) }
+            DRAFT, SCHOOL_DRAFT -> asked(work)?.let { needs.draftFailed(it.key, why) }
             SCHOOL_MAIL -> needs.readFailed(Place.School, "The school's mail couldn't be read: $why")
             TRIAGE -> needs.unjudged(threads(work))
         }
@@ -301,7 +329,8 @@ class MailWork(
                 needs.judged(asAsked(asked), judged)
             }
             DRAFT -> {
-                val key = work.payload.about[KEY] ?: return false
+                // Overtaken while it was written: its words answer messages no longer the newest, or an asking since made again.
+                val key = asked(work)?.key ?: return true
                 val body = NeedsAnswers.draft(text) ?: return false
                 try {
                     drafts.reply(key.substringAfter(':'), body)
@@ -318,7 +347,7 @@ class MailWork(
                 if (read.failed != null) needs.readFailed(Place.School, read.failed!!) else needs.schoolRead(read.threads, read.judged)
             }
             SCHOOL_DRAFT -> {
-                val key = work.payload.about[KEY] ?: return false
+                val key = asked(work)?.key ?: return true
                 val drafted = NeedsAnswers.schoolDraft(text) ?: return false
                 drafted.text?.let { needs.drafted(key, it) } ?: needs.draftFailed(key, drafted.why)
             }
@@ -355,6 +384,10 @@ class MailWork(
         private val TITLES = mapOf(TRIAGE to "what's waiting on you", DRAFT to "a reply's draft", SCHOOL_MAIL to "the school's mail read", SCHOOL_DRAFT to "a draft in the school's mail")
         private const val THREADS = "threads"
         private const val KEY = "key"
+        private const val ASKED = "asked"
+
+        /** How a draft's job overtaken before it ran is said to have gone. */
+        private const val OVERTAKEN = "overtaken"
         private const val SCHOOL_QUEUED = "school-queued"
 
         /** How far back the mail is read: three weeks, as a conversation older than that is no longer waiting on anything. */

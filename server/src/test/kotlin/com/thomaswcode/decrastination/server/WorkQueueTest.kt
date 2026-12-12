@@ -60,6 +60,10 @@ class WorkQueueTest {
         queue.takeForServer(8)
         queue.release(other)
         assertEquals(0, assertNotNull(queue.takeForServer(9)).attempts)
+        // One that's finished isn't given back by a release that comes late.
+        queue.done(other, "used", 10)
+        queue.release(other)
+        assertFalse(queue.any("mail-draft"))
     }
 
     @Test
@@ -67,6 +71,7 @@ class WorkQueueTest {
         val id = queue.add("school-draft", payload(minutes = 15), needsPc = true, keys = listOf("school:a"), now = 0)
         queue.takeForPc("pc", 0)
         assertTrue(queue.overdue(17 * min).isEmpty())
+        assertEquals(0, assertNotNull(queue.taken(id, "pc"), "within its minutes and the grace it's still the PC's").attempts)
         // Past its minutes and the grace: failed once, so waiting again, and nothing to tell yet.
         assertTrue(queue.overdue(19 * min).isEmpty())
         assertNull(queue.taken(id, "pc"))
@@ -79,7 +84,9 @@ class WorkQueueTest {
         queue.takeForServer(0)
         assertTrue(queue.overdue(60 * min).isEmpty())
         queue.releaseServers()
-        assertEquals(own, queue.takeForPc("pc", 61 * min)?.id)
+        val again = assertNotNull(queue.takeForPc("pc", 61 * min))
+        assertEquals(own, again.id)
+        assertEquals(0, again.attempts, "nothing was counted against the server's own")
     }
 
     @Test

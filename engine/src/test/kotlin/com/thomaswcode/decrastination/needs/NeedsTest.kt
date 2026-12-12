@@ -181,6 +181,16 @@ class NeedsTest {
         assertNull(store.value.needs.single { it.key == "gmail:2" }.draft)
         assertFalse(needs.askDraft("gmail:none"))
         assertEquals(2, drafts.size)
+        // Put away while one's being written, it's no longer asked for: brought back, it can be asked for afresh. One saved stays.
+        needs.reopen("gmail:2")
+        assertTrue(needs.askDraft("gmail:2"))
+        needs.dismiss("gmail:2")
+        assertNull(store.value.needs.single { it.key == "gmail:2" }.draft)
+        needs.reopen("gmail:2")
+        assertTrue(needs.askDraft("gmail:2"))
+        needs.drafted("gmail:2", "Yes.")
+        assertTrue(needs.dismiss("gmail:2"))
+        assertEquals(NeedDraft.State.Saved, store.value.needs.single { it.key == "gmail:2" }.draft?.state)
     }
 
     @Test
