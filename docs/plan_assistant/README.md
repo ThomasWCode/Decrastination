@@ -281,5 +281,4 @@ Checked on 11 Dec 2026, the phone on 7.2.0 and the box on the branch's image bef
 ## Still open
 
 - The monthly cap's figure, set before stage 5 from what stages 3 and 4 are recorded as spending: one chosen now would be a guess.
-- *How you write emails*: empty until the notes worked out from your sent mail have been read by you (Q195); till then a draft is short and plain.
 - The plan's own defaults, each said where it stands and yours to change: a due time in an event's title, a finished task's events removed from days gone by too (both built in 7.1.0), and "longer" with no figure counted as a *harder*.

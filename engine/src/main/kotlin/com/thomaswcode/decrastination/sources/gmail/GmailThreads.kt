@@ -244,7 +244,7 @@ object GmailThreads {
     /** The search for the drafts in [threadIds]' conversations, by Gmail's label. */
     fun draftsOf(threadIds: List<String>): String = "X-GM-LABELS \"\\\\Draft\" ${anyThread(threadIds)}"
 
-    private val HEADER_TIME =DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.UK)
+    private val HEADER_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.UK)
 
     /**
      * A conversation's text, from each of its messages' ([messages], with their texts): one

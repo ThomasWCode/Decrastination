@@ -43,7 +43,7 @@ HOST = "imap.gmail.com"
 DEFAULT_ADDRESS = "thomasawhite321@gmail.com"
 SAVE_PATH = Path(__file__).resolve().parent.parent / "private" / "gmail_probe.json"
 # A draft in All Mail carries Gmail's label and no \Draft flag, so NOT DRAFT alone lists it: the label is searched for too.
-NOT_DRAFT_LABEL = '"\\\\Draft"'
+DRAFT_LABEL = '"\\\\Draft"'
 FETCH_ITEMS = "(X-GM-MSGID X-GM-THRID X-GM-LABELS INTERNALDATE FLAGS BODY.PEEK[HEADER.FIELDS (FROM SUBJECT DATE)])"
 
 
@@ -110,7 +110,7 @@ def starred_conversations(imap: imaplib.IMAP4_SSL, folders: list[dict]) -> dict:
     threads = sorted({m["gmThrId"] for m in fetch_messages(imap, starred)})
     uids = []
     for batch in [threads[i:i + 40] for i in range(0, len(threads), 40)]:
-        uids += search(imap, "NOT", "DRAFT", "NOT", "X-GM-LABELS", NOT_DRAFT_LABEL, *any_of([f"X-GM-THRID {t}" for t in batch]))
+        uids += search(imap, "NOT", "DRAFT", "NOT", "X-GM-LABELS", DRAFT_LABEL, *any_of([f"X-GM-THRID {t}" for t in batch]))
     messages = fetch_messages(imap, sorted(set(uids), key=int))
     conversations = {}
     for m in messages:
