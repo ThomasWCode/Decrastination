@@ -100,12 +100,14 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         val messages = uids.chunked(FETCH_BATCH).flatMap { imap.uidFetch(it, LIGHT) }.mapNotNull(::light)
         if (messages.size < uids.size) throw IOException("Gmail listed ${uids.size} messages but described ${messages.size}")
         val byThread = messages.filterNot { it.draft }.groupBy { it.threadId }
-        val drafted = messages.filter { it.draft }.mapTo(HashSet()) { it.threadId }
+        val drafts = messages.filter { it.draft }
+        val drafted = drafts.mapTo(HashSet()) { it.threadId }
+        val own = ownDrafts(imap, drafts.filter { NeedRules.key(Place.Gmail, it.threadId) in ask.listed })
         val threads = byThread.map { (threadId, all) ->
             val newest = all.maxWith(NEWEST)
             MailThread(
                 key = NeedRules.key(Place.Gmail, threadId), place = Place.Gmail, version = newest.messageId, who = "", address = null, subject = "",
-                receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred }, draft = threadId in drafted,
+                receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred }, draft = threadId in drafted, ownDraft = threadId in own,
             )
         }
         val wanted = threads.filter(ask.wanted).sortedByDescending { it.receivedAt }.take(ask.max).associateBy { it.key }
@@ -114,6 +116,20 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
             val all = byThread.getValue(thread.key.substringAfter(':')).sortedWith(NEWEST)
             described(imap, thread, all.map { it.uid }, ask) ?: thread
         }
+    }
+
+    /**
+     * The conversations among [drafts]' that hold a draft made here, told by its `Message-ID` ([DraftMessage.ID_HOST]): what an
+     * item says is saved is that draft, not any other in the conversation. Asked only of the drafts in conversations listed
+     * already, so a read with none of those asks nothing.
+     */
+    private fun ownDrafts(imap: ImapClient, drafts: List<Light>): Set<String> {
+        if (drafts.isEmpty()) return emptySet()
+        val threads = drafts.associate { it.uid to it.threadId }
+        return imap.uidFetch(drafts.map { it.uid }, "UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]").mapNotNull { attributes ->
+            val id = (attributes.entries.firstOrNull { it.key.startsWith("BODY[") }?.value as? ImapValue.Str)?.text.orEmpty()
+            threads[attributes["UID"]?.string?.toLongOrNull()]?.takeIf { "@${DraftMessage.ID_HOST}>" in id }
+        }.toSet()
     }
 
     /**

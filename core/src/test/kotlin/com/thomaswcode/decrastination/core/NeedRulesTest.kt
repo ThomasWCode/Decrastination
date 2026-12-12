@@ -89,22 +89,27 @@ class NeedRulesTest {
         val saved = need().copy(draft = NeedDraft(NeedDraft.State.Saved, now - 60_000, "Yes, I can come."))
         val refused = need("2").copy(draft = NeedDraft(NeedDraft.State.Failed, now - 60_000, why = NeedRules.DRAFT_THERE))
         fun after(needs: List<Need>, threads: List<MailThread>, since: Long = now, place: Place = Place.Gmail) = NeedRules.draftsGone(needs, place, threads, since).map { it.draft }
+        val none = thread().copy(draft = false, ownDraft = false)
         // Gone from the mail: the saved one's line and the refusal's go, and each can be asked for again.
-        assertEquals(listOf(null, null), after(listOf(saved, refused), listOf(thread().copy(draft = false), thread("2").copy(draft = false))))
-        // Still there, not said by the read, or the conversation not among those read: as it was.
-        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = true))))
-        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread())))
-        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread("2").copy(draft = false))))
+        assertEquals(listOf(null, null), after(listOf(saved, refused), listOf(none, thread("2").copy(draft = false, ownDraft = false))))
+        // The saved one is the draft made here: gone though another's is there, kept while it's there.
+        assertEquals(listOf(null), after(listOf(saved), listOf(thread().copy(draft = true, ownDraft = false))))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = true, ownDraft = true))))
+        // The refusal is for any draft there: kept while one is.
+        assertEquals(listOf(refused.draft), after(listOf(refused), listOf(thread("2").copy(draft = true, ownDraft = false))))
+        // Not said by the read, or the conversation not among those read: as it was.
+        assertEquals(listOf(saved.draft, refused.draft), after(listOf(saved, refused), listOf(thread(), thread("2"))))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread("2").copy(draft = false, ownDraft = false))))
         // A read begun before it was said can't have seen it.
-        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = false)), since = now - 60_000))
-        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = false)), since = now - 120_000))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(none), since = now - 60_000))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(none), since = now - 120_000))
         // One being written, one that failed some other way, a closed item's, another place's: none is the mail's to take off.
         val asked = need().copy(draft = NeedDraft(NeedDraft.State.Asked, now - 60_000))
         val failed = need().copy(draft = NeedDraft(NeedDraft.State.Failed, now - 60_000, why = "Gmail didn't take it"))
         val closed = saved.copy(closed = Need.Closed.Dismissed, closedAt = now - 30_000)
-        listOf(asked, failed, closed).forEach { assertEquals(listOf(it.draft), after(listOf(it), listOf(thread().copy(draft = false)))) }
-        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = false)), place = Place.School))
-        assertEquals(listOf(null), after(listOf(need()), listOf(thread().copy(draft = false))))
+        listOf(asked, failed, closed).forEach { assertEquals(listOf(it.draft), after(listOf(it), listOf(none))) }
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(none), place = Place.School))
+        assertEquals(listOf(null), after(listOf(need()), listOf(none)))
     }
 
     @Test

@@ -81,6 +81,8 @@ data class MailThread(
     val text: String? = null,
     /** Whether its mail holds a draft in it; null where the read doesn't say (the school's mail, a conversation made again from a job). */
     val draft: Boolean? = null,
+    /** Whether it holds the draft made here for it, told from any other by that draft's own `Message-ID`; null where the read doesn't say. */
+    val ownDraft: Boolean? = null,
 )
 
 /** What a reading made of a conversation: whether they're waiting on you, and for what. */
@@ -134,16 +136,22 @@ object NeedRules {
 
     /**
      * [needs] with what's said of a draft taken off where the mail no longer bears it out: one saved that its conversation no
-     * longer holds (deleted there; one sent closes the item), and a refusal for a draft there already ([DRAFT_THERE]) once
-     * that's gone. So the item can be asked for a draft again. Only by a read that began after it was said ([since]), as one
-     * begun before can't have seen it, and only where the read says whether there's a draft ([MailThread.draft]).
+     * longer holds (deleted there; one sent closes the item), whatever other draft is there ([MailThread.ownDraft]); and a
+     * refusal for a draft there already ([DRAFT_THERE]) once the conversation holds none ([MailThread.draft]). So the item can
+     * be asked for a draft again. Only by a read that began after it was said ([since]), as one begun before can't have seen
+     * it, and only where the read says.
      */
     fun draftsGone(needs: List<Need>, place: Place, threads: List<MailThread>, since: Long): List<Need> {
-        val without = threads.filter { it.draft == false }.mapTo(HashSet()) { it.key }
+        val byKey = threads.associateBy { it.key }
         return needs.map { need ->
             val draft = need.draft
-            if (!need.open || need.place != place || need.key !in without || draft == null || draft.at >= since) return@map need
-            val gone = draft.state == NeedDraft.State.Saved || (draft.state == NeedDraft.State.Failed && draft.why == DRAFT_THERE)
+            val thread = byKey[need.key]
+            if (!need.open || need.place != place || thread == null || draft == null || draft.at >= since) return@map need
+            val gone = when (draft.state) {
+                NeedDraft.State.Saved -> thread.ownDraft == false
+                NeedDraft.State.Failed -> draft.why == DRAFT_THERE && thread.draft == false
+                NeedDraft.State.Asked -> false
+            }
             if (gone) need.copy(draft = null) else need
         }
     }

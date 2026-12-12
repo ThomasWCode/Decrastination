@@ -70,7 +70,7 @@ class GmailInboxTest {
     """.trimIndent()
 
     private fun thread(id: String, version: String, at: String, mine: Boolean = false, inbox: Boolean = true, starred: Boolean = false, draft: Boolean = false) =
-        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred, draft = draft)
+        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred, draft = draft, ownDraft = false)
 
     @Test
     fun `every conversation is placed by its flags alone, a draft no message of it but said to be there, and nothing more is fetched unasked`() {
@@ -91,6 +91,22 @@ class GmailInboxTest {
         )
         // Nothing opens a mailbox for writing, or marks anything read.
         assertFalse(script.commands.any { "SELECT" in it || "STORE" in it || ("BODY[" in it && "PEEK" !in it) })
+    }
+
+    @Test
+    fun `a draft in a conversation that's listed already is asked whose it is, by its own id`() {
+        fun read(id: String): Pair<MailThread, List<String>> {
+            val script = Script(listing + "\n* 5 FETCH (UID 5 BODY[HEADER.FIELDS (MESSAGE-ID)] \"Message-ID: <$id>\")\nd5 OK Success\n")
+            val threads = inbox.read(script.client, MailReader.Ask(now - 21 * 24 * 3_600_000L, Fixtures.LONDON, wanted = { false }, listed = setOf("gmail:300", "gmail:400")))
+            return threads.single { it.key == "gmail:300" } to script.commands
+        }
+        // The one made here, and one made anywhere else: either way the conversation holds a draft.
+        val (ours, commands) = read("abc@${DraftMessage.ID_HOST}")
+        assertEquals(true to true, ours.draft to ours.ownDraft)
+        assertEquals("d5 UID FETCH 5 (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])", commands.last())
+        assertEquals(5, commands.size)
+        val (theirs, _) = read("abc@example.com")
+        assertEquals(true to false, theirs.draft to theirs.ownDraft)
     }
 
     @Test

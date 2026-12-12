@@ -532,10 +532,10 @@ class MailWorkTest {
         assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
         // The read finds it in the conversation: as it was. Then it's deleted in Gmail, and the next read finds none.
         delay(20)
-        mail.threads = listOf(thread().copy(draft = true))
+        mail.threads = listOf(thread().copy(draft = true, ownDraft = true))
         graph.mail.readGmail()
         assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
-        mail.threads = listOf(thread().copy(draft = false))
+        mail.threads = listOf(thread().copy(draft = false, ownDraft = false))
         graph.mail.readGmail()
         assertEquals(null, needs.needs.single().draft)
         // Asked again, and saved while a read is under way that listed the conversation without it: that read can't say it's gone.
