@@ -132,11 +132,22 @@ class MessageStore(private val file: File) {
         }
     }
 
-    /** [messages], heard live, kept till a backup stands for them: one sent again in its own place. */
+    /**
+     * [messages], heard live, kept till a backup stands for them, or for as long as the phone keeps them where none comes ([tidy]): one
+     * sent again in its own place.
+     */
     @Synchronized
     fun hear(messages: List<HeardMessage>): MessagesHeld {
         transaction { keep(messages) }
         return held()
+    }
+
+    /** What's been heard that no backup came for, let go as the phone lets it go ([HeardRules.kept]): daily, whether or not more is heard. */
+    @Synchronized
+    fun tidy(now: Long) = transaction {
+        val all = heard()
+        val kept = HeardRules.kept(all, now).mapTo(HashSet()) { it.id }
+        drop(all.filter { it.id !in kept })
     }
 
     private fun keep(messages: List<HeardMessage>) {

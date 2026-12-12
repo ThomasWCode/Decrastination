@@ -288,6 +288,9 @@ class ServerGraph(
     /** The newest version each store can be: a store from a newer build is refused, as this one can't read it. */
     private val versions: Map<String, Int> = byName.mapValues { it.value.version } + (stores.chatArchive.name to stores.chatArchive.version)
 
+    /** WhatsApp's messages, as the phone sends them (D-181): beside the state, and in none of its copies. */
+    val messages: MessageStore = MessageStore(File(dataDir, MESSAGES))
+
     /** The months of the archive read once they're asked for. */
     private val archiveReads = ConcurrentHashMap<String, Long>()
 
@@ -628,9 +631,6 @@ class ServerGraph(
         }
     }
 
-    /** WhatsApp's messages, as the phone sends them (D-181): beside the state, and in none of its copies. */
-    val messages: MessageStore = MessageStore(File(dataDir, MESSAGES))
-
     /** The credentials held, by name. Never their values. */
     fun credentials(): Set<String> = stores.secrets.present.value.map { it.name }.toSet()
 
@@ -665,12 +665,14 @@ class ServerGraph(
 
     /**
      * The history let go of as its rule says: older than [SqliteBackend.HISTORY_MS], and past [SqliteBackend.HISTORY_WHOLE_MS] one row
-     * a store an hour, but each store's last few; the commands on record past [SqliteBackend.COMMANDS_MS].
+     * a store an hour, but each store's last few; the commands on record past [SqliteBackend.COMMANDS_MS]; and what was heard from
+     * WhatsApp that no backup ever came for.
      */
     fun tidy() {
         val now = clock.now()
         backend.trimHistory(before = now - SqliteBackend.HISTORY_MS, thinBefore = now - SqliteBackend.HISTORY_WHOLE_MS)
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
+        messages.tidy(now)
     }
 
     fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration, needs = stores.needs.value)

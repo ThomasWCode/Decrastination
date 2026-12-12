@@ -91,6 +91,19 @@ class MessageStoreTest {
     }
 
     @Test
+    fun `what no backup ever stood for goes after a fortnight, as it does on the phone`() {
+        store.hear(listOf(heard("Old"), heard("New", at = noon + 1)))
+        store.tidy(noon + HeardRules.KEPT_MS)
+        assertEquals(2, store.held().heard)
+        store.tidy(noon + HeardRules.KEPT_MS + 1)
+        assertEquals(listOf("New"), store.heard().map { it.text })
+        // And past the most the phone keeps, the oldest.
+        store.hear((1..HeardRules.MAX_KEPT).map { heard("$it", at = noon + 1_000 + it) })
+        store.tidy(noon)
+        assertEquals(HeardRules.MAX_KEPT to "1", store.heard().let { it.size to it.first().text })
+    }
+
+    @Test
     fun `what was heard by a chat's name goes under the chat once a backup names it, as the phone puts it`() {
         val byName = heard("Hello").let { it.copy(id = "by-name", chat = "name:The group", sender = "Aunt Example") }
         val twins = heard("Hi").let { it.copy(id = "twins", chat = "name:Twins", chatName = "Twins") }

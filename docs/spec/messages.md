@@ -32,7 +32,7 @@ Both give `Messages` what they hear, kept in `messages.json` and sent to the ser
 **The screen.** `FocusService` hears WhatsApp's window change, and `WhatsAppScreen` reads the chat open at most every second and a half, off the main thread: its name, and each row's words, time, ticks (on yours alone), sender's name and the day over it, by the ids WhatsApp gives its views. A row says its time and not its day (`ScreenRules`):
 
 - a row under a day's divider in sight has that day, *Today* or *Yesterday*; an older day's is left, as a backup has it;
-- with no divider in sight, the rows' day is that of one of them heard already, or today where the last row on the screen is within five minutes of now;
+- with no divider in sight, the rows' day is that of one of them heard already, or today where the chat is at its end and its last row is within five minutes of now;
 - otherwise the rows are left for the night's backup.
 
 Nothing older than the last backup's newest message is taken off the screen, so scrolling back hears nothing twice.
@@ -69,7 +69,7 @@ A backup with less than half the messages the server holds is taken for WhatsApp
 
 **Filled again by itself.** At each sync the phone asks what the server holds: a count and one digest of all its days. A server that's been cleared, or made afresh, says another digest than it did when it last took the backup, so the phone reads the backup again and sends what's missing, and all it has heard since.
 
-**The backup takes the provisional rows' place.** Once its days are on the server, what was heard before it goes, on the phone and the server alike (`HeardRules.covered`): a message older than the backup's newest by three minutes, and heard before the backup was written. One inside the three minutes waits for the next night's, and so does one that reached the phone after the backup was written, as the backup can't have it. What was heard by a chat's name is put under the chat once the backup names it (`HeardRules.placed`). Where no backup comes, what's heard is kept a fortnight, five thousand messages at most.
+**The backup takes the provisional rows' place.** Once its days are on the server, what was heard before it goes, on the phone and the server alike (`HeardRules.covered`): a message older than the backup's newest by three minutes, and heard before the backup was written. One inside the three minutes waits for the next night's, and so does one that reached the phone after the backup was written, as the backup can't have it. What was heard by a chat's name is put under the chat once the backup names it (`HeardRules.placed`). Where no backup comes, what's heard is kept a fortnight, five thousand messages at most, on the phone (looked at each sync) and on the server (daily, beside its other tidying).
 
 ## On the way
 

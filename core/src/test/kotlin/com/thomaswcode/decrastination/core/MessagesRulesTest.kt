@@ -120,8 +120,8 @@ class MessagesRulesTest {
 
     private val chat = KnownChat("1@g.us", "The group", true)
 
-    private fun screen(vararg rows: ScreenRow, seen: List<HeardMessage> = emptyList(), known: KnownChat? = chat, at: Long = now, since: Long = 0) =
-        ScreenRules.heard(ScreenChat("The group", rows.toList()), known, seen, at, zone, since)
+    private fun screen(vararg rows: ScreenRow, seen: List<HeardMessage> = emptyList(), known: KnownChat? = chat, at: Long = now, since: Long = 0, atEnd: Boolean = true) =
+        ScreenRules.heard(ScreenChat("The group", rows.toList(), atEnd), known, seen, at, zone, since)
 
     @Test
     fun `a row's day is its divider's, today's or yesterday's, and one from further back is left`() {
@@ -150,6 +150,15 @@ class MessagesRulesTest {
         assertTrue(screen(row("Earlier", "09:00"), row("After it", "09:05"), seen = listOf(known.copy(chat = "9@g.us"))).isEmpty())
         // Just after midnight, the last row from just before it is yesterday's.
         assertEquals(listOf(Fixtures.at("2026-12-08T23:58")), screen(row("Goodnight", "23:58"), at = Fixtures.at("2026-12-09T00:01")).map { it.at })
+    }
+
+    @Test
+    fun `a chat scrolled up isn't dated by the time now, as any day has that time`() {
+        val rows = arrayOf(row("Earlier", "09:00"), row("Any day's", "16:29"))
+        assertEquals(2, screen(*rows).size)
+        assertTrue(screen(*rows, atEnd = false).isEmpty())
+        // By its divider it's dated wherever it's scrolled to.
+        assertEquals(1, screen(row("Yesterday's", "16:29", divider = "Yesterday"), atEnd = false).size)
     }
 
     @Test

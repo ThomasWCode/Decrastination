@@ -52,7 +52,9 @@ class WhatsAppScreen(private val service: AccessibilityService, private val scop
         val name = root.findAccessibilityNodeInfosByViewId("${IDS}conversation_contact_name").firstOrNull()?.text?.toString()?.takeIf { it.isNotBlank() } ?: return null
         val list = root.findAccessibilityNodeInfosByViewId("android:id/list").firstOrNull() ?: return null
         val rows = (0 until list.childCount).mapNotNull { at -> list.getChild(at)?.let(::row) }
-        return rows.takeIf { it.isNotEmpty() }?.let { ScreenChat(name, it) }
+        // A list that can go no further down shows the chat's last message: one scrolled up may show any day's.
+        val atEnd = list.actionList.none { it.id == AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD.id }
+        return rows.takeIf { it.isNotEmpty() }?.let { ScreenChat(name, it, atEnd) }
     }
 
     /** A row of the chat: a message, or only the day over it where it's no message; null for what's neither. */

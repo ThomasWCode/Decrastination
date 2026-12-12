@@ -2,6 +2,9 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.Fact
+import com.thomaswcode.decrastination.core.HeardBy
+import com.thomaswcode.decrastination.core.HeardMessage
+import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Rule
@@ -185,6 +188,15 @@ class ServerBackupTest {
         assertEquals(1, graph.messages.held().count, "another reset leaves them")
         assertEquals(Outcome.APPLIED, send(ResetData(Reset.Everything)).state)
         assertEquals(0, graph.messages.held().count)
+    }
+
+    @Test
+    fun `the daily tidy lets go of what was heard from WhatsApp that no backup came for`() = runBlocking<Unit> {
+        val now = graph.clock.now()
+        fun heard(at: Long) = HeardMessage("$at", "1@g.us", "The group", at = at, heardAt = at, text = "A made-up message", by = HeardBy.Notification)
+        graph.messages.hear(listOf(heard(now - HeardRules.KEPT_MS - 60_000), heard(now - 60_000)))
+        graph.tidy()
+        assertEquals(listOf(now - 60_000), graph.messages.heard().map { it.at })
     }
 
     @Test

@@ -50,6 +50,9 @@ class MessagesTest {
 
         /** What happens on the phone as a part of a backup's on its way, once. */
         var meanwhile: (() -> Unit)? = null
+
+        /** And as a part of what's been heard is, once. */
+        var duringHeard: (() -> Unit)? = null
         private val json = Json { encodeDefaults = true }
 
         fun marks() = days.map { (day, of) -> WhatsAppDays.mark(day, of.messages) }
@@ -63,6 +66,7 @@ class MessagesTest {
         override fun post(url: String, headers: Map<String, String>, body: String): HttpResponse = answer(url, headers) {
             if (url.endsWith("/heard")) {
                 json.decodeFromString(HeardBatch.serializer(), body).messages.forEach { heard[it.id] = it }
+                duringHeard?.also { duringHeard = null }?.invoke()
             } else {
                 val batch = json.decodeFromString(MessageBatch.serializer(), body)
                 batch.days.forEach { if (it.messages.isEmpty()) days.remove(it.day) else days[it.day] = it }
@@ -193,6 +197,25 @@ class MessagesTest {
     }
 
     @Test
+    fun `one heard by the chat's name and again by its tag is one once a backup names the chat, and is sent once`() = runBlocking<Unit> {
+        // Two chats of one name in the first backup, told apart only by a notification's tag, till the second has one of them.
+        val other = "333-444@g.us"
+        val twins = mapOf(group to "The netball group", other to "The netball group")
+        folder = mapOf(file("msgstore.db.crypt15", night, MadeUpBackup.whole(rows + Row(5, other, "x", night - 60_000, "Elsewhere", sender = sender), twins)))
+        messages.step()
+        messages.heard(notice(line("Hello"), tag = null))
+        messages.heard(notice(line("Hello")))
+        assertEquals(setOf("name:The netball group", group), store.value.heard.map { it.chat }.toSet())
+        folder = mapOf(whole(at = night + 3_600_000))
+        messages.step()
+        assertEquals(listOf(group), store.value.heard.map { it.chat })
+        assertEquals(1, server.heard.size)
+        server.asked.clear()
+        messages.step()
+        assertEquals(listOf("held"), server.asked, "the two hold the same, so nothing's sent again")
+    }
+
+    @Test
     fun `a notification's messages are heard once, under the chat the backup named, yours as yours`() = runBlocking<Unit> {
         // Before any backup, by the chat's name, WhatsApp's count off it.
         messages.heard(notice(line("Hello"), title = "The netball group (3 messages)"))
@@ -251,6 +274,31 @@ class MessagesTest {
         assertEquals(1_500, server.days.values.sumOf { it.messages.size }, "the first part was on its way")
         assertNull(server.names, "the last part never went")
         assertEquals(MessagesState(reading = false), store.value)
+    }
+
+    @Test
+    fun `switched off as what's been heard is on its way, no more of it goes`() = runBlocking<Unit> {
+        folder = mapOf(whole())
+        messages.heard(notice(*(1..1_200).map { line("Message $it", at = clock.time - it * 1000L) }.toTypedArray()))
+        server.duringHeard = { runBlocking { messages.read(on = false) } }
+        messages.step()
+        assertEquals(500, server.heard.size, "the first part was on its way")
+        assertEquals(0, reads, "nor is the backup opened")
+        assertEquals(MessagesState(reading = false), store.value)
+    }
+
+    @Test
+    fun `what no backup came for is let go after a fortnight, with nothing new heard, paired or not`() = runBlocking<Unit> {
+        key = null
+        messages.heard(notice(line("Hello")))
+        messages.step()
+        clock.time += HeardRules.KEPT_MS
+        messages.step()
+        assertEquals(1, store.value.heard.size)
+        clock.time += 1_000
+        token = null
+        messages.step()
+        assertTrue(store.value.heard.isEmpty())
     }
 
     @Test

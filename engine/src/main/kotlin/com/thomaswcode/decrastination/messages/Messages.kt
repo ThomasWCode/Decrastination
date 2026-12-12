@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.MessagesState
 import com.thomaswcode.decrastination.ports.Log
 import java.io.IOException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -111,11 +112,16 @@ class Messages(
      */
     suspend fun step(again: Boolean = false) = one.withLock {
         withContext(Dispatchers.IO) { ports.reader.tidy() }
-        if (!messages.value.reading || !wire.paired) return@withLock
+        if (!messages.value.reading) return@withLock
+        // What no backup came for, let go in its time, whether or not anything new is heard.
+        messages.update { state -> state.copy(heard = HeardRules.kept(state.heard, clock.now())) }
+        if (!wire.paired) return@withLock
         val problem = withContext(Dispatchers.IO) {
             try {
                 val held = sendHeard(wire.held())
                 readBackup(held, again)
+            } catch (stopped: CancellationException) {
+                throw stopped
             } catch (refused: MessagesWire.Refused) {
                 refused.why
             } catch (failed: IOException) {
@@ -138,6 +144,8 @@ class Messages(
         val lost = held.heard < state.heard.count { it.sent }
         var last = held
         for (batch in state.heard.filter { lost || !it.sent }.chunked(HEARD_AT_ONCE)) {
+            // Switched off part-way, at your word: no more is sent.
+            if (!messages.value.reading) return last
             last = wire.heard(batch)
             val sent = batch.mapTo(HashSet()) { it.id }
             messages.update { s -> s.copy(heard = s.heard.map { if (it.id in sent) it.copy(sent = true) else it }) }
@@ -148,6 +156,7 @@ class Messages(
 
     /** The newest backup read and sent, where there's one to: why it couldn't be, or null. */
     private suspend fun readBackup(held: MessagesHeld, again: Boolean): String? {
+        if (!messages.value.reading) return null
         val key = ports.key() ?: return null
         val folder = ports.files() ?: return null
         if (folder.none { it.name.endsWith(".crypt15") }) return "WhatsApp's folder has no end-to-end encrypted backup in it"
@@ -168,7 +177,7 @@ class Messages(
         val last = wire.send(MessageBatch(names = MessageNames(backup.chats, backup.people), through = BackupThrough(backup.newest, backup.at)))
         messages.update { s ->
             if (!s.reading) return@update s
-            val (covered, left) = s.heard.map { HeardRules.placed(it, backup.chats) }.partition { HeardRules.covered(it.at, it.heardAt, backup.newest, backup.at) }
+            val (covered, left) = s.heard.map { HeardRules.placed(it, backup.chats) }.distinctBy { it.id }.partition { HeardRules.covered(it.at, it.heardAt, backup.newest, backup.at) }
             s.copy(
                 heard = left,
                 // Read again as it was, what it stood for before it still does.

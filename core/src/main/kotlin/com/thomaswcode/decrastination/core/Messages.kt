@@ -144,8 +144,11 @@ object HeardRules {
         val all = kept.toMutableList()
         for (one in heard) if (all.none { same(it, one) }) all += one
         if (all.size == kept.size) return kept
-        return all.filter { it.at >= now - KEPT_MS }.sortedBy { it.at }.takeLast(MAX_KEPT)
+        return kept(all, now)
     }
+
+    /** [heard], those kept still at [now]: a fortnight's, and the newest of them. */
+    fun kept(heard: List<HeardMessage>, now: Long): List<HeardMessage> = heard.filter { it.at >= now - KEPT_MS }.sortedBy { it.at }.takeLast(MAX_KEPT)
 
     /**
      * Whether a backup stands for a message heard, [at] and [heardAt]: it's older than the backup's [newest] by the margin, and was heard before the
@@ -172,8 +175,8 @@ object HeardRules {
         known.firstOrNull { tag != null && tag in it.tags } ?: known.filter { !it.left && it.name == name }.singleOrNull()
 }
 
-/** A chat as its screen shows it: its name, and its rows top to bottom. */
-data class ScreenChat(val name: String, val rows: List<ScreenRow>)
+/** A chat as its screen shows it: its name, its rows top to bottom, and whether the last of them is the chat's last ([atEnd]), not one scrolled up to. */
+data class ScreenChat(val name: String, val rows: List<ScreenRow>, val atEnd: Boolean = true)
 
 /** A row of it: the day's name over it where a day starts there ([divider]), its time as shown, and the sender's name where it's shown. */
 data class ScreenRow(val divider: String? = null, val mine: Boolean, val sender: String? = null, val time: String, val kind: WhatsAppKind = WhatsAppKind.Text, val text: String = "")
@@ -240,7 +243,7 @@ object ScreenRules {
         val found = mutableListOf<HeardMessage>()
         sections.forEachIndexed { index, rows ->
             val divider = rows.first().divider
-            val day = if (divider != null) dayOf(divider, now, zone) else known(rows, mates, zone) ?: if (index == sections.lastIndex) justNow(rows.last(), now, zone) else null
+            val day = if (divider != null) dayOf(divider, now, zone) else known(rows, mates, zone) ?: if (index == sections.lastIndex && screen.atEnd) justNow(rows.last(), now, zone) else null
             if (day == null) return@forEachIndexed
             var sender = ""
             for (row in rows) {
