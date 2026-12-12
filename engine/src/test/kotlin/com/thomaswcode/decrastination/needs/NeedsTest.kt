@@ -166,6 +166,9 @@ class NeedsTest {
         assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
         needs.observed(Place.Gmail, listOf(thread(text = null).copy(draft = true, ownDraft = true)), emptySet(), since = clock.time + 1)
         assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
+        // A read that doesn't say when it began takes nothing off.
+        needs.observed(Place.Gmail, listOf(thread(text = null).copy(draft = false, ownDraft = false)), emptySet())
+        assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
         // Begun after, and none in the conversation: off, and it can be asked for again.
         needs.observed(Place.Gmail, listOf(thread(text = null).copy(draft = false, ownDraft = false)), emptySet(), since = clock.time + 1)
         assertEquals(null, store.value.needs.single().draft)

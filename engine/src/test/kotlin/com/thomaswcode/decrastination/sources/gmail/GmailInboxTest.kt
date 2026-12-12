@@ -69,18 +69,18 @@ class GmailInboxTest {
         d4 OK Success
     """.trimIndent()
 
-    private fun thread(id: String, version: String, at: String, mine: Boolean = false, inbox: Boolean = true, starred: Boolean = false, draft: Boolean = false) =
-        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred, draft = draft)
+    private fun thread(id: String, version: String, at: String, mine: Boolean = false, inbox: Boolean = true, starred: Boolean = false) =
+        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred)
 
     @Test
-    fun `every conversation is placed by its flags alone, a draft no message of it but said to be there, and nothing more is fetched unasked`() {
+    fun `every conversation is placed by its flags alone, a draft no message of it, and nothing more is fetched unasked`() {
         val script = Script(listing + "\n")
         val threads = inbox.read(script.client, MailReader.Ask(now - 21 * 24 * 3_600_000L, Fixtures.LONDON, wanted = { false }))
         assertEquals(
             listOf(
                 thread("100", "102", "2026-12-10T10:00", mine = true),
                 thread("200", "201", "2026-12-08T09:00", starred = true),
-                thread("300", "301", "2026-12-07T09:00", inbox = false, draft = true),
+                thread("300", "301", "2026-12-07T09:00", inbox = false),
                 thread("400", "401", "2026-12-11T08:00"),
             ),
             threads,
@@ -94,22 +94,32 @@ class GmailInboxTest {
     }
 
     @Test
-    fun `a draft in a conversation that's listed already is asked whose it is, by its own id`() {
+    fun `the drafts of the conversations listed already are searched for, of any age, and each asked whose it is by its own id`() {
         fun read(id: String): Pair<MailThread, List<String>> {
-            val script = Script(listing + "\n* 5 FETCH (UID 5 BODY[HEADER.FIELDS (MESSAGE-ID)] \"Message-ID: <$id>\")\nd5 OK Success\n")
+            // The draft found isn't among the messages the read lists (uid 9, older than it reaches): the search has no date.
+            val script = Script(
+                listing + "\n* SEARCH 9\nd5 OK SEARCH completed (Success)\n* 9 FETCH (UID 9 X-GM-THRID 300 BODY[HEADER.FIELDS (MESSAGE-ID)] \"Message-ID: <$id>\")\nd6 OK Success\n",
+            )
             val threads = inbox.read(script.client, MailReader.Ask(now - 21 * 24 * 3_600_000L, Fixtures.LONDON, wanted = { false }, listed = setOf("gmail:300", "gmail:400")))
-            // One listed with no draft holds none made here; of one not listed, whose its draft would be isn't known.
-            assertEquals(false, threads.single { it.key == "gmail:400" }.ownDraft)
-            assertEquals(null, threads.single { it.key == "gmail:100" }.ownDraft)
+            // One listed with no draft holds none; of one not listed, its drafts aren't known.
+            assertEquals(false to false, threads.single { it.key == "gmail:400" }.let { it.draft to it.ownDraft })
+            assertEquals(null to null, threads.single { it.key == "gmail:100" }.let { it.draft to it.ownDraft })
             return threads.single { it.key == "gmail:300" } to script.commands
         }
         // The one made here, and one made anywhere else: either way the conversation holds a draft.
         val (ours, commands) = read("abc@${DraftMessage.ID_HOST}")
         assertEquals(true to true, ours.draft to ours.ownDraft)
-        assertEquals("d5 UID FETCH 5 (UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])", commands.last())
-        assertEquals(5, commands.size)
+        assertEquals(
+            listOf("d5 UID SEARCH X-GM-LABELS \"\\\\Draft\" OR X-GM-THRID 300 X-GM-THRID 400", "d6 UID FETCH 9 (UID X-GM-THRID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])"),
+            commands.drop(4),
+        )
         val (theirs, _) = read("abc@example.com")
         assertEquals(true to false, theirs.draft to theirs.ownDraft)
+        // None found: nothing more is asked, and the listed ones hold none.
+        val none = Script(listing + "\n* SEARCH\nd5 OK SEARCH completed (Success)\n")
+        val without = inbox.read(none.client, MailReader.Ask(now - 21 * 24 * 3_600_000L, Fixtures.LONDON, wanted = { false }, listed = setOf("gmail:300")))
+        assertEquals(false to false, without.single { it.key == "gmail:300" }.let { it.draft to it.ownDraft })
+        assertEquals(5, none.commands.size)
     }
 
     @Test
@@ -136,20 +146,22 @@ class GmailInboxTest {
     fun `a machine's message in a conversation that's listed already is read, as only a reading can say what it changed`() {
         val script = Script(
             listing + "\n" + """
+            * SEARCH
+            d5 OK SEARCH completed (Success)
             * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox") ENVELOPE ("Fri, 11 Dec 2026 08:00:00 +0000" "Your booking" (("A booking desk" NIL "no-reply" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m6@example.com>") BODY[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)] "Auto-Submitted: auto-generated")
-            d5 OK Success
-            * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox") ENVELOPE ("Fri, 11 Dec 2026 08:00:00 +0000" "Your booking" (("A booking desk" NIL "no-reply" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m6@example.com>"))
             d6 OK Success
-            * 6 FETCH (UID 6 BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 23 1))
+            * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox") ENVELOPE ("Fri, 11 Dec 2026 08:00:00 +0000" "Your booking" (("A booking desk" NIL "no-reply" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m6@example.com>"))
             d7 OK Success
-            * 6 FETCH (UID 6 BODY[1]<0> "This booking is closed.")
+            * 6 FETCH (UID 6 BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 23 1))
             d8 OK Success
+            * 6 FETCH (UID 6 BODY[1]<0> "This booking is closed.")
+            d9 OK Success
             """.trimIndent() + "\n",
         )
         val described = inbox.read(script.client, MailReader.Ask(0, Fixtures.LONDON, wanted = { it.key == "gmail:400" }, listed = setOf("gmail:400"))).single { it.key == "gmail:400" }
         assertEquals(true, described.automated)
         assertTrue("This booking is closed." in assertNotNull(described.text))
-        assertEquals("d8 UID FETCH 6 (UID BODY.PEEK[1]<0.200000>)", script.commands.last())
+        assertEquals("d9 UID FETCH 6 (UID BODY.PEEK[1]<0.200000>)", script.commands.last())
     }
 
     @Test
