@@ -1,0 +1,94 @@
+# WhatsApp's messages
+
+How WhatsApp is read (D-180), where its messages are kept (D-181), and how the phone and the server keep the same ones. The phone reads it, as only the phone has it; the server holds the messages, for Felix to look things up in once he has the tools (stage 5 of [the assistant plan](../plan_assistant/README.md)). Nothing shows a message yet, Felix isn't sent any, and none makes an item in *Needs you* ([needs.md](needs.md)).
+
+Nothing's ever sent, and nothing in WhatsApp is changed. No linked device is used.
+
+## At a glance
+
+| | Its notifications | Its screen | Its nightly backup |
+|---|---|---|---|
+| Read by | `WhatsAppListener`, a notification listener | `WhatsAppScreen`, through the focus service | `BackupReader`, from WhatsApp's own folder |
+| What it has | what others send, as it arrives | the chat open in front: what you send, and what arrives with it open | everything, both ways |
+| What it hasn't | a muted chat's, and what you send | any chat not opened | today's |
+| What it needs | access to notifications | the focus service on | access to all files, and the backup's 64-digit key |
+| It's | provisional | provisional | what's kept |
+
+Settings → Sources → WhatsApp (and Setup) switches the three on or off together, and says what each needs and has. Switched off, nothing's heard or read and nothing of it stays on the phone; what the server holds stays till it's reset.
+
+## What's read and what isn't
+
+- **Chats**: those of two, by the other's number or WhatsApp's own id for them, and groups. Locked chats are read like any other (Q202).
+- **Left out**: channels, statuses and broadcast lists; a group's or a chat's own notices (someone joined, the messages are encrypted); an album's cover, as its photos are messages of their own.
+- **A message** (`WhatsAppMessage`) is its chat, WhatsApp's id for it, whether it's yours, who wrote it in a group, when it was sent, its kind (text, photo, video, voice, document, sticker, place, contact, poll, call, deleted, other) and its words: a photo's caption, a document's file name and caption, a poll's question. A photo or a recording itself is never read.
+- **Names** aren't in the backup, which has only numbers, but for a group's. They come from your contacts, read on the phone; a name goes to the server only beside a chat or a sender of WhatsApp's. A number not in your contacts is its own name.
+
+## The live readers
+
+Both give `Messages` what they hear, kept in `messages.json` and sent to the server within a minute (`MessagesWorker`), or at the next 15-minute sync.
+
+**Notifications.** A chat's notification lists its unread messages (Android's `MessagingStyle`), each with its sender and time. It carries a tag, the SHA-256 of the chat's id in base64 (`HeardRules.tag`), which says exactly which chat it's of once a backup has named them; before that, or with a tag not known, the chat's name does, where only one has it. Android gives a listener every app's notifications: any but WhatsApp's is left unread.
+
+**The screen.** `FocusService` hears WhatsApp's window change, and `WhatsAppScreen` reads the chat open at most every second and a half, off the main thread: its name, and each row's words, time, ticks (on yours alone), sender's name and the day over it, by the ids WhatsApp gives its views. A row says its time and not its day (`ScreenRules`):
+
+- a row under a day's divider in sight has that day, *Today* or *Yesterday*; an older day's is left, as a backup has it;
+- with no divider in sight, the rows' day is that of one of them heard already, or today where the last row on the screen is within five minutes of now;
+- otherwise the rows are left for the night's backup.
+
+Nothing older than the last backup's newest message is taken off the screen, so scrolling back hears nothing twice.
+
+**One message heard twice** is one: the same chat, side, kind and words within three minutes, whichever reader (`HeardRules.same`). The first heard stands. Two of the same words that close together are taken for one too, which can be wrong till the next backup and no longer.
+
+WhatsApp can change its notifications or its views without a word. A reader then hears less, never something wrong by design, and the backup still has it all.
+
+## The backup
+
+WhatsApp writes its backup each night to `Android/media/com.whatsapp/WhatsApp/Databases`, end-to-end encrypted (`.crypt15`) with the 64 digits it gave when that was switched on. The phone reads it there, at the first 15-minute sync after it's written (`Messages.step`):
+
+1. **The files** (`BackupReader.current`): the newest whole database, `msgstore.db.crypt15`, written about every six days, and each `msgstore-increment-N.db.crypt15` since, in order. Those of older backups have dates in their names. A file written in the last two minutes may not be finished, so it waits.
+2. **Opened** (`Crypt15`): a length byte, a features byte, a protobuf holding the IV, the AES-GCM ciphertext, an MD5. Its key is made from the 64 digits by two HMACs. Inside, deflated, is a SQLite database, or for an increment a zip.
+3. **Read**: the database's `message`, `chat`, `jid`, `jid_map` and `message_media` tables, with Android's SQLite, from a copy unpacked into the app's cache and deleted as it's read. An increment is **the changes since the one before it**, not since the whole: its `messages.bin`, one or more length-prefixed chunks of WhatsApp's history-sync protobuf, and the rows deleted. Each replaces, adds or deletes by the row's number in the database, so an edited message replaces the one it was.
+4. **One person, one id**: WhatsApp writes some people by an id of its own (`@lid`) in some places and by number in others; `jid_map` says which is whose, and the number's is used.
+5. **Checked**: an increment's header says how many rows the database has with it; a difference is logged by its number.
+
+WhatsApp publishes none of this. It's read as the files on the phone were found to hold it (`MadeUpBackup` makes the same shapes for the tests), so a change of WhatsApp's is said in Settings (*WhatsApp's backup couldn't be read*) and changes nothing that's held.
+
+## The server's copy
+
+A database of its own, `messages.db` in the server's data folder (`server/MessageStore.kt`), beside the state's and no store: `messages`, `days`, `chats`, `people`, and `heard` for what the live readers sent. It's in none of the server's copies: Litestream streams the state's database alone, and the nightly file holds no message, as tens of thousands would be copied whole every night ([hosting.md](hosting.md) §The copies). It's no one's only copy: the phone fills it again from WhatsApp's backup. A file that can't be opened is begun afresh for that reason.
+
+Every message is kept, with none aged out (Q184).
+
+**Kept the same, day by day** (Q201; `WhatsAppDays`). The server holds exactly what WhatsApp's newest backup holds. Each day's messages, by UTC, have a digest, made alike on the phone and the server. After reading a backup the phone asks for the server's days and sends each that differs, whole, in place of what was held of it:
+
+- a message that came late, was edited, or was taken back changes its day, so the day's sent again;
+- one deleted in WhatsApp, by you or for everyone, goes from the server the next night;
+- a day with nothing left is sent as an empty one.
+
+A backup with less than half the messages the server holds is taken for WhatsApp set up afresh, not for that much deleted: what's new is added, nothing's taken away, and Settings says so. A reset starts the server's copy again from it.
+
+**Filled again by itself.** At each sync the phone asks what the server holds: a count and one digest of all its days. A server that's been cleared, or made afresh, says another digest than it did when it last took the backup, so the phone reads the backup again and sends what's missing, and all it has heard since.
+
+**The backup takes the provisional rows' place.** Once its days are on the server, what was heard before it goes, on the phone and the server alike (`HeardRules.covered`): a message older than the backup's newest by three minutes, and heard before the backup was written. One inside the three minutes waits for the next night's, and so does one that reached the phone after the backup was written, as the backup can't have it. What was heard by a chat's name is put under the chat once the backup names it (`HeardRules.placed`). Where no backup comes, what's heard is kept a fortnight, five thousand messages at most.
+
+## On the way
+
+Four routes, the phone's alone ([server.md](server.md) §The API), and no commands: a command is kept 90 days and streamed to R2 with the database, which these mustn't be.
+
+| Route | Does |
+|---|---|
+| `GET /messages` | what's held: the count, the digest, the newest message's time, how many heard |
+| `GET /messages/days` | each day's count and digest |
+| `POST /messages/days` | some days, each whole; with the last, the names and how far the backup stands |
+| `POST /messages/heard` | what the live readers heard |
+
+A part is two thousand messages at most, a day never split between two. No log line on either side holds a word, a name or a number: counts, times and the kind of a failure.
+
+## Resets and backups
+
+- **In no backup** of the app's, and none of the server's (Q203): WhatsApp's own gives the messages back.
+- *Settings → Reset → WhatsApp's messages*, on the phone or the website, clears every message on the server, and from the phone what it holds too; *Everything learned* does as well. No copy is made of them first. While the phone reads WhatsApp, its next sync fills the server again: switch that off first to be rid of them.
+
+## From a PC
+
+`whatsapp-read` [`--ez again true`] sends what's been heard and reads the backup now, the same as the sync does; `whatsapp-state` says what's held. Both log counts and times alone ([storage-and-backups.md](storage-and-backups.md) §Commands from a PC). The key can be loaded with the other credentials, as `DECRASTINATION_WHATSAPP_KEY` (`scripts/load_credentials.py`).

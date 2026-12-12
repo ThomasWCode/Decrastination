@@ -9,6 +9,7 @@ Only a focus session blocks: the timer, while it runs, past its zero too, till i
 - **A session's blocking** (D-175, below).
 - **AnkiDroid's counting** (NF-03, `block/AnkiWatch.kt`): its decks' counts read as it comes to the front and as it goes, so studying there is seen as work on its tasks ([sources.md](sources.md), [learning.md](learning.md)).
 - **The automatic Teams syncs**, offered with their 10-second banner while the phone is unlocked and in use (`block/TeamsAutoSync.kt`, `block/CountdownBanner.kt`; [sources.md](sources.md)). A notice of assignments the Teams widget saw is offered at once (D-169).
+- **The chat open in WhatsApp**, read as it changes, at most every second and a half and off the main thread (D-180, `messages/WhatsAppScreen.kt`; [messages.md](messages.md)).
 - **Felix's look** every half minute, and at each unlock (LR-03, [felix.md](felix.md)). Once the phone sends commands, his look is the server's alone, its `looks` job each minute ([server.md](server.md) §Jobs).
 
 Setup's *This phone* says whether it's running, with *Open* to Android's accessibility settings where it isn't.
@@ -51,7 +52,7 @@ D-112, D-175; [plan_v4/answers.md](../plan_v4/answers.md) §The timer. **Start**
 
 ## Never break the phone
 
-- Nothing is covered but in a session, and no app's pages are acted on: the service reads which app is in front and a checked browser's address bar, and starts the block screen over what's blocked. Ending a session is always allowed: from its notification, the block screen, the sheet or the widget.
+- Nothing is covered but in a session, and no app's pages are acted on: the service reads which app is in front, a checked browser's address bar and the chat open in WhatsApp, and starts the block screen over what's blocked. Ending a session is always allowed: from its notification, the block screen, the sheet or the widget.
 - The service must never crash as it connects: Android then drops it from the enabled list without a word.
 - A failure in one piece of its work is logged, never allowed to bring it down. A receiver's failure is logged too, not a crash, as a crash would take the service's connection with it (`TimerReceiver`).
 - Android can connect one instance twice, and can keep a stale connection after a crash: each connection is guarded, and a look that finds its connection gone ends it (`FocusService.tick`). Whether it really runs is its own connection's word in its process, else Android's list of bound services (`FocusService.isRunning`).

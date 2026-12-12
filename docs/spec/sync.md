@@ -8,7 +8,7 @@ Settings → The website, or the same row on Setup. The website's Phone page sho
 
 ## What's sent
 
-The stores the two share are `Stores.MIRRORED`, sent whole as their files hold them while the phone mirrors, and pulled whole once it sends commands (§The exchange): tasks, settings, session, model, anki, learning, log, instructions, chat, school, memory, felix, Gmail's journal (`gmail-writes.json`), its writes still to come among it, so the server takes them over at the switch ([sources.md](sources.md) §Gmail), and what's waiting on you in your mail (`needs.json`, 7.2.0), which the server makes and the phone only pulls ([needs.md](needs.md)). With them:
+WhatsApp's messages are kept in step their own way, by day, and never as a store or a command ([messages.md](messages.md)). The stores the two share are `Stores.MIRRORED`, sent whole as their files hold them while the phone mirrors, and pulled whole once it sends commands (§The exchange): tasks, settings, session, model, anki, learning, log, instructions, chat, school, memory, felix, Gmail's journal (`gmail-writes.json`), its writes still to come among it, so the server takes them over at the switch ([sources.md](sources.md) §Gmail), and what's waiting on you in your mail (`needs.json`, 7.2.0), which the server makes and the phone only pulls ([needs.md](needs.md)). With them:
 
 - each month of the chat's archive, once one has changed, and a month that's gone sent empty, so a chat cleared here is cleared there;
 - `calendar-read.json`: the calendar as last read, and your answers about its events, which the server can't read for itself (`CalendarRead`, from `Sync.calendarRead`).
