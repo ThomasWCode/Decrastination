@@ -21,6 +21,7 @@ import com.thomaswcode.decrastination.needs.NeedsAnswers
 import com.thomaswcode.decrastination.needs.NeedsPrompts
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sources.SourceUnavailable
+import com.thomaswcode.decrastination.sources.gmail.DraftThere
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import java.io.IOException
@@ -215,6 +216,9 @@ class MailWork(
         if (asking(need) in queue.pending(DRAFT)) return
         val conversation = try {
             reader.conversation(key.substringAfter(':'), zone)
+        } catch (there: DraftThere) {
+            // Nothing's written for it: a second draft would hide the one that's there.
+            return needs.draftFailed(key, DRAFT_THERE)
         } catch (failed: IOException) {
             null
         } catch (unavailable: SourceUnavailable) {
@@ -365,6 +369,9 @@ class MailWork(
                 try {
                     drafts.reply(key.substringAfter(':'), body)
                     needs.drafted(key, body)
+                } catch (there: DraftThere) {
+                    // One came while this was written: it stays the only one.
+                    needs.draftFailed(key, DRAFT_THERE)
                 } catch (failed: IOException) {
                     Log.w(Log.TAG, "A draft couldn't be put into Gmail: ${failed::class.simpleName}")
                     needs.draftFailed(key, "Gmail didn't take it")
@@ -415,6 +422,9 @@ class MailWork(
         private const val THREADS = "threads"
         private const val KEY = "key"
         private const val ASKED = "asked"
+
+        /** Why no draft's made for a conversation that holds one already (D-179), as an item says it: after "The draft wasn't made: ". */
+        const val DRAFT_THERE = "there's a draft in this conversation already, and Gmail shows only one: send or delete it, then try again"
 
         /** How a draft's job overtaken before it ran is said to have gone. */
         private const val OVERTAKEN = "overtaken"

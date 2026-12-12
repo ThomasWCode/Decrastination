@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.needs.NeedsPrompts
+import com.thomaswcode.decrastination.sources.gmail.DraftThere
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
 import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.sources.gmail.MailReader
@@ -65,6 +66,9 @@ class MailWorkTest {
         val drafts: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
         var refuses = false
 
+        /** The conversation holds a draft already. */
+        var held = false
+
         /** Gmail failing some way nobody wrote for. */
         var breaks = false
 
@@ -77,9 +81,10 @@ class MailWorkTest {
             if (ask.wanted(thread)) thread.also { textsAskedOf += it.key } else thread.copy(who = "", address = null, subject = "", automated = null, text = null)
         }
 
-        override suspend fun conversation(threadId: String, zone: ZoneId): String? = conversation
+        override suspend fun conversation(threadId: String, zone: ZoneId): String? = if (held) throw DraftThere() else conversation
 
         override suspend fun reply(threadId: String, body: String) {
+            if (held) throw DraftThere()
             if (refuses) throw IOException("refused")
             if (breaks) throw IllegalStateException("broken")
             putting.complete(Unit)
@@ -484,6 +489,33 @@ class MailWorkTest {
         assertTrue(graph.mail.answered(third.id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
         assertEquals("Gmail didn't take it", needs.needs.single().draft?.why)
         assertTrue(mail.drafts.isEmpty())
+    }
+
+    @Test
+    fun `a conversation that holds a draft already gets no other, asked for or come while one's written, and the item says so`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        // One's there as the draft's asked for: nothing's queued, so nothing's written.
+        mail.held = true
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        withTimeout(10_000) { while (needs.needs.single().draft?.state != NeedDraft.State.Failed) delay(20) }
+        assertEquals(MailWork.DRAFT_THERE, needs.needs.single().draft?.why)
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        // Gone, and asked again: written; but one comes before it's put there, and stays the only one.
+        mail.held = false
+        fromThePhone("c-2", AskDraft("gmail:1"))
+        val job = next(pc)
+        mail.held = true
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
+        assertEquals(NeedDraft.State.Failed, needs.needs.single().draft?.state)
+        assertEquals(MailWork.DRAFT_THERE, needs.needs.single().draft?.why)
+        assertTrue(mail.drafts.isEmpty())
+        // And with none there, it's saved.
+        mail.held = false
+        fromThePhone("c-3", AskDraft("gmail:1"))
+        assertTrue(graph.mail.answered(next(pc).id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
+        assertEquals(listOf("1" to "Yes."), mail.drafts)
     }
 
     @Test
