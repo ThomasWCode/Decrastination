@@ -282,6 +282,7 @@ class JsonStore<T>(
                     "calendar-read.json" -> "What the phone last sent of your calendar, and your answers about its events"
                     "gmail-writes.json" -> "The record of what the app has written to Gmail for emails finished here"
                     "needs.json" -> "What's waiting on you in your mail"
+                    "messages.json" -> "What's been heard from WhatsApp since its last backup"
                     "sync.json" -> "What the app keeps of its pairing with the website"
                     "outbox.json" -> "Changes on their way to the website"
                     else -> if (file.startsWith("chat-archive-")) "The chat's earlier messages from ${file.removePrefix("chat-archive-").removeSuffix(".json")}" else file

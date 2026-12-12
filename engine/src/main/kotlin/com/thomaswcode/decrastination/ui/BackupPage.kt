@@ -22,6 +22,10 @@ object BackupPage {
     /** What's asked before [what] is reset, with your changes in use, [applied], where they'd go. */
     fun resetAsks(what: Reset, applied: List<Instruction>): String {
         val changes = if (what == Reset.Instructions || what == Reset.Everything) applied.map { it.text.take(80) } else emptyList()
-        return "This goes: ${what.takes}." + (if (changes.isNotEmpty()) " Your changes: " + changes.joinToString("; ") { "“$it”" } + "." else "") + " A copy of everything is saved first."
+        return "This goes: ${what.takes}." + (if (changes.isNotEmpty()) " Your changes: " + changes.joinToString("; ") { "“$it”" } + "." else "") + when (what) {
+            Reset.Messages -> " Nothing in WhatsApp changes."
+            Reset.Everything -> " A copy of everything but WhatsApp's messages is saved first."
+            else -> " A copy of everything is saved first."
+        }
     }
 }

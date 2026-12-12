@@ -57,6 +57,8 @@ dependencies {
     testFixturesApi(testFixtures(project(":core")))
     testFixturesApi(libs.okhttp.mockwebserver)
     testFixturesImplementation(libs.kotlin.test.junit)
+    // MadeUpBackup's database, written and read in a test as Android's SQLite reads the phone's.
+    testFixturesImplementation(libs.sqlite.jdbc)
 
     testImplementation(testFixtures(project(":core")))
     testImplementation(libs.junit)

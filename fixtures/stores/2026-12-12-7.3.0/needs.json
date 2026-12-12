@@ -1,0 +1,64 @@
+{
+  "needs": [
+    {
+      "key": "gmail:1780000000000000101",
+      "place": "Gmail",
+      "who": "A club organiser",
+      "subject": "Saturday's session",
+      "what": "Confirm you can come on Saturday",
+      "by": "2026-12-18",
+      "quote": "Could you let me know by Friday whether you can make it?",
+      "receivedAt": 1797000000000,
+      "version": "1780000000000000102",
+      "madeAt": 1797000600000,
+      "closed": null,
+      "closedAt": null,
+      "draft": {
+        "state": "Saved",
+        "at": 1797001200000,
+        "text": "Hi,\n\nYes, I can come on Saturday.\n\nThanks",
+        "why": ""
+      }
+    },
+    {
+      "key": "school:a1b2c3d4e5f60718",
+      "place": "School",
+      "who": "A teacher",
+      "subject": "The trip's form",
+      "what": "Send back the signed form",
+      "by": "",
+      "quote": "Please return the form.",
+      "receivedAt": 1796900000000,
+      "version": "2026-12-09 15:10|false",
+      "madeAt": 1796900600000,
+      "closed": "Dismissed",
+      "closedAt": 1796990000000,
+      "draft": {
+        "state": "Failed",
+        "at": 1796950000000,
+        "text": "",
+        "why": "Outlook didn't save it"
+      }
+    }
+  ],
+  "judged": {
+    "gmail:1780000000000000101": "1780000000000000102",
+    "gmail:1780000000000000201": "1780000000000000202",
+    "school:a1b2c3d4e5f60718": "2026-12-09 15:10|false"
+  },
+  "gmail": {
+    "readAt": 1797003000000,
+    "note": "Gmail's inbox isn't read: no sign-in is saved on the website",
+    "askedAt": null
+  },
+  "school": {
+    "readAt": 1796995000000,
+    "note": null,
+    "askedAt": 1797002000000
+  },
+  "pc": {
+    "there": true,
+    "since": 1797001000000
+  },
+  "version": 1
+}

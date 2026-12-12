@@ -9,10 +9,12 @@ import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.AiUsage
+import com.thomaswcode.decrastination.messages.MessagesHeld
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.ui.BackupPage
 import com.thomaswcode.decrastination.ui.Format
+import com.thomaswcode.decrastination.ui.MessagesPage
 import com.thomaswcode.decrastination.ui.SetupPage
 import java.time.ZoneId
 import kotlinx.serialization.Serializable
@@ -83,9 +85,9 @@ object SetupViews {
     /**
      * As things stand at [now]. While the phone writes, the sign-ins and the key in use are its own, which aren't here to see, so
      * each goes by how its source reads ([writable] false). Once this server reads them, by [held] and [keyHeld]. Teams and AnkiDroid are the phone's either way.
-     * Gmail's writes given up ([givenUp]) are this server's once it makes them.
+     * Gmail's writes given up ([givenUp]) are this server's once it makes them. WhatsApp is the phone's to read, and [messages] what's held of it.
      */
-    fun of(tasks: TaskState, unreadable: List<JsonStore.Unreadable>, holds: (String) -> Boolean, settings: Settings, usage: AiUsage, held: Set<String>, keyHeld: Boolean, now: Long, zone: ZoneId, writable: Boolean, givenUp: List<GmailWrite> = emptyList()) = SetupView(
+    fun of(tasks: TaskState, unreadable: List<JsonStore.Unreadable>, holds: (String) -> Boolean, settings: Settings, usage: AiUsage, held: Set<String>, keyHeld: Boolean, now: Long, zone: ZoneId, writable: Boolean, givenUp: List<GmailWrite> = emptyList(), messages: MessagesHeld? = null) = SetupView(
         saved = unreadable.map { found -> SetupLine("Found unreadable ${Format.at(found.at, now, zone)}", false, if (found.file == SECRETS) SECRETS_LOST else found.says(holds)) },
         sources = listOfNotNull(
             SetupPage.teams(tasks.status(Source.Teams)),
@@ -94,6 +96,7 @@ object SetupViews {
             SetupPage.timetable(tasks.emptyTimetable, now, zone)?.let { if (writable) it else it.copy(answers = emptyList()) },
             SetupPage.anki(tasks.status(Source.Anki), allowed = true),
             SetupPage.gmail(tasks.status(Source.Gmail), !writable || Secret.GmailAppPassword.name in held, settings.gmailFinishes, givenUp),
+            messages?.let { MessagesPage.server(it, now, zone) },
         ).map(::line),
         claude = line(SetupPage.claude(!writable || keyHeld, settings, usage, onBox = writable)),
     )

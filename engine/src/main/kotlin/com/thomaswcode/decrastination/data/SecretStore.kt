@@ -29,6 +29,9 @@ enum class Secret {
 
     /** What this phone shows the server it's paired with (docs/spec/sync.md §Pairing). */
     DeviceToken,
+
+    /** The 64 digits WhatsApp's end-to-end encrypted backup is opened with (D-180). */
+    WhatsAppKey,
     ;
 
     companion object {
