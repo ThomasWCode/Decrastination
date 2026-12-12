@@ -79,6 +79,13 @@ data class MailThread(
     val starred: Boolean,
     val automated: Boolean? = null,
     val text: String? = null,
+    /**
+     * Whether its mail holds a draft in it, of any age; null where the read doesn't say: the school's mail, a conversation made
+     * again from a job, and one not listed as the read began, as only those are asked.
+     */
+    val draft: Boolean? = null,
+    /** Whether it holds the draft made here for it, told from any other by that draft's own `Message-ID`; null where the read doesn't say, as [draft] is. */
+    val ownDraft: Boolean? = null,
 )
 
 /** What a reading made of a conversation: whether they're waiting on you, and for what. */
@@ -95,6 +102,9 @@ object NeedRules {
     const val MAX_QUOTE = 300
     const val MAX_NAME = 120
     const val MAX_DRAFT = 6_000
+
+    /** Why no draft's made for a conversation that holds one already (D-179), as an item says it: after "The draft wasn't made: ". */
+    const val DRAFT_THERE = "there's a draft in this conversation already, and Gmail shows only one: send or delete it, then try again"
 
     /** A key's start for each place: `gmail:` and Gmail's thread id, `school:` and a hash of who and what about. */
     fun key(place: Place, id: String): String = "${place.name.lowercase()}:$id"
@@ -124,6 +134,28 @@ object NeedRules {
                 else -> null
             }
             if (closed == null) need else need.copy(closed = closed, closedAt = now)
+        }
+    }
+
+    /**
+     * [needs] with what's said of a draft taken off where the mail no longer bears it out: one saved that its conversation no
+     * longer holds (deleted there; one sent closes the item), whatever other draft is there ([MailThread.ownDraft]); and a
+     * refusal for a draft there already ([DRAFT_THERE]) once the conversation holds none ([MailThread.draft]). So the item can
+     * be asked for a draft again. Only by a read that began after it was said ([since]), as one begun before can't have seen
+     * it, and only where the read says.
+     */
+    fun draftsGone(needs: List<Need>, place: Place, threads: List<MailThread>, since: Long): List<Need> {
+        val byKey = threads.associateBy { it.key }
+        return needs.map { need ->
+            val draft = need.draft
+            val thread = byKey[need.key]
+            if (!need.open || need.place != place || thread == null || draft == null || draft.at >= since) return@map need
+            val gone = when (draft.state) {
+                NeedDraft.State.Saved -> thread.ownDraft == false
+                NeedDraft.State.Failed -> draft.why == DRAFT_THERE && thread.draft == false
+                NeedDraft.State.Asked -> false
+            }
+            if (gone) need.copy(draft = null) else need
         }
     }
 

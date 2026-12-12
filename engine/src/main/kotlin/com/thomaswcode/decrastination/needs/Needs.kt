@@ -74,13 +74,15 @@ class Needs(
      * machine's mail is judged here, as nobody's waiting on a reply to one, and the conversations still to be read by Claude
      * are given back, those whose text the read fetched. A machine's message in a conversation that's listed is one of those: it
      * may have settled what was asked, or changed nothing. Nothing's written where nothing changed, but the read's time once an hour.
+     * A draft the mail no longer holds is taken off its item ([NeedRules.draftsGone]), by a read begun at [since]: one that
+     * doesn't say when it began takes none off, as it can't be known what it could have seen.
      */
-    suspend fun observed(place: Place, threads: List<MailThread>, taskKeys: Set<String>): List<MailThread> {
+    suspend fun observed(place: Place, threads: List<MailThread>, taskKeys: Set<String>, since: Long = Long.MIN_VALUE): List<MailThread> {
         val now = clock.now()
         val toJudge = mutableListOf<MailThread>()
         needs.update { state ->
             toJudge.clear()
-            val settled = NeedRules.settled(state.needs, place, threads, taskKeys, now)
+            val settled = NeedRules.draftsGone(NeedRules.settled(state.needs, place, threads, taskKeys, now), place, threads, since)
             var judged = keptJudged(state.judged, place, threads)
             val listed = settled.filter { it.open }.mapTo(HashSet()) { it.key }
             for (thread in threads) {

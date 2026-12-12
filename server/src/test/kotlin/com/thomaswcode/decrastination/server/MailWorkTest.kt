@@ -5,6 +5,7 @@ import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MailThread
 import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.NeedDraft
+import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
@@ -69,6 +70,9 @@ class MailWorkTest {
         /** The conversation holds a draft already. */
         var held = false
 
+        /** What happens while a read is under way. */
+        var during: (suspend () -> Unit)? = null
+
         /** Gmail failing some way nobody wrote for. */
         var breaks = false
 
@@ -77,7 +81,7 @@ class MailWorkTest {
         val putting = CompletableDeferred<Unit>()
 
         // As the real one: only a conversation that's wanted comes with who it's from and its text.
-        override suspend fun read(ask: MailReader.Ask): List<MailThread> = threads.map { thread ->
+        override suspend fun read(ask: MailReader.Ask): List<MailThread> = threads.also { during?.invoke() }.map { thread ->
             if (ask.wanted(thread)) thread.also { textsAskedOf += it.key } else thread.copy(who = "", address = null, subject = "", automated = null, text = null)
         }
 
@@ -500,7 +504,7 @@ class MailWorkTest {
         mail.held = true
         fromThePhone("c-1", AskDraft("gmail:1"))
         withTimeout(10_000) { while (needs.needs.single().draft?.state != NeedDraft.State.Failed) delay(20) }
-        assertEquals(MailWork.DRAFT_THERE, needs.needs.single().draft?.why)
+        assertEquals(NeedRules.DRAFT_THERE, needs.needs.single().draft?.why)
         assertFalse(graph.queue.any(MailWork.DRAFT))
         // Gone, and asked again: written; but one comes before it's put there, and stays the only one.
         mail.held = false
@@ -509,13 +513,51 @@ class MailWorkTest {
         mail.held = true
         assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
         assertEquals(NeedDraft.State.Failed, needs.needs.single().draft?.state)
-        assertEquals(MailWork.DRAFT_THERE, needs.needs.single().draft?.why)
+        assertEquals(NeedRules.DRAFT_THERE, needs.needs.single().draft?.why)
         assertTrue(mail.drafts.isEmpty())
         // And with none there, it's saved.
         mail.held = false
         fromThePhone("c-3", AskDraft("gmail:1"))
         assertTrue(graph.mail.answered(next(pc).id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
         assertEquals(listOf("1" to "Yes."), mail.drafts)
+    }
+
+    @Test
+    fun `a draft gone from Gmail is taken off its item at the next read, the refusal for one there too, and it can be asked for again`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        fromThePhone("c-1", AskDraft("gmail:1"))
+        assertTrue(graph.mail.answered(next(pc).id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
+        assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
+        // The read finds it in the conversation: as it was. Then it's deleted in Gmail, and the next read finds none.
+        delay(20)
+        mail.threads = listOf(thread().copy(draft = true, ownDraft = true))
+        graph.mail.readGmail()
+        assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
+        mail.threads = listOf(thread().copy(draft = false, ownDraft = false))
+        graph.mail.readGmail()
+        assertEquals(null, needs.needs.single().draft)
+        // Asked again, and saved while a read is under way that listed the conversation without it: that read can't say it's gone.
+        fromThePhone("c-1b", AskDraft("gmail:1"))
+        val late = next(pc)
+        mail.during = { assertTrue(graph.mail.answered(late.id, pc.id, WorkAnswer(true, """{"body":"Yes."}"""))) }
+        graph.mail.readGmail()
+        mail.during = null
+        assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
+        delay(20)
+        graph.mail.readGmail()
+        assertEquals(null, needs.needs.single().draft)
+        // Asked again with another's draft there: refused; that one sent or deleted, the refusal goes.
+        mail.held = true
+        fromThePhone("c-2", AskDraft("gmail:1"))
+        withTimeout(10_000) { while (needs.needs.single().draft?.state != NeedDraft.State.Failed) delay(20) }
+        mail.held = false
+        delay(20)
+        graph.mail.readGmail()
+        assertEquals(null, needs.needs.single().draft)
+        fromThePhone("c-3", AskDraft("gmail:1"))
+        assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
     }
 
     @Test

@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * A mailbox read for what's waiting on you (docs/spec/needs.md, D-178): every conversation with a message in the last weeks,
- * and the text of those that may be waiting. A port, so what's made of a read is tested without a server.
+ * whether one listed already holds a draft, and the text of those that may be waiting. A port, so what's made of a read is tested without a server.
  */
 interface MailReader {
     /**
@@ -100,11 +100,15 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         val messages = uids.chunked(FETCH_BATCH).flatMap { imap.uidFetch(it, LIGHT) }.mapNotNull(::light)
         if (messages.size < uids.size) throw IOException("Gmail listed ${uids.size} messages but described ${messages.size}")
         val byThread = messages.filterNot { it.draft }.groupBy { it.threadId }
+        val held = drafts(imap, ask.listed)
         val threads = byThread.map { (threadId, all) ->
             val newest = all.maxWith(NEWEST)
+            val key = NeedRules.key(Place.Gmail, threadId)
             MailThread(
-                key = NeedRules.key(Place.Gmail, threadId), place = Place.Gmail, version = newest.messageId, who = "", address = null, subject = "",
+                key = key, place = Place.Gmail, version = newest.messageId, who = "", address = null, subject = "",
                 receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred },
+                // Its drafts were asked after only where it's listed: of any other they aren't known.
+                draft = if (key in ask.listed) threadId in held.any else null, ownDraft = if (key in ask.listed) threadId in held.own else null,
             )
         }
         val wanted = threads.filter(ask.wanted).sortedByDescending { it.receivedAt }.take(ask.max).associateBy { it.key }
@@ -113,6 +117,30 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
             val all = byThread.getValue(thread.key.substringAfter(':')).sortedWith(NEWEST)
             described(imap, thread, all.map { it.uid }, ask) ?: thread
         }
+    }
+
+    /** The conversations that hold a draft ([any]), and those that hold one made here ([own]), by their thread ids. */
+    private class Drafts(val any: Set<String>, val own: Set<String>)
+
+    /**
+     * The drafts in the conversations [listed] already, by their keys: searched for as a refusal to draft is
+     * ([GmailThreads.draftsOf]), with no limit of date, so one older than the read reaches is found as that finds it. One
+     * made here is told by its `Message-ID` ([DraftMessage.ID_HOST]): what an item says is saved is that draft, not any
+     * other in the conversation. A read with nothing listed asks nothing.
+     */
+    private fun drafts(imap: ImapClient, listed: Set<String>): Drafts {
+        val ids = listed.map { it.substringAfter(':') }.filter { id -> id.isNotEmpty() && id.all(Char::isDigit) }
+        val uids = ids.chunked(THREADS_PER_SEARCH).flatMap { imap.uidSearch(GmailThreads.draftsOf(it)) }
+        val any = HashSet<String>()
+        val own = HashSet<String>()
+        if (uids.isEmpty()) return Drafts(any, own)
+        imap.uidFetch(uids, "UID X-GM-THRID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)]").forEach { attributes ->
+            val thread = attributes["X-GM-THRID"]?.string ?: return@forEach
+            val id = (attributes.entries.firstOrNull { it.key.startsWith("BODY[") }?.value as? ImapValue.Str)?.text.orEmpty()
+            any += thread
+            if ("@${DraftMessage.ID_HOST}>" in id) own += thread
+        }
+        return Drafts(any, own)
     }
 
     /**
@@ -173,6 +201,9 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         private val INTERNAL_DATE = DateTimeFormatter.ofPattern("d-MMM-yyyy HH:mm:ss Z", Locale.ENGLISH)
         private const val LIGHT = "UID INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS FLAGS"
         private const val FETCH_BATCH = 500
+
+        /** Conversations whose drafts are searched for in one command, as a sync's are listed. */
+        private const val THREADS_PER_SEARCH = 40
 
         /** The headers a list's or a machine's mail carries (RFC 2369, RFC 2919, RFC 3834). */
         private const val BULK_HEADERS = "LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED"
