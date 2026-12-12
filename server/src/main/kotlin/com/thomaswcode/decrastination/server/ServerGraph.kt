@@ -248,6 +248,8 @@ class ServerGraph(
         seenCalendar = { read -> calendarRead.update { read } },
         committed = { block -> db.betweenCommands(block) },
         askPhoneToRead = { sources -> phones.askToRead(sources) },
+        // Another database's, which no rollback of a command's reaches: let go once the command stands.
+        clearMessages = { db.afterCommit { messages.clear() } },
         // The queue's, made after the owners it works through: reached only once something's asked.
         needsPorts = object : Needs.Ports {
             override fun draft(need: Need) = mail.ports.draft(need)
@@ -475,7 +477,7 @@ class ServerGraph(
     private val stream = StreamWatch(http, streamMetrics)
 
     /** What the box, R2 and B2 hold, read daily, with an alert near each free allowance's end (6.10.0, D-161): to the phone, and the website's notices. */
-    val storage: StorageWatch = StorageWatch(File(dataDir, "storage.json"), dataDir, storageR2, clock) { words -> phones.tellStorage(words) }
+    val storage: StorageWatch = StorageWatch(File(dataDir, "storage.json"), dataDir, storageR2, clock, messages = { messages.bytes }) { words -> phones.tellStorage(words) }
 
     /** Whether it was, at the last beat: a change is said once. */
     @Volatile
@@ -625,6 +627,9 @@ class ServerGraph(
             }
         }
     }
+
+    /** WhatsApp's messages, as the phone sends them (D-181): beside the state, and in none of its copies. */
+    val messages: MessageStore = MessageStore(File(dataDir, MESSAGES))
 
     /** The credentials held, by name. Never their values. */
     fun credentials(): Set<String> = stores.secrets.present.value.map { it.name }.toSet()
@@ -832,7 +837,7 @@ class ServerGraph(
         val zone = clock.zone()
         val usage = stores.model.value.aiUsage.forMonth(AiUsage.monthOf(now, zone))
         val givenUp = if (mode == COMMANDS) GmailWrites.givenUp(stores.gmailWrites.value.writes) else emptyList()
-        return SetupViews.of(stores.tasks.value, unreadable(), stores::holds, stores.settings.value, usage, credentials(), claudeKey != null, now, zone, mode == COMMANDS, givenUp)
+        return SetupViews.of(stores.tasks.value, unreadable(), stores::holds, stores.settings.value, usage, credentials(), claudeKey != null, now, zone, mode == COMMANDS, givenUp, messages.held())
     }
 
     /** What couldn't be read at this start: the calendar's copy is a store of the server's own, beside the rest. */
@@ -895,6 +900,7 @@ class ServerGraph(
         /** The mode where commands apply: `meta.mode`, one way, from mirror mode. */
         const val COMMANDS = "commands"
         private const val SECRETS = "secrets.bin"
+        private const val MESSAGES = "messages.db"
         private const val GONE = "That task had gone"
         private const val NOT_RESTORED = "Nothing was restored: it couldn't be applied."
         private const val PART_OF_IT = "Only part of that went through"

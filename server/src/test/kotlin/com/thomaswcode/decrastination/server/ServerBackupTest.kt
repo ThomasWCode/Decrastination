@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.Backups
@@ -19,6 +20,8 @@ import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.SourceStatus
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.learn.CheckIn
+import com.thomaswcode.decrastination.messages.MessageBatch
+import com.thomaswcode.decrastination.messages.MessageDay
 import com.thomaswcode.decrastination.sync.SeedBatch
 import com.thomaswcode.decrastination.sync.StoreText
 import com.thomaswcode.decrastination.sync.protocol.Action
@@ -165,6 +168,23 @@ class ServerBackupTest {
         val left = db.read { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM store_history WHERE json LIKE '%A made-up word%'").use { it.next(); it.getInt(1) } } }
         assertEquals(0, left)
         assertEquals(1, copies().size)
+    }
+
+    @Test
+    fun `WhatsApp's messages go with a reset of them, and with everything, and are in no file that leaves the box`() = runBlocking<Unit> {
+        fun hold() = graph.messages.take(MessageBatch(listOf(MessageDay(1, listOf(WhatsAppMessage("1@g.us", "a", false, at = 86_400_000, text = "A made-up message"))))))
+        assertEquals(1, hold().count)
+        assertFalse("A made-up message" in assertNotNull(graph.backup()))
+        val outcome = send(ResetData(Reset.Messages))
+        assertEquals(Outcome.APPLIED, outcome.state, outcome.why)
+        assertEquals("WhatsApp's messages: reset. WhatsApp still has them.", outcome.said)
+        assertEquals(0, graph.messages.held().count)
+        assertTrue(copies().isEmpty())
+        hold()
+        assertEquals(Outcome.APPLIED, send(ResetData(Reset.Chat)).state)
+        assertEquals(1, graph.messages.held().count, "another reset leaves them")
+        assertEquals(Outcome.APPLIED, send(ResetData(Reset.Everything)).state)
+        assertEquals(0, graph.messages.held().count)
     }
 
     @Test

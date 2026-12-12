@@ -2,6 +2,8 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.data.Backups
+import com.thomaswcode.decrastination.messages.HeardBatch
+import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.Protocol
@@ -122,6 +124,9 @@ private const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024L
 /** Whether [bytes] starts as a JPEG does. */
 private fun isJpeg(bytes: ByteArray) = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
 
+/** More than a part of WhatsApp's messages ever comes to (D-181): the phone sends two thousand at most, or one day. */
+private const val MAX_MESSAGES_BYTES = 16 * 1024 * 1024L
+
 /** Where the PC's worker asks: the only routes its token opens. */
 private const val WORKER_ROUTES = "/api/worker/"
 
@@ -193,6 +198,9 @@ private fun ApplicationCall.session(web: Web): String? = request.cookies[cookie(
 private fun ApplicationCall.heardZone(graph: ServerGraph) {
     if (client is Client.Phone) request.header(Protocol.ZONE_HEADER)?.let(graph.serverClock::setZone)
 }
+
+/** Whether a body is past [most] by what it says it is, or doesn't say. */
+private fun ApplicationCall.tooLong(most: Long): Boolean = request.contentLength().let { it == null || it > most }
 
 private fun ApplicationCall.setCookie(web: Web, name: String, value: String, maxAge: Int) {
     response.cookies.append(
@@ -372,6 +380,27 @@ private fun Route.signedInRoutes(web: Web) {
         if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
         graph.tryAgain()
         call.respond(HttpStatusCode.NoContent)
+    }
+
+    // WhatsApp's messages, the phone's to fill (D-181), in either mode, as they're no store: what's held, by days where it's asked; days
+    // each taken whole, and what was heard live. By what a body says it is first, as the photos' routes are.
+    get("/messages") {
+        if (call.client !is Client.Phone) return@get call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
+        call.respond(graph.messages.held())
+    }
+    get("/messages/days") {
+        if (call.client !is Client.Phone) return@get call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
+        call.respond(graph.messages.days())
+    }
+    post("/messages/days") {
+        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
+        if (call.tooLong(MAX_MESSAGES_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
+        call.respond(graph.messages.take(call.receive<MessageBatch>()))
+    }
+    post("/messages/heard") {
+        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
+        if (call.tooLong(MAX_MESSAGES_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
+        call.respond(graph.messages.hear(call.receive<HeardBatch>().messages))
     }
 
     get("/credentials") {

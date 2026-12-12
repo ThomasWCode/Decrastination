@@ -3,16 +3,25 @@ package com.thomaswcode.decrastination.server
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.DayMark
+import com.thomaswcode.decrastination.core.HeardBy
+import com.thomaswcode.decrastination.core.HeardMessage
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.WhatsAppDays
+import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
+import com.thomaswcode.decrastination.messages.HeardBatch
+import com.thomaswcode.decrastination.messages.MessageBatch
+import com.thomaswcode.decrastination.messages.MessageDay
+import com.thomaswcode.decrastination.messages.MessagesHeld
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceLine
 import com.thomaswcode.decrastination.sync.DeviceToken
@@ -532,6 +541,37 @@ class ApiTest {
         assertEquals(listOf("tasks.json", "runtime.json", "secrets.bin"), answer.refused)
         assertNull(graph.backend.read("tasks.json"))
         assertNull(graph.backend.read("secrets.bin"))
+    }
+
+    @Test
+    fun `WhatsApp's messages are the phone's alone to send and to ask after, a day at a time`() = server {
+        val phone = paired()
+        val cookie = signIn()
+        fun HttpRequestBuilder.asPhone() {
+            bearerAuth(phone.token)
+            header(Protocol.HEADER, Protocol.VERSION.toString())
+            contentType(ContentType.Application.Json)
+        }
+        val message = WhatsAppMessage("1@g.us", "a", false, "2@s.whatsapp.net", 86_400_000, text = "Made up")
+        val batch = MessageBatch(listOf(MessageDay(1, listOf(message))))
+        val sent = plain().post("/api/messages/days") { asPhone(); setBody(json.encodeToString(batch)) }
+        assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+        val heard = HeardMessage("h", "1@g.us", "The group", at = 86_400_000, heardAt = 86_400_000, text = "Made up", by = HeardBy.Screen)
+        assertEquals(MessagesHeld(1, WhatsAppDays.whole(listOf(WhatsAppDays.mark(1, listOf(message)))), 86_400_000, 1), json.decodeFromString(plain().post("/api/messages/heard") { asPhone(); setBody(json.encodeToString(HeardBatch(listOf(heard)))) }.bodyAsText()))
+        assertEquals(1, json.decodeFromString<MessagesHeld>(plain().get("/api/messages") { asPhone() }.bodyAsText()).count)
+        assertEquals(listOf(WhatsAppDays.mark(1, listOf(message))), json.decodeFromString<List<DayMark>>(plain().get("/api/messages/days") { asPhone() }.bodyAsText()))
+        // Not a browser's, signed in or not.
+        for (path in listOf("/api/messages", "/api/messages/days")) {
+            assertEquals(HttpStatusCode.Forbidden, plain().get(path) { header(HttpHeaders.Cookie, cookie) }.status, path)
+            assertEquals(HttpStatusCode.Unauthorized, plain().get(path).status, path)
+        }
+        for (path in listOf("/api/messages/days", "/api/messages/heard")) {
+            assertEquals(HttpStatusCode.Forbidden, plain().post(path) { header(HttpHeaders.Cookie, cookie); header("X-Requested-With", "test"); contentType(ContentType.Application.Json); setBody("{}") }.status, path)
+            // One that says it's past what a part ever comes to isn't read.
+            assertEquals(HttpStatusCode.PayloadTooLarge, plain().post(path) { asPhone(); setBody(TextContent(" ".repeat(16 * 1024 * 1024 + 1), ContentType.Application.Json)) }.status, path)
+        }
+        assertEquals(1, graph.messages.held().count)
+        assertNull(graph.backend.read("messages.json"), "no store holds them")
     }
 
     @Test
