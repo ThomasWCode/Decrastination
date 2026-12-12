@@ -70,7 +70,7 @@ class GmailInboxTest {
     """.trimIndent()
 
     private fun thread(id: String, version: String, at: String, mine: Boolean = false, inbox: Boolean = true, starred: Boolean = false, draft: Boolean = false) =
-        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred, draft = draft, ownDraft = false)
+        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred, draft = draft)
 
     @Test
     fun `every conversation is placed by its flags alone, a draft no message of it but said to be there, and nothing more is fetched unasked`() {
@@ -98,6 +98,9 @@ class GmailInboxTest {
         fun read(id: String): Pair<MailThread, List<String>> {
             val script = Script(listing + "\n* 5 FETCH (UID 5 BODY[HEADER.FIELDS (MESSAGE-ID)] \"Message-ID: <$id>\")\nd5 OK Success\n")
             val threads = inbox.read(script.client, MailReader.Ask(now - 21 * 24 * 3_600_000L, Fixtures.LONDON, wanted = { false }, listed = setOf("gmail:300", "gmail:400")))
+            // One listed with no draft holds none made here; of one not listed, whose its draft would be isn't known.
+            assertEquals(false, threads.single { it.key == "gmail:400" }.ownDraft)
+            assertEquals(null, threads.single { it.key == "gmail:100" }.ownDraft)
             return threads.single { it.key == "gmail:300" } to script.commands
         }
         // The one made here, and one made anywhere else: either way the conversation holds a draft.

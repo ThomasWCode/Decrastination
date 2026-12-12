@@ -105,9 +105,12 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         val own = ownDrafts(imap, drafts.filter { NeedRules.key(Place.Gmail, it.threadId) in ask.listed })
         val threads = byThread.map { (threadId, all) ->
             val newest = all.maxWith(NEWEST)
+            val key = NeedRules.key(Place.Gmail, threadId)
             MailThread(
-                key = NeedRules.key(Place.Gmail, threadId), place = Place.Gmail, version = newest.messageId, who = "", address = null, subject = "",
-                receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred }, draft = threadId in drafted, ownDraft = threadId in own,
+                key = key, place = Place.Gmail, version = newest.messageId, who = "", address = null, subject = "",
+                receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred }, draft = threadId in drafted,
+                // Whose its draft is was asked only of a conversation listed: of any other it isn't known.
+                ownDraft = if (key in ask.listed) threadId in own else null,
             )
         }
         val wanted = threads.filter(ask.wanted).sortedByDescending { it.receivedAt }.take(ask.max).associateBy { it.key }

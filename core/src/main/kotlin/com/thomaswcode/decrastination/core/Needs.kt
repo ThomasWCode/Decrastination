@@ -81,7 +81,7 @@ data class MailThread(
     val text: String? = null,
     /** Whether its mail holds a draft in it; null where the read doesn't say (the school's mail, a conversation made again from a job). */
     val draft: Boolean? = null,
-    /** Whether it holds the draft made here for it, told from any other by that draft's own `Message-ID`; null where the read doesn't say. */
+    /** Whether it holds the draft made here for it, told from any other by that draft's own `Message-ID`; null where the read doesn't say: only a conversation listed as it began is asked. */
     val ownDraft: Boolean? = null,
 )
 
