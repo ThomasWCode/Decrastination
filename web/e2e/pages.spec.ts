@@ -193,6 +193,13 @@ test("the Phone page gives the PC's worker a code of its own", async ({ page }) 
   await page.getByRole("button", { name: "Show a PC code" }).click();
   await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
   await expect(page.getByTestId("pairing-code")).toBeHidden();
+  // Only the newest code works, so a phone's code takes the PC's off the page, and the PC's the phone's.
+  await page.getByRole("button", { name: "Show a code" }).click();
+  await expect(page.getByTestId("pairing-code")).toHaveText(/^\d{6}$/);
+  await expect(page.getByTestId("pc-pairing-code")).toBeHidden();
+  await page.getByRole("button", { name: "Show a PC code" }).click();
+  await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
+  await expect(page.getByTestId("pairing-code")).toBeHidden();
 });
 
 test("Work says what's waiting on you in your mail, with nothing to press while the phone writes", async ({ page }) => {

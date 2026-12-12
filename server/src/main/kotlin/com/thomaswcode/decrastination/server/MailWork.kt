@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.ModelCalls
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
+import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.enrich.WorkReader
 import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.needs.NeedsAnswers
@@ -23,6 +24,7 @@ import com.thomaswcode.decrastination.sources.SourceUnavailable
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import java.io.IOException
+import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -69,6 +71,13 @@ class MailWork(
     @Serializable
     private data class ThreadRef(val key: String, val version: String, val who: String, val subject: String, val receivedAt: Long)
 
+    /**
+     * Gmail's conversations as the last read here found them, by their keys and without their text: what a reading's answer is
+     * held against ([asAsked]). Null till a read's been made since the start.
+     */
+    @Volatile
+    private var lastRead: Map<String, MailThread>? = null
+
     /** Whether the PC's worker is there: heard from within the last few minutes, as it says so each minute. */
     fun pcThere(now: Long = clock.now()): Boolean = workerSeen()?.let { it > now - PC_AWAY_MS } == true
 
@@ -85,17 +94,20 @@ class MailWork(
         if (Secret.GmailAddress !in present || Secret.GmailAppPassword !in present) return needs.readFailed(Place.Gmail, "Gmail's inbox isn't read: no sign-in is saved on the website")
         val now = clock.now()
         val zone = clock.zone()
-        val taskKeys = stores.tasks.value.tasks.filter { it.source == Source.Gmail && it.isOpen }.mapTo(HashSet()) { NeedRules.key(Place.Gmail, it.sourceId) }
-        val judged = stores.needs.value.judged
+        val taskKeys = taskKeys()
+        val state = stores.needs.value
+        val judged = state.judged
+        val listed = state.needs.filter { it.open && it.place == Place.Gmail }.mapTo(HashSet()) { it.key }
         val pending = queue.pending(TRIAGE)
         val readable = gateway.claudeKey() != null || hasWorker()
         val threads = try {
-            reader.read(MailReader.Ask(now - WINDOW_MS, zone, wanted = { readable && it.key !in pending && NeedRules.candidate(it, judged, taskKeys) }))
+            reader.read(MailReader.Ask(now - WINDOW_MS, zone, wanted = { readable && it.key !in pending && NeedRules.candidate(it, judged, taskKeys) }, listed = listed))
         } catch (unavailable: SourceUnavailable) {
             return needs.readFailed(Place.Gmail, "Gmail's inbox isn't read: ${unavailable.message}")
         }
+        lastRead = threads.associate { it.key to it.copy(text = null) }
         val toJudge = needs.observed(Place.Gmail, threads, taskKeys).filter { it.key !in pending }
-        toJudge.chunked(BATCH).forEach { batch ->
+        batches(toJudge, now, zone).forEach { batch ->
             val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt) }
             queue.add(
                 TRIAGE,
@@ -103,6 +115,39 @@ class MailWork(
                 needsPc = false, keys = batch.map { it.key }, now = now,
             )
         }
+    }
+
+    /** The Gmail conversations that are tasks already, by their keys: never listed beside their task. */
+    private fun taskKeys(): Set<String> = stores.tasks.value.tasks.filter { it.source == Source.Gmail && it.isOpen }.mapTo(HashSet()) { NeedRules.key(Place.Gmail, it.sourceId) }
+
+    /**
+     * [threads] a few a job, and no more in one than a call's text holds whole ([Pricing.MAX_INPUT_CHARS]): the server's call
+     * cuts what's longer, and a conversation cut short would be judged without its newest words.
+     */
+    private fun batches(threads: List<MailThread>, now: Long, zone: ZoneId): List<List<MailThread>> {
+        val batches = mutableListOf<List<MailThread>>()
+        var batch = emptyList<MailThread>()
+        for (thread in threads) {
+            if (batch.isNotEmpty() && (batch.size == BATCH || NeedsPrompts.triage(batch + thread, now, zone).length > Pricing.MAX_INPUT_CHARS)) {
+                batches += batch
+                batch = emptyList()
+            }
+            batch = batch + thread
+        }
+        if (batch.isNotEmpty()) batches += batch
+        return batches
+    }
+
+    /**
+     * Those of [asked], a reading's conversations, still as they were asked of. A reading can wait a while for its answer, and
+     * what the mail has shown since stands over it: a newer message, your reply or theirs (theirs the next read asks of
+     * afresh), the conversation out of the inbox, starred or a task now. With no read made since the start, all but the tasks,
+     * and the next read settles the rest.
+     */
+    private fun asAsked(asked: List<MailThread>): List<MailThread> {
+        val taskKeys = taskKeys()
+        val seen = lastRead
+        return asked.filter { ref -> ref.key !in taskKeys && (seen == null || seen[ref.key]?.let { it.version == ref.version && it.inInbox && !it.starred } == true) }
     }
 
     /**
@@ -252,7 +297,8 @@ class MailWork(
         when (work.kind) {
             TRIAGE -> {
                 val asked = threads(work)
-                needs.judged(asked, NeedsAnswers.triage(text, asked) ?: return false)
+                val judged = NeedsAnswers.triage(text, asked) ?: return false
+                needs.judged(asAsked(asked), judged)
             }
             DRAFT -> {
                 val key = work.payload.about[KEY] ?: return false

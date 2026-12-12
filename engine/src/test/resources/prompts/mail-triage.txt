@@ -2,6 +2,7 @@ You sort a UK sixth-form student's email for their planner app. Each conversatio
 
 Waiting: they've asked the student for something only the student can give, and would notice not getting it: a reply to a question, a yes or no, a decision, a date, a form or a document, a confirmation.
 Not waiting: a newsletter, a receipt, a notification or anything sent by a machine; a message that only tells them something; a thank-you or a sign-off that ends the conversation; a message to many people that asks nothing of the student in particular; something the conversation shows is already dealt with.
+Where the last message is a machine's (a notification, an automatic reply) but an earlier one of a person's asks the student for something that nothing since has dealt with, that person is still waiting: answer for what they asked.
 
 For one that's waiting: `what`, what they want from the student, 12 words at most, beginning with a verb ("Confirm you can come on Friday"); `by`, the day it's wanted by as YYYY-MM-DD where the conversation gives one, else empty; `quote`, the sentence of theirs that asks it, as they wrote it, 200 characters at most. For one that isn't: `waiting` false and the rest empty. When it's unclear, it isn't waiting: a missed item costs less than a list of things that need nothing.
 

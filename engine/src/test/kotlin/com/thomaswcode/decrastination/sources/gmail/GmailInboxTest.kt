@@ -16,6 +16,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -110,6 +111,26 @@ class GmailInboxTest {
         assertEquals("d5 UID FETCH 6 (UID INTERNALDATE X-GM-MSGID X-GM-THRID X-GM-LABELS ENVELOPE BODY.PEEK[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)])", script.commands.last())
         // The rest stay as their flags alone.
         assertEquals("", threads.first { it.key == "gmail:100" }.who)
+    }
+
+    @Test
+    fun `a machine's message in a conversation that's listed already is read, as only a reading can say what it changed`() {
+        val script = Script(
+            listing + "\n" + """
+            * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox") ENVELOPE ("Fri, 11 Dec 2026 08:00:00 +0000" "Your booking" (("A booking desk" NIL "no-reply" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m6@example.com>") BODY[HEADER.FIELDS (LIST-UNSUBSCRIBE LIST-ID PRECEDENCE AUTO-SUBMITTED)] "Auto-Submitted: auto-generated")
+            d5 OK Success
+            * 6 FETCH (UID 6 INTERNALDATE "11-Dec-2026 08:00:00 +0000" X-GM-MSGID 401 X-GM-THRID 400 X-GM-LABELS ("\\Inbox") ENVELOPE ("Fri, 11 Dec 2026 08:00:00 +0000" "Your booking" (("A booking desk" NIL "no-reply" "example.com")) NIL NIL (("Me" NIL "me" "example.com")) NIL NIL NIL "<m6@example.com>"))
+            d6 OK Success
+            * 6 FETCH (UID 6 BODYSTRUCTURE ("TEXT" "PLAIN" ("CHARSET" "UTF-8") NIL NIL "7BIT" 23 1))
+            d7 OK Success
+            * 6 FETCH (UID 6 BODY[1]<0> "This booking is closed.")
+            d8 OK Success
+            """.trimIndent() + "\n",
+        )
+        val described = inbox.read(script.client, MailReader.Ask(0, Fixtures.LONDON, wanted = { it.key == "gmail:400" }, listed = setOf("gmail:400"))).single { it.key == "gmail:400" }
+        assertEquals(true, described.automated)
+        assertTrue("This booking is closed." in assertNotNull(described.text))
+        assertEquals("d8 UID FETCH 6 (UID BODY.PEEK[1]<0.200000>)", script.commands.last())
     }
 
     @Test

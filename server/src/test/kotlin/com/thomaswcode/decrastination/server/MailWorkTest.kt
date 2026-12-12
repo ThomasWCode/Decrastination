@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.needs.NeedsPrompts
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
+import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.DeviceToken
@@ -205,6 +206,70 @@ class MailWorkTest {
         graph.mail.readGmail()
         assertEquals(listOf("gmail:2"), mail.textsAskedOf)
         assertTrue("## 2" !in assertNotNull(poll(pc)).prompt)
+    }
+
+    @Test
+    fun `a reading's answer is held against what the mail's shown since it was asked`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        mail.threads = (1..6).map { thread("$it") }
+        graph.mail.readGmail()
+        val job = assertNotNull(poll(pc))
+        // Before its answer comes: one's replied to, one's archived, one has a newer message, one's made a task, and one's starred.
+        mail.threads = listOf(thread("1", version = "m2", mine = true), thread("2", inbox = false), thread("3", version = "m2"), thread("4"), thread("5"), thread("6").copy(starred = true))
+        graph.mail.readGmail()
+        graph.stores.tasks.update { it.copy(tasks = listOf(TaskItem(id = "gmail:4", source = Source.Gmail, sourceId = "4", title = "A made-up email", dueAt = null, kind = Kind.Admin, firstSeenAt = 1, lastSeenAt = 1))) }
+        val all = (1..6).joinToString(",", """{"conversations":[""", "]}") { """{"n":$it,"waiting":true,"what":"Confirm you can come","by":"","quote":"Can you make it?"}""" }
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, all)))
+        assertEquals(listOf("gmail:5"), needs.needs.map { it.key })
+        assertEquals(setOf("gmail:5"), needs.judged.keys)
+        // The newer message is asked of afresh by the next read, and nothing else is.
+        graph.mail.readGmail()
+        val next = assertNotNull(poll(pc))
+        assertTrue("## 1" in next.prompt && "## 2" !in next.prompt)
+    }
+
+    @Test
+    fun `an answer that comes before any read since a restart is taken as asked, but for a task`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        mail.threads = listOf(thread("1"), thread("2"))
+        graph.mail.readGmail()
+        val job = assertNotNull(poll(pc))
+        graph.stopForATest()
+        made = graph()
+        graph.stores.tasks.update { it.copy(tasks = listOf(TaskItem(id = "gmail:2", source = Source.Gmail, sourceId = "2", title = "A made-up email", dueAt = null, kind = Kind.Admin, firstSeenAt = 1, lastSeenAt = 1))) }
+        val both = (1..2).joinToString(",", """{"conversations":[""", "]}") { """{"n":$it,"waiting":true,"what":"Confirm you can come","by":"","quote":"Can you make it?"}""" }
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, both)))
+        assertEquals(listOf("gmail:1"), needs.needs.map { it.key })
+    }
+
+    @Test
+    fun `long conversations go a few a job, each job short enough for a call to hold whole`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        mail.threads = (1..8).map { thread("$it").copy(text = "word ".repeat(2_400) + "Its last words, $it.") }
+        graph.mail.readGmail()
+        val prompts = mutableListOf<String>()
+        while (true) {
+            val job = poll(pc) ?: break
+            prompts += job.prompt
+            assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"conversations":[]}""")))
+        }
+        // Three jobs, in no order the queue promises: every conversation in one of them, whole.
+        assertEquals(listOf(3, 3, 2), prompts.map { prompt -> (1..8).count { "Its last words, $it." in prompt } }.sortedDescending())
+        assertEquals(8, (1..8).count { n -> prompts.count { "Its last words, $n." in it } == 1 })
+        // Short ones: eight a job at most.
+        mail.threads = (11..19).map { thread("$it") }
+        graph.mail.readGmail()
+        val short = mutableListOf<String>()
+        while (true) {
+            val job = poll(pc) ?: break
+            short += job.prompt
+            assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"conversations":[]}""")))
+        }
+        assertEquals(listOf(8, 1), short.map { Regex("(?m)^## ").findAll(it).count() }.sortedDescending())
+        assertTrue(prompts.all { it.length <= Pricing.MAX_INPUT_CHARS })
     }
 
     @Test

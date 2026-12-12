@@ -23,13 +23,17 @@ import kotlinx.coroutines.withContext
  * and the text of those that may be waiting. A port, so what's made of a read is tested without a server.
  */
 interface MailReader {
-    /** What a read is asked: how far back it reaches, which conversations are worth their text, and how many of those at most. */
-    class Ask(val since: Long, val zone: ZoneId, val wanted: (MailThread) -> Boolean, val max: Int = MAX_TEXTS)
+    /**
+     * What a read is asked: how far back it reaches, which conversations are worth their text, how many of those at most, and
+     * those [listed] as waiting on you already, by their keys.
+     */
+    class Ask(val since: Long, val zone: ZoneId, val wanted: (MailThread) -> Boolean, val max: Int = MAX_TEXTS, val listed: Set<String> = emptySet())
 
     /**
      * Every conversation with a message since [Ask.since], or throws: a failure must never look like fewer conversations, as one
      * not listed is taken as gone from the mail. Those [Ask.wanted], the newest first up to [Ask.max], come with who they're from
-     * and whether that's a machine ([MailThread.automated]), and, where it isn't, their text; the rest as their flags alone.
+     * and whether that's a machine ([MailThread.automated]), and, where it isn't or the conversation's [Ask.listed], their text; the
+     * rest as their flags alone.
      */
     suspend fun read(ask: Ask): List<MailThread>
 
@@ -104,21 +108,24 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         return threads.map { thread ->
             if (thread.key !in wanted || System.nanoTime() - started > TEXTS_FOR_NS) return@map thread
             val all = byThread.getValue(thread.key.substringAfter(':')).sortedWith(NEWEST)
-            described(imap, thread, all.map { it.uid }, ask.zone) ?: thread
+            described(imap, thread, all.map { it.uid }, ask) ?: thread
         }
     }
 
     /**
      * [thread] with who its newest message is from and whether a machine sent it, and, where none did, its text from its newest
      * messages ([uids], oldest first); null where its newest message has gone since it was listed, so it's read again next time.
+     * A machine's message in a conversation listed already ([MailReader.Ask.listed]) is read too: what a person asked in it may
+     * still stand, or the machine's word may have settled it, and only a reading can tell.
      */
-    private fun described(imap: ImapClient, thread: MailThread, uids: List<Long>, zone: ZoneId): MailThread? {
+    private fun described(imap: ImapClient, thread: MailThread, uids: List<Long>, ask: MailReader.Ask): MailThread? {
         val head = imap.uidFetch(listOf(uids.last()), "${StarredConversations.ENVELOPE} BODY.PEEK[HEADER.FIELDS ($BULK_HEADERS)]").firstOrNull() ?: return null
         val newest = GmailThreads.message(head) ?: return null
         val headers = (head.entries.firstOrNull { it.key.startsWith("BODY[") }?.value as? ImapValue.Str)?.text.orEmpty()
         val known = thread.copy(who = newest.fromName ?: newest.fromAddress ?: "Someone", address = newest.fromAddress, subject = newest.subject.ifBlank { "(no subject)" })
-        if (EmailRules.automated(newest.fromAddress, bulk(headers))) return known.copy(automated = true)
-        return known.copy(automated = false, text = text(imap, uids, zone))
+        val automated = EmailRules.automated(newest.fromAddress, bulk(headers))
+        if (automated && thread.key !in ask.listed) return known.copy(automated = true)
+        return known.copy(automated = automated, text = text(imap, uids, ask.zone))
     }
 
     override suspend fun conversation(threadId: String, zone: ZoneId): String? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap ->

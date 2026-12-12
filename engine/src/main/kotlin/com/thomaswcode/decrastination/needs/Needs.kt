@@ -68,7 +68,8 @@ class Needs(
     /**
      * A read of [place] found [threads], every conversation it reaches: what's open is settled by them ([NeedRules.settled]), a
      * machine's mail is judged here, as nobody's waiting on a reply to one, and the conversations still to be read by Claude
-     * are given back, those whose text the read fetched. Nothing's written where nothing changed, but the read's time once an hour.
+     * are given back, those whose text the read fetched. A machine's message in a conversation that's listed is one of those: it
+     * may have settled what was asked, or changed nothing. Nothing's written where nothing changed, but the read's time once an hour.
      */
     suspend fun observed(place: Place, threads: List<MailThread>, taskKeys: Set<String>): List<MailThread> {
         val now = clock.now()
@@ -77,9 +78,10 @@ class Needs(
             toJudge.clear()
             val settled = NeedRules.settled(state.needs, place, threads, taskKeys, now)
             var judged = keptJudged(state.judged, place, threads)
+            val listed = settled.filter { it.open }.mapTo(HashSet()) { it.key }
             for (thread in threads) {
                 if (!NeedRules.candidate(thread, judged, taskKeys)) continue
-                if (thread.automated == true) judged = judged + (thread.key to thread.version) else if (thread.text != null) toJudge += thread
+                if (thread.automated == true && thread.key !in listed) judged = judged + (thread.key to thread.version) else if (thread.text != null) toJudge += thread
             }
             val read = state.read(place)
             if (settled == state.needs && judged == state.judged && read.note == null && (read.readAt ?: 0) > now - READ_AT_EVERY_MS) return@update state

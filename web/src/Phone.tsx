@@ -4,7 +4,10 @@ import { Asking } from "./AskFirst";
 import { ago, useLive } from "./live";
 import type { PairingCode } from "./types";
 
-/** Pairing a phone or the PC's worker: a code to type in, good for five minutes; and what's paired, each able to be revoked. */
+/**
+ * Pairing a phone or the PC's worker: a code to type in, good for five minutes; and what's paired, each able to be revoked.
+ * Only the newest code works, whichever it's for, so showing one takes the other off the page.
+ */
 export function PhonePage() {
   const load = useCallback(() => api.devices(), []);
   const { value: devices, failed } = useLive(load);
@@ -16,14 +19,20 @@ export function PhonePage() {
     setProblem(null);
     api
       .pair()
-      .then(setCode)
+      .then((made) => {
+        setCode(made);
+        setPcCode(null);
+      })
       .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."));
   };
   const pairPc = () => {
     setProblem(null);
     api
       .pair("worker")
-      .then(setPcCode)
+      .then((made) => {
+        setPcCode(made);
+        setCode(null);
+      })
       .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."));
   };
   const revoke = (id: string) => {

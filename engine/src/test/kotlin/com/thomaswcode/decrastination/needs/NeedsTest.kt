@@ -70,6 +70,36 @@ class NeedsTest {
         // An answer for messages it wasn't asked of is dropped.
         needs.judged(listOf(thread("5")), listOf(waiting("5", "m9")))
         assertEquals(1, store.value.needs.size)
+        assertFalse("gmail:5" in store.value.judged)
+    }
+
+    @Test
+    fun `a machine's message in a conversation that's listed is a reading's to judge, never judged by who sent it`() = runBlocking {
+        made()
+        val after = listOf(thread(version = "m2", automated = true, text = "Them: can you make it?\n\nA machine: this booking is closed."))
+        assertEquals(after, needs.observed(Place.Gmail, after, emptySet()))
+        assertEquals("m1", store.value.judged["gmail:1"])
+        assertTrue(store.value.needs.single().open)
+        // With no text fetched it waits for a read that fetches it, still listed.
+        assertTrue(needs.observed(Place.Gmail, listOf(after.single().copy(text = null)), emptySet()).isEmpty())
+        assertEquals("m1", store.value.judged["gmail:1"])
+        // The reading says the machine's word settled it.
+        needs.judged(after, listOf(Judged("gmail:1", "m2", waiting = false)))
+        assertEquals(Need.Closed.Settled, store.value.needs.single().closed)
+        // Closed, a machine's next message is judged here as any other's.
+        val later = listOf(thread(version = "m3", automated = true, text = null))
+        assertTrue(needs.observed(Place.Gmail, later, emptySet()).isEmpty())
+        assertEquals("m3", store.value.judged["gmail:1"])
+    }
+
+    @Test
+    fun `a reading given up leaves what's listed, and its conversation isn't asked of again as it is`() = runBlocking {
+        made()
+        val again = listOf(thread(version = "m2"))
+        assertEquals(again, needs.observed(Place.Gmail, again, emptySet()))
+        needs.unjudged(again)
+        assertTrue(store.value.needs.single().open)
+        assertTrue(needs.observed(Place.Gmail, again, emptySet()).isEmpty())
     }
 
     @Test
@@ -142,9 +172,13 @@ class NeedsTest {
         assertFalse(needs.askDraft("gmail:1"))
         needs.draftFailed("gmail:1", "late")
         assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
-        // None for one that's closed, or that isn't there.
-        needs.dismiss("gmail:1")
-        assertFalse(needs.askDraft("gmail:1"))
+        // None for one that's closed, or that isn't there; and words for a draft never asked for aren't kept.
+        made("2")
+        needs.drafted("gmail:2", "Words nobody asked for.")
+        assertNull(store.value.needs.single { it.key == "gmail:2" }.draft)
+        needs.dismiss("gmail:2")
+        assertFalse(needs.askDraft("gmail:2"))
+        assertNull(store.value.needs.single { it.key == "gmail:2" }.draft)
         assertFalse(needs.askDraft("gmail:none"))
         assertEquals(2, drafts.size)
     }
