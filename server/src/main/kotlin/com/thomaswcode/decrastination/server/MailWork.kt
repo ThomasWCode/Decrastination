@@ -115,7 +115,7 @@ class MailWork(
         }
         lastRead = threads.associate { it.key to it.copy(text = null) }
         // Those in a job already came with no text (they weren't wanted), so they aren't among these.
-        batches(needs.observed(Place.Gmail, threads, taskKeys), now, zone).forEach { batch ->
+        batches(needs.observed(Place.Gmail, threads, taskKeys, since = now), now, zone).forEach { batch ->
             val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt) }
             queue.add(
                 TRIAGE,
@@ -218,7 +218,7 @@ class MailWork(
             reader.conversation(key.substringAfter(':'), zone)
         } catch (there: DraftThere) {
             // Nothing's written for it: a second draft would hide the one that's there.
-            return needs.draftFailed(key, DRAFT_THERE)
+            return needs.draftFailed(key, NeedRules.DRAFT_THERE)
         } catch (failed: IOException) {
             null
         } catch (unavailable: SourceUnavailable) {
@@ -371,7 +371,7 @@ class MailWork(
                     needs.drafted(key, body)
                 } catch (there: DraftThere) {
                     // One came while this was written: it stays the only one.
-                    needs.draftFailed(key, DRAFT_THERE)
+                    needs.draftFailed(key, NeedRules.DRAFT_THERE)
                 } catch (failed: IOException) {
                     Log.w(Log.TAG, "A draft couldn't be put into Gmail: ${failed::class.simpleName}")
                     needs.draftFailed(key, "Gmail didn't take it")
@@ -422,9 +422,6 @@ class MailWork(
         private const val THREADS = "threads"
         private const val KEY = "key"
         private const val ASKED = "asked"
-
-        /** Why no draft's made for a conversation that holds one already (D-179), as an item says it: after "The draft wasn't made: ". */
-        const val DRAFT_THERE = "there's a draft in this conversation already, and Gmail shows only one: send or delete it, then try again"
 
         /** How a draft's job overtaken before it ran is said to have gone. */
         private const val OVERTAKEN = "overtaken"

@@ -85,6 +85,29 @@ class NeedRulesTest {
     }
 
     @Test
+    fun `what's said of a draft goes once the mail no longer holds one, by a read begun after it was said`() {
+        val saved = need().copy(draft = NeedDraft(NeedDraft.State.Saved, now - 60_000, "Yes, I can come."))
+        val refused = need("2").copy(draft = NeedDraft(NeedDraft.State.Failed, now - 60_000, why = NeedRules.DRAFT_THERE))
+        fun after(needs: List<Need>, threads: List<MailThread>, since: Long = now, place: Place = Place.Gmail) = NeedRules.draftsGone(needs, place, threads, since).map { it.draft }
+        // Gone from the mail: the saved one's line and the refusal's go, and each can be asked for again.
+        assertEquals(listOf(null, null), after(listOf(saved, refused), listOf(thread().copy(draft = false), thread("2").copy(draft = false))))
+        // Still there, not said by the read, or the conversation not among those read: as it was.
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = true))))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread())))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread("2").copy(draft = false))))
+        // A read begun before it was said can't have seen it.
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = false)), since = now - 60_000))
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = false)), since = now - 120_000))
+        // One being written, one that failed some other way, a closed item's, another place's: none is the mail's to take off.
+        val asked = need().copy(draft = NeedDraft(NeedDraft.State.Asked, now - 60_000))
+        val failed = need().copy(draft = NeedDraft(NeedDraft.State.Failed, now - 60_000, why = "Gmail didn't take it"))
+        val closed = saved.copy(closed = Need.Closed.Dismissed, closedAt = now - 30_000)
+        listOf(asked, failed, closed).forEach { assertEquals(listOf(it.draft), after(listOf(it), listOf(thread().copy(draft = false)))) }
+        assertEquals(listOf(saved.draft), after(listOf(saved), listOf(thread().copy(draft = false)), place = Place.School))
+        assertEquals(listOf(null), after(listOf(need()), listOf(thread().copy(draft = false))))
+    }
+
+    @Test
     fun `closed ones go after a month, and the list is those with a day first, then the newest`() {
         val old = need("1").copy(closed = Need.Closed.Replied, closedAt = now - NeedRules.KEEP_CLOSED_MS - 1)
         val recent = need("2").copy(closed = Need.Closed.Replied, closedAt = now - NeedRules.KEEP_CLOSED_MS + 1)

@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 /**
  * A mailbox read for what's waiting on you (docs/spec/needs.md, D-178): every conversation with a message in the last weeks,
- * and the text of those that may be waiting. A port, so what's made of a read is tested without a server.
+ * whether it holds a draft, and the text of those that may be waiting. A port, so what's made of a read is tested without a server.
  */
 interface MailReader {
     /**
@@ -100,11 +100,12 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         val messages = uids.chunked(FETCH_BATCH).flatMap { imap.uidFetch(it, LIGHT) }.mapNotNull(::light)
         if (messages.size < uids.size) throw IOException("Gmail listed ${uids.size} messages but described ${messages.size}")
         val byThread = messages.filterNot { it.draft }.groupBy { it.threadId }
+        val drafted = messages.filter { it.draft }.mapTo(HashSet()) { it.threadId }
         val threads = byThread.map { (threadId, all) ->
             val newest = all.maxWith(NEWEST)
             MailThread(
                 key = NeedRules.key(Place.Gmail, threadId), place = Place.Gmail, version = newest.messageId, who = "", address = null, subject = "",
-                receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred },
+                receivedAt = newest.receivedAt, newestMine = newest.sent, inInbox = all.any { it.inbox }, starred = all.any { it.starred }, draft = threadId in drafted,
             )
         }
         val wanted = threads.filter(ask.wanted).sortedByDescending { it.receivedAt }.take(ask.max).associateBy { it.key }

@@ -157,6 +157,23 @@ class NeedsTest {
     }
 
     @Test
+    fun `a saved draft the mail no longer holds comes off its item, by a read begun after it was saved`() = runBlocking {
+        made()
+        assertTrue(needs.askDraft("gmail:1"))
+        needs.drafted("gmail:1", "Yes, I can come.")
+        // A read begun before it was saved can't tell it's gone; one that finds it there leaves it.
+        needs.observed(Place.Gmail, listOf(thread(text = null).copy(draft = false)), emptySet(), since = clock.time)
+        assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
+        needs.observed(Place.Gmail, listOf(thread(text = null).copy(draft = true)), emptySet(), since = clock.time + 1)
+        assertEquals(NeedDraft.State.Saved, store.value.needs.single().draft?.state)
+        // Begun after, and none in the conversation: off, and it can be asked for again.
+        needs.observed(Place.Gmail, listOf(thread(text = null).copy(draft = false)), emptySet(), since = clock.time + 1)
+        assertEquals(null, store.value.needs.single().draft)
+        assertTrue(store.value.needs.single().open)
+        assertTrue(needs.askDraft("gmail:1"))
+    }
+
+    @Test
     fun `a draft is asked for once, saved with its words, or failed and asked again`() = runBlocking {
         made()
         assertTrue(needs.askDraft("gmail:1"))

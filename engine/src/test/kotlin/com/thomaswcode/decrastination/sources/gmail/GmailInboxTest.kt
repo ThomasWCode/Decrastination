@@ -69,18 +69,18 @@ class GmailInboxTest {
         d4 OK Success
     """.trimIndent()
 
-    private fun thread(id: String, version: String, at: String, mine: Boolean = false, inbox: Boolean = true, starred: Boolean = false) =
-        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred)
+    private fun thread(id: String, version: String, at: String, mine: Boolean = false, inbox: Boolean = true, starred: Boolean = false, draft: Boolean = false) =
+        MailThread("gmail:$id", Place.Gmail, version, "", null, "", Fixtures.at(at), mine, inbox, starred, draft = draft)
 
     @Test
-    fun `every conversation is placed by its flags alone, a draft no message of it, and nothing more is fetched unasked`() {
+    fun `every conversation is placed by its flags alone, a draft no message of it but said to be there, and nothing more is fetched unasked`() {
         val script = Script(listing + "\n")
         val threads = inbox.read(script.client, MailReader.Ask(now - 21 * 24 * 3_600_000L, Fixtures.LONDON, wanted = { false }))
         assertEquals(
             listOf(
                 thread("100", "102", "2026-12-10T10:00", mine = true),
                 thread("200", "201", "2026-12-08T09:00", starred = true),
-                thread("300", "301", "2026-12-07T09:00", inbox = false),
+                thread("300", "301", "2026-12-07T09:00", inbox = false, draft = true),
                 thread("400", "401", "2026-12-11T08:00"),
             ),
             threads,
