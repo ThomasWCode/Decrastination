@@ -464,8 +464,9 @@ class ServerGraph(
     suspend fun polled(worker: String, busy: Boolean): WorkJob? {
         if (mode != COMMANDS) return null
         mail.presence()
-        // Nothing for it while Claude's off or the box asleep (D-189): its jobs are Claude's too.
-        return if (busy || switches.asleep || !stores.settings.value.aiEnabled) null else mail.forPc(worker)
+        // Nothing for it while Claude's off or the box asleep (D-189): its jobs are Claude's too. Under the switches' lock, so a job
+        // isn't given as a switch turns Claude off, after it asked what's running and before Claude's off.
+        return switching.withLock { if (busy || switches.asleep || !stores.settings.value.aiEnabled) null else mail.forPc(worker) }
     }
 
     /** The job each PC's worker is to stop at its next poll, cut off as Claude was switched off (D-189). */
