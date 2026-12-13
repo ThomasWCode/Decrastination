@@ -602,7 +602,7 @@ class ChatTest {
     }
 
     @Test
-    fun `a reply to the message just before it isn't quoted, and the app's words in his name are said as such`() {
+    fun `a reply to the message just before it isn't quoted where that stands alone, and the app's words in his name are said as such`() {
         val asked = listOf(
             ChatMessage("ci", Speaker.Felix, "How was the week, 1 to 5?", now - 60_000L, kind = MessageKind.CheckIn, byApp = true),
             ChatMessage("y", Speaker.You, "what's the review for?", now, replyTo = "ci"),
@@ -618,7 +618,16 @@ class ChatTest {
         )
         val turns = ChatPrompts.turns(later, "", emptyMap(), LONDON)
         assertEquals("Just the worksheet.\n\n(the app wrote this for you) Today: 1 thing, 30 min", turns[1].second)
-        assertFalse("Replying to" in turns.last().second)
+        // Two of his in a row are one turn: a reply to the second is quoted, so which was meant is told.
+        assertTrue(turns.last().second.endsWith("(Replying to your message: “Today: 1 thing, 30 min”)\nok"), turns.last().second)
+        val pair = listOf(
+            ChatMessage("q", Speaker.You, "the form?", now - 120_000L, answeredAt = now - 100_000L),
+            ChatMessage("a", Speaker.Felix, "It's in Files now.", now - 100_000L),
+            ChatMessage("b", Speaker.Felix, "The PC found the trip email: just links, no files.", now - 90_000L),
+            ChatMessage("y3", Speaker.You, "what's this about?", now, replyTo = "b"),
+        )
+        val answer = ChatPrompts.turns(pair, "", emptyMap(), LONDON).last().second
+        assertTrue(answer.endsWith("(Replying to your message: “The PC found the trip email: just links, no files.”)\nwhat's this about?"), answer)
     }
 
     @Test

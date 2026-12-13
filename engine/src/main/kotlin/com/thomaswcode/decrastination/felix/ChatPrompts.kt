@@ -446,12 +446,15 @@ object ChatPrompts {
             .take(minOf(MAX_PICTURES, budget / 4 / Pricing.PICTURE_CHARS))
         val shown = pictures.withIndex().associate { (i, hash) -> hash to i + 1 }
         val textBudget = budget - pictures.size * Pricing.PICTURE_CHARS
-        // What a message of yours replies to, where it isn't the message before it: quoted, from the
-        // whole chat, as the window may not hold it, nor the window the archive's [quoted].
+        // What a message of yours replies to, but the message before it where that stands alone in its turn: quoted, from the
+        // whole chat, as the window may not hold it, nor the window the archive's [quoted]. Two of his in a row go as one turn,
+        // so a reply to the second is quoted too, or which was meant can't be told.
         val byId = quoted.associateBy { it.id } + messages.associateBy { it.id }
         fun quote(m: ChatMessage): String {
-            val before = last.getOrNull(last.indexOfFirst { it.id == m.id } - 1)
-            val to = m.replyTo?.takeIf { m.from == Speaker.You && it != before?.id }?.let(byId::get)?.takeIf { it.says } ?: return ""
+            val at = last.indexOfFirst { it.id == m.id }
+            val before = last.getOrNull(at - 1)
+            val alone = before != null && last.getOrNull(at - 2)?.from != before.from
+            val to = m.replyTo?.takeIf { m.from == Speaker.You && !(it == before?.id && alone) }?.let(byId::get)?.takeIf { it.says } ?: return ""
             val said = to.said.trim().take(MAX_QUOTE)
             return if (to.from == Speaker.Felix) "(Replying to your message: “$said”)\n" else "(Replying to their own earlier message: “$said”)\n"
         }
