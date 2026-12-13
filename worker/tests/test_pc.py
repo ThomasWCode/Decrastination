@@ -234,6 +234,24 @@ class RunTest(unittest.TestCase):
         self.assertEqual([], asked["keys"])
 
 
+class FetchTest(unittest.TestCase):
+    def test_a_fetch_that_fails_leaves_what_was_beside_it(self):
+        import worker
+
+        folder = tempfile.TemporaryDirectory()
+        try:
+            target = Path(folder.name) / "report.csv"
+            sibling = Path(folder.name) / "report.csv.part"
+            sibling.write_text("someone else's", encoding="utf-8")
+            server = worker.Server("http://127.0.0.1:9", "t")
+            with self.assertRaises(worker.Unreachable):
+                server.fetch("job-1", "0a1b2c3d4e5f6a7b8c9d", target)
+            self.assertEqual("someone else's", sibling.read_text(encoding="utf-8"))
+            self.assertEqual(["report.csv.part"], sorted(p.name for p in Path(folder.name).iterdir()))
+        finally:
+            folder.cleanup()
+
+
 class ToolsTest(unittest.TestCase):
     def test_its_tools_are_listed(self):
         self.assertEqual({"approve", "upload_file", "fetch_file"}, {t["name"] for t in pc_tools.TOOLS})

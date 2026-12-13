@@ -217,12 +217,15 @@ class Server:
                 raise Unreachable(type(failed).__name__) from None
 
     def fetch(self, job_id: str, file_id: str, path: Path) -> int:
-        """File [file_id] in Files saved at [path] for job [job_id] (D-191), through a part file, so a fetch cut short leaves nothing half there: its size."""
+        """File [file_id] in Files saved at [path] for job [job_id] (D-191), through a part file of its own beside it (never a file that's
+        there already), so a fetch cut short leaves nothing half there: its size."""
         request = urllib.request.Request(f"{self.url}/api/worker/files/{file_id}?job={urllib.parse.quote(job_id)}")
         request.add_header("Authorization", "Bearer " + str(self.token))
-        part = path.with_name(path.name + ".part")
+        handle, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".part", dir=path.parent)
+        part = Path(name)
         try:
-            with urllib.request.urlopen(request, timeout=600) as answer, part.open("wb") as out:
+            with urllib.request.urlopen(request, timeout=600) as answer, os.fdopen(handle, "wb") as out:
+                handle = -1
                 shutil.copyfileobj(answer, out)
             os.replace(part, path)
             return path.stat().st_size
@@ -232,6 +235,8 @@ class Server:
         except (urllib.error.URLError, OSError) as failed:
             raise Unreachable(type(failed).__name__) from None
         finally:
+            if handle != -1:
+                os.close(handle)
             part.unlink(missing_ok=True)
 
     def answer(self, job_id: str, ok: bool, answer: str, seconds: int, why: str) -> bool:
