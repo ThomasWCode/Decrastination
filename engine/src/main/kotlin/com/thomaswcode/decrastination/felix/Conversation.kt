@@ -1087,6 +1087,8 @@ class Conversation(
                     *calendar.map { Act("Read: the calendar for " + ChatPrompts.calendarWhat(it, shownAt, clock.zone()) + ".") }.toTypedArray(),
                     // What he looked at in your mail and messages (D-182).
                     *looked.keys.mapNotNull(LookUp::of).map { Act(it.said) }.distinct().toTypedArray(),
+                    // The attachments those looks put in Files (D-191), named: none where an email had none, or they couldn't be had.
+                    Act("Put in Files: " + put.joinToString("; ") { "“${it.name}”" } + ".").takeIf { put.isNotEmpty() },
                     Act(Act.NOT_BROUGHT + "he asked for more than one message brings (four rounds, three texts, two spans of the calendar, six looks in your mail and messages): ask again to go on.", problem = true).takeIf { unserved },
                 ),
             )

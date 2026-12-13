@@ -113,8 +113,20 @@ class PcFilesTest {
         felix.settle()
         assertTrue("attach:1789" in felix.reach.looked)
         assertEquals(listOf(form), last().files)
+        assertEquals(listOf("Looked for an email's attachments.", "Put in Files: “trip-form.pdf”."), last().acts.map { it.line })
         felix.server.takeRequest()
         assertTrue(form.id in felix.server.takeRequest().body.readUtf8())
+    }
+
+    @Test
+    fun `an email with no attachments is said as looked at, never as put in Files`() = runBlocking {
+        felix.reach.puts["1790"] = Put(ReachText.attachments("1790", emptyList(), emptyList()), emptyList())
+        felix.answers(felix.chatAnswer("looking", details = """["attach:1790"]"""))
+        felix.answers(felix.chatAnswer("that one's got no attachments"))
+        assertTrue(felix.conversation.ask("put that email's attachments in files"))
+        felix.settle()
+        assertEquals(listOf("Looked for an email's attachments."), last().acts.map { it.line })
+        assertTrue(last().files.isEmpty())
     }
 
     @Test

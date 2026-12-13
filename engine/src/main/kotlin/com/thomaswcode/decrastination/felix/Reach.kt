@@ -53,13 +53,13 @@ sealed interface LookUp {
     /** A file on the box, read (D-191): its words, or a PDF or picture sent with his next round. */
     data class File(val id: String) : LookUp {
         override val word get() = "$FILE:$id"
-        override val said get() = "Read a file in Files."
+        override val said get() = "Looked at a file in Files."
     }
 
     /** A Gmail conversation's attachments put in Files (D-191), by the conversation's id. */
     data class Attachments(val threadId: String) : LookUp {
         override val word get() = "$ATTACH:$threadId"
-        override val said get() = "Put an email's attachments in Files."
+        override val said get() = "Looked for an email's attachments."
     }
 
     companion object {
