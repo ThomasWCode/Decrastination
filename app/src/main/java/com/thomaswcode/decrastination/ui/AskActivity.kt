@@ -1613,12 +1613,16 @@ private fun InputBar(
     attached: @Composable () -> Unit = {},
     onSend: () -> Unit,
 ) {
-    // Your words by voice (UI-07): put in the box after what's there, not sent, so they're read first.
+    // Your words by voice (UI-07): put in the box after what's there, not sent, so they're read first. DictationApp's
+    // when it's installed (D-192), its words cleaned up as it cleans its own; Android's speech screen otherwise. Both
+    // give the words as RecognizerIntent.EXTRA_RESULTS.
     val context = LocalContext.current
     val speech = remember {
-        Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
+        Intent("com.thomaswcode.dictationapp.action.DICTATE").setPackage("com.thomaswcode.dictationapp")
+            .takeIf { it.resolveActivity(context.packageManager) != null }
+            ?: Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
     }
     val keyboardOpen = WindowInsets.isImeVisible
     val canSpeak = remember { speech.resolveActivity(context.packageManager) != null }
