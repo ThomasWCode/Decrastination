@@ -465,6 +465,63 @@ export interface ChatRow {
   said?: string | null;
   /** Yours, its photos (6.8.0). */
   photos?: ChatPhotoView[];
+  /** Its files on the box (D-191): yours sent with it, his from your PC or an email. */
+  files?: ChatFileView[];
+  /** What a job on your PC asks of you (D-190). */
+  ask?: ChatAskView | null;
+  /** What a job on your PC did (D-190), a line a step, folded with the rest. */
+  steps?: string[];
+}
+
+/** A file on the box in the chat (D-191): its name and size, and where it's downloaded from, none once it's gone from Files. */
+export interface ChatFileView {
+  id: string;
+  name: string;
+  size: string;
+  url?: string | null;
+}
+
+/**
+ * What a job on your PC asks (D-190): [what] in full, a command or a path; [keys] where it would read your keys; Allow and Deny to
+ * send while it's [waiting], till [until]; and how it was answered ([state]) after.
+ */
+export interface ChatAskView {
+  heading: string;
+  what: string;
+  keys: boolean;
+  waiting: boolean;
+  state?: string | null;
+  allow?: Action | null;
+  deny?: Action | null;
+  until: number;
+}
+
+/** A file as Files names it (D-191), its size in bytes: what a message sends of one put there ahead of it. */
+export interface ChatFile {
+  id: string;
+  name: string;
+  size: number;
+  type: string;
+}
+
+/** One file in Files (D-191): its size said and in bytes, where it came from, when it came and when it goes, and where it's downloaded from. */
+export interface FileRow {
+  id: string;
+  name: string;
+  size: string;
+  bytes: number;
+  type: string;
+  from: string;
+  came: string;
+  goes: string;
+  url: string;
+}
+
+/** Files on the box (D-191), the newest first, with how much is kept of what's allowed and what's to know of them. */
+export interface FilesView {
+  files: FileRow[];
+  used: string;
+  about: string;
 }
 
 export interface ChangeRow {

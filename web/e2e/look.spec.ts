@@ -37,5 +37,8 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByRole("button", { name: "Show a code" }).click();
     await page.getByTestId("pairing-code").waitFor();
     await page.screenshot({ path: `${folder}/phone-${scheme}.png` });
+    await page.goto("/files");
+    await page.getByRole("heading", { name: "Files" }).waitFor();
+    await page.screenshot({ path: `${folder}/files-${scheme}.png` });
   });
 }

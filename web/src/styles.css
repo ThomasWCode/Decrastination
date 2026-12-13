@@ -287,6 +287,7 @@ button {
 
 .work-page h1,
 .phone-page h1,
+.files-page h1,
 .settings-page h1,
 .stats-page h1,
 .week-page h1 {
@@ -536,6 +537,71 @@ button {
 .devices button {
   grid-column: 2;
   grid-row: 1 / span 2;
+}
+
+/* Files (D-191): what's kept on the box, the newest first, each to download or delete. */
+.files-page {
+  padding: 24px;
+  display: grid;
+  grid-template-columns: minmax(0, 760px);
+  gap: 12px;
+  align-content: start;
+  justify-items: start;
+}
+
+.files-page .used {
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.files-page .problem {
+  padding: 0;
+  color: var(--error);
+}
+
+.files {
+  width: 100%;
+}
+
+.files li {
+  display: grid;
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.files .title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.files .line,
+.files .going {
+  color: var(--quiet);
+  font-size: 13px;
+}
+
+.files .doing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 4px;
+}
+
+.files .doing .button {
+  padding: 6px 14px;
+}
+
+.files .then-delete {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+
+.files .doing .asking {
+  flex-basis: 100%;
 }
 
 @media (max-width: 860px) {
@@ -1311,6 +1377,97 @@ section.waiting h2 {
 .photo-button.disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+/* A message's files (D-191): a small card each under its words, its Download while Files keeps it, greyed once it's gone. */
+.chat-files {
+  display: grid;
+  gap: 4px;
+  margin: 6px 0 2px;
+}
+
+.chat-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.chat-file .name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.chat-file .size {
+  color: var(--quiet);
+}
+
+.chat-file a {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.chat-file.gone .name {
+  font-weight: 400;
+  color: var(--quiet);
+}
+
+/* The files waiting to go with a message, a chip each with its ✕, and whether it's still uploading. */
+.chosen-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chosen-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 4px 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.chosen-file .name {
+  overflow-wrap: anywhere;
+}
+
+.chosen-file .uploading {
+  color: var(--quiet);
+}
+
+/* What a job on your PC asks (D-190): the command or path in full, wrapped, never cut. */
+.pc-ask .what {
+  margin: 2px 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--band);
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* What a job on your PC did, a step a line. */
+.chat-steps {
+  display: grid;
+  gap: 2px;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 12px;
+  color: var(--quiet);
+}
+
+.chat-steps li {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .bubble .words {

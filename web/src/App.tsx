@@ -3,6 +3,7 @@ import { ASLEEP, api } from "./api";
 import { BackupPage } from "./Backup";
 import { stopTelling } from "./BrowserPush";
 import { ChatPage } from "./Chat";
+import { FilesPage } from "./Files";
 import { useLive } from "./live";
 import { PhonePage } from "./Phone";
 import { SettingsPageView } from "./Settings";
@@ -47,6 +48,7 @@ export function Link({ to, go, current, date, className, children }: { to: strin
 const PAGES = [
   { path: "/", name: "Chat" },
   { path: "/work", name: "Work" },
+  { path: "/files", name: "Files" },
   { path: "/stats", name: "Stats", group: "group-start" },
   { path: "/week", name: "This week" },
   { path: "/reviews", name: "Reviews" },
@@ -162,6 +164,8 @@ export function App() {
       <Bar url={url} go={go} signOut={signOut} stillIn={stillIn} />
       {url.pathname === "/work" ? (
         <WorkPage go={go} />
+      ) : url.pathname === "/files" ? (
+        <FilesPage />
       ) : url.pathname === "/stats" ? (
         <StatsPage />
       ) : url.pathname === "/week" ? (

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
 // What the website changes, against a server in commands mode with a database of its own (playwright.config.ts): the tests share
@@ -733,4 +734,53 @@ test("the switches turn Claude, R2 and the box off and on, and asleep the site i
     // Whatever came of it, the box is left awake for the tests after.
     await page.request.post("/api/switches", { data: { claude: true, asleep: false, r2: true }, headers: { "X-Requested-With": "test" } });
   }
+});
+
+/** [name] put in Files from the page, made up, and its row once it's listed. */
+async function putInFiles(page: Page, name: string, words: string): Promise<Locator> {
+  await page.goto("/files");
+  await expect(page.getByRole("heading", { name: "Files" })).toBeVisible();
+  await page.getByTestId("files-input").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(words) });
+  const row = page.getByTestId("file").filter({ hasText: name });
+  await expect(row).toContainText("from you");
+  return row;
+}
+
+test("a file's put in Files, comes down whole under its own name, and is deleted, asking first", async ({ page }) => {
+  const row = await putInFiles(page, "made-up notes, part 1.txt", "Some made-up notes");
+  await expect(page.getByText(/ used$/)).toBeVisible();
+  const download = page.waitForEvent("download");
+  await row.getByRole("link", { name: "Download made-up notes, part 1.txt" }).click();
+  expect((await download).suggestedFilename()).toBe("made-up notes, part 1.txt");
+  expect(readFileSync(await (await download).path(), "utf-8")).toBe("Some made-up notes");
+  // Downloaded with the box unticked, it stays.
+  await page.reload();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Delete", exact: true }).click();
+  const asking = page.getByRole("alertdialog", { name: "Delete made-up notes, part 1.txt?" });
+  await asking.getByRole("button", { name: "Keep it" }).click();
+  await expect(asking).toBeHidden();
+  await expect(row).toBeVisible();
+  await row.getByRole("button", { name: "Delete", exact: true }).click();
+  await asking.getByRole("button", { name: "Delete" }).click();
+  await expect(row).toHaveCount(0);
+});
+
+test("a file downloaded with Delete after downloading ticked goes once it's all come down", async ({ page }) => {
+  const row = await putInFiles(page, "made-up sheet.txt", "A made-up sheet");
+  await expect(row.getByLabel("Delete after downloading")).not.toBeChecked();
+  await row.getByLabel("Delete after downloading").check();
+  await expect(row.getByRole("link", { name: "Download made-up sheet.txt" })).toHaveAttribute("href", /\?then=delete$/);
+  const download = page.waitForEvent("download");
+  await row.getByRole("link", { name: "Download made-up sheet.txt" }).click();
+  expect(readFileSync(await (await download).path(), "utf-8")).toBe("A made-up sheet");
+  await expect(row).toHaveCount(0);
+});
+
+test("a file Files won't keep says why", async ({ page }) => {
+  await page.route("**/api/files?*", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));
+  await page.goto("/files");
+  await page.getByTestId("files-input").setInputFiles({ name: "made-up big.bin", mimeType: "application/octet-stream", buffer: Buffer.from("made") });
+  await expect(page.getByRole("status")).toHaveText("made-up big.bin: A file is 200 MB at most");
+  await expect(page.getByTestId("file").filter({ hasText: "made-up big.bin" })).toHaveCount(0);
 });

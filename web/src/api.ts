@@ -1,4 +1,4 @@
-import type { Action, Asked, BackupView, ChatView, DeviceLine, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
+import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
 
 /** A request the server answered with a refusal. */
 export class ApiError extends Error {
@@ -48,7 +48,37 @@ export const api = {
   pushKeep: (asked: { endpoint: string; p256dh: string; auth: string; channels: string[] }) => read<undefined>("/api/push/subscription", posting(asked)),
   pushChannels: (endpoint: string) => read<{ channels: string[] }>("/api/push/channels", posting({ endpoint })),
   pushForget: (endpoint: string) => read<undefined>("/api/push/forget", posting({ endpoint })),
+  files: () => read<FilesView>("/api/files"),
+  deleteFile: (id: string) => read<undefined>(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE", headers: CHANGING }),
 };
+
+/** The most a file in Files can be (D-191), and what's said of one past it: the server's own (`FileStore.MAX_FILE`). */
+export const MAX_FILE_BYTES = 200 * 1024 * 1024;
+export const FILE_TOO_BIG = "A file is 200 MB at most";
+
+/**
+ * [file] put in Files as it is (D-191), under its own name and type: what a message names it by, or why it wasn't kept, in words to
+ * show. One past [MAX_FILE_BYTES] isn't sent at all, as the server would only refuse it once it's all been sent.
+ */
+export async function putFile(file: File): Promise<ChatFile | { why: string }> {
+  if (file.size > MAX_FILE_BYTES) return { why: FILE_TOO_BIG };
+  try {
+    const answer = await fetch(`/api/files?name=${encodeURIComponent(file.name)}`, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { ...CHANGING, "Content-Type": file.type || "application/octet-stream" },
+      body: file,
+    });
+    if (answer.status === 503) window.dispatchEvent(new Event(ASLEEP));
+    if (answer.ok) return (await answer.json()) as ChatFile;
+    if (answer.status === 413) return { why: FILE_TOO_BIG };
+    // The server's words where it gave some (`{ error }`), as for a file that wasn't the length it said.
+    const problem = (await answer.json().catch(() => null)) as { error?: string } | null;
+    return { why: problem?.error || UNREACHED };
+  } catch {
+    return { why: UNREACHED };
+  }
+}
 
 /** [jpeg], a photo of homework, read into tasks to check: a call to Claude, so only at your asking. */
 export function readPhoto(jpeg: Blob): Promise<PhotoRead> {

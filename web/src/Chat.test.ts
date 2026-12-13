@@ -20,6 +20,13 @@ describe("the box's message", () => {
     expect(messageOf("hi", "1", null, null, null)).not.toHaveProperty("photos");
   });
 
+  it("carries its files as Files named them, alone or with words, and none where there are none", () => {
+    const file = { id: "0123456789abcdef0123", name: "made-up notes.pdf", size: 1024, type: "application/pdf" };
+    expect(messageOf("", "1", null, null, null, [], [file])).toEqual({ type: "SendMessage", text: "", id: "1", replyTo: null, takeItsSubject: false, files: [file] });
+    expect(messageOf("hi", "1", null, null, null, [{ hash: "1a2b3c4d5e6f7a8b", kept: false }], [file])).toMatchObject({ photos: [{ hash: "1a2b3c4d5e6f7a8b", kept: false }], files: [file] });
+    expect(messageOf("hi", "1", null, null, null, [], [])).not.toHaveProperty("files");
+  });
+
   it("with a subject given, still replies to a message chosen", () => {
     const chosen: ChatQuote = { id: "mine", who: "You", line: "earlier" };
     expect(messageOf("hi", "1", chosen, "felix-b", about)).toMatchObject({ replyTo: "mine", about });

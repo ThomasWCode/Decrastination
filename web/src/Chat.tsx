@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, readTo, saying, send, sendChatPhoto, tryAgain } from "./api";
+import { api, putFile, readTo, saying, send, sendChatPhoto, tryAgain } from "./api";
 import { Link, type Go } from "./App";
 import { useLive } from "./live";
 import { Markdown } from "./Markdown";
 import { NewTask } from "./NewTask";
 import { photoHash } from "./photos";
 import { shrunk } from "./PhotoTasks";
-import type { About, Action, ChangeRow, ChatButton, ChatCard, ChatChip, ChatPhotoView, ChatQuote, ChatRow, ChatView, OwnTaskFormView } from "./types";
+import type { About, Action, ChangeRow, ChatAskView, ChatButton, ChatCard, ChatChip, ChatFile, ChatFileView, ChatPhotoView, ChatQuote, ChatRow, ChatView, OwnTaskFormView } from "./types";
 import { Visit } from "./visit";
 
 /** How close to the top of the list scrolling back loads the archive's next page, and to the foot counts as being there. */
@@ -16,10 +16,16 @@ const NEAR_FOOT = 48;
 const DRAFT = "chat-draft";
 const LOST = "chat-lost";
 
-/** The message that may have got there unheard, kept with its words and its photos' names, so a page moved to and back still sends it as itself. */
-function lostOne(): { text: string; id: string; photos?: string[] } | null {
+/** The most files a message takes (D-191): the server's own (`Conversation.MAX_FILES`). */
+const MAX_FILES = 8;
+
+/**
+ * The message that may have got there unheard, kept with its words, its photos' names and its files' ids, so a page moved to and back
+ * still sends it as itself.
+ */
+function lostOne(): { text: string; id: string; photos?: string[]; files?: string[] } | null {
   const held = sessionStorage.getItem(LOST);
-  return held ? (JSON.parse(held) as { text: string; id: string; photos?: string[] }) : null;
+  return held ? (JSON.parse(held) as { text: string; id: string; photos?: string[]; files?: string[] }) : null;
 }
 
 /** A message's photos (6.8.0): each while its file's on the server, Felix's line of it in its place once it's gone. */
@@ -36,6 +42,74 @@ function Pictures({ photos }: { photos: ChatPhotoView[] }) {
         ),
       )}
     </div>
+  );
+}
+
+/** A message's files on the box (D-191): each its name and size, to download while Files keeps it, its name alone after. */
+function Attached({ files }: { files: ChatFileView[] }) {
+  return (
+    <ul className="chat-files" aria-label="Files">
+      {files.map((file) => (
+        <li key={file.id} className={file.url ? "chat-file" : "chat-file gone"}>
+          <span className="name">{file.name}</span>
+          <span className="size">{file.size}</span>
+          {file.url ? (
+            <a href={file.url} download aria-label={`Download ${file.name}`}>
+              Download
+            </a>
+          ) : (
+            <span className="size">(gone from Files)</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
+ * What a job on your PC asks of you (D-190): what it is in full, said where it would read your keys, and Allow or Deny while it waits,
+ * sent as the server gave them; how it was answered after. Its time up, its buttons go: the view after says what came of it.
+ */
+function PcAsk({ ask }: { ask: ChatAskView }) {
+  const [busy, setBusy] = useState(false);
+  const [said, setSaid] = useState<string | null>(null);
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!ask.waiting) return;
+    const timer = setTimeout(() => setLate(true), Math.max(0, ask.until - Date.now()));
+    return () => clearTimeout(timer);
+  }, [ask.waiting, ask.until]);
+  const answer = (action: Action) => {
+    setBusy(true);
+    setSaid(null);
+    void saying(action).then((why) => {
+      setBusy(false);
+      setSaid(why);
+    });
+  };
+  return (
+    <section className="chat-card pc-ask" aria-label={ask.heading} data-testid="pc-ask">
+      <p className="heading">{ask.heading}</p>
+      <pre className="what">{ask.what}</pre>
+      {ask.keys ? <p className="problem">This would read your keys</p> : null}
+      {ask.waiting && !late ? (
+        <div className="chat-buttons">
+          {ask.allow ? (
+            <button className="action" disabled={busy} onClick={() => ask.allow && answer(ask.allow)}>
+              Allow
+            </button>
+          ) : null}
+          {ask.deny ? (
+            <button className="action" disabled={busy} onClick={() => ask.deny && answer(ask.deny)}>
+              Deny
+            </button>
+          ) : null}
+        </div>
+      ) : ask.state ? (
+        <p className="state">{ask.state}</p>
+      ) : null}
+      <Said said={said} />
+    </section>
   );
 }
 
@@ -143,7 +217,7 @@ function Did({ row }: { row: ChatRow }) {
   );
 }
 
-/** What's under one of his messages: what he looked up, his cards, what he remembered and did, each with its Undo. */
+/** What's under one of his messages: what he looked up, his cards, what he remembered and did, each with its Undo; what a job on your PC did. */
 function Under({ row, form, go }: { row: ChatRow; form: OwnTaskFormView | null; go: Go }) {
   return (
     <div className="chat-under">
@@ -163,6 +237,14 @@ function Under({ row, form, go }: { row: ChatRow; form: OwnTaskFormView | null; 
         <Card key={card.id} card={card} form={form} go={go} />
       ))}
       <Did row={row} />
+      {/* Each step of a job on your PC (D-190), the command or path in full. */}
+      {row.steps && row.steps.length > 0 ? (
+        <ul className="chat-steps" aria-label="What it did on your PC">
+          {row.steps.map((step, index) => (
+            <li key={index}>{step}</li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -233,14 +315,16 @@ function Message({ row, view, doing, go }: { row: ChatRow; view: ChatView; doing
   const rated = row.rating === "Up" ? "thumbs up" : row.rating === "Down" ? "thumbs down" : null;
   return (
     <article className={row.yours ? "chat-message yours" : "chat-message his"} id={`message-${row.id}`} data-testid="message">
-      {/* A photo alone has no words: its bubble's the photo's (6.8.0). */}
-      {(row.texts.length > 0 ? row.texts : [""]).map((text, index) => (
+      {/* A photo or a file alone has no words: its bubble's the photo's (6.8.0), or the file's (D-191). */}
+      {(row.texts.length > 0 ? row.texts : [""]).map((text, index, all) => (
         <div className="bubble" key={index}>
           {index === 0 && row.quote ? <Quoted quote={row.quote} open={doing.quoted} /> : null}
           {index === 0 && row.about ? <p className="about">{row.about}</p> : null}
           {index === 0 && row.photos && row.photos.length > 0 ? <Pictures photos={row.photos} /> : null}
           {/* His words as Markdown; yours as you wrote them. */}
           {text ? row.yours ? <p className="words">{text}</p> : <Markdown text={text} className="words" /> : null}
+          {/* Its files under its words, in its last bubble. */}
+          {index === all.length - 1 && row.files && row.files.length > 0 ? <Attached files={row.files} /> : null}
         </div>
       ))}
       <p className="time">
@@ -295,6 +379,7 @@ function Message({ row, view, doing, go }: { row: ChatRow; view: ChatView; doing
       ) : null}
       <Said said={said} />
       {rating !== null ? <Rate key={String(rating)} row={row} up={rating} max={view.maxFeedback} close={() => setRating(null)} /> : null}
+      {row.ask ? <PcAsk ask={row.ask} /> : null}
       {row.shown.map((card) => (
         <Card key={card.id} card={card} form={view.form ?? null} go={go} />
       ))}
@@ -439,6 +524,13 @@ interface Undoing {
   undo: Action;
 }
 
+/** A file chosen for the message (D-191), by a key of its own: [put] once it's in Files, null while it's uploading. */
+interface Chosen {
+  key: string;
+  name: string;
+  put: ChatFile | null;
+}
+
 /** The box you write in, with what it replies to over it. What's unsent stays through a move to another page. */
 /**
  * What a message is about, from the page's address (6.6.0: *Ask Felix about it* on the Day's sheets): a task, an event or a day,
@@ -465,11 +557,12 @@ export function aboutFrom(search: string): About | null {
 /**
  * The message the box sends: [text] as [id], replying to what's [replying] (chosen, or offered), else to his nudge the box answers
  * by itself ([quiet]); with what it's [about], where *Ask Felix about it* gave a subject, and then to nothing it didn't choose, so
- * the words go as a turn about that subject, not as the answer to a question about something else (6.6.0).
+ * the words go as a turn about that subject, not as the answer to a question about something else (6.6.0). Its [photos] and its
+ * [files], already in Files (D-191), each only where there are some.
  */
-export function messageOf(text: string, id: string, replying: ChatQuote | null, quiet: string | null, about: About | null, photos: { hash: string; kept: boolean }[] = []): Action {
+export function messageOf(text: string, id: string, replying: ChatQuote | null, quiet: string | null, about: About | null, photos: { hash: string; kept: boolean }[] = [], files: ChatFile[] = []): Action {
   const replyTo = replying?.id ?? (about ? null : quiet);
-  return { type: "SendMessage", text, id, replyTo, takeItsSubject: replying !== null, ...(about ? { about } : {}), ...(photos.length > 0 ? { photos } : {}) };
+  return { type: "SendMessage", text, id, replyTo, takeItsSubject: replying !== null, ...(about ? { about } : {}), ...(photos.length > 0 ? { photos } : {}), ...(files.length > 0 ? { files } : {}) };
 }
 
 /** What [about] is, in a few words, as the phone's chip over its box says it. */
@@ -485,6 +578,10 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
   const [photos, setPhotos] = useState<{ hash: string; jpeg: Blob; url: string }[]>([]);
   const [deleting, setDeleting] = useState(true);
   const picker = useRef<HTMLInputElement>(null);
+  // The files chosen for it (D-191), each put in Files as it's chosen, so the message only names them; [MAX_FILES] at most.
+  const [files, setFiles] = useState<Chosen[]>([]);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const uploading = files.some((file) => file.put === null);
   const change = (text: string) => {
     setDraft(text);
     sessionStorage.setItem(DRAFT, text);
@@ -508,19 +605,48 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
       .then((made) => setPhotos((was) => [...was, ...made.filter((one) => !was.some((other) => other.hash === one.hash))].slice(0, view.maxPhotos)))
       .catch(() => setSaid("That picture couldn't be read."));
   };
+  const attach = (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    const room = MAX_FILES - files.length;
+    if (list.length > room) setSaid(`Only ${MAX_FILES} files go with a message.`);
+    const taken = Array.from(list).slice(0, room).map((file) => ({ file, key: crypto.randomUUID() }));
+    if (filePicker.current) filePicker.current.value = "";
+    setFiles((was) => [...was, ...taken.map(({ file, key }) => ({ key, name: file.name, put: null }))].slice(0, MAX_FILES));
+    void (async () => {
+      // One at a time, as each can be large. One that isn't kept says why, and its chip goes.
+      for (const { file, key } of taken) {
+        const put = await putFile(file);
+        if ("why" in put) {
+          setSaid(`${file.name}: ${put.why}`);
+          setFiles((was) => was.filter((one) => one.key !== key));
+        } else {
+          setFiles((was) => was.map((one) => (one.key === key ? { ...one, put } : one)));
+        }
+      }
+    })();
+  };
   const go = () => {
     const text = draft.trim();
-    if (!text && photos.length === 0) return;
+    if (!text && photos.length === 0 && files.length === 0) return;
+    // The message names only what's in Files: one still uploading holds it back.
+    if (uploading) {
+      setSaid("A file's still uploading.");
+      return;
+    }
     const going = photos;
     const names = going.map((photo) => photo.hash);
+    const goingFiles = files;
+    const put = goingFiles.flatMap((file) => (file.put ? [file.put] : []));
+    const ids = put.map((file) => file.id);
     // One that may have got there unheard goes again as itself, so it's the one message.
     const lost = lostOne();
-    const id = lost?.text === text && (lost.photos ?? []).join() === names.join() ? lost.id : crypto.randomUUID();
+    const id = lost?.text === text && (lost.photos ?? []).join() === names.join() && (lost.files ?? []).join() === ids.join() ? lost.id : crypto.randomUUID();
     change("");
     setPhotos([]);
+    setFiles([]);
     setSaid(null);
     sent();
-    const message = messageOf(text, id, replying, view.quiet ?? null, about, names.map((hash) => ({ hash, kept: !deleting })));
+    const message = messageOf(text, id, replying, view.quiet ?? null, about, names.map((hash) => ({ hash, kept: !deleting })), put);
     // What it's about goes with it, once: taken as it goes, so one sent before its answer comes is about whatever it says; back if it didn't go.
     const subject = about;
     if (subject) dropAbout();
@@ -533,9 +659,10 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
           going.forEach((photo) => URL.revokeObjectURL(photo.url));
           return;
         }
-        sessionStorage.setItem(LOST, JSON.stringify({ text, id, photos: names }));
+        sessionStorage.setItem(LOST, JSON.stringify({ text, id, photos: names, files: ids }));
         if (subject) keepAbout(subject);
         setPhotos((now) => [...going, ...now.filter((photo) => !names.includes(photo.hash))].slice(0, view.maxPhotos));
+        setFiles((now) => [...goingFiles, ...now.filter((file) => !goingFiles.some((other) => other.key === file.key))].slice(0, MAX_FILES));
         setSaid(why);
         setDraft((typed) => {
           const back = typed ? `${text}\n\n${typed}` : text;
@@ -603,6 +730,19 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
           </label>
         </div>
       ) : null}
+      {files.length > 0 ? (
+        <div className="chosen-files" role="group" aria-label="Files to send">
+          {files.map((file) => (
+            <span key={file.key} className="chosen-file">
+              <span className="name">{file.name}</span>
+              {file.put ? null : <span className="uploading">uploading…</span>}
+              <button type="button" className="quiet" aria-label={`Not ${file.name}`} onClick={() => setFiles((was) => was.filter((other) => other.key !== file.key))}>
+                ×
+              </button>
+            </span>
+          ))}
+        </div>
+      ) : null}
       <div className="writing">
         <textarea aria-label={`Tell ${view.name}…`} placeholder={`Tell ${view.name}…`} value={draft} onChange={(event) => change(event.target.value)} onKeyDown={key} maxLength={view.maxText} rows={2} />
         {/* A photo with it (6.8.0), as many as a message takes: any picture, shrunk here. */}
@@ -610,8 +750,13 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
           Photo
           <input ref={picker} className="hidden" type="file" accept="image/*" multiple disabled={photos.length >= view.maxPhotos} onChange={(event) => chose(event.target.files)} data-testid="chat-photo-input" />
         </label>
-        {/* A photo alone is a message: it counts as words. */}
-        <button className="button" disabled={!draft.trim() && photos.length === 0}>
+        {/* A file with it (D-191), any kind, put in Files as it's chosen. */}
+        <label className={files.length >= MAX_FILES ? "quiet photo-button disabled" : "quiet photo-button"}>
+          File
+          <input ref={filePicker} className="hidden" type="file" multiple disabled={files.length >= MAX_FILES} onChange={(event) => attach(event.target.files)} data-testid="chat-file-input" />
+        </label>
+        {/* A photo or a file alone is a message: each counts as words. */}
+        <button className="button" disabled={(!draft.trim() && photos.length === 0 && files.length === 0) || uploading}>
           Send
         </button>
       </div>
