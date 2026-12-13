@@ -308,7 +308,7 @@ class MailWorkTest {
         assertTrue(graph.mail.reach.askSchool("more", "m2", "?"), "the PC's just been heard from")
         val second = assertNotNull(poll(pc))
         assertTrue(graph.mail.answered(second.id, pc.id, WorkAnswer(true, """{"signedIn":false,"read":false,"why":"","found":[]}""")))
-        assertEquals("couldn't search your school email for “more”: Outlook is signed out in Chrome on the PC.", notes.single())
+        assertEquals("Your school email couldn't be searched for “more”: Outlook is signed out in Chrome on the PC.", notes.single())
     }
 
     @Test
@@ -334,7 +334,7 @@ class MailWorkTest {
         assertEquals("one's being written for it already", graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1")))
         assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"body":"Hi,\n\nYes."}""")))
         assertEquals(listOf("1" to "Hi,\n\nYes."), mail.drafts.toList())
-        assertTrue(notes.single().startsWith("draft's saved in gmail, in the conversation") && notes.single().endsWith("Hi,\n\nYes."), notes.toString())
+        assertTrue(notes.single().startsWith("The draft's saved in Gmail, in the conversation") && notes.single().endsWith("Hi,\n\nYes."), notes.toString())
         assertEquals("there's one saved for it already: open it in your mail", graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1")))
         assertEquals(1, notes.size)
     }
@@ -370,9 +370,9 @@ class MailWorkTest {
         assertTrue(school.chrome && "A new email, to Miss Hart" in school.prompt)
         assertTrue(graph.mail.answered(school.id, pc.id, WorkAnswer(true, """{"saved":false,"body":"Thank you","why":"Two people by that name."}""")))
         assertEquals(3, notes.size)
-        assertTrue(notes[0].startsWith("draft's saved in gmail, in the conversation. yours"), notes[0])
-        assertTrue(notes[1].startsWith("draft's saved in gmail (office@example.org). yours"), notes[1])
-        assertEquals("that draft to Miss Hart didn't get made: two people by that name.", notes[2])
+        assertTrue(notes[0].startsWith("The draft's saved in Gmail, in the conversation. It's yours"), notes[0])
+        assertTrue(notes[1].startsWith("The draft's saved in Gmail (office@example.org). It's yours"), notes[1])
+        assertEquals("That draft to Miss Hart didn't get made: two people by that name.", notes[2])
         assertEquals("that conversation isn't waiting on you any more", graph.mail.reach.draft(DraftAsk(Place.School, replyTo = "school:zz")))
     }
 
@@ -388,7 +388,7 @@ class MailWorkTest {
         assertNull(graph.mail.reach.draft(DraftAsk(Place.Gmail, to = "office@example.org", say = "hello")))
         val job = next(pc)
         assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"subject":"Hi","body":"Hello"}""")))
-        assertEquals("that draft to office@example.org didn't get made: gmail didn't take it.", notes.last())
+        assertEquals("That draft to office@example.org didn't get made: gmail didn't take it.", notes.last())
         assertNull(poll(pc))
     }
 

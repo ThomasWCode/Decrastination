@@ -99,7 +99,7 @@ class ChatAskedTest {
         )
         val block = ChatPrompts.calendarBlock(events, "", now, LONDON, read())
         assertTrue(block.startsWith("The calendar you asked for, the four weeks after the fortnight, Tuesday 3 November 2026 to Tuesday 1 December 2026"), block)
-        assertTrue("| Three weeks on |" in block && "| Five weeks on |" in block, block)
+        assertTrue("- Three weeks on |" in block && "- Five weeks on |" in block, block)
         assertFalse("In the fortnight" in block || "Seven weeks on" in block || "Across the end" in block || "On the last day" in block, block)
     }
 
@@ -118,7 +118,7 @@ class ChatAskedTest {
         // September isn't October's in summer time, and one on the first of October is.
         fun allDay(id: Long, title: String, date: String) = CalendarEvent(id, title, LocalDate.parse(date).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), LocalDate.parse(date).plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(), allDay = true)
         val october = ChatPrompts.calendarBlock(listOf(allDay(1, "Last of September", "2026-09-30"), allDay(2, "First of October", "2026-10-01")), "2026-10", Fixtures.at("2026-09-20T12:00"), LONDON, read(Fixtures.at("2026-09-20T12:00")))
-        assertTrue("| First of October |" in october && "Last of September" !in october, october)
+        assertTrue("- First of October |" in october && "Last of September" !in october, october)
     }
 
     @Test
@@ -127,7 +127,7 @@ class ChatAskedTest {
         // The read runs ninety days ahead: 19 January 2027 from 20 October.
         assertEquals(Fixtures.at("2027-01-19T00:00"), end)
         val january = ChatPrompts.calendarBlock(listOf(event(1, "Back to school", "2027-01-05T08:30")), "2027-01", now, LONDON, read())
-        assertTrue("| Back to school |" in january, january)
+        assertTrue("- Back to school |" in january, january)
         assertTrue(january.endsWith("The calendar is read only to Monday 18 January 2027: what comes after isn't known."), january)
         val march = ChatPrompts.calendarBlock(emptyList(), "2027-03", now, LONDON, read())
         assertTrue(march.endsWith("(none known: the calendar is read only to Monday 18 January 2027)"), march)
@@ -202,13 +202,13 @@ class ChatAskedTest {
 
     @Test
     fun `what a round brings has a room of its own, a block too long cut at a whole line saying so, and the context keeps its room`() {
-        // Sixty events with long titles and three long texts: more than the turn's room.
+        // Sixty events with long titles, brought twice over, and three long texts: more than the turn's room.
         val events = (1..60).map { i -> event(i.toLong(), "A long-titled rehearsal of the winter concert, part $i of many, in the main hall".repeat(2), "2026-12-%02dT10:00".format(1 + (i - 1) / 3)) }
         val block = ChatPrompts.calendarBlock(events, "2026-12", now, LONDON, read())
-        assertTrue(block.length > 12_000, "${block.length}")
+        assertTrue(block.length > 9_000, "${block.length}")
         val long = (1..3).map { i -> TaskItem(id = "teams:l$i", source = Source.Teams, sourceId = "l$i", title = "Long $i", kind = Kind.Homework, detail = "w ".repeat(6_000), firstSeenAt = now, lastSeenAt = now) }
         val asked = ChatMessage("y1", Speaker.You, "What's on, and what do these say?", now)
-        val newest = ChatPrompts.turns(listOf(asked), "CONTEXT ".repeat(2_000), long.associateBy { it.id }, LONDON, read = long, brought = listOf(block)).single().second
+        val newest = ChatPrompts.turns(listOf(asked), "CONTEXT ".repeat(2_000), long.associateBy { it.id }, LONDON, read = long, brought = listOf(block, block)).single().second
         val calendar = newest.substringAfter("The calendar you asked for")
         assertTrue(calendar.contains("more lines left out for room)"), calendar.takeLast(300))
         // Cut at a whole line: the last event line kept ends as an event's does.

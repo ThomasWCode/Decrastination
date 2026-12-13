@@ -803,7 +803,7 @@ class Conversation(
         suspend fun done() = chat.update { s -> s.copy(felix = s.felix.copy(found = s.felix.found - find)) }
         if (clock.now() - find.at > FOUND_KEPT_MS) {
             done()
-            schoolNotFound(find.words, "it was searched, but I couldn't answer from it in time. ask me again")
+            note(FelixWords.schoolNotAnswered(find.words, "I couldn't answer from it in time"))
             return true
         }
         val client = gateway.client(ModelEffort.Job.Chat) ?: return false
@@ -823,7 +823,7 @@ class Conversation(
                 // Let go and said, as a chat's failed answer waits for your Try again: asked each minute, it would be a loop of calls.
                 Log.w(Log.TAG, "Felix's answer with what the PC found failed", called.error)
                 done()
-                schoolNotFound(find.words, "it was searched, but I couldn't answer from it just now. ask me again")
+                note(FelixWords.schoolNotAnswered(find.words, "I couldn't answer from it just now"))
                 return true
             }
             is Called.Answered -> called.value
@@ -831,7 +831,7 @@ class Conversation(
         done()
         val reading = result.reading?.copy(research = null, details = emptyList(), stats = false, calendar = null, see = emptyList(), looks = emptyList(), school = null)
         if (reading == null) {
-            schoolNotFound(find.words, "it was searched, but the answer from it couldn't be read. ask me again")
+            note(FelixWords.schoolNotAnswered(find.words, "the answer from it couldn't be read"))
             return true
         }
         val reply = ChatMessage(

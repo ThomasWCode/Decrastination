@@ -176,7 +176,7 @@ class ReachTest {
         felix.clock.time += 1
         felix.conversation.answerFound()
         assertTrue(stores.chat.value.felix.found.isEmpty())
-        assertTrue(last().byApp && last().text.startsWith("couldn't search your school email for “form”"), last().text)
+        assertTrue(last().byApp && last().text.startsWith("Your school email was searched for “form”, but ") && last().text.endsWith(". Ask me again."), last().text)
         assertEquals(0, felix.server.requestCount)
     }
 
