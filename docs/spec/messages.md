@@ -85,6 +85,12 @@ Five routes, the phone's alone ([server.md](server.md) §The API), and no comman
 
 A part is two thousand messages at most and well inside the 16 MB the server takes (`MessagesWire.ROOM`). A day goes in one part; one too long for that goes over several, each after the first adding to it (`MessageDay.more`), and one stopped between them has another digest than the backup's, so it's sent again. No log line on either side holds a word, a name or a number: counts, times and the kind of a failure.
 
+## What they're used for
+
+On the server alone, and only to read (D-182, D-183):
+- **Felix's looks** ([felix.md](felix.md) §What he can look in): `MessageStore.search` (every word of his in a message, the newest 25), `named` and `last` (a chat by its name, its newest 40 messages, or a day's), and `chats` with each one's newest 12 for what's newest in them all, over four days. A message heard live and not yet in a backup is marked so, and he's told never to say from those alone that someone hasn't been answered.
+- **What needs you** ([needs.md](needs.md) §WhatsApp's chats): the chats left a few hours, read for something to do or worth knowing.
+
 ## Resets and backups
 
 - **In no backup** of the app's, and none of the server's (Q203): WhatsApp's own gives the messages back.
