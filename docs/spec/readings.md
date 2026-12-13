@@ -119,7 +119,9 @@ A task is lesson work (`TaskItem.inLesson`) where every step still to do was rea
 - **The widget** lists it on its day alone, "in class" where its time would be, and counts it in no day before (`WidgetModel.from`).
 - **The calendar** has one event for it, on its day ([calendar.md](calendar.md) §The deadlines' events).
 
-A task with homework among its steps isn't lesson work: it follows the usual rules, the lesson's steps left out of the minutes its start-by day is worked from. Once its date has gone by with it still open, it's overdue like any other.
+A task with homework among its steps isn't lesson work: it follows the usual rules, the lesson's steps left out of the minutes its start-by day is worked from, each at its share of the task as it stands (`StartBy.lessonLeft`). Its sheet names those steps on the *Lesson work* line, with *It's homework*, so a step read wrongly can be seen and put right.
+
+Steps you or Felix give in place of the reading's are still the lesson's where the reading found every step to be (`TaskItem.enriched`), so lesson work split another way stays lesson work. Where the reading found homework among them, the new steps are homework, as there's no telling which are the lesson's; say so to Felix if some are. Once its date has gone by with it still open, it's overdue like any other.
 
 It's applied as it's read, and said once (`Readings` → `Looks.lessonRead`): a note in the chat in the app's words, about the task, "I've read “…” as work for the lesson on Mon, so it isn't listed as homework before then.", with *It's homework* as its reply. That reply is a turn of the chat, which Felix makes a `Homework` change of. Telling him something else is done in class is an `InLesson` change. Both are changes of an instruction's (`ChangeType`), so Ask Claude takes them too.
 
