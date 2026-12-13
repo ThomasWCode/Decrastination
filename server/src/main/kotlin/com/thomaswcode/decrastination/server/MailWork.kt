@@ -17,6 +17,7 @@ import com.thomaswcode.decrastination.enrich.ModelCalls
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.Pricing
+import com.thomaswcode.decrastination.enrich.Running
 import com.thomaswcode.decrastination.enrich.WorkReader
 import com.thomaswcode.decrastination.felix.DraftAsk
 import com.thomaswcode.decrastination.felix.FelixWords
@@ -441,6 +442,18 @@ class MailWork(
     /** Whether [work] is an item's draft's job that's been overtaken ([asked]): not worth running, as its words would answer nothing. */
     private fun overtaken(work: Work): Boolean = (work.kind == DRAFT || work.kind == SCHOOL_DRAFT) && KEY in work.payload.about && asked(work) == null
 
+    /** What the PC's running now, as the switches say it (D-189): its job, in words, and since when. */
+    fun runningOnPc(): List<Running> = queue.takenByPc().map { Running("Your PC: ${KIND_WORDS[it.kind] ?: "a job"}", it.at) }
+
+    /**
+     * What the PC's running, cut off as Claude's switched off (D-189): each job given back, to wait till Claude's on again, and its worker
+     * and the job it's to stop, for the worker's next poll to be told.
+     */
+    fun cutPc(): List<Pair<String, String>> = queue.takenByPc().map { taken ->
+        queue.release(taken.id)
+        taken.by to taken.id
+    }
+
     /** The oldest job waiting, for the PC's worker [worker] to run: what to run, never what it's about. A draft's overtaken is let go, never run. */
     fun forPc(worker: String): WorkJob? {
         while (true) {
@@ -649,6 +662,12 @@ class MailWork(
         const val SCHOOL_DRAFT = "school-draft"
         const val SCHOOL_SEARCH = "school-search"
         const val CHATS = "chat-triage"
+
+        /** Each job's kind in words, as the PC's worker says it too (worker/worker.py's KINDS). */
+        private val KIND_WORDS = mapOf(
+            TRIAGE to "reading what's waiting on you", DRAFT to "writing a reply's draft", SCHOOL_MAIL to "reading school mail",
+            SCHOOL_DRAFT to "writing a draft in school mail", SCHOOL_SEARCH to "searching school mail", CHATS to "reading chats for what needs you",
+        )
 
         /** What each kind is called on the record of calls. */
         private val TITLES = mapOf(TRIAGE to "what's waiting on you", DRAFT to "a reply's draft", SCHOOL_MAIL to "the school's mail read", SCHOOL_DRAFT to "a draft in the school's mail", SCHOOL_SEARCH to "the school's mail searched", CHATS to "what's waiting in your chats")

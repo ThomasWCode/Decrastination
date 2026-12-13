@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { api } from "./api";
+import { ASLEEP, api } from "./api";
 import { BackupPage } from "./Backup";
 import { stopTelling } from "./BrowserPush";
 import { ChatPage } from "./Chat";
@@ -8,6 +8,7 @@ import { PhonePage } from "./Phone";
 import { SettingsPageView } from "./Settings";
 import { SetupPage } from "./Setup";
 import { StatsPage } from "./Stats";
+import { AsleepPage } from "./Switches";
 import { ReviewsPage, WeekPage } from "./Week";
 import { WorkPage } from "./Work";
 
@@ -122,12 +123,19 @@ function Bar({ url, go, signOut, stillIn }: { url: URL; go: Go; signOut: () => v
 export function App() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [stillIn, setStillIn] = useState(false);
+  // The box asleep (Q211), heard from any refusal: its switches are all it answers.
+  const [asleep, setAsleep] = useState(false);
   const [url, go] = useLocation();
   useEffect(() => {
     api
       .me()
       .then((me) => setSignedIn(me.signedIn))
       .catch(() => setSignedIn(false));
+  }, []);
+  useEffect(() => {
+    const heard = () => setAsleep(true);
+    window.addEventListener(ASLEEP, heard);
+    return () => window.removeEventListener(ASLEEP, heard);
   }, []);
   if (signedIn === null) return null;
   if (!signedIn) {
@@ -140,6 +148,7 @@ export function App() {
       </main>
     );
   }
+  if (asleep) return <AsleepPage />;
   const signOut = () => {
     // What the chat's box held goes with the session.
     sessionStorage.clear();

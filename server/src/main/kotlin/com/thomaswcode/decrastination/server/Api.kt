@@ -16,6 +16,7 @@ import com.thomaswcode.decrastination.ui.BackupPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.CheckInAsk
 import com.thomaswcode.decrastination.views.CopyAsk
+import com.thomaswcode.decrastination.views.SwitchesChange
 import com.thomaswcode.decrastination.views.TaskAsk
 import io.ktor.http.ContentType
 import io.ktor.http.Cookie
@@ -92,6 +93,9 @@ private val ApplicationCall.client: Client get() = attributes[CLIENT]
 @Serializable
 private data class Problem(val error: String)
 
+/** What a phone or the website is told while the box is asleep (Q211): all it answers is the switches, to be woken. */
+const val ASLEEP = "The box is asleep: wake it in Settings, Switches"
+
 @Serializable
 private data class Me(val signedIn: Boolean)
 
@@ -104,7 +108,7 @@ private data class WorkerPoll(val busy: Boolean = false)
 
 /** What it's answered: a job to run, or none. */
 @Serializable
-private data class WorkerPolled(val job: WorkJob? = null)
+private data class WorkerPolled(val job: WorkJob? = null, val stop: String? = null)
 
 /** Which credentials the server holds, by name: never a value. */
 @Serializable
@@ -127,6 +131,16 @@ private fun isJpeg(bytes: ByteArray) = bytes.size > 3 && bytes[0] == 0xFF.toByte
 
 /** Where the PC's worker asks: the only routes its token opens. */
 private const val WORKER_ROUTES = "/api/worker/"
+
+/** The switches' route, the one a phone or the website is answered at while the box is asleep (Q211). */
+private const val SWITCHES_ROUTE = "/api/switches"
+
+/** Asleep (Q211), a phone or the website is answered only at the switches, so it can be woken: the rest is refused, and waits on the phone. */
+private suspend fun refusedAsleep(web: Web, call: ApplicationCall): Boolean {
+    if (!web.graph.switches.asleep || call.request.path() == SWITCHES_ROUTE) return false
+    call.respond(HttpStatusCode.ServiceUnavailable, Problem(ASLEEP))
+    return true
+}
 
 /** More than a job's answer ever comes to: a read of the school's mail is some tens of kilobytes. */
 private const val MAX_ANSWER_BYTES = 2 * 1024 * 1024L
@@ -173,6 +187,7 @@ private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
                     return@onCall
                 }
                 call.attributes.put(CLIENT, Client.Phone(device.id))
+                if (refusedAsleep(web, call)) return@onCall
             }
             web.sessions.check(call.session(web)) -> {
                 // A cross-site form can't send this header: what changes something needs it.
@@ -183,6 +198,7 @@ private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
                 // Its use keeps it good here too, or the browser would let it go a month from signing in, however often it's used.
                 call.setCookie(web, SESSION, call.session(web).orEmpty(), (Sessions.LIFE_MS / 1000).toInt())
                 call.attributes.put(CLIENT, Client.Website)
+                if (refusedAsleep(web, call)) return@onCall
             }
             else -> call.respond(HttpStatusCode.Unauthorized, Problem("Sign in first"))
         }
@@ -321,8 +337,15 @@ private fun Route.signedInRoutes(web: Web) {
     // The PC's worker saying it's there, each minute, and taking a job if one waits and it's free (D-177): none while the server mirrors.
     post("/worker/poll") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker takes jobs"))
-        call.respond(WorkerPolled(graph.polled(worker.id, call.receive<WorkerPoll>().busy)))
+        val busy = call.receive<WorkerPoll>().busy
+        val job = graph.polled(worker.id, busy)
+        // A job cut off as Claude was switched off (D-189): its worker stops it.
+        call.respond(WorkerPolled(job, graph.stopFor(worker.id, busy)))
     }
+
+    // The switches (D-189): read and changed by a phone or the website, the box asleep too, as they're how it's woken (Q211).
+    get("/switches") { call.respond(graph.switchesView()) }
+    post("/switches") { call.respond(graph.switch(call.receive<SwitchesChange>())) }
     // A job's answer, taken in as the server's own run of it would be: a 404 for one that's no longer the worker's.
     post("/worker/jobs/{id}") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker answers jobs"))

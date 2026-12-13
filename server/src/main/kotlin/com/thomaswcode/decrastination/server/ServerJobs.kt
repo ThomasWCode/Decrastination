@@ -14,13 +14,14 @@ import kotlinx.coroutines.launch
  * Something the server does by itself: when it's due, given when it last ran, how long after a failure it's tried again, whether it's
  * the box's own and so runs in mirror mode too, and the work.
  */
-class ServerJob(val name: String, val due: (last: Long?, now: Long) -> Boolean, val retryMs: Long = RETRY_MS, val inMirror: Boolean = false, val work: suspend () -> Unit) {
+class ServerJob(val name: String, val due: (last: Long?, now: Long) -> Boolean, val retryMs: Long = RETRY_MS, val inMirror: Boolean = false, val whileAsleep: Boolean = false, val work: suspend () -> Unit) {
     companion object {
         /** A failed job's wait: one that reaches Claude or a source isn't to go round every minute. */
         const val RETRY_MS = 15 * 60_000L
 
         /** Due [everyMs] after it last ran, or failed, and at once if it never has. */
-        fun every(name: String, everyMs: Long, inMirror: Boolean = false, work: suspend () -> Unit) = ServerJob(name, { last, now -> last == null || now - last >= everyMs }, everyMs, inMirror, work)
+        fun every(name: String, everyMs: Long, inMirror: Boolean = false, whileAsleep: Boolean = false, work: suspend () -> Unit) =
+            ServerJob(name, { last, now -> last == null || now - last >= everyMs }, everyMs, inMirror, whileAsleep, work)
     }
 }
 
@@ -35,6 +36,8 @@ class ServerJobs(
     private val clock: WallClock,
     private val running: () -> Boolean,
     private val jobs: List<ServerJob>,
+    /** Whether the box is asleep (Q211): only what runs [ServerJob.whileAsleep], its heartbeat, does. */
+    private val asleep: () -> Boolean = { false },
 ) {
     /** When each last failed: in memory, as a restart may as well try again. */
     private val failedAt = HashMap<String, Long>()
@@ -44,6 +47,8 @@ class ServerJobs(
         val applying = running()
         for (job in jobs) {
             if (!applying && !job.inMirror) continue
+            // Read at each, so one put to sleep while a job before it ran starts nothing more.
+            if (asleep() && !job.whileAsleep) continue
             val key = "job:${job.name}"
             val now = clock.now()
             if (failedAt[job.name]?.let { now - it < job.retryMs } == true) continue

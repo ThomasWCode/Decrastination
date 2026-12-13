@@ -93,4 +93,27 @@ class StreamWatchTest {
         runBlocking { graph.stopForATest() }
         db.close()
     }
+
+    @Test
+    fun `with R2 switched off its copy isn't missed, and switched on again Litestream's given its while to start (D-189)`() {
+        val db = Database(File(dir, "test.db").path)
+        val beats = mutableListOf<String>()
+        val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = "https://beat.example/made-up", http = Http { url, _, _ ->
+            if (url.startsWith("https://beat.example")) beats += url
+            HttpResponse(200, metrics(puts))
+        }, streamMetrics = "http://litestream:9090/metrics")
+        graph.heartbeat(0)
+        graph.switches.r2(false)
+        assertTrue(File(dir, Switches.R2_OFF).exists(), "the file the update script reads")
+        graph.heartbeat(16 * minute)
+        graph.heartbeat(60 * minute)
+        graph.switches.r2(true)
+        assertFalse(File(dir, Switches.R2_OFF).exists())
+        graph.heartbeat(61 * minute)
+        graph.heartbeat(77 * minute)
+        val ok = "https://beat.example/made-up"
+        assertEquals(listOf(ok, ok, ok, ok, "$ok/fail"), beats)
+        runBlocking { graph.stopForATest() }
+        db.close()
+    }
 }

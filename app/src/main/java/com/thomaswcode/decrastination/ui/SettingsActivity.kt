@@ -279,9 +279,8 @@ class SettingsActivity : ComponentActivity() {
                         item { SetupScreen(graph, this@SettingsActivity, setOf(SetupPart.Claude), scroll = false) }
                         item {
                             val usage = model.aiUsage.forMonth(AiUsage.monthOf(graph.clock.now(), graph.clock.zone()))
-                            SwitchRow("Use Claude for steps, estimates and email triage", draft.aiEnabled) { draft = draft.copy(aiEnabled = it) }
                             Note(
-                                "Off, nothing is sent to Claude; the rules do what they can. On, it needs its API key, above; with no cap, it stops when the account's credit runs out. " +
+                                "On or off: Settings, ${SwitchesPage.TITLE}. On, it needs its API key, above; with no cap, it stops when the account's credit runs out. " +
                                     "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
                             )
                             OptionalNumberField("Monthly cap ($, blank for none)", draft.aiMonthlyCapUsd, SettingsLimits.CAP_USD, "aiMonthlyCapUsd", form) { draft = draft.copy(aiMonthlyCapUsd = it) }
@@ -356,6 +355,8 @@ class SettingsActivity : ComponentActivity() {
                     RESET -> item { ResetPage(graph) }
                     // What the server read of the storage (6.10.0), fetched from it as it's opened.
                     STORAGE -> item { StorageSection(graph) }
+                    // Claude, the box and R2 switched on or off (D-189), at the server, as it's opened.
+                    SWITCHES -> item { SwitchesSection(graph) }
                 }
             }
         }
@@ -390,6 +391,7 @@ private const val WEBSITE = "website"
 private const val BACKUP = "backup"
 private const val RESET = "reset"
 private const val STORAGE = "storage"
+private const val SWITCHES = "switches"
 
 /** Its pages, every control of the old Setup and Settings pages on one of them (UI-18). */
 private val PAGES = listOf(
@@ -405,6 +407,7 @@ private val PAGES = listOf(
     Page(WEBSITE, "The website", "This phone paired with it, and when it last sent"),
     Page(BACKUP, "Backup", "The settings, the log and what's learned, saved or restored"),
     Page(STORAGE, "Storage", "What the box, R2 and B2 hold, beside their free allowances"),
+    Page(SWITCHES, SwitchesPage.TITLE, SwitchesPage.SAYS),
     Page(RESET, "Reset", "Stats, what's learned, what Felix remembers, the chat, your changes, WhatsApp's messages"),
 )
 
@@ -414,7 +417,7 @@ private fun Note(text: String) {
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(checked = checked, onCheckedChange = onChange)

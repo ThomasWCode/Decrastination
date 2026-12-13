@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -22,7 +23,7 @@ class FakeServer:
     """The server's three routes the worker uses: what it was sent, and what it answers."""
 
     def __init__(self):
-        self.polls, self.answers, self.claims, self.jobs, self.status = [], [], [], [], 200
+        self.polls, self.answers, self.claims, self.jobs, self.status, self.stops = [], [], [], [], 200, []
         outer = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -38,7 +39,7 @@ class FakeServer:
                     return self.reply(401, {})
                 if self.path == "/api/worker/poll":
                     outer.polls.append(body)
-                    return self.reply(200, {"job": outer.jobs.pop(0) if outer.jobs and not body["busy"] else None})
+                    return self.reply(200, {"job": outer.jobs.pop(0) if outer.jobs and not body["busy"] else None, "stop": outer.stops.pop(0) if outer.stops else None})
                 if self.path.startswith("/api/worker/jobs/"):
                     outer.answers.append((self.path.rsplit("/", 1)[1], body))
                     return self.reply(204, None)
@@ -135,6 +136,27 @@ class WorkerTest(unittest.TestCase):
         self.assertIn("mail-draft", log)
         self.assertNotIn("conversation", log)
         self.assertNotIn("Yes.", log)
+
+    def test_a_job_cut_off_on_the_server_is_stopped_at_the_next_poll_and_nothing_answered(self):
+        os.environ["FAKE_CLAUDE_MODE"] = "slow"
+        self.server.jobs.append(dict(JOB, minutes=5))
+        made = self.made()
+        made.step()
+        self.assertTrue(made.busy())
+        # Another job's stop isn't this one's.
+        self.server.stops.append("job-other")
+        made.step()
+        made.job.join(timeout=3)
+        self.assertTrue(made.busy())
+        self.server.stops.append("job-1")
+        started = time.monotonic()
+        made.step()
+        made.job.join(timeout=20)
+        self.assertFalse(made.busy())
+        self.assertLess(time.monotonic() - started, 20)
+        # It's the server's again: nothing's answered, and the log says it was cut off.
+        self.assertEqual([], self.server.answers)
+        self.assertIn("it was cut off", (worker.home() / "worker.log").read_text(encoding="utf-8"))
 
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))

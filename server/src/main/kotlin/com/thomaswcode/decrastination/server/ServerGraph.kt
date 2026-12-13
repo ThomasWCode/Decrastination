@@ -75,6 +75,8 @@ import com.thomaswcode.decrastination.views.SetupView
 import com.thomaswcode.decrastination.views.SetupViews
 import com.thomaswcode.decrastination.views.StatsView
 import com.thomaswcode.decrastination.views.StatsViews
+import com.thomaswcode.decrastination.views.SwitchesChange
+import com.thomaswcode.decrastination.views.SwitchesView
 import com.thomaswcode.decrastination.views.TaskAsk
 import com.thomaswcode.decrastination.views.TaskAsks
 import com.thomaswcode.decrastination.views.TaskView
@@ -214,7 +216,10 @@ class ServerGraph(
     /** The phones told at once of a change they didn't make, once the server applies commands. */
     val phones = PhonePushes(db, scope, phoneSender, telling = { mode == COMMANDS })
 
-    private val gateway = ModelGateway(stores.settings, { claudeKey }, stores.model, stores.tasks, clock, Alerts(), scope, keyInUse = { true }) {}.apply { endpoint = claudeEndpoint }
+    /** The box's switches (D-189): its sleep (Q211) and R2. Claude's is Settings'. */
+    val switches = Switches(db, dataDir)
+
+    private val gateway = ModelGateway(stores.settings, { claudeKey }, stores.model, stores.tasks, clock, Alerts(), scope, keyInUse = { true }, asleep = { switches.asleep }) {}.apply { endpoint = claudeEndpoint }
 
     /** What follows a change of the tasks, as the phone's, less what's its own (its alarms, its widget): the timer on a task done, ended. */
     val changes: ChangeWatcher = ChangeWatcher(
@@ -459,7 +464,70 @@ class ServerGraph(
     suspend fun polled(worker: String, busy: Boolean): WorkJob? {
         if (mode != COMMANDS) return null
         mail.presence()
-        return if (busy) null else mail.forPc(worker)
+        // Nothing for it while Claude's off or the box asleep (D-189): its jobs are Claude's too. Under the switches' lock, so a job
+        // isn't given as a switch turns Claude off, after it asked what's running and before Claude's off.
+        return switching.withLock { if (busy || switches.asleep || !stores.settings.value.aiEnabled) null else mail.forPc(worker) }
+    }
+
+    /** The job each PC's worker is to stop at its next poll, cut off as Claude was switched off (D-189). */
+    private val stops = ConcurrentHashMap<String, String>()
+
+    /**
+     * The job [worker] is to stop now, if one was cut off (D-189): said at each poll while it's [busy], as an answer can be lost on
+     * its way, and let go once it says it's free, its run stopped or ended.
+     */
+    fun stopFor(worker: String, busy: Boolean): String? = if (busy) stops[worker] else stops.remove(worker).let { null }
+
+    /** The switches as they stand (D-189), with what's asking Claude now: the server's calls and tasks, and the PC's job. */
+    fun switchesView(ask: Boolean = false): SwitchesView {
+        val running = (gateway.running() + mail.runningOnPc()).sortedBy { it.since }
+        val on = stores.settings.value.aiEnabled && !switches.asleep
+        // Let finish: the gateway's tasks so let, and the PC's job still running while Claude's off, as one cut off is given back.
+        // A call cut off that's still out is neither: it's only on its way back.
+        val finishing = gateway.finishingNow() || (!on && mail.runningOnPc().isNotEmpty())
+        return SwitchesView(claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = switches.r2, running = running, finishing = finishing, ask = ask)
+    }
+
+    /** One change to the switches at a time. */
+    private val switching = Mutex()
+
+    /**
+     * A change to the switches (D-189, Q210). One that stops Claude (it switched off, or the box put to sleep while it's on) while
+     * something's asking it is made only with your word on that ([SwitchesChange.running]), else it's asked ([SwitchesView.ask]):
+     * cut off, nothing more of it is sent and the PC's job is stopped, to run again once Claude's on; or let finish.
+     */
+    suspend fun switch(change: SwitchesChange): SwitchesView = switching.withLock {
+        val on = stores.settings.value.aiEnabled && !switches.asleep
+        val now = switchesView()
+        // Claude stopped while something asks it, or asked to again while what was let finish still runs: so a let-finish can
+        // still be cut off.
+        val stopsClaude = (on || now.finishing) && (change.claude == false || change.asleep == true)
+        if (stopsClaude) {
+            if (change.running == null && (now.finishing || now.running.isNotEmpty())) return@withLock switchesView(ask = true)
+            val finish = change.running == SwitchesChange.FINISH
+            // Let finish again with Claude off already: what was let finish stays so, and nothing that's come since joins it.
+            if (on || !finish) gateway.stopping(finish)
+            if (!finish) mail.cutPc().forEach { (worker, job) -> stops[worker] = job }
+        }
+        change.claude?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
+        change.asleep?.takeIf { it != switches.asleep }?.let(switches::sleep)
+        change.r2?.takeIf { it != switches.r2 }?.let(switches::r2)
+        // On again, nothing's let finish: what runs runs as any task does. And your message that waited for it is answered now, on
+        // its own time, not only at Try again or the chat opened again.
+        if (stores.settings.value.aiEnabled && !switches.asleep) {
+            gateway.stopping(finish = false)
+            if (!on) {
+                scope.launch {
+                    try {
+                        owners.conversation.answerChat()
+                    } catch (failed: IOException) {
+                        Log.w(Log.TAG, "Asking Claude failed: ${failed::class.simpleName}")
+                    }
+                }
+            }
+        }
+        Log.i(Log.TAG, "Switches: Claude ${stores.settings.value.aiEnabled}, asleep ${switches.asleep}, R2 ${switches.r2}" + if (stopsClaude) ", what ran ${change.running}" else "")
+        switchesView()
     }
 
     /** Commands applied as they arrive, one at a time. */
@@ -498,8 +566,9 @@ class ServerGraph(
             ServerJob("nightly", due = { last, now -> nightDue(last, now) }, retryMs = HOUR_MS) { nightly() },
             // What the box, R2 and B2 hold, once a day (6.10.0): what can't be read is said in Settings, never failing the job.
             ServerJob.every("storage", DAY_MS, inMirror = true) { storage.read() },
-            ServerJob.every("heartbeat", MINUTE_MS, inMirror = true) { heartbeat() },
+            ServerJob.every("heartbeat", MINUTE_MS, inMirror = true, whileAsleep = true) { heartbeat() },
         ),
+        asleep = { switches.asleep },
     )
 
     /** Whether Litestream's still carrying the database off the box. */
@@ -512,6 +581,10 @@ class ServerGraph(
     @Volatile
     private var streamGoing = true
 
+    /** Whether R2 was switched off at the last beat (D-189). */
+    @Volatile
+    private var streamOff = false
+
     /**
      * The minute's heartbeat, only from a box that can still write: one whose disk is full answers its health check and does nothing
      * else, with what's waiting on it held up unseen. A brief fault costs a beat or two, which the check's grace allows for. It's in
@@ -521,7 +594,13 @@ class ServerGraph(
      */
     internal fun heartbeat(now: Long = clock.now()) {
         db.setMeta(BEAT, now.toString())
-        val going = stream.going(now)
+        // R2 switched off (D-189), its copy isn't missed; on again, Litestream's watched afresh, given its while to start.
+        val off = !switches.r2
+        if (off != streamOff) {
+            streamOff = off
+            if (!off) stream.restart(now)
+        }
+        val going = off || stream.going(now)
         if (going != streamGoing) {
             streamGoing = going
             if (going) Log.i(Log.TAG, "Litestream is uploading again") else Log.w(Log.TAG, "Litestream has uploaded nothing for ${StreamWatch.STOPPED_MS / MINUTE_MS} minutes")

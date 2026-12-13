@@ -164,7 +164,7 @@ class InstructionsTest {
         val waiting = state("wait")
         assertNotNull(waiting)
         assertEquals(InstructionStatus.Reading, waiting.state)
-        assertEquals("Waiting for Claude, which is off (Settings)", waiting.note)
+        assertEquals("Waiting for Claude, which is off (Settings, Switches)", waiting.note)
     }
 
     @Test

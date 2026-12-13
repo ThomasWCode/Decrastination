@@ -51,8 +51,10 @@ import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
@@ -213,6 +215,88 @@ class ModelGatewayTest {
         assertEquals(Called.Answered("an answer"), ask { second = ask(); "an answer" })
         assertEquals(Called.Held(ModelHold.Capped), second)
         assertEquals(Called.Answered("an answer"), ask())
+    }
+
+    @Test
+    fun `a task's calls are one, said as running while it goes, and a call alone while it's out (D-189)`() = runTest {
+        assertTrue(gateway.running().isEmpty())
+        val inside = CompletableDeferred<Unit>()
+        val go = CompletableDeferred<Unit>()
+        val task = async { gateway.task(ModelEffort.Job.Chat, " Can I   move\nthe essay? ") { inside.complete(Unit); go.await(); ask() } }
+        inside.await()
+        assertEquals(listOf("Felix's answer: “Can I move the essay?”"), gateway.running().map { it.words })
+        go.complete(Unit)
+        assertIs<Called.Answered<String>>(task.await())
+        assertTrue(gateway.running().isEmpty())
+        val out = CompletableDeferred<Unit>()
+        val back = CompletableDeferred<String>()
+        val alone = async { ask { out.complete(Unit); back.await() } }
+        out.await()
+        assertEquals(listOf("Felix's answer: “A question”"), gateway.running().map { it.words })
+        back.complete("an answer")
+        alone.await()
+        assertTrue(gateway.running().isEmpty())
+        // Its title cut to what the switches have room for.
+        val entered = CompletableDeferred<Unit>()
+        val leave = CompletableDeferred<Unit>()
+        val long = async { gateway.task(ModelEffort.Job.Felix, "x".repeat(100)) { entered.complete(Unit); leave.await() } }
+        entered.await()
+        assertEquals("A message from Felix: “${"x".repeat(59)}…”", gateway.running().single().words)
+        leave.complete(Unit)
+        long.await()
+    }
+
+    @Test
+    fun `switched off with a task let finish, its calls go on to its end and no one else's do, and cut off its next is held (D-189)`() = runTest {
+        suspend fun twice(title: String, between: CompletableDeferred<Unit>, next: CompletableDeferred<Unit>) =
+            gateway.task(ModelEffort.Job.Chat, title) { ask(); between.complete(Unit); next.await(); ask() }
+        val first = CompletableDeferred<Unit>()
+        val next = CompletableDeferred<Unit>()
+        val finishing = async { twice("One", first, next) }
+        first.await()
+        gateway.stopping(finish = true)
+        settings.update { it.copy(aiEnabled = false) }
+        assertTrue(gateway.finishingNow())
+        // Another task, or a call alone, is held as Claude's off.
+        assertEquals(Called.Held(ModelHold.Off), gateway.task(ModelEffort.Job.Chat, "Two") { ask() })
+        assertEquals(Called.Held(ModelHold.Off), ask())
+        next.complete(Unit)
+        assertIs<Called.Answered<String>>(finishing.await())
+        assertFalse(gateway.finishingNow())
+        // A rest after a failed call still holds it: let finish is let past Claude's switch alone.
+        val resting = CompletableDeferred<Unit>()
+        val after = CompletableDeferred<Unit>()
+        settings.update { it.copy(aiEnabled = true) }
+        val held = async { twice("Three", resting, after) }
+        resting.await()
+        gateway.stopping(finish = true)
+        settings.update { it.copy(aiEnabled = false) }
+        model.update { it.copy(aiUsage = it.aiUsage.copy(restUntil = clock.now() + 3_600_000)) }
+        after.complete(Unit)
+        assertEquals(Called.Held(ModelHold.Resting), held.await())
+        model.update { it.copy(aiUsage = it.aiUsage.copy(restUntil = null)) }
+        // Cut off: what was running has its next call held.
+        settings.update { it.copy(aiEnabled = true) }
+        val cutFirst = CompletableDeferred<Unit>()
+        val cutNext = CompletableDeferred<Unit>()
+        val cut = async { twice("Four", cutFirst, cutNext) }
+        cutFirst.await()
+        gateway.stopping(finish = false)
+        settings.update { it.copy(aiEnabled = false) }
+        assertFalse(gateway.finishingNow())
+        cutNext.complete(Unit)
+        assertEquals(Called.Held(ModelHold.Off), cut.await())
+    }
+
+    @Test
+    fun `asleep, the box's Claude is off whatever Settings says (Q211)`() {
+        var asleep = true
+        val sleeping = ModelGateway(settings, { key }, model, tasks, clock, alerts, CoroutineScope(job + Dispatchers.Default), asleep = { asleep }) {}
+        assertNull(sleeping.claudeKey())
+        assertEquals(ModelHold.Off, sleeping.hold())
+        asleep = false
+        assertEquals("test-key", sleeping.claudeKey())
+        assertNull(sleeping.hold())
     }
 
     @Test

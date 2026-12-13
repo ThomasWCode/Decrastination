@@ -53,7 +53,8 @@ Nothing's lost: what wasn't accepted stays unsent, and goes next time. Setup say
 
 - the server can't be reached;
 - a 401: it doesn't know this phone, which should pair again;
-- a 409: the server needs a newer app (D-138).
+- a 409: the server needs a newer app (D-138);
+- a 503: the box is asleep (D-189), and what wasn't sent waits on the phone till it's woken.
 
 **A store the server refuses.** A store of a newer version than the server can read is left out of the batch's commit, and said in `refused`, and Setup says the server is behind this app; it goes again until it's taken. A release that raises a store's version is installed on the phone before its merge deploys the server, so this lasts only as long as the deploy (D-138).
 

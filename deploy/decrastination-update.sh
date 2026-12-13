@@ -12,6 +12,15 @@ flock -n 9 || exit 0
 # Held by hand: a rollback, or a restore in hand.
 if [ -f .hold ]; then exit 0; fi
 
+# R2 switched off in the app (D-189): the server leaves this file, and Litestream is kept stopped while it's there, stopped first,
+# so a pull or an update that fails can't keep it going. Gone, `up -d` starts it again.
+if [ -f data/r2-off ]; then
+  timeout 60 docker compose stop litestream >/dev/null 2>&1 || true
+fi
 timeout 300 docker compose pull --quiet
-timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120
+if [ -f data/r2-off ]; then
+  timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120 server web
+else
+  timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120
+fi
 docker image prune --force --filter "until=72h" >/dev/null

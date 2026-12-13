@@ -35,6 +35,8 @@ What you asked for instead is an assistant on the lines of OpenAI's dots (announ
 | A-11 | **No ceiling on what Felix says unasked** (Q179), but a gate on the calls: plain rules decide what's put to him at all, and every message is counted | keeps D-58's "no daily ceiling", drops "only around scheduled work" |
 | A-12 | **Help starting**: on any task, its first ten minutes, what it needs gathered (the email, the assignment's text), and a focus session offered | extends AI-15 from a slot's piece to a task |
 | A-13 | **Your pace is learned from what you say, and nothing else** (Q180): "going to need longer for that" of one task lengthens the app's estimates for others of its kind and class | D-69 amended (your reckoning of a task now teaches); D-4 and D-35 kept: only the app's own estimates are stretched |
+| A-14 | **Felix acts on your PC** (Q212, Q213): a job the PC's worker runs as you under Claude Code, Bash with it. Reading, and writing in the folders you list, go ahead; every other Bash command, and any write, move or delete elsewhere, is asked of you on the phone first, and one unanswered is no. Started only by your words or your tap | amends A-8 (what acts is no longer a proposal alone) and D-177 (the PC's jobs) |
+| A-15 | **Files through the box** (Q212, Q214): from the PC, an email or you, kept a week for you to download or to go to the PC, never in the database | new |
 
 Three decisions among those stay as they are:
 
@@ -146,6 +148,27 @@ A job run on the PC makes no call to the API: it runs under Claude Code's own si
 
 The app and the website show whether the PC is there. On the PC, a tray icon shows the worker idle, working ("don't close the lid") or unable to reach the server.
 
+### Your PC and your files (A-14, A-15; stage 5b)
+
+**Starting one.** You ask Felix in the chat ("save the attachment from the physics email to Documents\School", "send me the essay draft on my desktop", "put that file in Downloads"), or tap a card he offers. He writes a brief, with what to do, the paths you named, and the files on the box it needs. The server queues it as a job only the PC runs, as the school's mail is. What an email, a chat, a file or a page says never starts one, and goes into a brief only as what it is, quoted, never as what to do.
+
+**The run.** `claude -p` as you, from a folder of its own, with Bash, the file tools and web fetch, and none of the account's own settings. Claude Code's sandbox doesn't run on Windows itself (WSL2 alone), so the fence is its permissions (Q213):
+
+- **Go ahead by themselves**: reading files; writing in the folders listed in Settings (Downloads, and what you add); Bash commands on a short list that only read (a folder's listing, a file's text).
+- **Asked of you**: every other Bash command, and any write, move or delete outside the listed folders. Claude Code hands each to a tool of the worker's (`--permission-prompt-tool`), which asks the server; the phone shows a card with the command or path in full, Allow or Deny, and so does the website. One unanswered in five minutes is Deny. Claude Code is told of a deny, and finds another way or stops. A command that would read your keys (the environment, the registry's) is said to as such on its card: Bash as you can read every key this PC holds, whatever the worker leaves out of its own environment.
+- **Never**: the worker's own folder and token, and what Claude Code's deny rules name.
+
+What it did is kept with the job, each step with its command or path and whether a rule or you allowed it, and shown under Felix's answer as his looks are. A file it overwrites is copied first, into a folder of the worker's, for a week.
+
+**Files through the box** (A-15, Q214):
+
+- **From the PC to you**: a job uploads a file to the box, which lists it in Files; Felix's answer carries a card with *Download*. On the phone it's saved to Downloads.
+- **From an email**: Felix puts an attachment in Files, read over the server's own Gmail sign-in, read-only.
+- **From you to the PC**: the chat's attach takes any file (a photo still goes to Felix to see; any other file goes to Files, and to Claude only if you ask him to read it), and the website's Files page takes uploads. A job given one fetches it from the box and saves it where you said, which outside the listed folders is asked first.
+- **Kept** a week, then deleted; or deleted by hand from Files; and each download offers *Delete after downloading*. Never in the database, so Litestream never carries one to R2, nor the nightly file to B2, and a backup holds none. 200 MB a file and 2 GB in all, the oldest going first past that (the plan's figures, yours to change).
+
+**The switches** (D-189) stop it as any of the PC's jobs: Claude off or the box asleep gives it none, and cut off kills the run. It costs no call to the API, as the PC's jobs run under the subscription; Felix's brief is one chat call.
+
 ### Felix (A-8, A-11, A-12)
 
 Today Felix answers in one structured reply, with at most two further rounds when he asks for more (`ChatRounds.MAX_ROUNDS`), and a web search is a call of its own. His tools are built the same way, as calls of their own beside the chat's schema, which is already near the size the API will compile: search the mail, read a conversation, search the messages, read the calendar, read a task in full. None writes.
@@ -154,7 +177,7 @@ What makes him speak changes from slots to events: a deadline's start-by day rea
 
 ## The stages
 
-Stages 1 to 5a are each a release, in the order that's simplest to build: what goes first, then each new part on what's left. Stage 0 is tests with nothing kept, and stage 6 the handover: a change to the PC's skill, and a PR of docs with no version raised. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
+Stages 1 to 5b are each a release, in the order that's simplest to build: what goes first, then each new part on what's left. Stage 0 is tests with nothing kept, and stage 6 the handover: a change to the PC's skill, and a PR of docs with no version raised. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
 
 - what's deleted is gone at once, and a screen that has lost what it showed is bare until its own stage: Stats, and no note of the week, from stage 1 to stage 2;
 - nothing is blocked from stage 1 to stage 2;
@@ -172,7 +195,8 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts (built, 7.2.0: [below](#what-stage-3-built)) | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage (built, 7.3.0: [below](#what-stage-4-built)) | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him (built, 7.4.0: [below](#what-stage-5-built)) | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
-| 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
+| 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked (built, 7.5.0: [below](#what-stage-5a-built)) | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
+| 5b | Felix on your PC, and files through the box (A-14, A-15; Q212 to Q214, 7.6.0): a job run as you with Bash, each risky step asked on the phone; Files on the phone and the website, both ways | installed before the merge; checked: a file pulled from the PC to the phone, one sent to a folder on the PC, an attachment downloaded, a command denied and then allowed, a run cut off |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
 
 ## What stage 0 found
@@ -285,6 +309,10 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 - **An estimate lengthened by your word**: 1.5× of one class, on the task's sheet and in Stats, then taken back with its Undo on both sides.
 - Not checked: TalkBack; a Start, Moved or Needs message coming by itself; an item from a real chat; the school's mail searched by the PC for a question.
 
+## What stage 5a built
+
+7.5.0, 13 Dec 2026 (D-189): Settings' *Switches* on the phone and the website, as [server.md](../spec/server.md) §The switches has them. Decided in building, each yours to change: Claude off gives the PC's worker no jobs too, as they're Claude's; a reading's second look isn't one task with its first, so let finish ends with the call out; asleep, the heartbeat still goes, as it costs nothing and a box gone quiet would read as down; R2's switch acts within the update script's three minutes, as only the host can stop Litestream.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
@@ -336,6 +364,10 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 - **Q208, an event told to Felix** (stage 5): *Google Calendar too*, in the calendar the deadlines go in, at its time; one he finds himself waits for your yes (D-187).
 - **Q209, when the day to start something is said** (stage 5): *18:15* on a school day and 11:00 on others, one message for all of it (D-184).
 - **Q210, everything turned off** (your word while stage 5 was being built, 13 Dec): "build a new feature that allows me to shut down everything. It should shut down calls to Claude as well as to the box and R2 so that nothing can be spent (should be able to choose which of those to shut down, or all of them). If a claude task is running, ask if to cut that off or let it finish first." Its own release, 7.5.0 (5a above).
+- **Q212, Felix on your PC** (your word, 13 Dec, on hearing how it could be done): "Plan to build that method of performing actions on the computer that you described earlier. I actually do want it to have Bash, though. Also make it easy to download any files that are pushed to the box." Stage 5b, A-14 and A-15.
+- **Q213, how it's fenced with Bash**: "As you, risky steps OK'd (Recommended)": it runs as you; reading and writing in the folders you list go ahead; each other Bash command, and any write or delete elsewhere, comes to the phone to allow or deny, unanswered being no. (not: a Windows user of its own, which couldn't save just anywhere; one approval for the whole job.)
+- **Q214, how long files are kept**: "7 days. However, I'm given the option to manually delete. Also, when I download them, I'm given the option to delete after the download." Asked with it whether a file of yours can go to the PC: yes, the same way back, from the chat's attach (any file, not photos alone) or the website's Files page.
+- **Q211, how far the box goes off**: "Asleep (Recommended)". It stops all its work, calls and syncs, and refuses everything but the switches, so it's woken from the phone or the website (D-189).
 
 ## Still open
 

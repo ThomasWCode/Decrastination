@@ -154,6 +154,16 @@ class WorkQueue(private val db: Database) {
         db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE work SET state = '$WAITING', taken_by = NULL, taken_at = NULL WHERE state = '$TAKEN' AND taken_by = '$SERVER'") } }
     }
 
+    /** A job a PC's worker has taken and not answered: what's running there (D-189). */
+    data class Taken(val id: String, val kind: String, val by: String, val at: Long)
+
+    /** The jobs a PC's worker has taken and not yet answered (D-189), the oldest first. */
+    fun takenByPc(): List<Taken> = db.transactionless { c ->
+        c.prepareStatement("SELECT id, kind, taken_by, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER' ORDER BY taken_at").use { q ->
+            q.executeQuery().use { r -> buildList { while (r.next()) add(Taken(r.getString(1), r.getString(2), r.getString(3), r.getLong(4))) } }
+        }
+    }
+
     /** The jobs of [kind] waiting since before [before]: nothing's taken them. */
     fun waitingSince(kind: String, before: Long): List<Work> = db.transactionless { c ->
         c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE kind = ? AND state = '$WAITING' AND created_at < ?").use { q ->

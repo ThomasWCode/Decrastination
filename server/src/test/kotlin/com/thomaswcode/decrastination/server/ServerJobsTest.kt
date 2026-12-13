@@ -102,6 +102,46 @@ class ServerJobsTest {
     }
 
     @Test
+    fun `asleep, the box runs its heartbeat alone, and a restart finds it asleep (Q211)`() = runBlocking {
+        val ran = mutableListOf<String>()
+        var asleep = true
+        val loop = ServerJobs(
+            db, clock, { true },
+            listOf(
+                ServerJob.every("work", 1L) { ran += "work" },
+                ServerJob.every("storage", 1L, inMirror = true) { ran += "storage" },
+                ServerJob.every("heartbeat", 1L, inMirror = true, whileAsleep = true) { ran += "heartbeat" },
+            ),
+            asleep = { asleep },
+        )
+        loop.tick()
+        assertEquals(listOf("heartbeat"), ran)
+        asleep = false
+        loop.tick()
+        assertEquals(listOf("heartbeat", "work", "storage"), ran)
+        // Put to sleep while a job runs, nothing after it starts.
+        ran.clear()
+        val falling = ServerJobs(
+            db, clock, { true },
+            listOf(ServerJob.every("first", 1L) { ran += "first"; asleep = true }, ServerJob.every("second", 1L) { ran += "second" }),
+            asleep = { asleep },
+        )
+        asleep = false
+        falling.tick()
+        assertEquals(listOf("first"), ran)
+        // The server's own loop, as it's wired: what ran above forgotten.
+        db.transaction { c -> c.createStatement().use { it.executeUpdate("DELETE FROM meta WHERE key LIKE 'job:%'") } }
+        val graph = ServerGraph(db, dir, Plain, "test")
+        graph.commandsForATest()
+        graph.switches.sleep(true)
+        assertTrue(Switches(db, dir).asleep)
+        graph.jobs.tick()
+        val beat = db.transaction { c -> c.createStatement().use { s -> s.executeQuery("SELECT key FROM meta WHERE key LIKE 'job:%'").use { r -> buildList { while (r.next()) add(r.getString(1)) } } } }
+        assertEquals(listOf("job:heartbeat"), beat)
+        graph.stopForATest()
+    }
+
+    @Test
     fun `only a job that's the box's own runs before the server applies commands`() = runBlocking {
         val ran = mutableListOf<String>()
         val loop = jobs(ServerJob.every("the phone's", 1L) { ran += "the phone's" }, ServerJob.every("the box's", 1L, inMirror = true) { ran += "the box's" }, running = false)

@@ -28,6 +28,11 @@ class StreamWatch(private val http: Http, private val metrics: String?) {
         return now - (movedAt ?: began) < STOPPED_MS
     }
 
+    /** Watched afresh from [now]: R2 switched on again (D-189), Litestream's given its while to start. */
+    fun restart(now: Long) {
+        movedAt = now
+    }
+
     /** The uploads Litestream says it's made, or null where it can't be asked or has made none. */
     private fun uploaded(url: String): Long? = try {
         val answer = http.get(url, emptyMap())

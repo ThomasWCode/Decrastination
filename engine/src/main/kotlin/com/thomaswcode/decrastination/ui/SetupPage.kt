@@ -101,7 +101,7 @@ object SetupPage {
             when {
                 !keyHeld -> "No API key: the rules do what they can, and nothing is sent to Claude."
                 !onBox && !settings.aiKeyActive -> "Key saved, not in use yet: enter it again to use it."
-                !settings.aiEnabled -> "Key saved; switched off in Settings, so nothing is sent."
+                !settings.aiEnabled -> "Key saved; switched off in Settings, Switches, so nothing is sent."
                 // The key or its account can't be used: said with what puts it right.
                 keyProblem != null -> "${keyProblem.says}. ${if (onBox && keyProblem == KeyProblem.Rejected) BOX_KEY else keyProblem.fix}: the rules stand in, and it's tried again an hour after each failed try."
                 // Its calls failing (a bad key, no connection): said, so it can be put right.

@@ -37,6 +37,7 @@ import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.SettingsView
+import com.thomaswcode.decrastination.views.SwitchesView
 import com.thomaswcode.decrastination.views.TaskView
 import com.thomaswcode.decrastination.views.WorkView
 import io.ktor.client.plugins.sse.SSE as ClientSSE
@@ -84,6 +85,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -248,7 +251,7 @@ class ApiTest {
     fun `the PC's worker takes jobs and answers them, and its token opens nothing a phone's does`() = server {
         graph.commandsForATest()
         // No quiet hours: the school's mail is queued whatever the hour this runs at.
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 0)) }
+        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
         val phone = paired()
         val pc = pairedWorker()
         suspend fun poll(token: String, body: String = "{}") = plain().post("/api/worker/poll") {
@@ -292,6 +295,142 @@ class ApiTest {
         assertEquals(listOf("phone", "worker"), listed.map { it.kind })
         assertEquals(listed.single { it.kind == "phone" }.lastSeenAt, graph.devices.lastSeen())
         assertEquals(listed.single { it.kind == "worker" }.lastSeenAt, graph.devices.workerSeen())
+    }
+
+    /** The switches changed ([body]) from the website, under [cookie], or from a [phone]. */
+    private suspend fun ApplicationTestBuilder.switch(body: String, cookie: String? = null, phone: DeviceToken? = null): SwitchesView {
+        val answer = plain().post("/api/switches") {
+            if (phone != null) {
+                bearerAuth(phone.token)
+                header(Protocol.HEADER, Protocol.VERSION.toString())
+            } else {
+                header(HttpHeaders.Cookie, cookie ?: signIn())
+                header("X-Requested-With", "test")
+            }
+            contentType(ContentType.Application.Json)
+            setBody(body)
+        }
+        assertEquals(HttpStatusCode.OK, answer.status, answer.bodyAsText())
+        return json.decodeFromString(answer.bodyAsText())
+    }
+
+    /** A poll of the PC's worker [pc]'s: its answer. */
+    private suspend fun ApplicationTestBuilder.poll(pc: DeviceToken, busy: Boolean = false): String = plain().post("/api/worker/poll") {
+        bearerAuth(pc.token)
+        contentType(ContentType.Application.Json)
+        setBody("""{"busy":$busy}""")
+    }.bodyAsText()
+
+    /** The job a poll's answer says to stop, if any (D-189). */
+    private fun stopOf(answer: String): String? = (json.parseToJsonElement(answer).jsonObject["stop"] as? JsonPrimitive)?.contentOrNull
+
+    /** The PC's worker [pc]'s answer to job [id]: whether it was taken. */
+    private suspend fun ApplicationTestBuilder.answered(pc: DeviceToken, id: String): HttpStatusCode = plain().post("/api/worker/jobs/$id") {
+        bearerAuth(pc.token)
+        contentType(ContentType.Application.Json)
+        setBody("""{"ok":true,"answer":"{\"signedIn\":true,\"read\":true,\"why\":\"\",\"conversations\":[]}","seconds":30}""")
+    }.status
+
+    /** The server applying commands, Claude on, the PC's worker there with the school's mail taken: the worker and the job's id. */
+    private suspend fun ApplicationTestBuilder.pcAtWork(): Pair<DeviceToken, String> {
+        graph.commandsForATest()
+        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        val pc = pairedWorker()
+        assertNull(jobOf(poll(pc)))
+        graph.mail.schoolDue()
+        val job = assertNotNull(jobOf(poll(pc)))
+        return pc to job.getValue("id").jsonPrimitive.content
+    }
+
+    @Test
+    fun `asleep, the box answers a phone and the website only at the switches, and woken it answers again (Q211)`() = server {
+        graph.commandsForATest()
+        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        val cookie = signIn()
+        val phone = paired()
+        val pc = pairedWorker()
+        assertNull(jobOf(poll(pc)))
+        assertTrue(switch("""{"asleep":true}""", cookie).asleep)
+        // All else is refused, saying why, the phone's and the website's alike; the switches aren't, from either.
+        val work = plain().get("/api/views/work") { header(HttpHeaders.Cookie, cookie) }
+        assertEquals(HttpStatusCode.ServiceUnavailable, work.status)
+        assertTrue(ASLEEP in work.bodyAsText())
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().get("/api/state") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
+        val read = plain().get("/api/switches") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }
+        assertTrue(json.decodeFromString<SwitchesView>(read.bodyAsText()).asleep)
+        // The PC's worker is given nothing, though a job waits.
+        graph.mail.schoolDue()
+        assertNull(jobOf(poll(pc)))
+        // R2 switched off while it sleeps: the file the update script reads; on again, gone.
+        assertFalse(switch("""{"r2":false}""", cookie).r2)
+        assertTrue(File(dataDir, Switches.R2_OFF).exists())
+        assertTrue(switch("""{"r2":true}""", phone = phone).r2)
+        assertFalse(File(dataDir, Switches.R2_OFF).exists())
+        // Woken from the phone, all's answered again, and the job's given.
+        assertFalse(switch("""{"asleep":false}""", phone = phone).asleep)
+        assertEquals(HttpStatusCode.OK, plain().get("/api/views/work") { header(HttpHeaders.Cookie, cookie) }.status)
+        assertNotNull(jobOf(poll(pc)))
+    }
+
+    @Test
+    fun `Claude switched off while the PC's job runs asks first, and let finish its answer's taken (D-189)`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        val asked = switch("""{"claude":false}""", cookie)
+        assertTrue(asked.ask)
+        assertTrue(asked.claude, "nothing's changed till you say")
+        assertEquals(listOf("Your PC: reading school mail"), asked.running.map { it.words })
+        // The box put to sleep asks it too.
+        assertTrue(switch("""{"asleep":true}""", cookie).ask)
+        assertFalse(graph.switches.asleep)
+        val finished = switch("""{"claude":false,"running":"finish"}""", cookie)
+        assertFalse(finished.claude)
+        assertFalse(finished.ask)
+        assertFalse(graph.stores.settings.value.aiEnabled)
+        // No stop, no new job while Claude's off; and its answer is taken.
+        val polled = poll(pc, busy = true)
+        assertNull(stopOf(polled))
+        assertNull(jobOf(polled))
+        assertEquals(HttpStatusCode.NoContent, answered(pc, id))
+        // With Claude off, nothing's asked: the box sleeps at once.
+        assertTrue(switch("""{"asleep":true}""", cookie).asleep)
+    }
+
+    @Test
+    fun `what's let finish can still be cut off, all off asking again while it runs (D-189)`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        assertTrue(switch("""{"claude":false,"running":"finish"}""", cookie).finishing, "the PC's job is said as let finish, with its Cut")
+        val all = """{"claude":false,"asleep":true,"r2":false}"""
+        val asked = switch(all, cookie)
+        assertTrue(asked.ask)
+        assertFalse(asked.asleep, "nothing's changed till you say")
+        val cut = switch(all.dropLast(1) + ""","running":"cut"}""", cookie)
+        assertTrue(cut.asleep)
+        assertEquals(id, stopOf(poll(pc, busy = true)))
+        assertEquals(HttpStatusCode.NotFound, answered(pc, id))
+        assertTrue(switch("""{"r2":true}""", cookie).r2)
+    }
+
+    @Test
+    fun `Claude switched off with the PC's job cut off gives it back, tells its worker to stop it once, and runs it again once Claude's on (D-189)`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        val cut = switch("""{"claude":false,"running":"cut"}""", cookie)
+        assertFalse(cut.claude)
+        assertTrue(cut.running.isEmpty())
+        val told = poll(pc, busy = true)
+        assertEquals(id, stopOf(told))
+        assertNull(jobOf(told))
+        // Said again while it's busy, as an answer can be lost; let go once it's free. An answer it sends after isn't taken, as the
+        // job's the server's again.
+        assertEquals(id, stopOf(poll(pc, busy = true)))
+        assertNull(stopOf(poll(pc)))
+        assertNull(stopOf(poll(pc, busy = true)))
+        assertEquals(HttpStatusCode.NotFound, answered(pc, id))
+        // On again, it runs again.
+        assertTrue(switch("""{"claude":true}""", cookie).claude)
+        assertEquals(id, assertNotNull(jobOf(poll(pc))).getValue("id").jsonPrimitive.content)
     }
 
     @Test

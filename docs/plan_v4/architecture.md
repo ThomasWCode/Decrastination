@@ -99,7 +99,7 @@ Every store is made in one place, `data/Stores.kt`, with its file name, its sche
 
 ### `ModelGateway`
 
-One class for every call to Claude (`enrich/ModelGateway.kt`): whether Claude can be asked (`hold`, `available`: Claude on, its key, the monthly cap and its rests), `call` with the record of calls and their costs, `worked` and `failed`, the alerts, one `AnthropicClient` for each key and endpoint (made once, remade when either changes), timeouts by job (`ModelEffort.Job` names them all). The readers (`ClaudeEnricher`, `ChatReader`, `FelixCaller`, `InstructionReader`, …) take the client the gateway gives, in their constructor, and are asked through `call`.
+One class for every call to Claude (`enrich/ModelGateway.kt`): whether Claude can be asked (`hold`, `available`: Claude on, its key, the monthly cap and its rests), `call` with the record of calls and their costs, `worked` and `failed`, the alerts, one `AnthropicClient` for each key and endpoint (made once, remade when either changes), timeouts by job (`ModelEffort.Job` names them all); what's asking Claude now, a chat's answer as one task (`task`, `running`), and, as Claude's switched off, those let finish or cut off (`stopping`, D-189). The readers (`ClaudeEnricher`, `ChatReader`, `FelixCaller`, `InstructionReader`, …) take the client the gateway gives, in their constructor, and are asked through `call`.
 
 ### `Notifier`
 

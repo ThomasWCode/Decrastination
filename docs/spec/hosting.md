@@ -24,13 +24,13 @@ Each service gets only the secrets it uses (`deploy/compose.yaml`), all of them 
 
 ## Releasing
 
-CI builds both images on every PR. A push to `main` pushes them to GHCR, tagged with the version and `latest`; `decrastination-update.timer` runs `decrastination-update.sh` on the box every three minutes, which pulls and restarts what changed. `CI` run by hand on a branch pushes images tagged with the branch's name, to try on the box through `IMAGE_TAG` in `.env`. A file `.hold` beside `compose.yaml` stops the updates. The timer pulls images alone: a change to `compose.yaml` or `litestream.yml` is put on the box by hand (`private/tools/box.py put`) as its release deploys, then `docker compose up -d`.
+CI builds both images on every PR. A push to `main` pushes them to GHCR, tagged with the version and `latest`; `decrastination-update.timer` runs `decrastination-update.sh` on the box every three minutes, which pulls and restarts what changed. `CI` run by hand on a branch pushes images tagged with the branch's name, to try on the box through `IMAGE_TAG` in `.env`. A file `.hold` beside `compose.yaml` stops the updates. A file `data/r2-off`, left by the server while R2 is switched off (D-189), has the script start the server and the website alone and stop Litestream, each run; once it's gone, `up -d` starts Litestream again. The timer pulls images alone: a change to `compose.yaml` or `litestream.yml` is put on the box by hand (`private/tools/box.py put`) as its release deploys, then `docker compose up -d`.
 
 A release that raises a store's version or the protocol's is installed on the phone before its merge deploys the server (D-138).
 
 ## Litestream
 
-Litestream 0.5.18, pinned, a snapshot a day kept 14 days (D-154), its path in the bucket `db-2`. The nightly file in B2 is the long term (§The copies).
+Litestream 0.5.18, pinned, a snapshot a day kept 14 days (D-154), its path in the bucket `db-2`. The nightly file in B2 is the long term (§The copies). Switched off in the app (D-189), it's stopped within three minutes and kept stopped, nothing's sent to R2, and the heartbeat doesn't say it failed; till it's on again, the nightly file is the only copy off the box ([server.md](server.md) §The switches).
 
 **Its requests.** Each of Litestream's timers is a request to R2, and most are Class A (PUT and LIST; DELETE is free), of which R2 gives a million a month free. On Litestream's defaults that was passed in November 2026, and the rest billed. What did it, read in 0.5.18's source and counted in the bucket on 11 Nov 2026:
 

@@ -170,6 +170,30 @@ export interface StorageView {
   problems: string[];
 }
 
+/** What's asking Claude now (D-189): what, and since when. */
+export interface Running {
+  words: string;
+  since: number;
+}
+
+/** The switches (D-189), as the server has them; [ask]: the change wasn't made, as something's running, and your word on it is asked. */
+export interface SwitchesView {
+  claude: boolean;
+  asleep: boolean;
+  r2: boolean;
+  running: Running[];
+  finishing: boolean;
+  ask: boolean;
+}
+
+/** A change to the switches: each given, set; one that stops Claude while something's running, with your word on it. */
+export interface SwitchesChange {
+  claude?: boolean;
+  asleep?: boolean;
+  r2?: boolean;
+  running?: "cut" | "finish";
+}
+
 export interface StorageLine {
   label: string;
   used: string;

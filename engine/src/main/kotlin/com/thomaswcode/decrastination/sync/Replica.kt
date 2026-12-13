@@ -1,10 +1,10 @@
 package com.thomaswcode.decrastination.sync
 
-import com.thomaswcode.decrastination.core.WallClock
+import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.TaskPhoto
-import com.thomaswcode.decrastination.block.Photos
+import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.ChatArchiveStore
 import com.thomaswcode.decrastination.data.JsonStore
@@ -17,21 +17,24 @@ import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.protocol.AttachPhoto
 import com.thomaswcode.decrastination.sync.protocol.Command
+import com.thomaswcode.decrastination.sync.protocol.CommandBatch
+import com.thomaswcode.decrastination.sync.protocol.Commands
+import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
 import com.thomaswcode.decrastination.ui.Format
+import com.thomaswcode.decrastination.ui.SwitchesPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.PhotoRead
 import com.thomaswcode.decrastination.views.SettingsView
 import com.thomaswcode.decrastination.views.StorageView
+import com.thomaswcode.decrastination.views.SwitchesChange
+import com.thomaswcode.decrastination.views.SwitchesView
 import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
-import com.thomaswcode.decrastination.sync.protocol.CommandBatch
-import com.thomaswcode.decrastination.sync.protocol.Commands
-import com.thomaswcode.decrastination.sync.protocol.Outcome
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -370,6 +373,24 @@ class Replica(
         val headers = mapOf("Authorization" to "Bearer $token", Protocol.HEADER to Protocol.VERSION.toString())
         val answer = runCatching { http.get("${sync.value.server}/api/views/settings", headers) }.getOrNull()?.takeIf { it.ok } ?: return@withContext null
         runCatching { JSON.decodeFromString(SettingsView.serializer(), answer.body).storage }.getOrNull()
+    }
+
+    /**
+     * The switches (D-189), as the server has them, with [change] made first where one's given: the view, or what stopped it, in
+     * words. Answered while the box is asleep too, as they're how it's woken (Q211).
+     */
+    suspend fun switches(change: SwitchesChange? = null): Pair<SwitchesView?, String?> = withContext(Dispatchers.IO) {
+        val token = stores.secrets[Secret.DeviceToken] ?: return@withContext null to "Pair this phone with the website first: the switches are the box's."
+        val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $token", Protocol.HEADER to Protocol.VERSION.toString())
+        val url = "${sync.value.server}/api/switches"
+        val answer = try {
+            if (change == null) http.get(url, headers) else http.post(url, headers, JSON.encodeToString(SwitchesChange.serializer(), change))
+        } catch (failed: IOException) {
+            Log.w(Log.TAG, "The switches couldn't be had: ${failed::class.simpleName}")
+            return@withContext null to SwitchesPage.UNREACHED
+        }
+        if (!answer.ok) return@withContext null to problem(answer.code)
+        runCatching { JSON.decodeFromString(SwitchesView.serializer(), answer.body) }.getOrNull()?.let { it to null } ?: (null to SwitchesPage.UNREACHED)
     }
 
     /** A chat photo from the server (6.8.0): one sent from the website, for its bubble here; null where it's gone, or can't be had. */
@@ -720,10 +741,15 @@ class Replica(
     private fun problem(code: Int): String = when (code) {
         401 -> "The server doesn't know this phone: pair it again"
         409 -> "The server needs a newer app: install the latest"
+        // The box asleep (Q211): nothing's lost, as what wasn't sent waits here.
+        503 -> ASLEEP
         else -> "The server said no ($code)"
     }
 
     companion object {
+        /** What a refusal while the box is asleep (Q211) says: what wasn't sent waits on the phone. */
+        const val ASLEEP = "The box is asleep: what you change waits here till it's woken (Settings, Switches)"
+
         private val JSON = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
         /** [CalendarRead]'s version: it isn't a store of this phone's. */

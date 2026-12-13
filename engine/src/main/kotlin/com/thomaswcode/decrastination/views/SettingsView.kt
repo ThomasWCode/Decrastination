@@ -10,9 +10,9 @@ import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.SettingsLimits
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
+import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.DeleteFact
 import com.thomaswcode.decrastination.sync.protocol.DeleteHalfDay
@@ -21,6 +21,7 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteRule
 import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.NeedsPage
 import com.thomaswcode.decrastination.ui.SetupPage
+import com.thomaswcode.decrastination.ui.SwitchesPage
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -174,7 +175,6 @@ object SettingsViews {
             SettingsPage(
                 "claude", "Claude", "Its cap, and this month's cost",
                 listOf(
-                    field("aiEnabled", "Use Claude for steps, estimates and email triage", SettingField.SWITCH),
                     field("aiMonthlyCapUsd", "Monthly cap ($, blank for none)", SettingField.OPTIONAL_NUMBER, SettingsLimits.CAP_USD.first, SettingsLimits.CAP_USD.last),
                 ),
                 "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
@@ -189,6 +189,8 @@ object SettingsViews {
                 ),
             ),
             SettingsPage("storage", "Storage", "What the box, R2 and B2 hold, beside their free allowances", emptyList()),
+            // Claude, the box and R2 switched on or off (D-189): the server's own, read and changed apart from these.
+            SettingsPage("switches", SwitchesPage.TITLE, SwitchesPage.SAYS, emptyList()),
             SettingsPage(
                 "notifications", "Notifications", "The morning briefing and Sunday's check-in",
                 listOf(
