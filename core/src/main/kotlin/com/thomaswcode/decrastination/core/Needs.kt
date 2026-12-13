@@ -113,7 +113,7 @@ data class Judged(
  * A date found in your mail that you might act on, though nobody's waiting on you for it (D-198): a closing date, a deadline,
  * an event. What it is ([what], a reading's words), its day ([on], YYYY-MM-DD), whose conversation it was found in (with
  * their [address], by which Felix may be told to leave them, D-184) and when: shown to the morning's look round until its day
- * has gone by, or its conversation's a task or answered.
+ * has gone by, or its conversation's a task, answered or out of the inbox.
  */
 @Serializable
 data class MailDate(val key: String, val who: String, val subject: String, val what: String, val on: String, val foundAt: Long, val address: String = "")
@@ -260,13 +260,13 @@ object NeedRules {
     fun isDay(text: String): Boolean = DAY.matches(text) && runCatching { LocalDate.parse(text) }.isSuccess
 
     /**
-     * [dates] without those whose conversation a read of [threads] shows is a task now (starred, or the task [taskKeys] names)
-     * or has your reply as its newest message: it's on your list, or you've answered them, so it's no news. One archived
-     * unanswered stays: a date in mail put away unread to its end is the one worth telling.
+     * [dates] without those whose conversation a read of [threads] shows is a task now (starred, or the task [taskKeys] names),
+     * has your reply as its newest message, or has left the inbox: it's on your list, you've answered them, or you've put it
+     * away, so it's no news (your word, 13 Dec 2026). One the read no longer reaches (its mail older than is read) stays till its day.
      */
     fun datesStanding(dates: List<MailDate>, threads: List<MailThread>, taskKeys: Set<String>): List<MailDate> {
         if (dates.isEmpty()) return dates
-        val dealt = threads.filter { it.starred || it.newestMine }.mapTo(HashSet()) { it.key }
+        val dealt = threads.filter { it.starred || it.newestMine || !it.inInbox }.mapTo(HashSet()) { it.key }
         return dates.filterNot { it.key in taskKeys || it.key in dealt }.let { if (it.size == dates.size) dates else it }
     }
 

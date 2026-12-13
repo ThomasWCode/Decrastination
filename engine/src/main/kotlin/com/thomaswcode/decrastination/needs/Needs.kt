@@ -96,7 +96,7 @@ class Needs(
                 if (thread.automated == true && thread.key !in listed) judged = judged + (thread.key to thread.version) else if (thread.text != null) toJudge += thread
             }
             val read = state.read(place)
-            // A date found in a conversation that's a task now, or that you've answered, is let go (D-198).
+            // A date found in a conversation that's a task now, that you've answered or that's left the inbox is let go (D-198).
             val dates = if (place == Place.Gmail) NeedRules.datesStanding(state.dates, threads, taskKeys) else state.dates
             if (settled == state.needs && judged == state.judged && dates === state.dates && read.note == null && (read.readAt ?: 0) > now - READ_AT_EVERY_MS) return@update state
             state.with(place, read.copy(readAt = now, note = null)).copy(needs = NeedRules.pruned(settled, now), judged = judged, dates = dates)
