@@ -56,7 +56,7 @@ class RemindersTest {
     }
 
     @Test
-    fun `an At comes in quiet hours too, as an alarm would (Q10)`() {
+    fun `an At comes at night too, as an alarm would (Q10)`() {
         val night = at("2026-10-20T23:30")
         assertEquals(listOf(night to Fixtures.at("2026-10-20T23:30")), Reminders.due(listOf(night), emptyMap(), Fixtures.at("2026-10-20T23:30")))
     }

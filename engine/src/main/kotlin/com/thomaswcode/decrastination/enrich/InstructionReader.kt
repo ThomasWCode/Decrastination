@@ -41,6 +41,6 @@ class InstructionReader(private val client: AnthropicClient, private val zone: Z
             else -> Unit
         }
         val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
-        return Result(InstructionAnswers.parse(text, tasks, events, instruction.about, now, zone, rules), cost, usage = usage)
+        return Result(InstructionAnswers.parse(text, tasks, now, zone, rules), cost, usage = usage)
     }
 }

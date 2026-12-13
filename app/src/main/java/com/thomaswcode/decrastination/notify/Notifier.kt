@@ -8,8 +8,6 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationManagerCompat
-import com.thomaswcode.decrastination.block.QuietHours
-import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.HeldNotification
 import com.thomaswcode.decrastination.data.HeldTap
@@ -26,14 +24,13 @@ interface Posts : Notices {
 
 /**
  * Every notification the app posts goes through here: only when they're allowed (a runtime permission
- * since Android 13), the routine ones within their ceiling and outside quiet hours ([NotifyRules],
+ * since Android 13), the routine ones within their ceiling ([NotifyRules],
  * LR-07), the rest held for the next morning's briefing ([postHeld]), made again with their tap and
  * buttons ([Notify.rebuild]). The one place Android's notification manager is called is [tray].
  */
 class Notifier(
     private val tray: Tray,
     private val runtime: JsonStore<RuntimeState>,
-    private val settings: JsonStore<Settings>,
     private val clock: WallClock,
     /** Where the count and the held list are written, after the decision. */
     private val scope: CoroutineScope,
@@ -122,8 +119,7 @@ class Notifier(
     private val cancelled = HashMap<Pair<Int, String?>, Long>()
 
     /**
-     * Whether [notification] is held back (LR-07): one of the routine channels' in quiet hours, or
-     * past today's ceiling, decided and counted in one step. Held, its words, tap and buttons are
+     * Whether [notification] is held back (LR-07): one of the routine channels' past today's ceiling, decided and counted in one step. Held, its words, tap and buttons are
      * kept for the next briefing; gone, it's counted. One on a channel you've switched off isn't
      * shown, so it's neither.
      */
@@ -133,13 +129,12 @@ class Notifier(
         if (channel !in NotifyRules.CEILINGED || !tray.shown(channel)) return false
         val now = clock.now()
         val date = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate().toString()
-        val quiet = QuietHours.isQuiet(now, clock.zone(), settings.value)
         val goes: Boolean
         val sent: Int
         val decided: Long
         synchronized(counting) {
             val before = count?.takeIf { it.first == date }?.second ?: (runtime.value.notifiedToday[date] ?: 0)
-            goes = NotifyRules.goesNow(channel, before, quiet)
+            goes = NotifyRules.goesNow(channel, before)
             sent = if (goes) before + 1 else before
             count = date to sent
             decided = ++decisions

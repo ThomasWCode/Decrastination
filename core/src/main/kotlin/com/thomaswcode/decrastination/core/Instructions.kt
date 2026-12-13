@@ -87,9 +87,6 @@ enum class ChangeType {
     /** The whole task takes [Change.minutes], as you reckon it. */
     Minutes,
 
-    /** Every event named [Change.eventKey] takes [Change.eventAnswer] of your time ("free", "busy", "load:<minutes>"). */
-    EventTime,
-
     /** No school from [Change.date] to [Change.endDate] (PL-16): kept in the school calendar, not the instruction. */
     NoSchool,
 
@@ -123,10 +120,6 @@ data class Change(
     /** [ChangeType.StartFrom]'s start, or [ChangeType.DueBy]'s deadline. */
     val time: Long? = null,
     val afterTaskId: String? = null,
-    val eventKey: String? = null,
-    val eventTitle: String? = null,
-    /** As event answers are kept: "free", "busy" or "load:<minutes>". */
-    val eventAnswer: String? = null,
     /** A day, as YYYY-MM-DD. */
     val date: String? = null,
     /** [ChangeType.NoSchool]'s last day, as YYYY-MM-DD. */
@@ -157,7 +150,7 @@ data class Change(
 data class InstructionState(
     val instructions: List<Instruction> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 7,
+    val version: Int = 8,
 ) {
     /** Every step a change holds with an id ([withIds]): given as it's first stored, so the task steps it's laid as keep it. */
     fun withStepIds(): InstructionState {
@@ -253,11 +246,6 @@ object InstructionRules {
         return out
     }
 
-    /** The calendar answers [applied] gives, by event name, over your answers to its questions. */
-    fun eventAnswers(applied: List<Instruction>): Map<String, String> =
-        applied.flatMap { it.changes }.filter { it.type == ChangeType.EventTime && it.eventKey != null && it.eventAnswer != null }
-            .associate { it.eventKey!! to it.eventAnswer!! }
-
     private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
     private val DAY_TIME = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.UK)
 
@@ -300,15 +288,6 @@ object InstructionRules {
                         inUse -> " (the app's estimate: ${hours(was)})"
                         else -> " (now ${hours(was)})"
                     }
-            }
-            ChangeType.EventTime -> {
-                val name = "“" + (change.eventTitle ?: change.eventKey ?: "an event") + "”"
-                when {
-                    change.eventAnswer == "free" -> "$name: you can work through it"
-                    change.eventAnswer == "busy" -> "$name: takes all its time"
-                    change.eventAnswer?.startsWith("load:") == true -> "$name: takes ${hours(change.eventAnswer.removePrefix("load:").toIntOrNull() ?: 0)} of its time"
-                    else -> "$name: ${change.eventAnswer}"
-                }
             }
             ChangeType.NoSchool -> {
                 val first = date(change.date)

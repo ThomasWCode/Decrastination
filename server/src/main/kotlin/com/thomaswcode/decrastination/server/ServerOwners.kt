@@ -3,12 +3,8 @@ package com.thomaswcode.decrastination.server
 import com.thomaswcode.decrastination.block.AnkiWatch
 import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.block.Photos
-import com.thomaswcode.decrastination.core.About
-import com.thomaswcode.decrastination.core.Change
-import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.GmailWrite
-import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Settings
@@ -55,7 +51,6 @@ import com.thomaswcode.decrastination.tasks.Listed
 import com.thomaswcode.decrastination.tasks.OwnTasks
 import java.io.File
 import java.io.IOException
-import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -131,10 +126,6 @@ class ServerOwners(
     resetCopies: File,
     /** This build's version, which a backup names. */
     version: String,
-    /** Your answers about events, as the phone last sent them. */
-    eventAnswers: () -> Map<String, String>,
-    /** A backup's answers about events taken in, those here winning. */
-    answersBack: suspend (Map<String, String>) -> Unit,
     /** How the stores are read as one, with no command half done in memory. */
     settled: suspend (suspend () -> String) -> String,
     /** His notification, new, for the browsers that asked. */
@@ -220,7 +211,6 @@ class ServerOwners(
 
     override val looks: Looks = Looks(
         stores.tasks, stores.settings, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, ports, chatOutbox,
-        calendarTime = calendarTime,
         profile = { conversation.profile(it) },
         remember = { conversation.remember(it) },
         addInstruction = { text, about, answer, question -> instructions.addInstruction(text, about, answer, question) },
@@ -247,14 +237,6 @@ class ServerOwners(
             override suspend fun deleteInstruction(id: String) { instructions.deleteInstruction(id) }
             override suspend fun layTaskOverrides() { instructions.layTaskOverrides() }
             override suspend fun changeSettings(change: (Settings) -> Settings) { preferences.change(change) }
-            // A calendar question answered on the website: kept as your quick change about the event, as only the phone keeps
-            // the calendar's answers (`calendar.json`), so it reaches the phone as an instruction and counts there. One answered
-            // on the phone is kept there by the phone's own run of its command, and is nothing to keep here.
-            override suspend fun answerEvent(key: String, title: String?, answer: String) {
-                if (coroutineContext[AppliedFor]?.device != Client.WEBSITE) return
-                val change = Change(ChangeType.EventTime, eventKey = key, eventTitle = title, eventAnswer = answer)
-                instructions.addOwnChange(Ids.next(), WEBSITE_ANSWER, About(eventKey = key, eventTitle = title), change)
-            }
             override suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean = learning.recordCheckIn(checkIn, now)
             override suspend fun finishGmail(taskId: String): GmailFinishes.Finish = gmailFinishes.finish(taskId, explicit = true)
             override suspend fun unfinishGmail(taskId: String, writeId: String?): Boolean = gmailFinishes.unfinish(taskId, writeId)
@@ -281,8 +263,6 @@ class ServerOwners(
         stores.instructions, stores.tasks, stores.school, stores.chat, clock, scope, gateway,
         calendarTime = calendarTime,
         profile = { conversation.profile() },
-        // The calendar's the phone's to read, and it says what it reads.
-        reread = {},
         redraw = {},
         answerRead = { instruction, answers, changed -> looks.answerRead(instruction, answers, changed) },
         question = { looks.questionFor(it) },
@@ -306,16 +286,13 @@ class ServerOwners(
      * reset's copy stays on the box, where it can be restored from, and goes on to the nightly place on its own time.
      */
     override val backups: BackupService = BackupService(
-        stores, clock, scope, nightly ?: NoFolder, resetCopies, version,
+        stores, clock, nightly ?: NoFolder, resetCopies, version,
         changeSettings = { change -> preferences.change(change) },
         applying = instructions.applying,
         layInstructions = { instructions.layInstructions() },
         layTaskOverrides = { instructions.layTaskOverrides() },
         schedule = {},
-        reread = {},
         cancelFelix = {},
-        eventAnswers = eventAnswers,
-        answersBack = answersBack,
         settled = settled,
         restoredFrom = "the Backup page",
         sendCopy = { name, text -> nightly?.let { folder -> scope.launch(Dispatchers.IO) { folder.write(name, text) } } },
@@ -355,9 +332,6 @@ class ServerOwners(
     )
 
     override suspend fun calendarSeen(read: CalendarRead) = seenCalendar(read)
-
-    /** What's been asked of the calendar is the phone's to keep, where it's read (`calendar.json`): the server holds no record of it. */
-    override suspend fun eventAsked(key: String) = Unit
 
     /** The morning, its calendar what the phone last sent. */
     val briefing: Briefing = Briefing(stores.tasks, stores.runtime, clock, NoNotices, readCalendar = {}, looks, conversation, calibration = { stores.learning.value.calibration })
@@ -473,6 +447,3 @@ class ServerOwners(
         focus.recordCompletions { completed -> conversation.askHowItWent(Assessment.asks(completed, stores.log.value)) }
     }
 }
-
-/** The words of a calendar question's answer given on the website, kept as your quick change about the event. */
-private const val WEBSITE_ANSWER = "Your answer to Felix's question, on the website"

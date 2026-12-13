@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.enrich
 
-import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Enrichments
@@ -12,8 +11,6 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.newStepId
-import com.thomaswcode.decrastination.learn.CalendarEvent
-import com.thomaswcode.decrastination.learn.EventJudge
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -47,7 +44,6 @@ object InstructionAnswers {
         val taskId: String? = null,
         val afterTaskId: String? = null,
         val eventKey: String? = null,
-        val eventTime: String? = null,
         val minutes: Int? = null,
         val date: String? = null,
         val endDate: String? = null,
@@ -62,7 +58,7 @@ object InstructionAnswers {
     ) {
         /** As given, but an empty string or a minutes of -1 is none: the schema has no nullable fields ([InstructionPrompts.CHANGE_FIELDS]). */
         fun normalised(): Given = copy(
-            taskId = taskId.filled(), afterTaskId = afterTaskId.filled(), eventKey = eventKey.filled(), eventTime = eventTime.filled(),
+            taskId = taskId.filled(), afterTaskId = afterTaskId.filled(), eventKey = eventKey.filled(),
             minutes = minutes?.takeIf { it >= 0 }, date = date.filled(), endDate = endDate.filled(),
             time = time.filled(), endTime = endTime.filled(),
         )
@@ -80,10 +76,10 @@ object InstructionAnswers {
 
     /**
      * [text] as Claude's reading, checked against what there is: the [tasks] it names must be
-     * listed, the [events] too, and every date and time must read and be plausible. One change that
+     * listed, and every date and time must read and be plausible. One change that
      * can't be made and none are: you're told why, and can write it again.
      */
-    fun parse(text: String, tasks: List<TaskItem>, events: List<CalendarEvent>, about: About, now: Long, zone: ZoneId, rules: List<WeeklyRule> = emptyList()): Reading {
+    fun parse(text: String, tasks: List<TaskItem>, now: Long, zone: ZoneId, rules: List<WeeklyRule> = emptyList()): Reading {
         val answer = runCatching { json.decodeFromString(Answer.serializer(), text) }.getOrNull()
             ?: return Reading.Unclear("Claude's answer couldn't be read")
         if (!answer.understood || answer.changes.isEmpty()) {
@@ -91,8 +87,6 @@ object InstructionAnswers {
         }
         if (answer.changes.size > MAX_CHANGES) return Reading.Unclear("Claude read it as ${answer.changes.size} changes, more than the $MAX_CHANGES the app takes", answer.answersQuestion)
         val byId = tasks.associateBy { it.id }
-        // The event it's about counts even if it's past the fortnight read.
-        val titles = events.associate { EventJudge.key(it) to it.title } + listOfNotNull(about.eventKey?.let { it to (about.eventTitle ?: it) })
         val given = answer.changes.map(Given::normalised)
         // A task's steps checked against the deadline this same reading gives it (F-06).
         val due = projected(given, byId, now, zone)
@@ -100,7 +94,7 @@ object InstructionAnswers {
         val soFar = rules.toMutableList()
         val changes = given.map { g ->
             val against = if (g.type == ChangeType.Steps.name) due else byId
-            change(g, against, titles, now, zone, soFar)?.also { counted(soFar, it) } ?: return Reading.Unclear("Claude's reading couldn't be used: ${problem(g, against, titles)}", answer.answersQuestion)
+            change(g, against, now, zone, soFar)?.also { counted(soFar, it) } ?: return Reading.Unclear("Claude's reading couldn't be used: ${problem(g, against)}", answer.answersQuestion)
         }
         stepsProblem(changes, byId)?.let { return Reading.Unclear("Claude's reading couldn't be used: $it", answer.answersQuestion) }
         // Tasks waiting on each other in a circle within this one reading: none could ever be started.
@@ -112,7 +106,7 @@ object InstructionAnswers {
      * [g] as a change the app can make, checked against the [tasks] and [events] there are, and a weekly rule against the
      * [rules] in force; null if it can't be.
      */
-    internal fun change(g: Given, tasks: Map<String, TaskItem>, events: Map<String, String>, now: Long, zone: ZoneId, rules: List<WeeklyRule> = emptyList()): Change? {
+    internal fun change(g: Given, tasks: Map<String, TaskItem>, now: Long, zone: ZoneId, rules: List<WeeklyRule> = emptyList()): Change? {
         val type = ChangeType.entries.firstOrNull { it.name == g.type } ?: return null
         val task = g.taskId?.takeIf { it in tasks }
         return when (type) {
@@ -128,15 +122,6 @@ object InstructionAnswers {
                 }
             }
             ChangeType.After -> task?.let { id -> g.afterTaskId?.takeIf { it in tasks && it != id }?.let { Change(type, taskId = id, afterTaskId = it) } }
-            ChangeType.EventTime -> g.eventKey?.takeIf { it in events }?.let { key ->
-                val answer = when (g.eventTime) {
-                    "free" -> "free"
-                    "busy" -> "busy"
-                    "hours" -> g.minutes?.takeIf { it in 1..24 * 60 }?.let { "load:$it" }
-                    else -> null
-                } ?: return null
-                Change(type, eventKey = key, eventTitle = events[key], eventAnswer = answer)
-            }
             // A stretch of dates, not a weekday: the school calendar holds dates (PL-16).
             ChangeType.NoSchool -> {
                 val first = day(g.date, now) ?: return null
@@ -216,7 +201,7 @@ object InstructionAnswers {
      */
     internal fun projected(given: List<Given>, tasks: Map<String, TaskItem>, now: Long, zone: ZoneId): Map<String, TaskItem> =
         given.filter { it.type == ChangeType.DueBy.name }.fold(tasks) { map, g ->
-            val due = change(g, map, emptyMap(), now, zone) ?: return@fold map
+            val due = change(g, map, now, zone) ?: return@fold map
             val id = due.taskId ?: return@fold map
             map + (id to map.getValue(id).copy(dueAt = due.time))
         }
@@ -242,7 +227,7 @@ object InstructionAnswers {
     }
 
     /** Why [g] couldn't be used, in words. */
-    internal fun problem(g: Given, tasks: Map<String, TaskItem>, events: Map<String, String>): String = when {
+    internal fun problem(g: Given, tasks: Map<String, TaskItem>): String = when {
         g.type == "Weekly" -> "a weekly rule needs a name, its week's minutes (5 minutes to 60 hours) and anything else said that reads, and any it changes listed, with at most ${WeeklyRules.MAX_RULES} of them"
         g.type == "WeeklyEnd" -> "it names a weekly rule that isn't listed"
         ChangeType.entries.none { it.name == g.type } -> "a change of a kind the app doesn't make"
@@ -252,7 +237,6 @@ object InstructionAnswers {
         g.type == "Rename" -> "the new name is missing"
         g.type == "Steps" -> "a step has no name or minutes, or a date that doesn't read, is out of range or falls after the task's"
         g.type == "After" -> "it waits on a task that isn't listed"
-        g.type == "EventTime" && g.eventKey !in events -> "it names an event that isn't in the calendar"
         else -> "a date, time or number in it is out of range"
     }
 

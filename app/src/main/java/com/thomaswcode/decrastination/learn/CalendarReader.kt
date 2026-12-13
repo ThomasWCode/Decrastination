@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 
-/** The phone's calendar read (Q7, docs/spec/calendar.md), for [CalendarTime] to judge. */
+/** The phone's calendar read (Q7, docs/spec/calendar.md), as far as [CalendarTime] says, for Felix to be told of. */
 object CalendarReader {
     const val PERMISSION = Manifest.permission.READ_CALENDAR
 
@@ -27,8 +27,6 @@ object CalendarReader {
             CalendarContract.Instances.BEGIN,
             CalendarContract.Instances.END,
             CalendarContract.Instances.ALL_DAY,
-            CalendarContract.Instances.AVAILABILITY,
-            CalendarContract.Instances.CALENDAR_DISPLAY_NAME,
             CalendarContract.Instances.SELF_ATTENDEE_STATUS,
             CalendarContract.Instances.EVENT_LOCATION,
             CalendarContract.Instances.DESCRIPTION,
@@ -39,18 +37,16 @@ object CalendarReader {
         val events = mutableListOf<CalendarEvent>()
         context.contentResolver.query(uri, projection, selection, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
             while (c.moveToNext()) {
-                if (c.getInt(7) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED) continue
+                if (c.getInt(5) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED) continue
                 events += CalendarEvent(
                     id = c.getLong(0),
                     title = c.getString(1).orEmpty(),
                     start = c.getLong(2),
                     end = c.getLong(3),
                     allDay = c.getInt(4) == 1,
-                    busy = c.getInt(5) != CalendarContract.Events.AVAILABILITY_FREE,
-                    calendar = c.getString(6).orEmpty(),
-                    location = c.getString(8).orEmpty(),
-                    description = c.getString(9).orEmpty().take(DESCRIPTION_CHARS),
-                    colour = if (c.isNull(10)) null else c.getInt(10),
+                    location = c.getString(6).orEmpty(),
+                    description = c.getString(7).orEmpty().take(DESCRIPTION_CHARS),
+                    colour = if (c.isNull(8)) null else c.getInt(8),
                 )
             }
         }

@@ -2,7 +2,6 @@ package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.block.Photos
-import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Act
 import com.thomaswcode.decrastination.core.AssessLater
@@ -67,7 +66,6 @@ import com.thomaswcode.decrastination.enrich.ModelHold
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.enrich.WebResearcher
 import com.thomaswcode.decrastination.learn.Assessment
-import com.thomaswcode.decrastination.learn.CalendarTime
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
@@ -105,10 +103,10 @@ import kotlinx.serialization.Serializable
  * ([remember]); a reply to one of his messages, from the chat, his chips or his notification, routed
  * by what it answers ([ask], [Replies]); the week's
  * check-in as he asks it ([remindCheckIn]); and what the app says in his name, each through his
- * [outbox] (docs/spec/felix.md §His messages): the morning's list, a calendar event's question, how work
+ * [outbox] (docs/spec/felix.md §His messages): the morning's list and how work
  * went. Built like [com.thomaswcode.decrastination.block.Focus]: its
  * stores, the clock and small interfaces in its constructor, for what others own ([Owners]: your own
- * tasks, your instructions, the settings, the calendar's answers, the week's check-in on record, and
+ * tasks, your instructions, the settings, the week's check-in on record, and
  * Gmail's finishes) and what Android does
  * ([FelixPorts]), so it's tested on temporary stores.
  */
@@ -132,7 +130,7 @@ class Conversation(
     /** Where every message in his name is written, and his notification made from ([Outbox]). */
     val outbox: Outbox,
     private val owners: Owners,
-    /** The calendar's events and busy time, as last read and judged. */
+    /** The calendar's events, as last read. */
     private val calendarTime: () -> EventJudge.Time,
     /** Your reply to one of his messages that's an answer and not for the chat ([Looks.answered]). */
     private val answered: suspend (ChatMessage, String) -> Boolean,
@@ -140,7 +138,7 @@ class Conversation(
     private val draftReminders: suspend (Long) -> Unit = {},
     /**
      * [Source]s read now, as a job (G2, [com.thomaswcode.decrastination.sync.Sync.syncNow]): a callback, as the Sync service
-     * calls this one (a calendar event's question), so this one mustn't call it back. Whether they could be asked: on the server,
+     * may call this one, so this one mustn't call it back. Whether they could be asked: on the server,
      * what only the phone reads isn't where no phone can be reached.
      */
     private val requestSync: (Set<Source>) -> Boolean = { true },
@@ -181,9 +179,6 @@ class Conversation(
         suspend fun deleteInstruction(id: String)
         suspend fun layTaskOverrides()
         suspend fun changeSettings(change: (Settings) -> Settings)
-
-        /** [answer], one of a calendar question's answers as it's kept (`CalendarTime.answers`), for every event named [key] (Q7), its title [title] as asked. */
-        suspend fun answerEvent(key: String, title: String?, answer: String)
 
         /** The week's [checkIn] on record, once a week ([com.thomaswcode.decrastination.learn.Learning.recordCheckIn]): whether it was kept. */
         suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean
@@ -265,16 +260,13 @@ class Conversation(
 
     /**
      * The week's check-in asked by Felix (LR-02): its first question, unless the week has its check-in
-     * already, or it's quiet hours (false then, and the form's reminder goes instead). With his
-     * notifications off it's asked in the chat all the same (D-95), and false, so the form's reminder
+     * already, at any hour (D-194). With his notifications off it's asked in the chat all the same (D-95), and false, so the form's reminder
      * says so. A week before's questions never finished are settled first: an answer to one isn't this week's.
      */
     suspend fun askCheckIn(): Boolean {
         val now = clock.now()
         val week = Daily.checkInWeek(now, clock.zone(), settings.value.checkInMin)
         if (log.value.checkIns.any { it.weekOf == week }) return true
-        // In quiet hours the form's reminder goes instead, held as the routine ones are till the morning.
-        if (QuietHours.isQuiet(now, clock.zone(), settings.value)) return false
         // Once the server says what he says his question's its own (D-142), reaching this phone as it's pulled: whether
         // his notification can show it is still this phone's to say, so the form's reminder goes from here where it can't.
         if (byServer()) return notices.shown(Channels.FELIX)
@@ -407,26 +399,6 @@ class Conversation(
     /** The morning's list (LR-04) as his message, in the app's words, where he has none of his own ([Looks.morning]): the day's [title], then its [lines]. */
     suspend fun morningList(title: String, lines: List<String>) =
         outbox.send(ChatMessage(Ids.next(), Speaker.Felix, FelixWords.morningList(title, lines), clock.now(), kind = MessageKind.Morning, byApp = true))
-
-    /**
-     * An event the plan can't judge (Q7), [title] on [day], asked about as his message in the app's
-     * words, its [answers] his chips: one of them, from here or his notification, is kept for every
-     * event named [key] with no call ([ask]).
-     */
-    suspend fun askAboutEvent(key: String, title: String, day: String, start: Long, answers: List<String>) = outbox.send(
-        ChatMessage(
-            Ids.next(), Speaker.Felix, FelixWords.eventQuestion(title, day), clock.now(),
-            About(eventKey = key, eventTitle = title, eventStart = start), kind = MessageKind.EventQuestion, byApp = true, suggestedReplies = answers,
-        ),
-    )
-
-    /** His questions about the events named [key] answered (here, in Settings, or by an instruction): out of his notification. */
-    suspend fun settleEvent(key: String) {
-        val now = clock.now()
-        if (chat.value.messages.none { it.kind == MessageKind.EventQuestion && it.about.eventKey == key && it.answeredAt == null }) return
-        chat.update { s -> s.copy(messages = s.messages.map { if (it.kind == MessageKind.EventQuestion && it.about.eventKey == key && it.answeredAt == null) it.copy(answeredAt = now) else it }) }
-        outbox.notify(now)
-    }
 
     /**
      * How the work of [asks] went (LR-05): kept for his evening question while Claude is on; with it
@@ -578,8 +550,8 @@ class Conversation(
     /**
      * [words], your reply to [message], kept as message [id], taken as its answer where it's the answer to a question of his
      * ([Replies.route]), with no call but the first: a reading's question, an instruction read by Claude, or
-     * how work went with one of its three ([answered]); a check-in's question, its next asked ([checkInReply]); a calendar event's question, one of its three
-     * kept ([Owners.answerEvent]); a reminder's Done or snooze ([replyToReminder]); each kept under it.
+     * how work went with one of its three ([answered]); a check-in's question, its next asked ([checkInReply]); a reminder's Done or
+     * snooze ([replyToReminder]); each kept under it.
      * False for a turn of the chat.
      */
     private suspend fun routed(message: ChatMessage, words: String, id: String): Boolean {
@@ -587,20 +559,11 @@ class Conversation(
         // A check-in's question takes its answer only while it's the one the check-in under way asked last:
         // one from a week long gone, scrolled back to in the archive, is a turn of the chat.
         val checkIn = chat.value.felix.checkInDraft != null && message.id == chat.value.messages.lastOrNull { it.from == Speaker.Felix && it.kind == MessageKind.CheckIn }?.id
-        // A calendar event's question's answers are its event's, as last read: *Half of it* worked out from its length (Q149);
-        // *A few hours* stays one too, for a question still waiting that was asked with it before *Half of it* was its chip.
-        val eventAnswers = if (message.kind == MessageKind.EventQuestion) {
-            (CalendarTime.answers(message.about.eventKey.orEmpty(), message.about.eventStart, calendarTime().events) + CalendarTime.ANSWERS).distinctBy { it.first.lowercase() }
-        } else {
-            CalendarTime.ANSWERS
-        }
-        when (val route = Replies.route(message, words, checkInUnderWay = checkIn, eventAnswers = eventAnswers)) {
+        when (val route = Replies.route(message, words, checkInUnderWay = checkIn)) {
             // An answer to a check-in question (LR-02): the next asked, or the check-in kept.
             Replies.Route.CheckIn -> return checkInReply(message, words, id)
             // A reading's question's answer (AI-10), or one of the three to how work went (LR-05): on them, and that's all.
             Replies.Route.Question, is Replies.Route.Completions -> if (!answered(message, words)) return false
-            // One of a calendar question's three answers (Q7), for every event of its name.
-            is Replies.Route.Event -> owners.answerEvent(route.key, message.about.eventTitle, route.answer)
             // A reminder's Done or snooze: on it; gone (pruned), a turn of the chat.
             is Replies.Route.Reminder -> if (!replyToReminder(route, now)) return false
             Replies.Route.Chat -> return false
@@ -1862,7 +1825,7 @@ class Conversation(
         private const val MAX_FOUND_TEXT = 12_000
         private const val FOUND_KEPT_MS = 24 * 3_600_000L
 
-        private val ANSWERS_KEPT = setOf(MessageKind.Question, MessageKind.Completions, MessageKind.EventQuestion, MessageKind.CheckIn, MessageKind.Reminder)
+        private val ANSWERS_KEPT = setOf(MessageKind.Question, MessageKind.Completions, MessageKind.CheckIn, MessageKind.Reminder)
     }
 }
 

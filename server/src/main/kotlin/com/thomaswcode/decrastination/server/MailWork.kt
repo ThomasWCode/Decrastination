@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.server
 
-import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.ChatNeeds
 import com.thomaswcode.decrastination.core.MailThread
 import com.thomaswcode.decrastination.core.Need
@@ -232,14 +231,14 @@ class MailWork(
 
     /**
      * The school's mail queued to be read by the PC (D-177), where a worker's paired and no read is waiting already: at once
-     * where one's been asked for, else every few hours, outside quiet hours, as a read has the PC's browser for some minutes.
+     * where one's been asked for, else every few hours, at any hour (D-194).
      */
     suspend fun schoolDue() {
         if (!hasWorker() || queue.any(SCHOOL_MAIL)) return
         val now = clock.now()
         val asked = stores.needs.value.school.askedAt != null
         val last = db.meta(SCHOOL_QUEUED)?.toLongOrNull() ?: 0
-        if (!asked && (now - last < SCHOOL_EVERY_MS || QuietHours.isQuiet(now, clock.zone(), stores.settings.value))) return
+        if (!asked && now - last < SCHOOL_EVERY_MS) return
         val zone = clock.zone()
         val state = stores.needs.value
         // What's judged already, so the PC doesn't open those again as they are: the open items, by what the list shows of each.

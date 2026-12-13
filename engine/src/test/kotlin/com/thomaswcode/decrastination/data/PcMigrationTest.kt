@@ -21,7 +21,7 @@ class PcMigrationTest {
             Fixtures.file("stores/2026-12-13-7.4.0").listFiles()!!.forEach { it.copyTo(File(dir, it.name)) }
             val stores = Stores(dir, Plain)
             val chat = stores.chat.value
-            assertEquals(19, chat.version)
+            assertEquals(20, chat.version)
             assertEquals(31, chat.messages.size)
             assertTrue(chat.messages.all { it.files.isEmpty() && it.ask == null && it.steps.isEmpty() })
             val archived = stores.chatArchive.value.messages

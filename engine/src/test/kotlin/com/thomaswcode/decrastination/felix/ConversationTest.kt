@@ -46,7 +46,6 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import okhttp3.mockwebserver.MockResponse
-import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CalendarTime
 import com.thomaswcode.decrastination.learn.CheckIn
@@ -353,19 +352,6 @@ class ConversationTest {
     }
 
     @Test
-    fun `a calendar event's question is his message, answered from its chips with no call, out of his notification`() = runBlocking {
-        conversation.askAboutEvent("open day", "Open day", "Saturday 24 October", now + 86_400_000L, listOf("All of it", "A few hours", "None"))
-        val question = his().single()
-        assertEquals(MessageKind.EventQuestion to "open day", question.kind to question.about.eventKey)
-        assertEquals(listOf("All of it", "A few hours", "None"), question.suggestedReplies)
-        assertTrue(conversation.ask("a few hours", replyTo = question.id))
-        assertEquals(listOf("open day" to CalendarTime.ANSWERS[1].second), felix.owners.events)
-        assertNotNull(stores.chat.value.messages.single { it.id == question.id }.answeredAt)
-        assertNull(felix.ports.showing)
-        assertEquals(0, felix.server.requestCount)
-    }
-
-    @Test
     fun `how work went is kept for his evening question with Claude on, and asked at once in his name with it off`() = runBlocking {
         val ask = AssessLater("teams:sheet", "Forces worksheet", now - 3_600_000L)
         conversation.askHowItWent(listOf(ask))
@@ -434,17 +420,10 @@ class ConversationTest {
         conversation.remindCheckIn()
         assertTrue(his().isEmpty())
         assertEquals(1, felix.ports.forms)
-        // In quiet hours, when the server asks nothing, it goes from here too, his notifications on.
-        felix.shown = true
-        stores.settings.update { it.copy(quietHours = Window(16 * 60, 17 * 60)) }
-        conversation.remindCheckIn()
-        assertEquals(2, felix.ports.forms)
         // The week's check-in kept (on the website, say, and pulled): no reminder, his notifications off or not.
-        felix.shown = false
-        stores.settings.update { it.copy(quietHours = Window(0, 0)) }
         stores.log.update { it.copy(checkIns = listOf(CheckIn(Daily.checkInWeek(now, Fixtures.LONDON, stores.settings.value.checkInMin), now, 4, "", "", "", ""))) }
         conversation.remindCheckIn()
-        assertEquals(2, felix.ports.forms)
+        assertEquals(1, felix.ports.forms)
         assertTrue(his().isEmpty())
     }
 
@@ -667,8 +646,8 @@ class ConversationTest {
     @Test
     fun `marked answered, his messages wait no more, but a check-in's question under way, and their Undo puts them back`() = runBlocking {
         felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting now?", now - 60_000L, kind = MessageKind.Question, suggestedReplies = listOf("Starting")))
-        conversation.askAboutEvent("open day", "Open day", "Saturday 24 October", now + 86_400_000L, CalendarTime.ANSWERS.map { it.first })
-        val event = his().single { it.kind == MessageKind.EventQuestion }.id
+        felix.outbox.send(ChatMessage("e1", Speaker.Felix, "Is it questions 1 to 6, or all of them?", now - 30_000L, About(taskId = "teams:sheet"), kind = MessageKind.Question))
+        val event = "e1"
         val marked = conversation.markAnswered(listOf("n1", event, "nobody's"))
         assertEquals(setOf("n1", event), marked.ids)
         assertTrue(his().all { it.answeredAt == now })
@@ -695,43 +674,11 @@ class ConversationTest {
     }
 
     @Test
-    fun `a short event's question takes half of it, worked out from the event as last read`() = runBlocking {
-        // Q149: a 90-minute club marked tentative, asked about with half of it; the reply kept as 45 minutes.
-        val start = Fixtures.at("2026-10-21T18:00")
-        val club = CalendarEvent(3, "Revision club", start, start + 90 * 60_000L, allDay = false, description = "Tentative")
-        FelixHarness(calendar = { EventJudge.Time(emptyList(), emptyMap(), emptyList(), events = listOf(club)) }).use { h ->
-            h.conversation.askAboutEvent("revision club", "Revision club", "Wednesday 21 October", start, CalendarTime.answers(club).map { it.first.lowercase() })
-            val question = h.stores.chat.value.messages.single { it.kind == MessageKind.EventQuestion }
-            assertEquals(listOf("all of it", "half of it", "none"), question.suggestedReplies)
-            // Taken for a turn of the chat instead, its call fails at once rather than waiting on the stand-in.
-            h.server.enqueue(MockResponse().setResponseCode(400))
-            assertTrue(h.conversation.ask("half of it", replyTo = question.id))
-            assertEquals(listOf("revision club" to "load:45"), h.owners.events)
-            assertEquals(0, h.server.requestCount)
-        }
-    }
-
-    @Test
-    fun `a short event's question asked with a few hours before half of it still takes it, with no call`() = runBlocking {
-        // Asked with the three of old and still waiting at the update: its chip keeps 180 minutes, not a turn of the chat.
-        val start = Fixtures.at("2026-10-21T18:00")
-        val club = CalendarEvent(3, "Revision club", start, start + 90 * 60_000L, allDay = false, description = "Tentative")
-        FelixHarness(calendar = { EventJudge.Time(emptyList(), emptyMap(), emptyList(), events = listOf(club)) }).use { h ->
-            h.conversation.askAboutEvent("revision club", "Revision club", "Wednesday 21 October", start, listOf("all of it", "a few hours", "none"))
-            val question = h.stores.chat.value.messages.single { it.kind == MessageKind.EventQuestion }
-            h.server.enqueue(MockResponse().setResponseCode(400))
-            assertTrue(h.conversation.ask("a few hours", replyTo = question.id))
-            assertEquals(listOf("revision club" to "load:${EventJudge.FEW_HOURS_MIN}"), h.owners.events)
-            assertEquals(0, h.server.requestCount)
-        }
-    }
-
-    @Test
     fun `his button counts his messages since you last left the chat, but a question you've answered`() = runBlocking {
         felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Up at 17:00.", now - 60_000L, kind = MessageKind.Question))
-        conversation.askAboutEvent("open day", "Open day", "Saturday 24 October", now + 86_400_000L, CalendarTime.ANSWERS.map { it.first })
+        felix.outbox.send(ChatMessage("q1", Speaker.Felix, "Is it questions 1 to 6, or all of them?", now, About(taskId = "teams:sheet"), kind = MessageKind.Question))
         assertEquals(2, conversation.unread.first())
-        assertTrue(conversation.ask(CalendarTime.ANSWERS[2].first, replyTo = his().last().id))
+        conversation.markAnswered(listOf("q1"))
         assertEquals(1, conversation.unread.first())
         conversation.read()
         assertEquals(0, conversation.unread.first())
@@ -891,10 +838,10 @@ class ConversationTest {
 
     @Test
     fun `a reply to a question scrolled back to in the archive is answered as it, with no call`() = runBlocking {
-        val question = ChatMessage("e1", Speaker.Felix, "Is the open day all day?", now - 70 * 86_400_000L, About(eventKey = "open day", eventTitle = "Open day"), kind = MessageKind.EventQuestion, byApp = true, suggestedReplies = CalendarTime.ANSWERS.map { it.first })
+        val ask = AssessLater("teams:sheet", "Forces worksheet", now - 71 * 86_400_000L)
+        val question = ChatMessage("e1", Speaker.Felix, "How was the worksheet?", now - 70 * 86_400_000L, kind = MessageKind.Completions, asks = listOf(ask), byApp = true, suggestedReplies = FelixWords.HOW_IT_WENT_REPLIES)
         felix.stores.chatArchive.update { it.copy(messages = listOf(question)) }
-        assertEquals(Conversation.Asked.Answer, conversation.send(CalendarTime.ANSWERS[0].first, replyTo = "e1"))
-        assertEquals(listOf("open day" to CalendarTime.ANSWERS[0].second), felix.owners.events)
+        assertEquals(Conversation.Asked.Answer, conversation.send("harder", replyTo = "e1"))
         // Answered there, so it takes no second answer.
         assertNotNull(felix.stores.chatArchive.value.messages.single().answeredAt)
         assertEquals(0, felix.server.requestCount)
@@ -1054,8 +1001,9 @@ class ConversationTest {
     @Test
     fun `a chip pressed twice on a question of his answers it once, and starts no turn of the chat`() = runBlocking {
         stores.settings.update { it.copy(aiEnabled = false) }
-        val chip = CalendarTime.ANSWERS.first().first
-        stores.chat.update { it.copy(messages = listOf(ChatMessage("q", Speaker.Felix, "Can you work through this?", 1L, About(eventKey = "k", eventTitle = "An event"), kind = MessageKind.EventQuestion, suggestedReplies = listOf(chip)))) }
+        val chip = FelixWords.HOW_IT_WENT_REPLIES.first()
+        val ask = AssessLater("teams:sheet", "Forces worksheet", 0L)
+        stores.chat.update { it.copy(messages = listOf(ChatMessage("q", Speaker.Felix, "How was the worksheet?", 1L, kind = MessageKind.Completions, asks = listOf(ask), suggestedReplies = listOf(chip)))) }
         assertEquals(Conversation.Asked.Answer, conversation.send(chip, id = "press", replyTo = "q"))
         assertEquals(Conversation.Asked.Turn, conversation.send(chip, id = "press", replyTo = "q"))
         felix.settle()

@@ -34,6 +34,7 @@ import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixHarness
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.AnkiReading
+import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.DeckCount
 import com.thomaswcode.decrastination.learn.Learning
@@ -90,7 +91,7 @@ class CommandsTest {
         ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(30))),
         RecordCheckIn(CheckIn("2026-W44", 5L, 3, "", "", "", ""), 5L), ForgetCalibration("k"), ResetData(Reset.Chat), UndoTidy(5L),
         ObserveSources(listOf(SourceObserved(Source.Teams, 5L, SourceRead(listOf(Fetched("a", "an essay", Kind.Homework, subSteps = listOf(SubStep("plan", 10)))), dataAsOf = 4L, note = "a note")), SourceObserved(Source.Anki, 5L, failed = "no answer"), SourceObserved(Source.Teams, 6L))),
-        NoteSource(Source.Teams, "a note"), ObserveCalendar(CalendarRead(answers = mapOf("an event" to "busy"))), AskAboutEvent("k", "an event", "Monday", 5L, listOf("busy", "free")), SettleEvent("k"),
+        NoteSource(Source.Teams, "a note"), ObserveCalendar(CalendarRead(events = listOf(CalendarEvent(1, "an event", 5L, 6L, allDay = false)))),
         AnkiCame(5L, AnkiReading(5L, mapOf(1L to DeckCount(1, 2, 3)), entering = true)), AnkiWent(6L), AnkiReset, TimerOver,
         AttachPhoto("t", TaskPhoto("photos/t.jpg", "abcd", 5L)),
         FinishGmail("t"), UnfinishGmail("t", "w"), SortGmail("t"), ConfirmGmail(confirmed = false),
@@ -188,8 +189,6 @@ class CommandsTest {
                 override val needs: Needs get() = error("not here")
 
                 override suspend fun calendarSeen(read: CalendarRead) = error("not here")
-
-                override suspend fun eventAsked(key: String) = error("not here")
             }
             val commands = Commands(owners, clock)
             (1..30).map { i -> async(Dispatchers.Default) { commands.changeSettings { it.copy(hintsSeen = it.hintsSeen + "hint $i") } } }.awaitAll()
@@ -198,6 +197,9 @@ class CommandsTest {
             dir.deleteRecursively()
         }
     }
+
+    /** A calendar read of one event named [name]: a command told apart by it. */
+    private fun named(name: String) = CalendarRead(events = listOf(CalendarEvent(1, name, 0, 1, allDay = false)))
 
     @Test
     fun `a command begun as the switch lets those under way finish waits for it and is queued, one made inside those going on`() = runBlocking {
@@ -226,69 +228,35 @@ class CommandsTest {
 
                 // The one under way as the switch begins is held there, then makes another inside it.
                 override suspend fun calendarSeen(read: CalendarRead) {
-                    val name = read.answers.keys.single()
+                    val name = read.events.single().title
                     if (name == "under way") {
                         held.await()
-                        commands.act(ObserveCalendar(CalendarRead(answers = mapOf("inside it" to "busy"))))
+                        commands.act(ObserveCalendar(named("inside it")))
                     }
                     seen += name
                 }
-
-                override suspend fun eventAsked(key: String) = error("not here")
             }
             commands = Commands(owners, FixedClock(1_000L), stores.outbox, queuing = { queued })
             withTimeout(10_000) {
                 // Each begun at once, in turn, so each has gone as far as it can before the next begins.
-                val under = async(start = CoroutineStart.UNDISPATCHED) { commands.act(ObserveCalendar(CalendarRead(answers = mapOf("under way" to "busy")))) }
+                val under = async(start = CoroutineStart.UNDISPATCHED) { commands.act(ObserveCalendar(named("under way"))) }
                 val switch = async(start = CoroutineStart.UNDISPATCHED) { commands.switching(over = { queued = true }, read = { seen.toList() }) }
-                val begun = async(start = CoroutineStart.UNDISPATCHED) { commands.act(ObserveCalendar(CalendarRead(answers = mapOf("begun as it drains" to "busy")))) }
+                val begun = async(start = CoroutineStart.UNDISPATCHED) { commands.act(ObserveCalendar(named("begun as it drains"))) }
                 assertEquals(emptyList(), seen.toList(), "none made unqueued as it drains")
                 held.complete(Unit)
                 assertEquals(listOf("inside it", "under way"), switch.await(), "the seed has those made before it")
                 under.await()
                 begun.await()
                 assertEquals(listOf("inside it", "under way", "begun as it drains"), seen.toList())
-                assertEquals(listOf("begun as it drains"), stores.outbox.value.commands.map { (it.action as ObserveCalendar).read.answers.keys.single() }, "queued, as made after it")
+                assertEquals(listOf("begun as it drains"), stores.outbox.value.commands.map { (it.action as ObserveCalendar).read.events.single().title }, "queued, as made after it")
                 // Mirroring again, as after a switch refused: one made then is made unqueued, as before it.
                 queued = false
-                commands.act(ObserveCalendar(CalendarRead(answers = mapOf("mirroring again" to "busy"))))
+                commands.act(ObserveCalendar(named("mirroring again")))
                 assertEquals("mirroring again", seen.last())
                 assertEquals(1, stores.outbox.value.commands.size)
             }
         } finally {
             dir.deleteRecursively()
-        }
-    }
-
-    @Test
-    fun `an event's question applied on the phone is asked in the chat, and put on record as asked there as it is`() = runBlocking {
-        FelixHarness().use { h ->
-            val recorded = mutableListOf<String>()
-            val owners = object : Owners {
-                override val tasks = h.stores.tasks
-                override val ownTasks: OwnTasks get() = error("not here")
-                override val instructions: Instructions get() = error("not here")
-                override val focus: Focus get() = error("not here")
-                override val conversation = h.conversation
-                override val looks: Looks get() = error("not here")
-                override val preferences: Preferences get() = error("not here")
-                override val learning: Learning get() = error("not here")
-                override val backups: BackupService get() = error("not here")
-                override val sources: Syncer get() = error("not here")
-                override val ankiWatch: AnkiWatch get() = error("not here")
-                override val photos: Photos get() = error("not here")
-                override val gmail: GmailFinishes get() = error("not here")
-                override val needs: Needs get() = error("not here")
-
-                override suspend fun calendarSeen(read: CalendarRead) = error("not here")
-
-                override suspend fun eventAsked(key: String) {
-                    assertTrue(h.stores.chat.value.messages.any { it.about.eventKey == key }, "on record once its question is")
-                    recorded += key
-                }
-            }
-            Commands(owners, h.clock).act(AskAboutEvent("an event", "An event", "Monday", h.clock.now(), listOf("All of it", "None")))
-            assertEquals(listOf("an event"), recorded)
         }
     }
 

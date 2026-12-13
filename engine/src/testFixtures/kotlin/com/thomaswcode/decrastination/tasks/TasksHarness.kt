@@ -68,8 +68,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
         .also { if (claude) it.endpoint = server.url("").toString().trimEnd('/') }
     override val focus: Focus = Focus(stores.tasks, stores.settings, stores.session, stores.learning, stores.log, owners)
 
-    /** How often the calendar was read again, the widget drawn, and a finish's completions settled. */
-    val rereads = AtomicInteger()
+    /** How often the widget was drawn, and a finish's completions settled. */
     val redraws = AtomicInteger()
     val settled = AtomicInteger()
 
@@ -80,7 +79,6 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
         stores.instructions, stores.tasks, stores.school, stores.chat, owners, scope, gateway,
         calendarTime = { NO_CALENDAR },
         profile = { Profile.Block.NONE },
-        reread = { rereads.incrementAndGet() },
         redraw = { redraws.incrementAndGet() },
         answerRead = { instruction, answers, made -> answersRead += Triple(instruction.text, answers, made) },
         question = { QUESTION },
@@ -162,13 +160,6 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
         calendars += read
     }
 
-    /** The events put on record as asked here, in order. */
-    val eventsAsked: MutableList<String> = Collections.synchronizedList(mutableListOf())
-
-    override suspend fun eventAsked(key: String) {
-        eventsAsked += key
-    }
-
     /** A screen's changes, as `AppGraph`'s: only the owners here have any. */
     val commands = Commands(this, owners, stores.outbox, queuing = { stores.sync.value.mode == SyncState.COMMANDS }, unfinished = { stores.sync.update { it.copy(revision = 0) } })
 
@@ -207,8 +198,8 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     }
 
     companion object {
-        /** No calendar: nothing busy, no day's load, no event. */
-        private val NO_CALENDAR = EventJudge.Time(emptyList(), emptyMap(), emptyList())
+        /** No calendar: no event. */
+        private val NO_CALENDAR = EventJudge.Time()
 
         /** His question, as he put it, that each reply of yours answers here. */
         const val QUESTION = "Is it questions 1 to 6, or all of them?"

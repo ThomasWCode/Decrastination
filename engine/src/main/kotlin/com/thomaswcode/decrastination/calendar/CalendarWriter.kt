@@ -26,8 +26,7 @@ import kotlinx.coroutines.withContext
 /**
  * The app's events in your calendar (`calendar.json`'s owner): each dated task's deadline as all-day events in the calendar
  * you picked (D-174, [writeDeadlines]); the app's events taken out of each calendar still to clear, with the copies a sync
- * brought back of them, known by their fingerprints (D-43, [clearOldCalendars]); the calendar's changes watched; and your
- * answers about events (D-44, [answer]). Built like [com.thomaswcode.decrastination.block.Focus]: its store, the clock, the
+ * brought back of them, known by their fingerprints (D-43, [clearOldCalendars]); and the calendar's changes watched. Built like [com.thomaswcode.decrastination.block.Focus]: its store, the clock, the
  * scope, the calendar as a port and small callbacks.
  */
 @OptIn(FlowPreview::class)
@@ -41,10 +40,6 @@ class CalendarWriter(
     private val tasks: StateFlow<TaskState>,
     /** The settings: the calendar picked for the app's events ([Settings.calendarWriteId]). */
     private val settings: StateFlow<Settings>,
-    /** An event's question answered elsewhere ([answer]): its question in the chat settled. */
-    private val settleEvent: suspend (String) -> Unit,
-    /** The calendar read again, as an answer changes what it holds. */
-    private val reread: suspend () -> Unit,
     /** How long the tasks and the calendar are quiet before the deadlines are written: [QUIET_MS], but in a test. */
     private val quietMs: Long = QUIET_MS,
 ) {
@@ -175,16 +170,6 @@ class CalendarWriter(
         scope.launch { tasks.collect { wantWrite() } }
         scope.launch { settings.map { it.calendarWriteId }.distinctUntilChanged().collect { wantWrite() } }
         scope.launch { calendarChanged.collect { wantWrite() } }
-    }
-
-    /**
-     * Your [answer] about every event named [key] (null: forgotten, for the rules to judge again):
-     * kept, his question answered, and the calendar read again.
-     */
-    suspend fun answer(key: String, answer: String?) {
-        calendar.update { it.copy(eventAnswers = if (answer == null) it.eventAnswers - key else it.eventAnswers + (key to answer)) }
-        settleEvent(key)
-        reread()
     }
 
     companion object {

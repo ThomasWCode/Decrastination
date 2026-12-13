@@ -215,7 +215,7 @@ class ServerGraph(
     }
 
     val stores = Stores(backend, secrets)
-    val calendarRead = JsonStore(backend, CalendarRead.NAME, CalendarRead.serializer(), ::CalendarRead)
+    val calendarRead = JsonStore(backend, CalendarRead.NAME, CalendarRead.serializer(), ::CalendarRead, migrations = CalendarRead.MIGRATIONS)
     val devices = Devices(db)
 
     /** The browsers told with their tabs closed. */
@@ -255,8 +255,6 @@ class ServerGraph(
         nightly = nightly?.let { folder -> NotedFolder(folder) { bytes -> storage.noteB2(bytes) } },
         resetCopies = File(dataDir, "reset-copies"),
         version = version,
-        eventAnswers = { calendarRead.value.answers },
-        answersBack = { backed -> calendarRead.update { it.copy(answers = backed + it.answers) } },
         settled = { read -> db.betweenCommands(read) },
         told = { notice -> pushFelix(notice) },
         afterCommands = { db.betweenCommands {} },
@@ -413,7 +411,7 @@ class ServerGraph(
         }
     }
 
-    fun calendarTime(): EventJudge.Time = calendarRead.value.time(stores.instructions.value.applied, clock.now(), clock.zone())
+    fun calendarTime(): EventJudge.Time = calendarRead.value.time()
 
     fun version() = ServerVersion(version, Protocol.VERSION, mode, versions)
 

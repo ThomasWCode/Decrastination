@@ -18,8 +18,8 @@ for (const scheme of ["light", "dark"] as const) {
     await page.getByTestId("task-sheet").getByRole("heading").first().waitFor();
     await page.screenshot({ path: `${folder}/sheet-${scheme}.png` });
     await page.goto("/settings");
-    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Quiet hours/ }).click();
-    await page.getByRole("heading", { name: "Quiet hours" }).waitFor();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^School/ }).click();
+    await page.getByRole("heading", { name: "School", exact: true }).waitFor();
     await page.screenshot({ path: `${folder}/settings-${scheme}.png` });
     await page.goto("/stats");
     await page.getByTestId("stat-tile").first().waitFor();

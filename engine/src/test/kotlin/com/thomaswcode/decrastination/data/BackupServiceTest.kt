@@ -57,17 +57,15 @@ class BackupServiceTest {
         val folder = Folder()
         var laid = 0
         var scheduled = 0
-        var reread = 0
         var cancelled = 0
         val service = BackupService(
-            stores, clock, scope, folder, File(dir, "backups"), "test",
+            stores, clock, folder, File(dir, "backups"), "test",
             // Unarmed, as a change made here at once.
             changeSettings = { change -> stores.replace(stores.settings, change) },
             applying = Mutex(),
             layInstructions = { laid++ },
             layTaskOverrides = { laid++ },
             schedule = { scheduled++ },
-            reread = { reread++ },
             cancelFelix = { cancelled++ },
             backupCap = cap,
             clearMessages = { stores.messages.update { MessagesState() } },
@@ -88,9 +86,9 @@ class BackupServiceTest {
     fun `the switch's copy is saved as a reset's is, listed with them, newest first, and read as Import reads it`() = runTest {
         val phone = Phone(full = true)
         val service = BackupService(
-            phone.stores, clock, scope, phone.folder, File(phone.dir, "backups"), "test",
+            phone.stores, clock, phone.folder, File(phone.dir, "backups"), "test",
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
-            layInstructions = {}, layTaskOverrides = {}, schedule = {}, reread = {}, cancelFelix = {},
+            layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {},
             restoredFrom = "the Backup page",
             sendCopy = { _, _ -> },
         )
@@ -110,9 +108,9 @@ class BackupServiceTest {
         val phone = Phone(full = true)
         val sent = mutableListOf<String>()
         val service = BackupService(
-            phone.stores, clock, scope, phone.folder, File(phone.dir, "backups"), "test",
+            phone.stores, clock, phone.folder, File(phone.dir, "backups"), "test",
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
-            layInstructions = {}, layTaskOverrides = {}, schedule = {}, reread = {}, cancelFelix = {},
+            layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {},
             restoredFrom = "the Backup page",
             sendCopy = { name, _ -> sent += name },
         )
@@ -124,53 +122,13 @@ class BackupServiceTest {
     }
 
     @Test
-    fun `a backup's calendar answers go where they're told to`() = runTest {
-        val full = Phone(full = true)
-        val empty = Phone(full = false)
-        var back: Map<String, String>? = null
-        val service = BackupService(
-            empty.stores, clock, scope, empty.folder, File(empty.dir, "backups"), "test",
-            changeSettings = { change -> empty.stores.replace(empty.stores.settings, change) }, applying = Mutex(),
-            layInstructions = {}, layTaskOverrides = {}, schedule = {}, reread = {}, cancelFelix = {},
-            answersBack = { back = it },
-        )
-        service.importBackup(full.service.exportBackup())
-        settle()
-        assertEquals(full.stores.calendar.value.eventAnswers, back)
-        assertTrue(empty.stores.calendar.value.eventAnswers.isEmpty())
-    }
-
-    @Test
-    fun `a backup the server took in leaves its calendar answers to this phone, and nothing else is touched here`() = runTest {
-        val full = Phone(full = true)
-        val empty = Phone(full = false)
-        var rereads = 0
-        val service = BackupService(
-            empty.stores, clock, scope, empty.folder, File(empty.dir, "backups"), "test",
-            changeSettings = { change -> empty.stores.replace(empty.stores.settings, change) }, applying = Mutex(),
-            layInstructions = {}, layTaskOverrides = {}, schedule = {}, reread = { rereads++ }, cancelFelix = {},
-        )
-        val tasks = empty.stores.tasks.value
-        val text = full.service.exportBackup()
-        service.answersOf(text)
-        settle()
-        assertEquals(full.stores.calendar.value.eventAnswers, empty.stores.calendar.value.eventAnswers)
-        assertEquals(tasks, empty.stores.tasks.value)
-        assertEquals(1, rereads, "read with them, as an answer given here is")
-        // What isn't a backup takes nothing.
-        service.answersOf("{}")
-        settle()
-        assertEquals(1, rereads)
-    }
-
-    @Test
     fun `a reset's copy is read as Import reads it, or why not is said`() = runTest {
         val phone = Phone(full = true)
         val sent = mutableListOf<String>()
         val service = BackupService(
-            phone.stores, clock, scope, phone.folder, File(phone.dir, "backups"), "test",
+            phone.stores, clock, phone.folder, File(phone.dir, "backups"), "test",
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
-            layInstructions = {}, layTaskOverrides = {}, schedule = {}, reread = {}, cancelFelix = {},
+            layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {},
             sendCopy = { name, _ -> sent += name },
         )
         service.reset(Reset.Calibration)
@@ -203,14 +161,13 @@ class BackupServiceTest {
         assertEquals(was.chatArchive.value, now.chatArchive.value)
         assertEquals(was.felix.value, now.felix.value)
         assertEquals(was.learning.value.calibration, now.learning.value.calibration)
-        assertEquals(was.calendar.value.eventAnswers, now.calendar.value.eventAnswers)
         assertEquals(was.model.value.aiUsage.spentUsd, now.model.value.aiUsage.spentUsd, 1e-9)
         // Every record, in the order a merge keeps them: each list by its time.
         assertEquals(Backups.mergeLog(ActivityLog(), was.log.value, clock.time), now.log.value)
         // The settings, but this phone's key and calendars.
         assertEquals(Backups.importedSettings(Settings(), Backups.decode(full.service.exportBackup(), full.stores.shapes)!!), now.settings.value)
         assertFalse(now.settings.value.aiKeyActive)
-        assertTrue(empty.laid > 0 && empty.scheduled == 1 && empty.reread == 1)
+        assertTrue(empty.laid > 0 && empty.scheduled == 1)
         // Every store a backup keeps something of has it back; those it keeps nothing of, nothing.
         val states = empty.states()
         for (kept in now.all.filter { it.file in states }) {
@@ -494,9 +451,9 @@ class BackupServiceTest {
             override fun names() = emptyList<String>()
             override fun delete(name: String) = true
         }
-        val service = BackupService(phone.stores, clock, scope, folder, File(phone.dir, "backups"), "test",
+        val service = BackupService(phone.stores, clock, folder, File(phone.dir, "backups"), "test",
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
-            layInstructions = {}, layTaskOverrides = {}, schedule = {}, reread = {}, cancelFelix = {})
+            layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {})
         service.reset(Reset.Everything)
         assertEquals(listOf(arrived), phone.stores.chat.value.messages)
         assertEquals(listOf(fact), phone.stores.memory.value.facts)

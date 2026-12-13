@@ -118,12 +118,6 @@ class InstructionRulesTest {
     }
 
     @Test
-    fun `an event's answer from an instruction is the calendar's`() {
-        val rule = applied(Change(ChangeType.EventTime, eventKey = "drum lesson", eventAnswer = "free"))
-        assertEquals(mapOf("drum lesson" to "free"), InstructionRules.eventAnswers(listOf(rule)))
-    }
-
-    @Test
     fun `changes read in words`() {
         val essay = task("Essay", "2026-10-12T09:00")
         val tasks = mapOf(essay.id to essay)
@@ -132,7 +126,6 @@ class InstructionRulesTest {
         val moved = essay.withMine(mineOf(dueAt = Fixtures.at("2026-10-16T23:59")))
         assertEquals("“Essay”: due Fri 16 Oct 23:59 (its source says Mon 12 Oct 09:00)", InstructionRules.describe(Change(ChangeType.DueBy, taskId = essay.id, time = Fixtures.at("2026-10-16T23:59")), mapOf(essay.id to moved), LONDON))
         assertEquals("“Essay”: can't be started before Wed 14 Oct", InstructionRules.describe(Change(ChangeType.StartFrom, taskId = essay.id, time = Fixtures.at("2026-10-14T00:00")), tasks, LONDON))
-        assertEquals("“Train”: takes 2 h of its time", InstructionRules.describe(Change(ChangeType.EventTime, eventKey = "train", eventTitle = "Train", eventAnswer = "load:120"), tasks, LONDON))
     }
 
     // --- Claude's reading, checked ---
@@ -141,7 +134,7 @@ class InstructionRulesTest {
     private val prep = task("prep", "2026-10-13T09:00")
     private val drums = CalendarEvent(1, "Drum lesson", Fixtures.at("2026-10-13T17:00"), Fixtures.at("2026-10-13T18:00"), allDay = false)
 
-    private fun parse(json: String) = InstructionAnswers.parse(json, listOf(essay, prep), listOf(drums), About(), now, LONDON)
+    private fun parse(json: String) = InstructionAnswers.parse(json, listOf(essay, prep), now, LONDON)
 
     @Test
     fun `a step is dated against the deadline the same reading gives its task, extended or brought forward`() {
@@ -155,19 +148,16 @@ class InstructionRulesTest {
     }
 
     @Test
-    fun `a reading that names listed tasks, events and plausible dates is taken`() {
+    fun `a reading that names listed tasks and plausible dates is taken`() {
         val reading = parse(
             """{"understood":true,"question":null,"changes":[
               {"type":"After","taskId":"teams:prep","afterTaskId":"teams:essay","eventKey":null,"eventTime":null,"minutes":null,"date":null,"weekday":null,"time":null,"endTime":null},
-              {"type":"DueBy","taskId":"teams:essay","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":null,"date":"2026-10-16","weekday":null,"time":null,"endTime":null},
-              {"type":"EventTime","taskId":null,"afterTaskId":null,"eventKey":"drum lesson","eventTime":"hours","minutes":90,"date":null,"weekday":null,"time":null,"endTime":null}
+              {"type":"DueBy","taskId":"teams:essay","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":null,"date":"2026-10-16","weekday":null,"time":null,"endTime":null}
             ]}""",
         )
         val changes = assertIs<InstructionAnswers.Reading.Changes>(reading).changes
         assertEquals(Change(ChangeType.After, taskId = "teams:prep", afterTaskId = "teams:essay"), changes[0])
         assertEquals(Fixtures.at("2026-10-16T23:59"), changes[1].time)
-        assertEquals("load:90", changes[2].eventAnswer)
-        assertEquals("Drum lesson", changes[2].eventTitle)
     }
 
     @Test
@@ -180,7 +170,6 @@ class InstructionRulesTest {
               ${change("After", taskId = "teams:prep", after = "teams:essay")},
               ${change("DueBy", taskId = "teams:essay", date = "2026-10-16")},
               ${change("StartFrom", taskId = "teams:prep", date = "2026-10-12")},
-              ${change("EventTime", event = "drum lesson", eventTime = "hours", minutes = 90)},
               ${change("NoSchool", date = "2026-10-14")}
             ]}""",
         )
@@ -189,9 +178,8 @@ class InstructionRulesTest {
         assertEquals(Fixtures.at("2026-10-16T23:59"), changes[1].time)
         // No time: the start of the day.
         assertEquals(Fixtures.at("2026-10-12T00:00"), changes[2].time)
-        assertEquals("load:90", changes[3].eventAnswer)
         // No end date: the one day.
-        assertEquals(Change(ChangeType.NoSchool, date = "2026-10-14", endDate = "2026-10-14"), changes[4])
+        assertEquals(Change(ChangeType.NoSchool, date = "2026-10-14", endDate = "2026-10-14"), changes[3])
     }
 
     @Test
@@ -248,7 +236,7 @@ class InstructionRulesTest {
         val stepped = essay.copy(subSteps = listOf(SubStep("a", 20), SubStep("b", 20), SubStep("c", 20)))
         val reading = InstructionAnswers.parse(
             """{"understood":true,"question":null,"changes":[{"type":"Minutes","taskId":"teams:essay","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":2,"date":null,"weekday":null,"time":null,"endTime":null}]}""",
-            listOf(stepped, prep), listOf(drums), About(), now, LONDON,
+            listOf(stepped, prep), now, LONDON,
         )
         assertIs<InstructionAnswers.Reading.Unclear>(reading)
     }
@@ -343,7 +331,7 @@ class InstructionRulesTest {
                 InstructionAnswers.GivenStep("Polish", 10, where = "home"),
             ),
         )
-        val change = InstructionAnswers.change(given, mapOf(own.id to ticked), emptyMap(), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON)!!
+        val change = InstructionAnswers.change(given, mapOf(own.id to ticked), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON)!!
         assertEquals(listOf("Plan", "Draft", "Polish"), change.steps!!.map { it.title })
         assertEquals("“Essay” in steps: Plan (20 min), Draft (30 min), Polish (10 min)", InstructionRules.describe(change, mapOf(own.id to ticked), Fixtures.LONDON))
         // A step that doesn't need the ones before it says so (D-109).
@@ -355,10 +343,10 @@ class InstructionRulesTest {
         assertEquals(60, made.subSteps.sumOf { it.minutes })
         // A source's task's too, but not one made from Anki's cards.
         val teams = ticked.copy(id = "teams:x", source = Source.Teams)
-        assertTrue(InstructionAnswers.change(given.copy(taskId = teams.id), mapOf(teams.id to teams), emptyMap(), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON) != null)
+        assertTrue(InstructionAnswers.change(given.copy(taskId = teams.id), mapOf(teams.id to teams), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON) != null)
         val deck = ticked.copy(id = "anki:deck", source = Source.Anki, derived = true)
-        assertNull(InstructionAnswers.change(given.copy(taskId = deck.id), mapOf(deck.id to deck), emptyMap(), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON))
-        assertEquals("an Anki task's steps and name come from its cards", InstructionAnswers.problem(given.copy(taskId = deck.id), mapOf(deck.id to deck), emptyMap()))
+        assertNull(InstructionAnswers.change(given.copy(taskId = deck.id), mapOf(deck.id to deck), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON))
+        assertEquals("an Anki task's steps and name come from its cards", InstructionAnswers.problem(given.copy(taskId = deck.id), mapOf(deck.id to deck)))
         // Its steps come to its 60 minutes; to 70 only with a Minutes change saying so.
         val longer = change.copy(steps = change.steps!!.map { if (it.title == "Polish") it.copy(minutes = 20) else it })
         val tasks = mapOf(own.id to ticked)
@@ -368,9 +356,9 @@ class InstructionRulesTest {
         // A step's date years ahead, or after the task's own: not taken.
         val dated = ticked.copy(dueAt = Fixtures.at("2026-10-15T17:00"))
         fun withDue(due: String) = given.copy(steps = given.steps.map { if (it.title == "Draft") it.copy(dueDate = due) else it })
-        assertNull(InstructionAnswers.change(withDue("2029-01-01"), mapOf(own.id to dated), emptyMap(), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON))
-        assertNull(InstructionAnswers.change(withDue("2026-10-16"), mapOf(own.id to dated), emptyMap(), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON))
-        assertTrue(InstructionAnswers.change(withDue("2026-10-15"), mapOf(own.id to dated), emptyMap(), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON) != null)
+        assertNull(InstructionAnswers.change(withDue("2029-01-01"), mapOf(own.id to dated), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON))
+        assertNull(InstructionAnswers.change(withDue("2026-10-16"), mapOf(own.id to dated), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON))
+        assertTrue(InstructionAnswers.change(withDue("2026-10-15"), mapOf(own.id to dated), Fixtures.at("2026-10-12T17:00"), Fixtures.LONDON) != null)
     }
 
     @Test
@@ -416,9 +404,9 @@ class InstructionRulesTest {
         assertEquals("Essay", old.withMine(mineOf(title = "Big essay")).withMine(Mine.NONE).title)
         // Read from Claude: a name it gives; none, or for a task not listed, isn't taken.
         val given = InstructionAnswers.Given("Rename", taskId = vectors.id, title = " Vectors practice ")
-        assertEquals(rename, InstructionAnswers.change(given, mapOf(vectors.id to vectors), emptyMap(), at, LONDON))
-        assertNull(InstructionAnswers.change(given.copy(title = " "), mapOf(vectors.id to vectors), emptyMap(), at, LONDON))
-        assertEquals("the new name is missing", InstructionAnswers.problem(given.copy(title = ""), mapOf(vectors.id to vectors), emptyMap()))
+        assertEquals(rename, InstructionAnswers.change(given, mapOf(vectors.id to vectors), at, LONDON))
+        assertNull(InstructionAnswers.change(given.copy(title = " "), mapOf(vectors.id to vectors), at, LONDON))
+        assertEquals("the new name is missing", InstructionAnswers.problem(given.copy(title = ""), mapOf(vectors.id to vectors)))
     }
 
     @Test

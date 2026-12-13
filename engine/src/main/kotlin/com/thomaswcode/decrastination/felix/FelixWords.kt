@@ -30,9 +30,6 @@ object FelixWords {
     /** How [title], finished, went (LR-05), asked with Claude off: the three answers its replies. */
     fun howItWent(title: String): String = "done: $title. how'd it go?"
 
-    /** A calendar event the plan can't judge, [title] on [day] (Q7): how much of it it takes, its three answers the replies. The event's name as your calendar has it. */
-    fun eventQuestion(title: String, day: String): String = "$title, ${day.lowercase()}: how much of your day does that take?"
-
     /** The morning's list when he has no words for it (LR-04): the day's [title], then its [lines]. */
     fun morningList(title: String, lines: List<String>): String = (listOf(title) + lines).joinToString("\n")
 
@@ -154,7 +151,4 @@ object FelixWords {
 
     /** [words] as the answer the app keeps where they're one of his chips' ("about right" is "As expected"), else as they are. */
     fun chip(words: String): String = words.trim().let { said -> HOW_IT_WENT.firstOrNull { it.first.equals(said, ignoreCase = true) }?.second ?: said }
-
-    /** A calendar event's question's chips (Q7), in his register: the answers `CalendarTime.answers` keeps, taken whatever their case. */
-    fun eventReplies(answers: List<String>): List<String> = answers.map { it.lowercase() }
 }

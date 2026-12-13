@@ -138,7 +138,7 @@ class ChatAskedTest {
 
     @Test
     fun `a round for the week's numbers and December brings each under its own heading, and says so under his answer`() = runBlocking {
-        val felix = FelixHarness(start = "2026-10-20T19:00", calendar = { EventJudge.Time(emptyList(), emptyMap(), emptyList(), events = listOf(event(1, "Choir concert", "2026-12-10T19:00")), read = read()) })
+        val felix = FelixHarness(start = "2026-10-20T19:00", calendar = { EventJudge.Time(events = listOf(event(1, "Choir concert", "2026-12-10T19:00")), read = read()) })
         felix.use {
             felix.stores.log.update { log }
             felix.answers("""{"reply":"Looking.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[],"research":"","details":["stats","calendar:2026-12"]}""")

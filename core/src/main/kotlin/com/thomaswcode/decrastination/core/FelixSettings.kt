@@ -4,7 +4,7 @@ import java.util.Locale
 
 /**
  * The settings Felix may change from the chat (D-61): those about the work and about him, never the
- * blocker's own (what's blocked, the quiet hours), nor Claude's (its key, its cap), the calendars, your
+ * blocker's own (what's blocked), nor Claude's (its key, its cap), the calendars, your
  * classes, what Claude's told of you or the Teams syncs.
  * Each by its name in [Settings], its value as he gives it: a number as one, a time of day as
  * HH:MM, words as they are. Pure.

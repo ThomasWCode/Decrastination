@@ -124,11 +124,8 @@ interface Owners {
     /** What's waiting on you ([DismissNeed], [AskDraft]): the server's to make, a phone's copy changed by its own run of a command. */
     val needs: Needs
 
-    /** The calendar as the phone last read it ([ObserveCalendar]): kept where it's planned by from it, the server; nothing on the phone, whose it is. */
+    /** The calendar as the phone last read it ([ObserveCalendar]): kept where Felix is told of it from, the server; nothing on the phone, whose it is. */
     suspend fun calendarSeen(read: CalendarRead)
-
-    /** An event asked about ([AskAboutEvent]), on record as asked where the calendar's read, the phone ([com.thomaswcode.decrastination.sync.Sync.eventAsked]); nothing on the server. */
-    suspend fun eventAsked(key: String)
 }
 
 /**

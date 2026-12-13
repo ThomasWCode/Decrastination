@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.felix
 
-import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
@@ -14,7 +13,6 @@ import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.Notices
-import com.thomaswcode.decrastination.notify.NotifyRules
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -132,9 +130,8 @@ class Outbox(
      * them. On screen and not seen yet (Q120), it's made again as it is, never sounding.
      */
     fun notify(now: Long, alertFor: String? = null) = synchronized(posting) {
-        val quiet = QuietHours.isQuiet(now, clock.zone(), settings.value)
         val onScreen = chatOnScreen()
-        val notice = if ((onScreen && chatSeen()) || !notices.shown(Channels.FELIX)) null else notice(chat.value, settings.value.felixName, quiet, alertFor.takeUnless { onScreen })
+        val notice = if ((onScreen && chatSeen()) || !notices.shown(Channels.FELIX)) null else notice(chat.value, settings.value.felixName, alertFor.takeUnless { onScreen })
         if (notice == null) ports.cancel() else ports.show(notice)
     }
 
@@ -185,17 +182,13 @@ class Outbox(
 
         /**
          * His notification from [state] (pure): his unread messages with words, but those answered already
-         * (a question settled here or elsewhere) and those of a kind that waits for the morning in quiet
-         * hours ([NotifyRules.waitsForMorning]); your replies to those under them; as many as fit its room,
+         * (a question settled here or elsewhere); your replies to those under them; as many as fit its room,
          * the newest first ([roomed]). None, and it's null.
-         * What waits for the morning waits for its briefing: one written before the morning's message is
-         * shown from then on, every time it's made again, quiet hours that outlast the briefing or not.
          */
-        fun notice(state: ChatState, name: String, quiet: Boolean, alertFor: String? = null): Notice? {
+        fun notice(state: ChatState, name: String, alertFor: String? = null): Notice? {
             val after = state.messages.filter { it.at > state.readAt }
-            val morning = state.messages.lastOrNull { it.kind == MessageKind.Morning }?.at ?: Long.MIN_VALUE
             // What a job on your PC asks of you has a notification of its own, with its Allow and Deny (D-190).
-            val his = after.filter { unread(it, state.readAt) && it.answeredAt == null && it.kind != MessageKind.Ask && !(it.at > morning && NotifyRules.waitsForMorning(it.kind, quiet)) }
+            val his = after.filter { unread(it, state.readAt) && it.answeredAt == null && it.kind != MessageKind.Ask }
             if (his.isEmpty()) return null
             val shown = his.mapTo(HashSet()) { it.id }
             // In the chat's order, which is the order they were said in.

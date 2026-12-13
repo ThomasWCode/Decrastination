@@ -38,7 +38,6 @@ import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.WeeklyMark
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.core.WeeklyRules
-import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.core.yours
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.enrich.AiUsage
@@ -74,7 +73,6 @@ class BackupTest {
             settings = Settings(felixDefaultCheckMin = 30, blockedSites = listOf("youtube.com")),
             log = ActivityLog(completions = listOf(completion("teams:a", now))),
             calibration = Calibration(multipliers = mapOf("Homework|" to 1.2)),
-            eventAnswers = mapOf("Drum lesson" to "busy"),
         )
         assertEquals(backup, Backups.decode(Backups.encode(backup), emptyMap()))
     }
@@ -184,16 +182,15 @@ class BackupTest {
         assertNotNull(Backups.problem(backup(ActivityLog(weeks = listOf(week.copy(finished = -1))))))
     }
 
-    private fun backup(log: ActivityLog = ActivityLog(), settings: Settings = Settings(), calibration: Calibration = Calibration(), answers: Map<String, String> = emptyMap()) =
-        Backup(exportedAt = now, settings = settings, log = log, calibration = calibration, eventAnswers = answers)
+    private fun backup(log: ActivityLog = ActivityLog(), settings: Settings = Settings(), calibration: Calibration = Calibration()) =
+        Backup(exportedAt = now, settings = settings, log = log, calibration = calibration)
 
     @Test
     fun `a backup holding what the app never writes is refused whole`() {
         assertNull(Backups.problem(backup(ActivityLog(completions = listOf(completion("teams:a", now))))))
-        // Negative minutes, which the stats can't take; a check no screen allows; a multiplier past its bounds; a calendar answer of no kind.
+        // Negative minutes, which the stats can't take; a check no screen allows; a multiplier past its bounds.
         assertNotNull(Backups.problem(backup(ActivityLog(completions = listOf(completion("teams:a", now).copy(workedMin = -1))))))
         assertNotNull(Backups.problem(backup(settings = Settings(felixDefaultCheckMin = 1))))
-        assertNotNull(Backups.problem(backup(settings = Settings(quietHours = Window(22 * 60, 22 * 60)))))
         assertNotNull(Backups.problem(backup(calibration = Calibration(multipliers = mapOf("Homework|" to 99.0)))))
         // Evidence it couldn't have counted: a negative count, a kind it doesn't know, a figure for one. A class's own figure on
         // fewer than three timed pieces can be from what you told Felix (D-186), its word gone with the log's months since.
@@ -209,8 +206,6 @@ class BackupTest {
         val said = Calibration(multipliers = mapOf("Homework|12.1 Physics" to 2.0), counted = true)
         assertNull(Backups.problem(backup(ActivityLog(paces = listOf(word)), calibration = said)))
         assertNull(Backups.problem(backup(ActivityLog(), calibration = said)))
-        assertNotNull(Backups.problem(backup(answers = mapOf("Trip" to "load:-5"))))
-        assertNull(Backups.problem(backup(answers = mapOf("Trip" to "load:180", "Open Day" to "busy"))))
     }
 
     @Test
@@ -225,11 +220,10 @@ class BackupTest {
         fun with(vararg changes: Change) = backup().copy(instructions = listOf(Instruction("i", "i", at = now, state = InstructionStatus.Applied, changes = changes.toList(), appliedAt = now)))
         assertNull(Backups.problem(with(Change(ChangeType.DueBy, taskId = "teams:a", time = now + 86_400_000L))))
         assertNull(Backups.problem(with(Change(ChangeType.HalfDay, date = "2026-10-23", endMin = 750))))
-        // A half-day past midnight, a start ten years on, a wait on itself, an answer of no kind.
+        // A half-day past midnight, a start ten years on, a wait on itself.
         assertNotNull(Backups.problem(with(Change(ChangeType.HalfDay, date = "2026-10-23", endMin = 25 * 60))))
         assertNotNull(Backups.problem(with(Change(ChangeType.StartFrom, taskId = "teams:a", time = now + 3650 * 86_400_000L))))
         assertNotNull(Backups.problem(with(Change(ChangeType.After, taskId = "teams:a", afterTaskId = "teams:a"))))
-        assertNotNull(Backups.problem(with(Change(ChangeType.EventTime, eventKey = "Trip", eventAnswer = "sometimes"))))
     }
 
     @Test
@@ -350,7 +344,7 @@ class BackupTest {
     @Test
     fun `a backup from version 6 with its day's slots and what photo checks saw reads with them let go`() {
         val older = """{"app":"Decrastination","format":12,"exportedAt":0,"settings":{"boxMin":30,"armed":true},"log":{"slots":[]},"slots":{"date":"2026-10-15"},"checkNotes":[{"taskId":"teams:a"}],"versions":{"session.json":5}}"""
-        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS)))
+        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS)))
         val read = assertNotNull(Backups.decode(older, shapes))
         assertNull(Backups.problem(read))
         assertEquals(Settings(), read.settings)

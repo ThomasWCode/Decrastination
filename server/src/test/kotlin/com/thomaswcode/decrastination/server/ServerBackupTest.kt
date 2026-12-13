@@ -136,14 +136,6 @@ class ServerBackupTest {
     }
 
     @Test
-    fun `a backup's calendar answers go where the server reads them, those here winning`() = runBlocking<Unit> {
-        graph.calendarRead.update { it.copy(answers = mapOf("Both" to "busy")) }
-        val backup = assertNotNull(Backups.decode(assertNotNull(graph.backup()), graph.stores.shapes))
-        graph.importBackup(Backups.fitted(backup.copy(eventAnswers = mapOf("Both" to "load:60", "Only there" to "busy"))).first)
-        assertEquals(mapOf("Both" to "busy", "Only there" to "busy"), graph.calendarRead.value.answers)
-    }
-
-    @Test
     fun `a reset keeps a copy on the box, sends it on, and that copy brings it back`() = runBlocking<Unit> {
         withTask()
         val fact = Fact("made up", "A made-up fact", 1L)

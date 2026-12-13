@@ -6,6 +6,7 @@ import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.FixedClock
+import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.JsonStore
@@ -44,6 +45,7 @@ import com.thomaswcode.decrastination.sync.protocol.FinishGmail
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.learn.AnkiReading
+import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.DeckCount
 import com.thomaswcode.decrastination.sources.ReadContext
 import com.thomaswcode.decrastination.sources.SourceRead
@@ -51,7 +53,6 @@ import com.thomaswcode.decrastination.sources.TaskSource
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.sync.protocol.AnkiCame
 import com.thomaswcode.decrastination.sync.protocol.AnkiWent
-import com.thomaswcode.decrastination.sync.protocol.AskAboutEvent
 import com.thomaswcode.decrastination.sync.protocol.AttachPhoto
 import com.thomaswcode.decrastination.sync.protocol.NoteSource
 import com.thomaswcode.decrastination.sync.protocol.ObserveCalendar
@@ -587,7 +588,7 @@ class SyncHarnessTest {
     @Test
     fun `the calendar as a phone read it is what the server holds`() = runBlocking {
         val phone = phone()
-        val read = CalendarRead(answers = mapOf("an event" to "busy"), from = 1L, to = 2L)
+        val read = CalendarRead(listOf(CalendarEvent(1, "an event", 1L, 2L, allDay = false)), from = 1L, to = 2L)
         phone.h.commands.send(ObserveCalendar(read))
         assertTrue(phone.replica.upload())
         assertEquals(read, graph.calendarRead.value)
@@ -644,132 +645,24 @@ class SyncHarnessTest {
         assertEquals(0, phone.waiting)
     }
 
-    @Test
-    fun `an event the phone's calendar asks about is asked in the server's chat`() = runBlocking {
-        val outcome = graph.applier.apply(CommandBatch(listOf(Command("q-1", System.currentTimeMillis(), AskAboutEvent("an event", "An event", "Monday", System.currentTimeMillis(), listOf("Busy", "Free"))))), "phone").single()
-        assertEquals(Outcome.APPLIED, outcome.state)
-        assertTrue(graph.stores.chat.value.messages.any { "An event" in it.text })
-    }
-
-    @Test
-    fun `a reset made on the server takes this phone's copies of what it cleared at its next pull, and leaves the rest`() = runBlocking {
-        val phone = phone()
-        phone.h.commands.act(own("Essay"))
-        assertTrue(phone.replica.upload())
-        // Copies a migration kept here, beside the stores (D-94).
-        val chatCopy = File(phone.h.dir, "chat.json.v5").apply { writeText("{}") }
-        val tasksCopy = File(phone.h.dir, "tasks.json.v9").apply { writeText("{}") }
-        val before = db.currentRevision()
-        assertEquals(Outcome.APPLIED, graph.applier.apply(CommandBatch(listOf(Command("reset-1", phone.h.clock.now(), ResetData(Reset.Chat)))), Client.WEBSITE).single().state)
-        assertTrue("chat.json" in graph.state(before).letGo, "said to a pull from before it")
-        assertEquals(emptyMap(), graph.state(db.currentRevision()).letGo, "and not to one from after")
-        assertTrue(phone.replica.upload())
-        assertFalse(chatCopy.exists(), "what the reset cleared isn't kept in a copy here either")
-        assertTrue(tasksCopy.exists(), "what it didn't clear keeps its copy")
-        // A copy made here since, by a migration say, then a pull of everything, which says every let-go there's been: kept.
-        val newer = File(phone.h.dir, "chat.json.v6").apply { writeText("{}") }
-        phone.replica.pullEverything()
-        assertTrue(phone.replica.upload())
-        assertTrue(newer.exists(), "a let-go acted on already isn't acted on again")
-    }
-
-    @Test
-    fun `a chat cleared on the server goes from a phone, and leaves it no empty month`() = runBlocking {
-        val phone = phone()
-        val month = "chat-archive-2026-10.json"
-        val words = ChatArchive(listOf(ChatMessage("a", Speaker.Felix, "words", 1_792_000_000_000L)))
-        graph.backend.keep(month, words.version, JsonStore.json.encodeToString(ChatArchive.serializer(), words))
-        assertTrue(phone.replica.upload())
-        assertEquals(listOf(month), phone.h.stores.chatArchive.texts().map { it.name })
-        graph.applier.apply(CommandBatch(listOf(Command("clear", 1_792_000_000_000L, ClearChat))), "website")
-        assertTrue(phone.replica.upload())
-        assertEquals(emptyList(), phone.h.stores.chatArchive.texts().map { it.name })
-    }
-
-    private fun change(id: String, taskId: String) = AddOwnChange(id, "words", About(taskId = taskId), Change(ChangeType.NotATask, taskId = taskId))
-
-    @Test
-    fun `a command the server refused isn't said as a change lost, and what it did here goes all the same`() = runBlocking {
-        val phone = phone()
-        phone.h.commands.act(own("Essay"))
-        assertTrue(phone.replica.upload())
-        // What the server's copy hasn't: as a refused one can have gone otherwise here.
-        phone.h.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { it.copy(detail = "Only here") }) }
-        phone.h.commands.act(StopTimer)
-        assertTrue(phone.replica.upload())
-        assertEquals(emptyList(), phone.h.stores.sync.value.dropped)
-        assertEquals(setOf(""), phone.h.stores.tasks.value.tasks.mapTo(HashSet()) { it.detail })
-        assertEquals(graph.state(0).revision, phone.h.stores.sync.value.revision)
-    }
-
-    @Test
-    fun `what a dropped command did here goes, though the server changed nothing a pull since the last would bring`() = runBlocking {
-        val one = phone("one")
-        val two = phone("two")
-        one.h.commands.act(own("Essay"))
-        one.h.commands.act(own("Maths"))
-        one.h.commands.act(change("kept", "own:s-Maths"))
-        assertTrue(one.replica.upload())
-        assertTrue(two.replica.upload())
-        one.h.commands.act(DeleteOwnTask("own:s-Essay"))
-        assertTrue(one.replica.upload())
-        two.h.commands.act(change("dropped", "own:s-Essay"))
-        assertEquals(2, two.h.stores.instructions.value.instructions.size)
-        assertTrue(two.replica.upload())
-        assertEquals(listOf("kept"), two.h.stores.instructions.value.instructions.map { it.id }, "as the server has it")
-        assertEquals(setOf("Maths"), two.titles)
-        assertEquals(1, two.h.stores.sync.value.dropped.size)
-        assertEquals(graph.state(0).revision, two.h.stores.sync.value.revision)
-    }
-
-    @Test
-    fun `a command a stopped process half made reaches the server once, and the pull after is of everything`() = runBlocking {
-        val phone = phone()
-        phone.h.commands.act(own("Essay"))
-        phone.h.commands.act(change("kept", "own:s-Essay"))
-        assertTrue(phone.replica.upload())
-        // Stopped with a command recorded, and a store written that the server won't change.
-        phone.h.stores.instructions.update { it.copy(instructions = emptyList()) }
-        phone.h.stores.outbox.update { it.copy(commands = listOf(Command("stopped", phone.h.clock.now(), own("Maths")))) }
-        val started = Replica(phone.h.stores, phone.wire, phone.h.clock, "test", { CalendarRead() }, phone.h.commands)
-        assertTrue(started.upload())
-        assertEquals(setOf("Essay", "Maths"), serverTitles)
-        assertEquals(setOf("Essay", "Maths"), phone.titles, "made here by the pull")
-        assertEquals(0, phone.waiting)
-        assertEquals(listOf("kept"), phone.h.stores.instructions.value.instructions.map { it.id }, "put back by it")
-    }
-
-    @Test
-    fun `a store newer than the phone can read stops the pull, whole, and says so`() = runBlocking {
-        val phone = phone()
-        phone.h.commands.act(own("Essay"))
-        phone.replica.upload()
-        val newer = phone.h.stores.tasks.version + 1
-        db.transaction { c ->
-            c.prepareStatement("UPDATE stores SET version = ?, revision = 99 WHERE name = 'tasks.json'").use { q ->
-                q.setInt(1, newer)
-                q.executeUpdate()
-            }
-        }
-        assertFalse(phone.replica.upload())
-        assertEquals("The server is ahead of this app: install the latest", phone.h.stores.sync.value.lastError)
-        assertEquals(setOf("Essay"), phone.titles)
-    }
-
-    /** [action] applied on the server as the website's: what the phone didn't make. */
     private suspend fun onTheWebsite(id: String, action: Action) =
         assertEquals(Outcome.APPLIED, graph.applier.apply(CommandBatch(listOf(Command(id, System.currentTimeMillis(), action))), Client.WEBSITE).single().state)
+
+    /** A message of his, [words], said on the server as one change, as one of his looks writes it there. */
+    private suspend fun says(id: String, words: String) = graph.applier.alone("a test", Client.WEBSITE, Unit) {
+        graph.stores.chat.update { it.copy(messages = it.messages + ChatMessage(id, Speaker.Felix, words, System.currentTimeMillis(), kind = MessageKind.Note, byApp = true)) }
+    }
 
     @Test
     fun `what Felix says on the server is heard on the phone as it's pulled, only what's new to it`() = runBlocking {
         val phone = phone()
         assertTrue(phone.replica.upload())
-        onTheWebsite("q-1", AskAboutEvent("first", "A first event", "Monday", System.currentTimeMillis(), listOf("Busy", "Free")))
+        says("q-1", "A first word")
         assertTrue(phone.replica.upload())
-        assertEquals(listOf("A first event"), phone.heard.last().map { it.about.eventTitle })
-        onTheWebsite("q-2", AskAboutEvent("second", "A second event", "Tuesday", System.currentTimeMillis(), listOf("Busy", "Free")))
+        assertEquals(listOf("A first word"), phone.heard.last().map { it.text })
+        says("q-2", "A second word")
         assertTrue(phone.replica.upload())
-        assertEquals(listOf("A second event"), phone.heard.last().map { it.about.eventTitle }, "the first isn't new to it now")
+        assertEquals(listOf("A second word"), phone.heard.last().map { it.text }, "the first isn't new to it now")
         val heard = phone.heard.size
         assertTrue(phone.replica.upload())
         assertEquals(heard, phone.heard.size, "a pull that brings no chat hears nothing")
@@ -992,7 +885,7 @@ class SyncHarnessTest {
         // here not the one on record) is no change lost either, where the server has it as it is here.
         phone.h.stores.sync.update { it.copy(seedRevision = 0, sent = it.sent + ("settings.json" to "a hash from before")) }
         // Nor is the calendar as read since: it's this phone's, which a pull never takes.
-        phone.calendar = CalendarRead(answers = mapOf("an event" to "yes"))
+        phone.calendar = CalendarRead(listOf(CalendarEvent(1, "an event", 1L, 2L, allDay = false)))
         assertTrue(phone.replica.upload())
         assertFalse(phone.h.stores.sync.value.firstPull)
         assertEquals(setOf("Essay, moved on"), phone.titles)

@@ -10,6 +10,7 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.Timetable
 import com.thomaswcode.decrastination.data.SecretCipher
+import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
@@ -261,13 +262,13 @@ class CommandApplierTest {
         val answer = graph.applier.alone("test", Client.WEBSITE, "It didn't go") {
             graph.stores.memory.update { it.copy(rules = listOf(Rule("A made-up rule", 1L))) }
             graph.stores.runtime.update { it.copy(lastBackupAt = 5L) }
-            graph.calendarRead.update { it.copy(answers = mapOf("Made up" to "busy")) }
+            graph.calendarRead.update { it.copy(events = listOf(CalendarEvent(1, "Made up", 0, 1, allDay = false))) }
             error("made up")
         }
         assertEquals("It didn't go", answer)
         assertTrue(graph.stores.memory.value.rules.isEmpty(), "nothing of it stays in memory")
         assertNull(graph.stores.runtime.value.lastBackupAt, "a store that isn't mirrored as much as one that is")
-        assertTrue(graph.calendarRead.value.answers.isEmpty())
+        assertTrue(graph.calendarRead.value.events.isEmpty())
         assertEquals(before, db.currentRevision(), "nor on record")
         assertEquals("It went", graph.applier.alone("test", Client.WEBSITE, "It didn't go") { "It went" })
     }
@@ -362,7 +363,7 @@ class CommandApplierTest {
         send(Command("one", at, own("Essay")))
         val before = graph.stores.settings.value
         // Its one good field written, then a value no setting can be read as.
-        val outcome = send(Command("two", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(55), "quietHours" to JsonPrimitive("not a number")))))
+        val outcome = send(Command("two", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(55), "checkInMin" to JsonPrimitive("not a number")))))
         assertEquals(Outcome.DROPPED, outcome.state)
         assertNotNull(outcome.why)
         assertEquals(before, graph.stores.settings.value)

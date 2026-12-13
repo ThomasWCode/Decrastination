@@ -217,7 +217,7 @@ class ArchitectureTest {
             "school" to setOf("tasks/Instructions.kt", "felix/Conversation.kt"),
             "memory" to setOf("felix/Conversation.kt", "learn/Learning.kt"),
             "felix" to setOf("felix/Conversation.kt", "felix/Looks.kt"),
-            "calendar" to setOf("calendar/CalendarWriter.kt", "sync/Sync.kt"),
+            "calendar" to setOf("calendar/CalendarWriter.kt"),
             "sync" to setOf("sync/Replica.kt"),
             "outbox" to setOf("sync/protocol/Command.kt", "sync/Replica.kt"),
             "writes" to setOf("sync/GmailFinishes.kt"),

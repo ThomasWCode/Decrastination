@@ -2,27 +2,19 @@ package com.thomaswcode.decrastination.sync
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
-import com.thomaswcode.decrastination.core.Busy
-import com.thomaswcode.decrastination.core.Change
-import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Fetched
 import com.thomaswcode.decrastination.core.FixedClock
-import com.thomaswcode.decrastination.core.Instruction
-import com.thomaswcode.decrastination.core.InstructionState
-import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.EmptyTimetableMigration
-import com.thomaswcode.decrastination.data.CalendarState
 import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NeedsMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
+import com.thomaswcode.decrastination.data.NoQuietMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
-import com.thomaswcode.decrastination.data.OnlyMigration
-import com.thomaswcode.decrastination.data.OutsideMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.RuntimeSplit
 import com.thomaswcode.decrastination.data.RuntimeState
@@ -36,7 +28,6 @@ import com.thomaswcode.decrastination.data.TasksMigration
 import com.thomaswcode.decrastination.data.TeamsDelayMigration
 import com.thomaswcode.decrastination.data.TeamsSkipMigration
 import com.thomaswcode.decrastination.learn.CalendarEvent
-import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.sources.ReadContext
 import com.thomaswcode.decrastination.sources.SourceRead
 import com.thomaswcode.decrastination.sources.TaskSource
@@ -49,22 +40,16 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeout
 
 /**
  * What the app reads, through the Sync service on temporary stores (docs/plan_v4/architecture.md §The rules): a sync
@@ -76,17 +61,12 @@ class SyncTest {
     private val dir: File = Files.createTempDirectory("sync-service").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T16:00"), LONDON)
     private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS))
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val calendar = JsonStore(File(dir, "calendar.json"), CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR, DeadlinesMigration.CALENDAR))
-    private val instructions = JsonStore(File(dir, "instructions.json"), InstructionState.serializer(), ::InstructionState, migrations = listOf(TasksMigration.INSTRUCTIONS, StepOrderMigration.INSTRUCTIONS, OnlyMigration.INSTRUCTIONS, OutsideMigration.INSTRUCTIONS, WeeklyMigration.INSTRUCTIONS, NoPlanMigration.INSTRUCTIONS))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val ports = Ports()
 
-    /** The events asked about in Felix's name, by key; those settled; the plan let go, the calendar watched, the plan made again. */
-    private val asked: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    /** The chips each event was asked with, by key. */
-    private val chips: MutableMap<String, List<String>> = Collections.synchronizedMap(mutableMapOf())
+    /** How often the calendar was watched. */
     private val watched = AtomicInteger()
 
     private class FakeSource(override val source: Source, var answer: suspend (ReadContext) -> SourceRead) : TaskSource {
@@ -96,24 +76,9 @@ class SyncTest {
     private val teams = FakeSource(Source.Teams) { SourceRead(listOf(Fetched("essay", "Essay", Kind.Homework))) }
     private val gmail = FakeSource(Source.Gmail) { throw IOException("No network") }
 
-    /** What asking an event waits for first, or how it fails: nothing, by default. */
-    @Volatile
-    private var beforeAsk: suspend (String) -> Unit = {}
-
-    /** Whether asking puts the event on record as asked at once, as while mirroring; not where its command waits for another's to close. */
-    @Volatile
-    private var recordsAsked = true
-
     private val sync: Sync = Sync(
-        settings, calendar, instructions, clock, scope, Syncer(tasks, settings, listOf(teams, gmail), clock), ports,
+        settings, clock, scope, Syncer(tasks, settings, listOf(teams, gmail), clock), ports,
         watchCalendar = { watched.incrementAndGet() },
-        askAboutEvent = { key, _, _, _, replies ->
-            beforeAsk(key)
-            asked += key
-            chips[key] = replies
-            if (recordsAsked) sync.eventAsked(key)
-        },
-        settleEvent = {},
     )
 
     @AfterTest
@@ -194,56 +159,22 @@ class SyncTest {
     }
 
     @Test
-    fun `the calendar is read as busy time, and an all-day event the rules can't judge is asked about once`() = runBlocking {
+    fun `the calendar's events are read, those last read standing when a read fails, and none without permission`() = runBlocking {
         val dentist = CalendarEvent(1, "Dentist", Fixtures.at("2026-10-20T10:00"), Fixtures.at("2026-10-20T11:00"), allDay = false)
         val openDay = CalendarEvent(2, "Open day", utc("2026-10-24"), utc("2026-10-25"), allDay = true)
         ports.events = listOf(dentist, openDay)
         sync.refreshCalendar()
         assertEquals(1, watched.get())
-        assertTrue(sync.calendarTime.busy.any { it.start == dentist.start && it.end == dentist.end }, "the dentist is busy time")
-        assertEquals(listOf(EventJudge.key(openDay)), asked)
-        assertEquals(setOf(EventJudge.key(openDay)), calendar.value.eventsAsked)
+        assertEquals(listOf(dentist, openDay), sync.calendarTime.events)
         assertEquals(sync.calendarTime, sync.calendarState.value)
         assertEquals(1, ports.redraws.get())
-        // Read again: asked once only.
-        sync.refreshCalendar()
-        assertEquals(1, asked.size)
-        // A read that fails judges the events last read again; with no permission, nothing's busy.
+        // A read that fails keeps the events last read; with no permission, there are none.
         ports.failing = true
         sync.refreshCalendar()
-        assertTrue(sync.calendarTime.busy.isNotEmpty())
+        assertEquals(listOf(dentist, openDay), sync.calendarTime.events)
         ports.allowed = false
         sync.refreshCalendar()
-        assertEquals(emptyList(), sync.calendarTime.busy)
-    }
-
-    @Test
-    fun `an instruction's answer about an event, laid here or pulled from the server, judges the calendar again`() = runBlocking {
-        // Laid on the server and pulled, an instruction reaches this phone as its store changing alone: the 30-minute event
-        // said to take an hour is busy for the hour, not its own half hour, without the calendar itself changing.
-        val over = CalendarEvent(5, "Check over", Fixtures.at("2026-10-20T21:00"), Fixtures.at("2026-10-20T21:30"), allDay = false)
-        ports.events = listOf(over)
-        sync.refreshCalendar()
-        assertEquals(listOf(Busy(over.start, over.end)), sync.calendarTime.busy)
-        // Pulled before the watch begins: it counts all the same, as the watch compares with what the last read judged with.
-        val change = Change(ChangeType.EventTime, eventKey = "check over", eventTitle = "Check over", eventAnswer = "load:60")
-        instructions.update { it.copy(instructions = it.instructions + Instruction("i1", "it takes an hour", at = clock.now(), state = InstructionStatus.Applied, changes = listOf(change), appliedAt = clock.now())) }
-        sync.start(emptyFlow())
-        withTimeout(5_000) { while (sync.calendarTime.busy != listOf(Busy(over.start, Fixtures.at("2026-10-20T22:00")))) delay(20) }
-        // Taken back: its own half hour again.
-        instructions.update { it.copy(instructions = emptyList()) }
-        withTimeout(5_000) { while (sync.calendarTime.busy != listOf(Busy(over.start, over.end))) delay(20) }
-    }
-
-    @Test
-    fun `a short tentative event is asked about with half of it, a long one with a few hours`() = runBlocking {
-        // Q149: Felix asks about a timed event marked tentative whatever its length; under four hours, half of it.
-        val club = CalendarEvent(3, "Revision club", Fixtures.at("2026-10-21T18:00"), Fixtures.at("2026-10-21T19:30"), allDay = false, description = "Tentative")
-        val hire = CalendarEvent(4, "Van hire", Fixtures.at("2026-10-22T09:00"), Fixtures.at("2026-10-22T18:00"), allDay = false)
-        ports.events = listOf(club, hire)
-        sync.refreshCalendar()
-        assertEquals(listOf("all of it", "half of it", "none"), chips["revision club"])
-        assertEquals(listOf("all of it", "a few hours", "none"), chips["van hire"])
+        assertEquals(emptyList(), sync.calendarTime.events)
     }
 
     @Test
@@ -256,60 +187,9 @@ class SyncTest {
         sync.refreshCalendar()
         assertTrue(sync.calendarKnown.value)
         // No permission: nothing in it's to be told, said as known.
-        val other = Sync(settings, calendar, instructions, clock, scope, Syncer(tasks, settings, emptyList(), clock), Ports().apply { allowed = false }, {}, { _, _, _, _, _ -> }, {})
+        val other = Sync(settings, clock, scope, Syncer(tasks, settings, emptyList(), clock), Ports().apply { allowed = false }, {})
         other.refreshCalendar()
         assertTrue(other.calendarKnown.value)
-    }
-
-    @Test
-    fun `an event's asked about once the calendar's let go, so a read inside a command that asking waits for isn't stuck behind it`() = runBlocking {
-        val openDay = CalendarEvent(2, "Open day", utc("2026-10-24"), utc("2026-10-25"), allDay = true)
-        ports.events = listOf(openDay)
-        // The gate a command holds while it's applied: asking goes as a command once the phone sends them, so waits for it.
-        val gate = Mutex()
-        val waiting = CompletableDeferred<Unit>()
-        beforeAsk = {
-            waiting.complete(Unit)
-            gate.withLock {}
-        }
-        gate.lock()
-        val first = launch(Dispatchers.Default) { sync.refreshCalendar() }
-        waiting.await()
-        // The command holding it reads the calendar again (a sync's after-work does): it isn't stuck, nor asks again.
-        withTimeout(5_000) { sync.refreshCalendar() }
-        gate.unlock()
-        first.join()
-        assertEquals(listOf(EventJudge.key(openDay)), asked)
-        assertEquals(setOf(EventJudge.key(openDay)), calendar.value.eventsAsked)
-    }
-
-    @Test
-    fun `an event whose question waits for another command to close isn't on record as asked till it's made, nor asked again meanwhile`() = runBlocking {
-        val openDay = CalendarEvent(2, "Open day", utc("2026-10-24"), utc("2026-10-25"), allDay = true)
-        ports.events = listOf(openDay)
-        recordsAsked = false
-        sync.refreshCalendar()
-        assertEquals(emptySet(), calendar.value.eventsAsked, "a stop now leaves it to be asked again")
-        sync.refreshCalendar()
-        assertEquals(listOf(EventJudge.key(openDay)), asked, "not asked twice meanwhile")
-        // Its command made, as the other's closed: on record.
-        sync.eventAsked(EventJudge.key(openDay))
-        assertEquals(setOf(EventJudge.key(openDay)), calendar.value.eventsAsked)
-        sync.refreshCalendar()
-        assertEquals(1, asked.size)
-    }
-
-    @Test
-    fun `an event whose question was never asked, its asking failed, isn't on record as asked, so it's asked the next time`() = runBlocking {
-        val openDay = CalendarEvent(2, "Open day", utc("2026-10-24"), utc("2026-10-25"), allDay = true)
-        ports.events = listOf(openDay)
-        beforeAsk = { throw IOException("The chat couldn't be written") }
-        assertFailsWith<IOException> { sync.refreshCalendar() }
-        assertEquals(emptySet(), calendar.value.eventsAsked)
-        beforeAsk = {}
-        sync.refreshCalendar()
-        assertEquals(listOf(EventJudge.key(openDay)), asked)
-        assertEquals(setOf(EventJudge.key(openDay)), calendar.value.eventsAsked)
     }
 
     @Test

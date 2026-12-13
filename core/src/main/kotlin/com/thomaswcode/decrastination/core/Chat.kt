@@ -18,7 +18,7 @@ data class ChatState(
     /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 19,
+    val version: Int = 20,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
@@ -39,12 +39,12 @@ enum class Speaker {
 /**
  * Why a message was written (docs/spec/felix.md §His messages): [Chat] for yours and his answers to you;
  * else why he wrote unasked: the morning, a reading's question, how the day's completions went, the week's
- * check-in, a calendar event's question; a reminder and a note of the app's; his note on the week (D-176); and what he speaks up
+ * check-in; a reminder and a note of the app's; his note on the week (D-176); and what he speaks up
  * about (D-184): work whose day to start it has come, a deadline its source moved, something new that needs you; what a job on your PC
  * did ([Pc]), and a step of one asked of you ([Ask], D-190).
  */
 @Serializable
-enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note, Week, Start, Moved, Needs, Pc, Ask }
+enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, Reminder, Note, Week, Start, Moved, Needs, Pc, Ask }
 
 @Serializable
 data class ChatMessage(
@@ -56,7 +56,7 @@ data class ChatMessage(
     val about: About = About(),
     /** Why it was written: a message of his written unasked has a kind of its own; yours answering his question (not a turn of the chat), its question's. */
     val kind: MessageKind = MessageKind.Chat,
-    /** His, in the app's own words, with no call made (a check-in's question, the morning's list, a calendar event's question). */
+    /** His, in the app's own words, with no call made (a check-in's question, the morning's list, how work went with Claude off). */
     val byApp: Boolean = false,
     /** The message this one answers: a reply from his notification, one of his chips, or a swipe or Reply on a message in the chat. */
     val replyTo: String? = null,
@@ -229,7 +229,7 @@ data class WebSource(val title: String, val url: String)
 data class ChatArchive(
     val messages: List<ChatMessage> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 18,
+    val version: Int = 19,
 )
 
 /** The conversation read as a thread. Pure. */

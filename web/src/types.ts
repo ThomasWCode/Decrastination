@@ -133,7 +133,6 @@ export interface SettingField {
   value: unknown;
   min?: number | null;
   max?: number | null;
-  overnight: boolean;
   codes: string[];
 }
 

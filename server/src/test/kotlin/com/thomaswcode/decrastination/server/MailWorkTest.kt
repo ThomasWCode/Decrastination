@@ -16,7 +16,6 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WhatsAppKind
-import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
@@ -873,11 +872,7 @@ class MailWorkTest {
         graph.mail.schoolDue()
         assertFalse(graph.queue.any(MailWork.SCHOOL_MAIL))
         val pc = worker()
-        // In quiet hours it isn't read by itself: it has the PC's browser for minutes.
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 24 * 60)) }
-        graph.mail.schoolDue()
-        assertFalse(graph.queue.any(MailWork.SCHOOL_MAIL))
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 0)) }
+        // Read by itself at any hour (D-194).
         graph.mail.schoolDue()
         // One read waiting is enough: asked for meanwhile, no second is queued.
         graph.mail.schoolDue()

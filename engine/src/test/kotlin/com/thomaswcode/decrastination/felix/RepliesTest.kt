@@ -7,7 +7,6 @@ import com.thomaswcode.decrastination.core.AssessLater
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Speaker
-import com.thomaswcode.decrastination.learn.CalendarTime
 import com.thomaswcode.decrastination.learn.Calibrator
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -77,7 +76,7 @@ class RepliesTest {
     @Test
     fun `his newest nudge takes the box over an older question, which waits, shown so, the box's again once the nudge is let go`() {
         val turn = ChatMessage("y", Speaker.You, "what's left?", Fixtures.at("2026-10-19T11:00"), answeredAt = 2)
-        val trip = ChatMessage("e", Speaker.Felix, "A trip on Monday: how much of the day does it take?", Fixtures.at("2026-10-19T17:00"), About(eventKey = "trip", eventStart = Fixtures.at("2026-10-26T08:00")), kind = MessageKind.EventQuestion, byApp = true, suggestedReplies = listOf("All of it", "A few hours", "None"))
+        val trip = ChatMessage("e", Speaker.Felix, "Is it questions 1 to 6, or all of them?", Fixtures.at("2026-10-19T17:00"), About(taskId = "t2"), kind = MessageKind.Question, byApp = true)
         val start = nudge("s", "17:40", "t1", MessageKind.Note)
         val slipped = nudge("n", "17:55", "t1")
         val chat = listOf(turn, trip, start, slipped)
@@ -91,9 +90,6 @@ class RepliesTest {
         val talked = marked + ChatMessage("r", Speaker.You, "the email", evening + 1)
         assertEquals(null, Replies.pending(talked, checkInUnderWay = false, now = evening + 2, zone = LONDON))
         assertEquals(setOf("e"), Replies.awaitingIds(talked, checkInUnderWay = false, now = evening + 2, zone = LONDON))
-        // Once its event has begun, it waits no more.
-        val monday = Fixtures.at("2026-10-26T09:00")
-        assertEquals(emptySet(), Replies.awaitingIds(talked, checkInUnderWay = false, now = monday, zone = LONDON))
     }
 
     @Test
@@ -161,27 +157,6 @@ class RepliesTest {
         assertEquals(Replies.Route.Chat, Replies.route(asked, "fine, but long", checkInUnderWay = false))
         // Nothing asked about on it: the chat's.
         assertEquals(Replies.Route.Chat, Replies.route(his(MessageKind.Completions), "Harder", checkInUnderWay = false))
-    }
-
-    @Test
-    fun `a calendar event's question takes its three for every event of its name, anything else is the chat's`() {
-        val asked = his(MessageKind.EventQuestion, About(eventKey = "open day"))
-        val (label, kept) = CalendarTime.ANSWERS[1]
-        assertEquals(Replies.Route.Event("open day", kept), Replies.route(asked, label.uppercase(), checkInUnderWay = false))
-        assertEquals(Replies.Route.Chat, Replies.route(asked, "only till six", checkInUnderWay = false))
-        assertEquals(Replies.Route.Chat, Replies.route(his(MessageKind.EventQuestion), label, checkInUnderWay = false))
-    }
-
-    @Test
-    fun `a short timed event's question takes half of it, as its event offers, and not where it doesn't`() {
-        // Q149: the event's own answers, worked out from it as last read; half of it is its minutes.
-        val asked = his(MessageKind.EventQuestion, About(eventKey = "revision club"))
-        val answers = listOf("All of it" to "busy", "Half of it" to "load:45", "None" to "free")
-        assertEquals(Replies.Route.Event("revision club", "load:45"), Replies.route(asked, "half of it", checkInUnderWay = false, eventAnswers = answers))
-        assertEquals(Replies.Route.Event("revision club", "busy"), Replies.route(asked, "All of it", checkInUnderWay = false, eventAnswers = answers))
-        assertEquals(Replies.Route.Chat, Replies.route(asked, "a few hours", checkInUnderWay = false, eventAnswers = answers))
-        // Its event gone from the calendar: half of it can't be worked out, and goes to him as words.
-        assertEquals(Replies.Route.Chat, Replies.route(asked, "half of it", checkInUnderWay = false))
     }
 
     @Test

@@ -57,7 +57,7 @@ class ChatTest {
         kind = Kind.Homework, sourceEffortMin = 100, firstSeenAt = now, lastSeenAt = now, sourceValues = SourceValues(Kind.Homework, Fixtures.at("2026-10-13T08:30"), null),
     )
 
-    private fun parse(json: String, about: About = About()) = ChatAnswers.parse(json, listOf(bridge), emptyList(), about, now, LONDON)
+    private fun parse(json: String, about: About = About()) = ChatAnswers.parse(json, listOf(bridge), about, now, LONDON)
 
     private val none = """"changes":[]"""
 
@@ -279,7 +279,7 @@ class ChatTest {
         val reading = ChatAnswers.parse(
             """{"reply":"Reading them.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[],"research":"",
               "details":["teams:sheet","nope"," teams:s1","teams:s2","teams:s1","teams:s3","teams:s4"]}""",
-            listOf(sheet) + others, emptyList(), About(taskId = sheet.id), now, LONDON,
+            listOf(sheet) + others, About(taskId = sheet.id), now, LONDON,
         )!!
         assertEquals(listOf("teams:s1", "teams:s2", "teams:s3"), reading.details)
     }
@@ -289,7 +289,7 @@ class ChatTest {
         val others = (1..4).map { i -> sheet.copy(id = "teams:s$i", sourceId = "s$i") }
         fun asked(details: String) = ChatAnswers.parse(
             """{"reply":"Looking.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[],"research":"","details":[$details]}""",
-            listOf(sheet) + others, emptyList(), About(), now, LONDON,
+            listOf(sheet) + others, About(), now, LONDON,
         )!!
         val reading = asked(""""stats","teams:s1","calendar:2026-12","teams:s2","STATS","calendar","teams:s3","teams:s4","calendar:December","weather"""")
         assertEquals(listOf("teams:s1", "teams:s2", "teams:s3"), reading.details)
@@ -508,13 +508,13 @@ class ChatTest {
     @Test
     fun `an answer's memories are read, an empty text forgetting`() {
         val text = """{"reply":"Noted.","newTasks":[],"changes":[],"memories":[{"topic":"football","text":"on Tuesdays","kind":"fact"},{"topic":"messages before 8","text":"","kind":"rule"}]}"""
-        val reading = ChatAnswers.parse(text, emptyList(), emptyList(), About(), now, LONDON)!!
+        val reading = ChatAnswers.parse(text, emptyList(), About(), now, LONDON)!!
         assertEquals(
             listOf(Given("football", "on Tuesdays"), Given("messages before 8", "", Given.RULE)),
             reading.memories,
         )
         // One from before this was asked for has none.
-        assertEquals(emptyList(), ChatAnswers.parse("""{"reply":"Noted.","newTasks":[],"changes":[]}""", emptyList(), emptyList(), About(), now, LONDON)!!.memories)
+        assertEquals(emptyList(), ChatAnswers.parse("""{"reply":"Noted.","newTasks":[],"changes":[]}""", emptyList(), About(), now, LONDON)!!.memories)
     }
 
     @Test
@@ -695,7 +695,7 @@ class ChatTest {
         )
         val reading = ChatAnswers.parse(
             """{"reply":"Ticked the plan.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[{"type":"tickStep","taskId":"${essay.id}","stepIndex":0},{"type":"open","taskId":"${essay.id}","stepIndex":-1},{"type":"tickStep","taskId":"${essay.id}","stepIndex":7},{"type":"open","taskId":"nope","stepIndex":-1}]}""",
-            listOf(essay), emptyList(), About(), now, LONDON,
+            listOf(essay), About(), now, LONDON,
         )!!
         assertEquals(
             listOf(
@@ -730,7 +730,7 @@ class ChatTest {
                 action("reopen", finished.id), action("delete", finished.id), action("delete", bridge.id),
                 action("setting", setting = "felixDefaultCheckMin", value = "40"), action("setting", setting = "felixDefaultCheckMin", value = "4000"), action("setting", setting = "blockedApps", value = "none"),
             ).joinToString(",") + "]}",
-            listOf(essay, finished, bridge), emptyList(), About(), now, LONDON, settings,
+            listOf(essay, finished, bridge), About(), now, LONDON, settings,
         )!!
         assertEquals(
             listOf(
@@ -751,7 +751,7 @@ class ChatTest {
         val feedback = bridge.copy(id = "teams:fb", sourceId = "fb", status = Status.Done, doneAt = now - 60_000L, extra = mapOf(TaskItem.EXTRA_TICK_DONE to "true"))
         val reopened = ChatAnswers.parse(
             """{"reply":"Opened.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[${action("reopen", feedback.id)}]}""",
-            listOf(feedback), emptyList(), About(), now, LONDON, settings,
+            listOf(feedback), About(), now, LONDON, settings,
         )!!
         assertEquals(listOf(ChatAction(ChatAction.Type.Reopen, feedback.id)), reopened.actions)
         // He's told of their own finished lately, and of the settings he can change, with their values.

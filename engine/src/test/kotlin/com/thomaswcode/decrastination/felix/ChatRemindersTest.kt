@@ -53,7 +53,7 @@ class ChatRemindersTest {
     private fun answer(reminders: List<String> = emptyList(), notes: List<String> = emptyList(), actions: String = "[]") =
         """{"reply":"Done.","newTasks":[],"changes":[${(reminders + notes).joinToString(",")}],"memories":[],"suggestedReplies":[],"actions":$actions,"research":"","details":[]}"""
 
-    private fun parse(json: String, felix: FelixStore = FelixStore()) = ChatAnswers.parse(json, tasks, emptyList(), About(), now, LONDON, felix = felix)!!
+    private fun parse(json: String, felix: FelixStore = FelixStore()) = ChatAnswers.parse(json, tasks, About(), now, LONDON, felix = felix)!!
 
     private val listed = Reminder("r1", "call gran", now - 60 * min, By.Felix, due = Due(DueKind.At, Fixtures.at("2026-10-20T19:00")), draft = FelixAnswer("oi"), draftedAt = now)
 
@@ -107,7 +107,7 @@ class ChatRemindersTest {
             listOf(reminder(text = "use the big pens", taskId = poster.id, whenIs = "beforeDue", minutesBefore = 30)),
             actions = """[{"type":"reopen","taskId":"${poster.id}","stepIndex":-1,"setting":"","value":""}]""",
         )
-        val reading = ChatAnswers.parse(json, tasks + poster, emptyList(), About(), now, LONDON, felix = FelixStore())!!
+        val reading = ChatAnswers.parse(json, tasks + poster, About(), now, LONDON, felix = FelixStore())!!
         assertEquals(listOf(ChatAction.Type.Reopen), reading.actions.map { it.type })
         assertEquals(listOf("use the big pens"), reading.reminders.map { it.text }, reading.leftOut.toString())
         // Not opened again by it, it's refused as on any finished task.

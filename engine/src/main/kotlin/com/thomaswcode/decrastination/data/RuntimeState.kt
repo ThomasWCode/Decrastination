@@ -16,7 +16,7 @@ import kotlinx.serialization.Serializable
 data class RuntimeState(
     /** The routine notifications gone today, by date (LR-07): only today's kept. */
     val notifiedToday: Map<String, Int> = emptyMap(),
-    /** Those held back by the ceiling or quiet hours (LR-07), to go at the next briefing. */
+    /** Those held back by the day's ceiling (LR-07), to go at the next briefing. */
     val heldNotifications: List<HeldNotification> = emptyList(),
     /** When each of the daily alarms (briefing, check-in, the week's record) last ran, so a late one isn't run twice. */
     val dailyRanAt: Map<String, Long> = emptyMap(),

@@ -1,7 +1,6 @@
 package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.block.Focus
-import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.ChatMessage
@@ -39,7 +38,6 @@ import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.learn.Assessment
-import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.ports.Log
 import java.time.Instant
 import java.time.LocalDate
@@ -77,8 +75,6 @@ class Looks(
     private val focus: Focus,
     private val ports: FelixPorts,
     private val outbox: Outbox,
-    /** The calendar's busy time, as last read and judged: he doesn't write while you're in something on it. */
-    private val calendarTime: () -> EventJudge.Time,
     /** Who the student is, as every call sends it ([Conversation.profile]). */
     private val profile: (Long) -> Profile.Block,
     /** What he remembered, kept ([Conversation.remember]). */
@@ -436,15 +432,12 @@ class Looks(
         // Claude off: he has no voice, nothing's asked of the model, and nothing's put in the chat, so
         // it's all there for later. His notifications off silence only them: the chat is his voice.
         if (gateway.claudeKey() == null) return null
-        val settings = this.settings.value
         val zone = clock.zone()
         val conversation = chat.value
         return FelixRules.due(
             state = conversation.felix,
             sent = FelixRules.sent(conversation.messages, dayStart(now)),
             now = now,
-            quiet = QuietHours.isQuiet(now, zone, settings),
-            busyNow = calendarTime().busy.any { now >= it.start && now < it.end },
             // The completions waiting to be asked about (LR-05): today's, and any kept from a day he couldn't ask (Claude off).
             toAsk = conversation.felix.assessLater,
             zone = zone,
@@ -727,15 +720,13 @@ class Looks(
     }
 
     /**
-     * His next look, by alarm: the phone may be asleep through the service's ticks. What holds him back now lifts at quiet
-     * hours' end, else the busy event's; nothing does while Claude's off, as he has no voice then.
+     * His next look, by alarm: the phone may be asleep through the service's ticks.
      */
     private fun arm(now: Long) {
         val zone = clock.zone()
         val conversation = chat.value
-        val held = QuietHours.endsAt(now, zone, settings.value) ?: calendarTime().busy.filter { now >= it.start && now < it.end }.maxOfOrNull { it.end }
         ports.armLook(
-            FelixRules.next(conversation.felix, now, zone, sent = FelixRules.sent(conversation.messages, dayStart(now)), heldUntil = held.takeIf { gateway.claudeKey() != null }, come = come(now)),
+            FelixRules.next(conversation.felix, now, zone, sent = FelixRules.sent(conversation.messages, dayStart(now)), come = come(now)),
         )
     }
 }

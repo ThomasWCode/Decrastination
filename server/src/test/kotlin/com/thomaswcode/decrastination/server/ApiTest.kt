@@ -14,7 +14,6 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.core.WhatsAppMessage
-import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
@@ -258,8 +257,7 @@ class ApiTest {
     @Test
     fun `the PC's worker takes jobs and answers them, and its token opens nothing a phone's does`() = server {
         graph.commandsForATest()
-        // No quiet hours: the school's mail is queued whatever the hour this runs at.
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
         val phone = paired()
         val pc = pairedWorker()
         suspend fun poll(token: String, body: String = "{}") = plain().post("/api/worker/poll") {
@@ -342,7 +340,7 @@ class ApiTest {
     /** The server applying commands, Claude on, the PC's worker there with the school's mail taken: the worker and the job's id. */
     private suspend fun ApplicationTestBuilder.pcAtWork(): Pair<DeviceToken, String> {
         graph.commandsForATest()
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
         val pc = pairedWorker()
         assertNull(jobOf(poll(pc)))
         graph.mail.schoolDue()
@@ -353,7 +351,7 @@ class ApiTest {
     @Test
     fun `asleep, the box answers a phone and the website only at the switches, and woken it answers again (Q211)`() = server {
         graph.commandsForATest()
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
         val cookie = signIn()
         val phone = paired()
         val pc = pairedWorker()
@@ -1192,7 +1190,7 @@ class ApiTest {
     @Test
     fun `a job on your PC, its worker asks you, sends and fetches files while it holds the job, and its answer is his message (D-190)`() = server {
         graph.commandsForATest()
-        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
         val phone = paired()
         val given = json.decodeFromString<ChatFile>(putFile("essay.docx", "words", phone = phone).bodyAsText())
         val pc = pairedWorker()
