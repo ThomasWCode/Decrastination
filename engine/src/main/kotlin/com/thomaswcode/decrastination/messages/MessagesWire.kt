@@ -7,6 +7,7 @@ import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.HttpResponse
 import com.thomaswcode.decrastination.sync.Protocol
+import com.thomaswcode.decrastination.sync.Replica
 import java.io.IOException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -68,6 +69,8 @@ class MessagesWire(private val http: Http, private val server: () -> String, pri
         answer.ok -> answer.body
         answer.code == 404 -> throw Refused("The server is behind this app: it can't hold WhatsApp's messages yet")
         answer.code == 401 -> throw Refused("The server doesn't know this phone: pair it again")
+        // Asleep (Q211): what wasn't sent stays to be sent once it's woken.
+        answer.code == 503 -> throw Refused(Replica.ASLEEP)
         else -> throw Refused("The server said no (${answer.code})")
     }
 

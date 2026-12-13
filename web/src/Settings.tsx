@@ -2,6 +2,7 @@ import { useCallback, useState } from "react";
 import { BrowserPush } from "./BrowserPush";
 import { api, saying } from "./api";
 import { useLive } from "./live";
+import { Switches } from "./Switches";
 import type { Action, CredentialGroup, ListLine, SettingField, SettingsPage, SettingsView, StorageView } from "./types";
 
 type Value = unknown;
@@ -455,6 +456,7 @@ export function SettingsPageView() {
           {page.key === "claude" ? <Calls view={view} /> : null}
           {page.key === "notifications" && view.push ? <BrowserPush push={view.push} /> : null}
           {page.key === "storage" ? <Storage storage={view.storage ?? null} /> : null}
+          {page.key === "switches" ? <Switches /> : null}
         </div>
       </div>
     </main>

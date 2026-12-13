@@ -6,16 +6,19 @@ import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.CalendarRead
-import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Secret
+import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.PhotoTasks
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.HttpResponse
+import com.thomaswcode.decrastination.ui.SwitchesPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.OwnTaskEdit
 import com.thomaswcode.decrastination.views.PhotoRead
+import com.thomaswcode.decrastination.views.SwitchesChange
+import com.thomaswcode.decrastination.views.SwitchesView
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Base64
@@ -65,6 +68,10 @@ class ReplicaTest {
         val photos = mutableListOf<ByteArray>()
         var photoAnswer = HttpResponse(200, """{"tasks":[]}""")
 
+        /** The switches as it holds them (D-189), and each change it was sent. */
+        var switches = SwitchesView(claude = true, asleep = false, r2 = true)
+        val switchChanges = mutableListOf<SwitchesChange>()
+
         /** Where each Read again was asked, and what it answers. */
         val readAgains = mutableListOf<String>()
         var readAgainAnswer = HttpResponse(200, """{"done":true,"said":"Asked of the server: its new reading comes as it's pulled"}""")
@@ -86,6 +93,13 @@ class ReplicaTest {
                 return HttpResponse(pushAnswer, "")
             }
             if (url.endsWith("/api/devices/push/test")) return HttpResponse(200, Json.encodeToString(PushTried.serializer(), PushTried(true)))
+            if (url.endsWith("/api/switches")) {
+                if (body.isNotEmpty()) {
+                    val change = Json.decodeFromString(SwitchesChange.serializer(), body).also { switchChanges += it }
+                    switches = switches.copy(claude = change.claude ?: switches.claude, asleep = change.asleep ?: switches.asleep, r2 = change.r2 ?: switches.r2)
+                }
+                return HttpResponse(200, Json.encodeToString(SwitchesView.serializer(), switches))
+            }
             seedFailure?.let { return HttpResponse(it, "") }
             val batch = Json.decodeFromString(SeedBatch.serializer(), body)
             seeds += batch
@@ -218,6 +232,25 @@ class ReplicaTest {
         server.failure = { HttpResponse(409, "{}") }
         replica.upload()
         assertEquals("The server needs a newer app: install the latest", replica.state.value.lastError)
+        // The box asleep (Q211): what wasn't sent waits here.
+        server.failure = { HttpResponse(503, "{}") }
+        replica.upload()
+        assertEquals(Replica.ASLEEP, replica.state.value.lastError)
+    }
+
+    @Test
+    fun `the switches are the box's, read and changed there, and unpaired or out of reach it says so (D-189)`() = runBlocking {
+        assertEquals(null to "Pair this phone with the website first: the switches are the box's.", replica.switches())
+        assertEquals(emptyList(), server.headers)
+        paired()
+        assertEquals(SwitchesView(claude = true, asleep = false, r2 = true) to null, replica.switches())
+        assertEquals(emptyList(), server.switchChanges, "read, nothing's changed")
+        assertEquals(true, replica.switches(SwitchesChange(asleep = true, running = SwitchesChange.FINISH)).first?.asleep)
+        assertEquals(listOf(SwitchesChange(asleep = true, running = SwitchesChange.FINISH)), server.switchChanges)
+        server.failure = { throw IOException("offline") }
+        assertEquals(null to SwitchesPage.UNREACHED, replica.switches())
+        server.failure = { HttpResponse(401, "") }
+        assertEquals(null to "The server doesn't know this phone: pair it again", replica.switches())
     }
 
     @Test

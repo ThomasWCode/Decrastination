@@ -1,4 +1,4 @@
-import type { Action, Asked, BackupView, ChatView, DeviceLine, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
+import type { Action, Asked, BackupView, ChatView, DeviceLine, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
 
 /** A request the server answered with a refusal. */
 export class ApiError extends Error {
@@ -12,8 +12,12 @@ const CHANGING = { "X-Requested-With": "decrastination" };
 
 const UNREACHED = "That didn't reach the server. Try again.";
 
+/** The event the site hears the box is asleep by (Q211): every page but the switches is refused while it is. */
+export const ASLEEP = "decrastination-asleep";
+
 async function read<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (response.status === 503) window.dispatchEvent(new Event(ASLEEP));
   if (!response.ok) throw new ApiError(response.status);
   return (response.status === 204 ? undefined : await response.json()) as T;
 }
@@ -34,6 +38,8 @@ export const api = {
   setup: () => read<SetupView>("/api/views/setup"),
   task: (id: string) => read<TaskView>(`/api/views/task/${encodeURIComponent(id)}`),
   settings: () => read<SettingsView>("/api/views/settings"),
+  switches: () => read<SwitchesView>("/api/switches"),
+  switch: (change: SwitchesChange) => read<SwitchesView>("/api/switches", posting(change)),
   setCredentials: (given: Record<string, string>) => read<{ held: string[] }>("/api/credentials", posting(given)),
   devices: () => read<DeviceLine[]>("/api/devices"),
   pair: (kind: "phone" | "worker" = "phone") => read<PairingCode>(`/api/devices/pair?kind=${kind}`, { method: "POST", headers: CHANGING }),

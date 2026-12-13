@@ -707,3 +707,30 @@ test("Setup offers the empty timetable held back, as this server applies what's 
   await expect(row).toContainText("Kept as it was before");
   await expect(row.getByRole("button")).toHaveText(["Use the empty one"]);
 });
+
+test("the switches turn Claude, R2 and the box off and on, and asleep the site is its switches alone (Q211)", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: /^Switches/ }).click();
+  try {
+    for (const name of ["Claude", "Copies to R2"]) {
+      const one = page.getByLabel(name, { exact: true });
+      await expect(one).toBeChecked();
+      // Each is the server's: it's set as the server says.
+      await one.click();
+      await expect(one).not.toBeChecked();
+      await one.click();
+      await expect(one).toBeChecked();
+    }
+    await page.getByLabel("The box awake").click();
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeVisible();
+    // Asleep, the rest of the site is refused: a page asked for is the switches again.
+    await page.goto("/work");
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeVisible();
+    await page.getByLabel("The box awake").click();
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeHidden();
+    await expect(page.getByRole("button", { name: "New task" })).toBeVisible();
+  } finally {
+    // Whatever came of it, the box is left awake for the tests after.
+    await page.request.post("/api/switches", { data: { claude: true, asleep: false, r2: true }, headers: { "X-Requested-With": "test" } });
+  }
+});
