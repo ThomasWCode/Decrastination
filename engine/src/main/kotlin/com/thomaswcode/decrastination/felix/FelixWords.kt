@@ -7,43 +7,43 @@ import java.util.Locale
 
 /**
  * The lines the app says in Felix's name with no call made (docs/spec/felix-inputs.md §In his name, but not his words: a message
- * of his `byApp`), in one place, in his register (docs/spec/felix.md §Who he is, D-57), so the app's
+ * of his `byApp`), in one place, in his register (docs/spec/felix.md §Who he is, D-195), so the app's
  * words in his bubble don't jar against his own. Pure.
  */
 object FelixWords {
     /** The Sunday check-in's five questions (LR-02), one a message, as the form asks them. */
     val CHECK_IN = listOf(
-        "ok so, 1 to 5, how was the week?",
-        "what did you put off, and why?",
-        "what got in the way?",
-        "what would you do differently next week?",
-        "when did you have the most energy?",
+        "From 1 to 5, how was the week?",
+        "What did you put off, and why?",
+        "What got in the way?",
+        "What would you do differently next week?",
+        "When did you have the most energy?",
     )
 
     /** Before the first question again, when its answer wasn't a number from 1 to 5. */
-    const val CHECK_IN_AGAIN = "need a number for that one. "
+    const val CHECK_IN_AGAIN = "I need a number for that one. "
 
     /** After the check-in's last answer. */
-    const val CHECK_IN_THANKS = "nice, the week's review is next."
+    const val CHECK_IN_THANKS = "Thanks. The week's review is next."
 
 
     /** How [title], finished, went (LR-05), asked with Claude off: the three answers its replies. */
-    fun howItWent(title: String): String = "done: $title. how'd it go?"
+    fun howItWent(title: String): String = "Done: $title. How did it go?"
 
     /** The morning's list when he has no words for it (LR-04): the day's [title], then its [lines]. */
     fun morningList(title: String, lines: List<String>): String = (listOf(title) + lines).joinToString("\n")
 
     /** A reminder of yours, [words] as you set them, where he has no words of his own for it: never nothing. */
-    fun reminder(words: String): String = "reminder: $words"
+    fun reminder(words: String): String = "Reminder: $words"
 
     /** After a reminder that comes late (the phone off through it), the [time] it was for. */
-    fun late(time: String): String = "(late: it was for $time)"
+    fun late(time: String): String = "(Late: it was for $time.)"
 
     /** A reminder of yours, [words], let go before it came, as its task, [title], [why]. */
-    fun letGo(words: String, title: String, why: String): String = "your reminder “$words” is off: “$title” $why."
+    fun letGo(words: String, title: String, why: String): String = "Your reminder “$words” is off: “$title” $why."
 
     /** A reminder of yours, [words], let go and back, as its task, [title], [why]. */
-    fun back(words: String, title: String, why: String): String = "your reminder “$words” is back on: “$title” $why."
+    fun back(words: String, title: String, why: String): String = "Your reminder “$words” is back on: “$title” $why."
 
     /** His line under an answer that asked [source] to read (G2): no Undo, as a read takes nothing back. */
     fun reading(source: String): String = "Asked $source to read"
@@ -85,8 +85,11 @@ object FelixWords {
     fun searchingSchool(words: String, there: Boolean): String =
         if (there) "Asked the PC to search your school email for “$words”: he answers when it's back" else "Your school email is searched for “$words” as soon as the PC is on: he answers then"
 
+    /** The PC's search of the school's mail for [words] made, and no answer from it, [why]. */
+    fun schoolNotAnswered(words: String, why: String): String = "Your school email was searched for “$words”, but $why. Ask me again."
+
     /** The PC's search of the school's mail for [words] not made, [why]. */
-    fun schoolNotSearched(words: String, why: String): String = "couldn't search your school email for “$words”: $why."
+    fun schoolNotSearched(words: String, why: String): String = "Your school email couldn't be searched for “$words”: $why."
 
     /** His line under an answer that has an email drafted (D-182). */
     fun drafting(ask: DraftAsk, who: String?): String = when {
@@ -100,33 +103,33 @@ object FelixWords {
 
     /** What a job on your PC asks of you (D-190), in the app's words, over its card. */
     fun pcAsk(ask: PcAsk): String = when {
-        ask.kind == PcAsk.Kind.Run -> "the job you asked your pc for before today hasn't run yet. still want it done?"
-        ask.keys -> "your pc wants to run this, and it'd read your keys. ok?"
-        ask.tool == "Bash" || ask.tool == "PowerShell" -> "your pc wants to run this. ok?"
-        else -> "your pc wants to do this. ok?"
+        ask.kind == PcAsk.Kind.Run -> "The job you asked your PC for before today hasn't run yet. Do you still want it done?"
+        ask.keys -> "Your PC wants to run this, and it would read your keys. Is that OK?"
+        ask.tool == "Bash" || ask.tool == "PowerShell" -> "Your PC wants to run this. Is that OK?"
+        else -> "Your PC wants to do this. Is that OK?"
     }
 
     /** A job on your PC let go after waiting two days for it (D-190). */
-    fun pcDropped(brief: String): String = "dropped the job for your pc, “${brief.trim().lineSequence().first().take(PC_BRIEF)}”: it wasn't on for two days. ask again if you still want it."
+    fun pcDropped(brief: String): String = "The job for your PC, “${brief.trim().lineSequence().first().take(PC_BRIEF)}”, has been dropped: it wasn't on for two days. Ask again if you still want it."
 
     /** A job on your PC that didn't finish, [why]. */
-    fun pcFailed(why: String): String = "the job on your pc didn't finish: ${why.trim().trimEnd('.')}."
+    fun pcFailed(why: String): String = "The job on your PC didn't finish: ${why.trim().trimEnd('.')}."
 
     /** A job on your PC cut off as Claude was switched off (D-189). */
-    const val PC_CUT = "stopped the job on your pc, as claude was switched off. ask again once it's back on if you still want it."
+    const val PC_CUT = "The job on your PC was stopped, as Claude was switched off. Ask again once it's back on if you still want it."
 
     /** What a job on your PC said where it gave no words of its own. */
-    const val PC_DONE = "done on your pc."
+    const val PC_DONE = "Done on your PC."
 
     /** The most of a brief said in a line. */
     private const val PC_BRIEF = 120
 
     /** A draft saved (D-182), its words under it: yours to send. */
     fun drafted(place: Place, to: String?, reply: Boolean, text: String): String =
-        "draft's saved in ${if (place == Place.School) "outlook" else "gmail"}${if (reply) ", in the conversation" else ""}${to?.let { " ($it)" }.orEmpty()}. yours to check and send:\n\n$text"
+        "The draft's saved in ${if (place == Place.School) "Outlook" else "Gmail"}${if (reply) ", in the conversation" else ""}${to?.let { " ($it)" }.orEmpty()}. It's yours to check and send:\n\n$text"
 
     /** A draft not made, [why]. */
-    fun notDrafted(to: String?, why: String): String = "that draft${to?.let { " to $it" }.orEmpty()} didn't get made: $why."
+    fun notDrafted(to: String?, why: String): String = "That draft${to?.let { " to $it" }.orEmpty()} didn't get made: $why."
 
     /** What you said of your pace kept (D-186): the kind and class's, and what it comes to, with the [times] you said where it had been moved already. */
     fun pace(kind: String, className: String?, times: Double, multiplier: Double): String {
@@ -135,16 +138,16 @@ object FelixWords {
     }
 
     /** A reminder's replies (D-100): it's done, or it comes again in 15 minutes or an hour, each with no call; taken whatever their case. */
-    const val REMINDER_DONE = "done"
-    const val REMINDER_SNOOZE = "snooze 15 min"
-    const val REMINDER_SNOOZE_HOUR = "snooze 1 h"
+    const val REMINDER_DONE = "Done"
+    const val REMINDER_SNOOZE = "Snooze 15 min"
+    const val REMINDER_SNOOZE_HOUR = "Snooze 1 h"
     val REMINDER_REPLIES = listOf(REMINDER_DONE, REMINDER_SNOOZE, REMINDER_SNOOZE_HOUR)
 
     /**
      * How work went (LR-05), as his chips say it, each beside the answer the app keeps (`Assessment.ANSWERS`'
      * words, which a reply from before, or typed, may still be): taken in either form, whatever the case ([chip]).
      */
-    private val HOW_IT_WENT = listOf("harder" to "Harder", "about right" to "As expected", "easier" to "Easier")
+    private val HOW_IT_WENT = listOf("Harder" to "Harder", "About right" to "As expected", "Easier" to "Easier")
 
     /** How work went's chips, in his register. */
     val HOW_IT_WENT_REPLIES: List<String> = HOW_IT_WENT.map { it.first }

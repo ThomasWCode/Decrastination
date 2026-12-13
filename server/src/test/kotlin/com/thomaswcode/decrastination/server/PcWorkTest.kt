@@ -112,7 +112,7 @@ class PcWorkTest {
         job("m2")
         clock.time = at("2026-12-16T10:00")
         pc.gate()
-        assertTrue(said.single().startsWith("dropped the job for your pc"), said.toString())
+        assertTrue(said.single().startsWith("The job for your PC, “"), said.toString())
         assertNull(queue.takeForPc("pc", clock.now()))
     }
 
@@ -127,7 +127,7 @@ class PcWorkTest {
         pc.gate()
         assertEquals(PcAsk.State.Unanswered, messages.single { it.id == ask }.ask!!.state)
         assertEquals(listOf("late"), records)
-        assertTrue(said.single().startsWith("the job on your pc didn't finish"))
+        assertTrue(said.single().startsWith("The job on your PC didn't finish"))
         assertNull(queue.takeForPc("pc", clock.now()))
         assertEquals(PcWork.UNANSWERED, pc.asked("pc", ask))
     }

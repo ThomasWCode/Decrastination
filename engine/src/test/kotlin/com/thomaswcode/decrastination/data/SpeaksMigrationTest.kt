@@ -25,7 +25,7 @@ class SpeaksMigrationTest {
             assertTrue(chat.messages.size > 10 && chat.felix.assessLater.isNotEmpty())
             assertTrue(chat.felix.events.isEmpty() && chat.felix.told.isEmpty() && chat.felix.found.isEmpty())
             assertTrue(chat.messages.flatMap { it.proposals }.all { it.session == null })
-            assertEquals(9 to emptyList<String>(), stores.settings.value.let { it.version to it.felixLeaves })
+            assertEquals(10 to emptyList<String>(), stores.settings.value.let { it.version to it.felixLeaves })
             assertEquals(7 to emptyList<PaceWord>(), stores.log.value.let { it.version to it.paces })
             assertTrue(stores.log.value.completions.isNotEmpty())
             assertEquals(3, stores.model.value.version)

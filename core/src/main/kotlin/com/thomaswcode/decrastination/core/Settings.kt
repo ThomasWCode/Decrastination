@@ -18,7 +18,7 @@ data class Settings(
     val classMap: Map<String, String> = emptyMap(),
     /** The voice of the app's messages (AI-22): his name, and the line that says who he is. */
     val felixName: String = "Felix",
-    val felixLine: String = "your best mate, the one who keeps you on it",
+    val felixLine: String = "your assistant, glad to help and on your side",
     /** When he checks again if he doesn't say (Q-31), in minutes. */
     val felixDefaultCheckMin: Int = 20,
     /** Whether he may search the web from the chat when a message needs it (D-62): a search costs about 5¢. */
@@ -80,5 +80,5 @@ data class Settings(
     val checkInMin: Int = 19 * 60 + 30,
 
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 9,
+    val version: Int = 10,
 )

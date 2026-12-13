@@ -20,6 +20,7 @@ import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.learn.CheckIn
+import com.thomaswcode.decrastination.needs.PcPrompts
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import java.time.Instant
 import java.time.LocalDate
@@ -42,13 +43,26 @@ class FelixTest {
     @Test
     fun `his instructions name him and say who he is`() {
         val text = FelixPrompts.system(settings.copy(felixName = "Max", felixLine = "a coach who doesn't let things slide"))
-        assertTrue(text.startsWith("You're Max, 22, British, middle-class. The app describes you to them as “a coach who doesn't let things slide”."), text)
-        // About their age, and no year of theirs said anywhere (D-120).
-        assertTrue("about your age" in text && "Year" !in text, text)
+        assertTrue(text.startsWith("You're Max, the assistant of the person this planner app belongs to. The app describes you to them as “a coach who doesn't let things slide”."), text)
+        // Their assistant and no parent's part, and no year of theirs said anywhere (D-195).
+        assertTrue("not their parent, their teacher or their coach" in text && "Year" !in text, text)
         assertTrue("give three empty texts" in text)
         // His voice in his own register, then the pairs, then the app's rules; nothing of a mood.
-        assertTrue(text.indexOf("how you text\n- one thought a text") in 0 until text.indexOf("the difference (made up"), text)
+        assertTrue(text.indexOf("How you write\n- Normal sentences") in 0 until text.indexOf("The difference (made up"), text)
         assertTrue("how you feel" !in text && "fed up" !in text && "feeling" !in text, text)
+    }
+
+    @Test
+    fun `neither prompt, nor a line the app says in his name, holds the old voice's words (D-195)`() {
+        // Held here and never named in a prompt, where naming a word would bring it to mind.
+        val old = Regex("""\b(tbh|ngl|gonna|mate|bro|bud|dude|yo|hey|cheek|cheeky|stern|boyfriend|wind-up|nightmare)\b""", RegexOption.IGNORE_CASE)
+        for (text in listOf(FelixPrompts.system(settings), ChatPrompts.system(), ChatPrompts.system(reach = false), PcPrompts.SYSTEM)) assertEquals(null, old.find(text)?.value)
+        // The app's lines in his name are sentences as his are: a capital to start each.
+        val said = FelixWords.CHECK_IN + FelixWords.REMINDER_REPLIES + FelixWords.HOW_IT_WENT_REPLIES + listOf(
+            FelixWords.CHECK_IN_AGAIN, FelixWords.CHECK_IN_THANKS, FelixWords.howItWent("Essay"), FelixWords.reminder("Bus pass"), FelixWords.PC_CUT, FelixWords.PC_DONE,
+            FelixWords.pcFailed("it stopped"), FelixWords.pcDropped("Tidy the folder"), FelixWords.notDrafted(null, "it couldn't be read"), FelixWords.schoolNotSearched("form", "the PC is off"), FelixWords.schoolNotAnswered("form", "nothing came back"),
+        )
+        for (line in said) assertTrue(line.first().isUpperCase() && old.find(line) == null, line)
     }
 
     @Test

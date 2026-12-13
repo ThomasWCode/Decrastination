@@ -270,7 +270,7 @@ class ChatTest {
         val event = CalendarEvent(1, "Open day", Fixtures.at("2026-10-17T10:00"), Fixtures.at("2026-10-17T15:00"), allDay = false, location = "The main hall", description = "Talks every hour; bring a pen.")
         val asked = ChatMessage("y1", Speaker.You, "Do I need to go?", now, about = About(eventKey = "open day", eventTitle = "Open day"))
         val newest = ChatPrompts.turns(listOf(asked), "CONTEXT", emptyMap(), LONDON, events = listOf(event)).single().second
-        assertTrue("The event this message is about, “Open day” (eventKey open day): where: The main hall; its description: Talks every hour; bring a pen." in newest, newest)
+        assertTrue("The event this message is about, “Open day”: where: The main hall; its description: Talks every hour; bring a pen." in newest, newest)
     }
 
     @Test
@@ -368,11 +368,11 @@ class ChatTest {
         val event = CalendarEvent(1, "Open day", Fixtures.at("2026-10-17T10:00"), Fixtures.at("2026-10-17T15:00"), allDay = false, location = "x".repeat(50_000), description = "y".repeat(50_000))
         val asked = ChatMessage("y1", Speaker.You, "Do I need to go?", now, about = About(eventKey = "open day", eventTitle = "Open day"))
         val newest = ChatPrompts.turns(listOf(asked), "CONTEXT", emptyMap(), LONDON, events = listOf(event)).single().second
-        assertTrue(newest.endsWith("(About the calendar event “Open day”, eventKey open day) Do I need to go?"), newest.takeLast(200))
+        assertTrue(newest.endsWith("(About the calendar event “Open day”) Do I need to go?"), newest.takeLast(200))
         assertTrue("where: " + "x".repeat(200) + ";" in newest && "x".repeat(201) !in newest, newest.take(300))
         // However large it is, it's cut to the room your words leave.
         val small = ChatPrompts.turns(listOf(asked), "", emptyMap(), LONDON, budget = 300, events = listOf(event)).single().second
-        assertTrue(small.endsWith("(About the calendar event “Open day”, eventKey open day) Do I need to go?") && "where: xxx" in small, small)
+        assertTrue(small.endsWith("(About the calendar event “Open day”) Do I need to go?") && "where: xxx" in small, small)
     }
 
     @Test
@@ -435,8 +435,8 @@ class ChatTest {
         val drums = CalendarEvent(1, "Drums", Fixtures.at("2026-10-15T18:00"), Fixtures.at("2026-10-15T19:00"), allDay = false)
         val trip = CalendarEvent(2, "Trip", Fixtures.at("2026-11-02T08:00"), Fixtures.at("2026-11-02T18:00"), allDay = false)
         val withEvents = ChatPrompts.context(emptyList(), listOf(drums, trip), emptyList(), now, LONDON)
-        assertTrue("| Drums |" in withEvents, withEvents)
-        assertFalse("| Trip |" in withEvents, withEvents)
+        assertTrue("- Drums |" in withEvents, withEvents)
+        assertFalse("- Trip |" in withEvents, withEvents)
     }
 
     @Test
@@ -489,7 +489,7 @@ class ChatTest {
         for (system in listOf(ChatPrompts.system(), InstructionPrompts.system())) {
             assertTrue("\n- Minutes: how long the whole task takes" in system, system)
             // A pair's why under it the one indent there is (D-120).
-            assertFalse(system.lines().any { it.startsWith(" ") && !it.startsWith("  why: ") }, system)
+            assertFalse(system.lines().any { it.startsWith(" ") && !it.startsWith("  Why: ") }, system)
         }
         assertNotNull(ChatPrompts.SCHEMA["properties"])
     }
@@ -540,10 +540,12 @@ class ChatTest {
         val reading = parse("""{"reply":"Moved.","newTasks":[],$none,"memories":[],"suggestedReplies":[" Thanks ","","Undo that","Thanks","Move it to 20:00 instead, after football training finishes","More"]}""")!!
         assertEquals(listOf("Thanks", "Undo that", "Move it to 20:00 instead, after football"), reading.suggestedReplies)
         val system = ChatPrompts.system(Settings(felixName = "Max", felixLine = "a coach"))
-        // Who he is as his messages have it, and no year of the student's (D-120).
-        assertTrue(system.startsWith("You're Max, 22, British, middle-class. The app describes you to them as “a coach”."), system)
+        // Who he is as his messages have it, and no year of the student's (D-195).
+        assertTrue(system.startsWith("You're Max, the assistant of the person this planner app belongs to. The app describes you to them as “a coach”."), system)
         assertTrue("This is the chat in that app" in system && "Year" !in system, system)
         assertTrue("is made as soon as you give it" in system && "give what puts it back" in system && "never what you'd do" in system)
+        // What he notices himself is offered, never made (D-195).
+        assertTrue(ChatPrompts.NOTICED in system && "Make nothing for it until they say so" in system, system)
     }
 
     @Test
