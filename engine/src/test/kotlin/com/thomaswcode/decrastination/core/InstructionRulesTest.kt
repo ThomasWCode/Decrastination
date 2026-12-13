@@ -312,7 +312,8 @@ class InstructionRulesTest {
         assertTrue("Instruction: \"this can't be done until the essay is\"" in text)
         assertTrue("About the task teams:prep:" in text)
         assertTrue("- teams:essay | essay | Teams | Mon 12 Oct 2026 09:00" in text)
-        assertTrue("- drum lesson | Drum lesson | Tue 13 Oct 2026 17:00 to Tue 13 Oct 2026 18:00" in text)
+        assertTrue("- Drum lesson | Tue 13 Oct 2026 17:00 to Tue 13 Oct 2026 18:00" in text)
+        assertFalse("drum lesson |" in text, "no event's key: no change is to an event (D-193)")
         // Every field of a change is required, as the API's strict schemas need.
         @Suppress("UNCHECKED_CAST")
         val change = ((InstructionPrompts.SCHEMA["properties"] as Map<String, Any>)["changes"] as Map<String, Any>)["items"] as Map<String, Any>

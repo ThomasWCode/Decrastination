@@ -82,7 +82,7 @@ Your words start with what they're about, where the screen you asked from knows:
 | From | Your words start |
 |---|---|
 | A task's sheet (*Ask Felix about it*, *Split with Felix*), or a reply to a message of his about a task | `(About the task <id>, “<title>”) ` |
-| A reply to a message of his about a calendar event (his question about one) | `(About the calendar event “<title>”, eventKey <key>) ` |
+| A reply to a message of his about a calendar event (a question of his from before 7.7.0, kept as a note) | `(About the calendar event “<title>”, eventKey <key>) ` |
 | The chat itself | nothing |
 
 A reply takes the subject of the message it answers. *Split with Felix* puts its words ("Split this into steps") in the box, for you to change and send.

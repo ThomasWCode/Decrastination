@@ -6,7 +6,6 @@ import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.learn.CalendarEvent
-import com.thomaswcode.decrastination.learn.EventJudge
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -145,7 +144,7 @@ object InstructionPrompts {
                 task.detail.trim().takeIf { it.isNotEmpty() }?.let { appendLine("  Details: " + it.take(MAX_DETAIL).replace("\n", "\n    ")) }
             }
             about.eventKey != null -> appendLine(
-                "About the calendar event \"${(about.eventTitle ?: about.eventKey!!).take(MAX_TITLE)}\" (eventKey: ${about.eventKey})" +
+                "About the calendar event \"${(about.eventTitle ?: about.eventKey!!).take(MAX_TITLE)}\"" +
                     (about.eventStart?.let { ", on ${at(it)}" } ?: ""),
             )
             about.day != null -> appendLine("About the day: " + (runCatching { LocalDate.parse(about.day).format(DAY) }.getOrNull() ?: about.day))
@@ -165,12 +164,13 @@ object InstructionPrompts {
             rules.forEach { appendLine("- ${it.id} | ${InstructionRules.weeklyLine(it)}") }
         }
         appendLine()
-        appendLine("Calendar events in the next fortnight (eventKey | title | when):")
+        // Named and timed alone: no change is to an event (D-193), so a key would only be read as one to use.
+        appendLine("Calendar events in the next fortnight (title | when):")
         val fortnight = events.filter { it.start < now + EVENTS_AHEAD_MS }
         if (fortnight.isEmpty()) appendLine("(none)")
         fortnight.sortedBy { it.start }.take(MAX_EVENTS).forEach { e ->
             val time = if (e.allDay) "all day " + Instant.ofEpochMilli(e.start).atZone(ZoneId.of("UTC")).toLocalDate().format(DAY) else "${at(e.start)} to ${at(e.end)}"
-            appendLine("- ${EventJudge.key(e)} | ${e.title.take(MAX_TITLE)} | $time")
+            appendLine("- ${e.title.take(MAX_TITLE)} | $time")
         }
     }.trimEnd()
 
