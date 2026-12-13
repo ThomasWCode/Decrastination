@@ -221,7 +221,7 @@ class SqliteBackendTest {
     @Test
     fun `an older shape read from rows comes up through the stores' migrations`() {
         // Each store of the oldest shape written as rows, as a client on an old build would send it.
-        val oldest = Fixtures.file("stores").listFiles { f -> f.isDirectory }!!.minByOrNull { it.name }!!
+        val oldest = Fixtures.storeShapes().first()
         oldest.listFiles()!!.filter { it.name == "tasks.json" }.forEach { backend.write(it.name, 1, it.readText()) }
         val dir = Files.createTempDirectory("server").toFile()
         val stores = Stores(backend, SecretStore(File(dir, "secrets.bin"), Plain))

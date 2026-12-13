@@ -17,7 +17,7 @@ object NeedsAnswers {
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
 
     @Serializable
-    private data class TriageLine(val n: Int = 0, val waiting: Boolean = false, val what: String = "", val know: String = "", val by: String = "", val quote: String = "")
+    private data class TriageLine(val n: Int = 0, val waiting: Boolean = false, val what: String = "", val know: String = "", val by: String = "", val quote: String = "", val dated: String = "", val on: String = "")
 
     @Serializable
     private data class Triage(val conversations: List<TriageLine> = emptyList())
@@ -31,7 +31,7 @@ object NeedsAnswers {
         return answer.conversations.distinctBy { it.n }.mapNotNull { line ->
             val thread = asked.getOrNull(line.n - 1) ?: return@mapNotNull null
             val waiting = line.waiting && line.what.isNotBlank()
-            Judged(thread.key, thread.version, waiting, if (waiting) line.what.trim() else "", line.by.trim().takeIf(NeedRules::isDay).orEmpty(), if (waiting) line.quote.trim() else "", know = if (waiting) line.know.trim() else "")
+            Judged(thread.key, thread.version, waiting, if (waiting) line.what.trim() else "", line.by.trim().takeIf(NeedRules::isDay).orEmpty(), if (waiting) line.quote.trim() else "", know = if (waiting) line.know.trim() else "", dated = line.dated.trim().takeIf { line.on.trim().let(NeedRules::isDay) }.orEmpty(), on = line.on.trim().takeIf { line.dated.isNotBlank() && NeedRules.isDay(it) }.orEmpty())
         }
     }
 

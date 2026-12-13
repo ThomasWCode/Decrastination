@@ -87,7 +87,7 @@ class StoresDecodeTest {
     private fun storesIn(dir: File) = stores.filter { it.since <= dir.name }
 
     /** Each shape's folder, oldest first: their names are the dates they were made. */
-    private val shapes: List<File> = Fixtures.file("stores").listFiles { f -> f.isDirectory }.orEmpty().sortedBy { it.name }
+    private val shapes: List<File> = Fixtures.storeShapes()
 
     private val now: File get() = shapes.last()
 

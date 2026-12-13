@@ -102,7 +102,20 @@ data class MailThread(
  * What a reading made of a conversation: whether they're waiting on you, and for what; of a chat, whether for more than a reply
  * ([task]), and what's worth knowing as you answer ([know]).
  */
-data class Judged(val key: String, val version: String, val waiting: Boolean, val what: String = "", val by: String = "", val quote: String = "", val task: Boolean = false, val know: String = "")
+data class Judged(
+    val key: String, val version: String, val waiting: Boolean, val what: String = "", val by: String = "", val quote: String = "", val task: Boolean = false, val know: String = "",
+    /** A date in it you might act on though nobody's waiting on you (D-198): what it is ([dated]) and its day ([on], YYYY-MM-DD). */
+    val dated: String = "",
+    val on: String = "",
+)
+
+/**
+ * A date found in your mail that you might act on, though nobody's waiting on you for it (D-198): a closing date, a deadline,
+ * an event. What it is ([what], a reading's words), its day ([on], YYYY-MM-DD), whose conversation it was found in and when:
+ * shown to the morning's look round until its day has gone by.
+ */
+@Serializable
+data class MailDate(val key: String, val who: String, val subject: String, val what: String, val on: String, val foundAt: Long)
 
 /** The rules of what's waiting on you (D-178). Pure, for the tests. */
 object NeedRules {
@@ -114,6 +127,10 @@ object NeedRules {
     const val MAX_WHAT = 160
     const val MAX_QUOTE = 300
     const val MAX_KNOW = 200
+
+    /** The most kept of the dates found in the mail, and of each one's words. */
+    const val MAX_DATES = 30
+    const val MAX_DATED = 200
     const val MAX_NAME = 120
     const val MAX_DRAFT = 6_000
 
@@ -237,4 +254,20 @@ object NeedRules {
 
     /** Whether [text] is a day as a reading writes one. */
     fun isDay(text: String): Boolean = DAY.matches(text) && runCatching { LocalDate.parse(text) }.isSuccess
+
+    /**
+     * [dates] with those a reading [judged] of [threads] found (D-198): one a conversation, its newest reading's (none, where
+     * that found none); kept from [today] on, the soonest [MAX_DATES].
+     */
+    fun dated(dates: List<MailDate>, threads: List<MailThread>, judged: List<Judged>, today: LocalDate, now: Long): List<MailDate> {
+        val byKey = threads.associateBy { it.key }
+        val read = judged.filter { byKey[it.key]?.version == it.version }
+        val found = read.mapNotNull { one ->
+            val thread = byKey.getValue(one.key)
+            val what = one.dated.trim().replace(Regex("""\s+"""), " ").take(MAX_DATED)
+            if (what.isEmpty() || !isDay(one.on)) null else MailDate(one.key, thread.who.take(MAX_NAME), thread.subject.take(MAX_NAME), what, one.on, now)
+        }
+        val keys = read.mapTo(HashSet()) { it.key }
+        return (dates.filterNot { it.key in keys } + found).filter { isDay(it.on) && !LocalDate.parse(it.on).isBefore(today) }.sortedWith(compareBy<MailDate> { it.on }.thenBy { it.foundAt }).take(MAX_DATES)
+    }
 }

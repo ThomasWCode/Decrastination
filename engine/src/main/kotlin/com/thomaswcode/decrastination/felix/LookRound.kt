@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.core.ChatState
+import com.thomaswcode.decrastination.core.MailDate
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Settings
@@ -75,10 +76,11 @@ object LookRoundPrompts {
         - Something that's run out or is about to: a code, an offer, a booking, a form's window.
         - Something that's changed since it was set: a room, a time, what to bring, a cancellation.
         - Something they said in a message that they'd do, with a day on it, that's on no list.
+        - A date found in their mail (listed below) that's close, within a week or so, and that they'd likely want to act on: a closing date for something that fits them, an event. Leave the rest of that list unsaid.
 
         Not worth telling: work that's simply due, however soon, as their list and Felix's morning already say it; what's already listed as waiting on them; newsletters, receipts, notifications and marketing; anything they've been told already (below); a guess. Most days there's nothing, and an empty list is the right answer then: a false alarm costs more than a morning without a find.
 
-        You're shown: today; their open tasks, each with when it's due and the start of its own text; their calendar for the fortnight; what's listed as waiting on them; what they've been told lately; then the newest of their Gmail, a line a conversation, and the newest in their WhatsApp chats. Where a line there looks as if it bears on a task, an event or a plan of theirs and you need its words to be sure, ask for it in details: email: and a conversation's id to read it whole, chat: and a chat's name for more of it, mail: or chats: and words to search. $MAX_ASKED at most, and only what could change your answer: you're asked once more with what they bring, and must then answer from what you have. With nothing to ask, details is an empty list.
+        You're shown: today; their open tasks, each with when it's due and the start of its own text; their calendar for the fortnight; what's listed as waiting on them; the dates found in their mail that nobody's waiting on them for; what they've been told lately; then the newest of their Gmail, a line a conversation, and the newest in their WhatsApp chats. Where a line there looks as if it bears on a task, an event or a plan of theirs and you need its words to be sure, ask for it in details: email: and a conversation's id to read it whole, chat: and a chat's name for more of it, mail: or chats: and words to search. $MAX_ASKED at most, and only what could change your answer: you're asked once more with what they bring, and must then answer from what you have. With nothing to ask, details is an empty list.
 
         In found, each thing worth telling, $MAX_FOUND at most, the most useful first: what, one sentence to the student saying it plainly, with its day or time ("The trip form in Ms Hart's email was wanted by Friday 18th, and your task for it says the 21st."); where, where you found it, in a few words ("Ms Hart's email, Tuesday"); offer, what Felix could do about it if they say so, as a short reply in their words ("Move it to Friday", "Draft a reply"), or empty where there's nothing to do but know.
 
@@ -97,11 +99,12 @@ object LookRoundPrompts {
     /**
      * What it's shown to begin with: [now]; the open [tasks], the soonest [MAX_TASKS], each with its due date and the start of
      * its text; the fortnight's [events]; what's [waiting] on you; his last mornings ([told]); who he's told to leave
-     * ([leaves], D-184); and what the two looks made for it brought ([mail], [chats]). Within [SHOWN_ROOM].
+     * ([leaves], D-184); the dates found in your mail ([dates], D-198); and what the two looks made for it brought ([mail],
+     * [chats]). Within [SHOWN_ROOM].
      */
     fun describe(
         tasks: List<TaskItem>, events: List<CalendarEvent>, waiting: List<String>, told: List<String>, mail: String, chats: String, now: Long, zone: ZoneId,
-        leaves: List<String> = emptyList(),
+        leaves: List<String> = emptyList(), dates: List<String> = emptyList(),
     ): String = buildString {
         fun at(time: Long) = Instant.ofEpochMilli(time).atZone(zone).format(WHEN)
         appendLine("Now it's ${Instant.ofEpochMilli(now).atZone(zone).format(NOW)}.")
@@ -125,6 +128,9 @@ object LookRoundPrompts {
         appendLine("Listed as waiting on them already:")
         if (waiting.isEmpty()) appendLine("(nothing)") else waiting.forEach { appendLine("- $it") }
         appendLine()
+        appendLine("Dates found in their mail, which nobody's waiting on them for:")
+        if (dates.isEmpty()) appendLine("(none)") else dates.forEach { appendLine("- $it") }
+        appendLine()
         appendLine("What Felix's last mornings told them:")
         if (told.isEmpty()) appendLine("(nothing yet)") else told.forEach { appendLine("- $it") }
         if (leaves.isNotEmpty()) {
@@ -136,6 +142,9 @@ object LookRoundPrompts {
         appendLine()
         append(chats)
     }.take(SHOWN_ROOM).trimEnd()
+
+    /** [date] as the look round is shown it: "Booking for the workshop closes at noon, on Fri 23 Oct (an email from A museum, “This term's workshops”)". */
+    fun date(date: MailDate): String = "${date.what}, on ${LocalDate.parse(date.on).format(DAY)} (an email from ${date.who}, “${date.subject}”)"
 
     /** The second and last asking: what it was shown ([shown]), then what its asks [brought], each within its share of [BROUGHT_ROOM]. */
     fun again(shown: String, brought: List<String>): String = buildString {
@@ -161,10 +170,12 @@ object LookRoundAnswers {
     private val WORDS = Regex("""[^\p{L}\p{N}]+""")
 
     /** [found] without those that name one of [leaves] (D-184): every word of a name among what it says or where it was found. */
-    fun leaving(found: List<Found>, leaves: List<String>): List<Found> {
+    fun leaving(found: List<Found>, leaves: List<String>): List<Found> = found.filterNot { names(it.what + " " + it.where, leaves) }
+
+    /** Whether [text] names one of [leaves]: every word of a name among its words. */
+    fun names(text: String, leaves: List<String>): Boolean {
         fun words(s: String) = s.lowercase().split(WORDS).filter { it.isNotEmpty() }
-        val names = leaves.map(::words).filter { it.isNotEmpty() }
-        return found.filterNot { f -> words(f.what + " " + f.where).let { said -> names.any(said::containsAll) } }
+        return words(text).let { said -> leaves.map(::words).any { it.isNotEmpty() && said.containsAll(it) } }
     }
 
     /** [text] as its answer: the looks it asks for that are ones it may make, and what it found, each with words, cut to its room; null where it isn't one. */
@@ -233,9 +244,11 @@ class LookRound(
         gateway.task(ModelEffort.Job.LookRound, TITLE) {
             val left = settings.value.felixLeaves
             val waiting = NeedRules.listed(needs().needs).filterNot { NeedRules.left(it, left) }.map(WeekNote::need)
+            // The dates the mail's reading found (D-198), from today on, but of who he's to leave.
+            val dates = needs().dates.filter { NeedRules.isDay(it.on) && !LocalDate.parse(it.on).isBefore(day(now)) }.filterNot { LookRoundAnswers.names(it.who, left) }.map(LookRoundPrompts::date)
             val told = chat.value.messages.filter { it.from == Speaker.Felix && it.kind == MessageKind.Morning && it.text.isNotBlank() && it.at > now - LookRoundPrompts.TOLD_MS }
                 .takeLast(LookRoundPrompts.TOLD).map { it.text.replace('\n', ' ') }
-            val shown = LookRoundPrompts.describe(tasks.value.tasks, calendarTime().events, waiting, told, look(LookUp.Mail(LookRoundPrompts.NEWEST_MAIL)), look(LookUp.Recent), now, zone, left)
+            val shown = LookRoundPrompts.describe(tasks.value.tasks, calendarTime().events, waiting, told, look(LookUp.Mail(LookRoundPrompts.NEWEST_MAIL)), look(LookUp.Recent), now, zone, left, dates)
             val first = ask(shown) ?: return@task
             val more = first.details.mapNotNull(LookUp::of)
             val answer = if (more.isEmpty()) first else ask(LookRoundPrompts.again(shown, more.map { look(it) })) ?: return@task

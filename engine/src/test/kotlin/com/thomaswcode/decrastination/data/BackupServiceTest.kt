@@ -51,7 +51,7 @@ class BackupServiceTest {
     /** A phone: its stores in a folder of its own, every one of the fixtures' newest shape in it when [full]. */
     private inner class Phone(full: Boolean, cap: Int = Backups.MAX_BYTES) {
         val dir: File = Files.createTempDirectory("phone").toFile().also { dir ->
-            if (full) Fixtures.file("stores").listFiles { f -> f.isDirectory }.orEmpty().maxBy { it.name }.listFiles().orEmpty().forEach { it.copyTo(File(dir, it.name)) }
+            if (full) Fixtures.storeShapes().last().listFiles().orEmpty().forEach { it.copyTo(File(dir, it.name)) }
         }
         val stores = Stores(dir, Reverse, clock = { clock.time })
         val folder = Folder()

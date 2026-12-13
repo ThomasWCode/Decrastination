@@ -213,7 +213,7 @@ class StoresTest {
         assertEquals(stores.all.size, stores.all.map { it.file }.toSet().size)
         // Every JSON store's shape is known to a backup, at the version its state says, each with a migration from every one before.
         assertEquals(made - "secrets.bin", stores.shapes.keys)
-        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 5, "chat.json" to 21, "chat-archive.json" to 20, "felix.json" to 5, "instructions.json" to 9, "learning.json" to 2, "log.json" to 7, "memory.json" to 2, "model.json" to 3, "needs.json" to 2, "outbox.json" to 5, "runtime.json" to 6, "session.json" to 6, "settings.json" to 10, "sync.json" to 6, "tasks.json" to 8), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
+        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 5, "chat.json" to 21, "chat-archive.json" to 20, "felix.json" to 5, "instructions.json" to 9, "learning.json" to 2, "log.json" to 7, "memory.json" to 2, "model.json" to 3, "needs.json" to 3, "outbox.json" to 5, "runtime.json" to 6, "session.json" to 6, "settings.json" to 10, "sync.json" to 6, "tasks.json" to 8), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
         assertTrue(stores.shapes.values.all { Migration.complete(it.version, it.migrations) })
         // And each is said in words when it can't be read, not by its file's name.
         for (file in made) assertTrue(!JsonStore.Unreadable(file, null, kept = false, at = 0).says.startsWith(file), file)
