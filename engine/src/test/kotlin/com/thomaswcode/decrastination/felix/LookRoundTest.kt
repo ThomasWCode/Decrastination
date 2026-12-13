@@ -142,6 +142,11 @@ class LookRoundTest {
         val asked = felix.server.takeRequest().body.readUtf8()
         assertTrue("Noticed by looking round, which they may not know: The trip form was wanted by Friday 16th" in asked, asked)
         assertEquals(MessageKind.Morning, stores.chat.value.messages.single().kind)
+        // The morning's job tried again the same day (a failure beside it) asks nothing more, and what was found stands.
+        felix.failFast()
+        val before = felix.server.requestCount
+        felix.lookRound.run()
+        assertEquals(before to listOf(line), felix.server.requestCount to felix.lookRound.found())
         // Tomorrow it's yesterday's, and told to no morning.
         assertTrue(felix.lookRound.found(now + 24 * 3_600_000L).isEmpty())
     }
@@ -185,11 +190,26 @@ class LookRoundTest {
         assertTrue(felix.lookRound.found().isEmpty())
         // An answer that isn't one finds nothing, and yesterday's finds aren't left standing by a run that failed.
         stores.settings.update { it.copy(aiEnabled = true) }
+        felix.clock.time += 24 * 3_600_000L
         felix.answers(answer(found = found("One thing")))
         felix.lookRound.run()
         assertEquals(1, felix.lookRound.found().size)
+        felix.clock.time += 24 * 3_600_000L
         felix.answers("not an answer")
         felix.lookRound.run()
         assertTrue(felix.lookRound.found().isEmpty())
+    }
+
+    @Test
+    fun `a find that names someone he's to leave is told to no morning, whatever the answer says (D-184)`() = runBlocking {
+        felix.reach.there = true
+        stores.settings.update { it.copy(felixLeaves = listOf("Mr Cole", "The Year Group")) }
+        felix.answers(answer(found = listOf(found("Mr Cole moved the test to Friday.", "his email"), found("The trip's coach leaves at 8.", "the year group chat"), found("The form closes on Friday.", "Ms Hart's email")).joinToString(",")))
+        felix.lookRound.run()
+        assertEquals(listOf("The form closes on Friday. (found in Ms Hart's email)"), felix.lookRound.found())
+        assertTrue("so tell nothing from them: Mr Cole; The Year Group" in felix.server.takeRequest().body.readUtf8())
+        // A name's words, whole: "Cole" alone in other words isn't him.
+        val kept = listOf(LookRoundAnswers.Found("Coleridge's poem is for Friday."), LookRoundAnswers.Found("Mr Nolan and Mr Cole both set it.", "Teams"))
+        assertEquals(kept.take(1), LookRoundAnswers.leaving(kept, listOf("Mr Cole", " ")))
     }
 }

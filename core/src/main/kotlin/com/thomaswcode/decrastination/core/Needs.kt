@@ -41,7 +41,7 @@ data class Need(
     val address: String = "",
     /** A chat's (D-183): it asks for more than a reply, so your reply doesn't close it. */
     val task: Boolean = false,
-    /** A chat's: what the app holds that's worth knowing as you answer (what the calendar has that day). */
+    /** A chat's or a Gmail conversation's (D-183, D-197): what's worth knowing as you answer (what the calendar has that day). */
     val know: String = "",
 ) {
     val open: Boolean get() = closed == null

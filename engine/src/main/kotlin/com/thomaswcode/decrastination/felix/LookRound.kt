@@ -158,6 +158,14 @@ object LookRoundAnswers {
     data class Answer(val details: List<String> = emptyList(), val found: List<Found> = emptyList())
 
     private val json = Json { ignoreUnknownKeys = true }
+    private val WORDS = Regex("""[^\p{L}\p{N}]+""")
+
+    /** [found] without those that name one of [leaves] (D-184): every word of a name among what it says or where it was found. */
+    fun leaving(found: List<Found>, leaves: List<String>): List<Found> {
+        fun words(s: String) = s.lowercase().split(WORDS).filter { it.isNotEmpty() }
+        val names = leaves.map(::words).filter { it.isNotEmpty() }
+        return found.filterNot { f -> words(f.what + " " + f.where).let { said -> names.any(said::containsAll) } }
+    }
 
     /** [text] as its answer: the looks it asks for that are ones it may make, and what it found, each with words, cut to its room; null where it isn't one. */
     fun parse(text: String): Answer? {
@@ -174,7 +182,7 @@ object LookRoundAnswers {
 /**
  * The day's look round (D-197), the server's: run before the morning's briefing ([run]), its finds kept for that morning
  * alone ([found]) and told to Felix, who says them as news with what he could do offered. Two calls at most, under the
- * month's cap like any, and none while Claude's off or resting or where there's no mail or messages to look in. Its looks
+ * month's cap like any, none while Claude's off or resting, and none on a phone, which reaches no mail or messages. Its looks
  * are Felix's own ([Reach.look]), which only read. Nothing is stored: a find not said is found again tomorrow if it still holds.
  */
 class LookRound(
@@ -193,16 +201,24 @@ class LookRound(
     /** What the last look round found, with its day: today's alone is told. */
     @Volatile private var kept: Pair<LocalDate, List<String>>? = null
 
+    /** The day Claude was last asked: once a day, so a morning's job tried again after a failure beside it doesn't ask again. */
+    @Volatile private var asked: LocalDate? = null
+
     private fun day(now: Long): LocalDate = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
 
     /** What today's look round found, as Felix's morning is told it; none where there was none, or it was another day's. */
     fun found(now: Long = clock.now()): List<String> = kept?.takeIf { it.first == day(now) }?.second.orEmpty()
 
-    /** Looks round now; what it finds is kept for today ([found]). A call held, failed or unread leaves nothing found. */
+    /**
+     * Looks round now; what it finds is kept for today ([found]). A call held, failed or unread leaves nothing found. Once a
+     * day: run again the same day, it asks nothing and what it found stands.
+     */
     suspend fun run(now: Long = clock.now()) {
+        if (asked == day(now)) return
         kept = null
         if (!reach.there) return
         val client = gateway.client(ModelEffort.Job.LookRound) ?: return
+        asked = day(now)
         val reader = WorkReader(client)
         val zone = clock.zone()
         val second = profile(now).felix
@@ -221,10 +237,12 @@ class LookRound(
                 .takeLast(LookRoundPrompts.TOLD).map { it.text.replace('\n', ' ') }
             val shown = LookRoundPrompts.describe(tasks.value.tasks, calendarTime().events, waiting, told, look(LookUp.Mail(LookRoundPrompts.NEWEST_MAIL)), look(LookUp.Recent), now, zone, left)
             val first = ask(shown) ?: return@task
-            val asked = first.details.mapNotNull(LookUp::of)
-            val answer = if (asked.isEmpty()) first else ask(LookRoundPrompts.again(shown, asked.map { look(it) })) ?: return@task
-            kept = day(now) to answer.found.map { it.line }
-            Log.i(Log.TAG, "The look round: ${answer.found.size} found, ${asked.size} read for it")
+            val more = first.details.mapNotNull(LookUp::of)
+            val answer = if (more.isEmpty()) first else ask(LookRoundPrompts.again(shown, more.map { look(it) })) ?: return@task
+            // Nothing of who he's to leave (D-184) is told, whatever the answer made of being asked not to.
+            val finds = LookRoundAnswers.leaving(answer.found, left)
+            kept = day(now) to finds.map { it.line }
+            Log.i(Log.TAG, "The look round: ${finds.size} found, ${more.size} read for it")
         }
     }
 

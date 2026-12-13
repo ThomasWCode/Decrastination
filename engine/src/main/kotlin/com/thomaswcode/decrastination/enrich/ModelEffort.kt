@@ -15,13 +15,13 @@ object ModelEffort {
 
     /**
      * How long a call waits for its answer, by job: the tidy, which thinks longest, five minutes; Felix's
-     * messages two; the rest three. The three
+     * messages two, and the look round before his morning, which waits for it; the rest three. The three
      * readings are one reader's ([ClaudeEnricher]), so theirs are alike.
      */
     private val TIMEOUT_MIN = mapOf(
         Job.Email to 3L, Job.Assignment to 3L, Job.Effort to 3L, Job.Instruction to 3L, Job.PhotoToTask to 3L,
         Job.Chat to 3L, Job.Reply to 3L, Job.Felix to 2L, Job.Tidy to 5L, Job.Research to 3L, Job.Mail to 3L, Job.Draft to 3L,
-        Job.LookRound to 3L,
+        Job.LookRound to 2L,
     )
 
     fun timeout(job: Job): Duration = Duration.ofMinutes(TIMEOUT_MIN.getValue(job))
