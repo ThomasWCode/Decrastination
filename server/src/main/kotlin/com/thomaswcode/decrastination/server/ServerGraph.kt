@@ -507,8 +507,20 @@ class ServerGraph(
         change.claude?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
         change.asleep?.takeIf { it != switches.asleep }?.let(switches::sleep)
         change.r2?.takeIf { it != switches.r2 }?.let(switches::r2)
-        // On again, nothing's let finish: what runs runs as any task does.
-        if (stores.settings.value.aiEnabled && !switches.asleep) gateway.stopping(finish = false)
+        // On again, nothing's let finish: what runs runs as any task does. And your message that waited for it is answered now, on
+        // its own time, not only at Try again or the chat opened again.
+        if (stores.settings.value.aiEnabled && !switches.asleep) {
+            gateway.stopping(finish = false)
+            if (!on) {
+                scope.launch {
+                    try {
+                        owners.conversation.answerChat()
+                    } catch (failed: IOException) {
+                        Log.w(Log.TAG, "Asking Claude failed: ${failed::class.simpleName}")
+                    }
+                }
+            }
+        }
         Log.i(Log.TAG, "Switches: Claude ${stores.settings.value.aiEnabled}, asleep ${switches.asleep}, R2 ${switches.r2}" + if (stopsClaude) ", what ran ${change.running}" else "")
         switchesView()
     }

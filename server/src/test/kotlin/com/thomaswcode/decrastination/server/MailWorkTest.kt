@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.server
 
 import com.sun.net.httpserver.HttpServer
+import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.HeardBy
 import com.thomaswcode.decrastination.core.HeardMessage
 import com.thomaswcode.decrastination.core.HeardRules
@@ -12,6 +13,7 @@ import com.thomaswcode.decrastination.core.NeedDraft
 import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.core.Window
@@ -35,6 +37,7 @@ import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.DismissNeed
 import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.ReadSchoolMail
+import com.thomaswcode.decrastination.views.SwitchesChange
 import java.io.File
 import java.io.IOException
 import java.net.InetSocketAddress
@@ -595,6 +598,17 @@ class MailWorkTest {
         fromThePhone("c-5", AskDraft("gmail:1"))
         assertTrue(graph.mail.answered(first.id, pc.id, WorkAnswer(false, why = "no")))
         assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
+    }
+
+    @Test
+    fun `Claude switched back on answers the message that waited for it (D-189)`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("m-1", Speaker.You, "When's the trip?", now))) }
+        graph.switch(SwitchesChange(claude = false))
+        assertTrue(asked.isEmpty())
+        graph.switch(SwitchesChange(claude = true))
+        withTimeout(10_000) { while (asked.isEmpty()) delay(20) }
+        assertTrue("When's the trip?" in asked.first())
     }
 
     @Test
