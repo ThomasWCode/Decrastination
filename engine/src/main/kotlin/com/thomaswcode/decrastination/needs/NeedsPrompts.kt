@@ -189,10 +189,12 @@ object NeedsPrompts {
         1. $BROWSER
         2. $OPEN
         3. Read the inbox's list with `read_page` (filter `interactive`): it's a `listbox` whose `option` rows read sender, subject, date and a snippet; `get_page_text` shows only the reading pane. The list is virtualised, so scroll it and read again till the dates go back three weeks or it ends. Only the Inbox: no other folder.
-        4. The task lists conversations already judged, each with its last message's date. One listed, with the same date, is answered as it's listed and not opened again. Any other that may want something of the student is opened (click its row, then `get_page_text`; a row with "Expand conversation" holds several messages: expand it for the last). A newsletter or a notice to everybody needs no opening.
+        4. The task lists conversations already judged, each with its last message's date. One listed, with the same date, is answered as it's listed and not opened again. Any other that may want something of the student is opened (click its row, then `get_page_text`; a row with "Expand conversation" holds several messages: expand it for the last). A newsletter or a notice to everybody needs no opening, but where its row suggests a day to act by (a deadline, a closing date, a sign-up, a trip, an event to book), which is opened too, $SCHOOL_NOTICES such at most a read, the newest first.
         5. For each conversation in the inbox, answer: `from`, the sender as shown; `subject`, without any "Re:" or "Fw:"; `received`, its last message's date and time as YYYY-MM-DD HH:MM; `mine`, true where the last message in it is the student's own; and whether the sender is waiting on the student, as below.
 
-        Waiting: they've asked the student for something only the student can give, and would notice not getting it: a reply to a question, a yes or no, a decision, a form, a confirmation. Not waiting: anything sent to many that asks nothing of the student in particular, a message that only tells them something, a thank-you that ends it, or one the student has answered since. For one that's waiting: `what`, what's wanted, 12 words at most, beginning with a verb; `by`, the day it's wanted by as YYYY-MM-DD where it says, else empty; `quote`, the sentence that asks it, 200 characters at most. Otherwise `waiting` false and the rest empty. When it's unclear, it isn't waiting.
+        Waiting: they've asked the student for something only the student can give, and would notice not getting it: a reply to a question, a yes or no, a decision, a form, a confirmation. Not waiting: anything sent to many that asks nothing of the student in particular, a message that only tells them something, a thank-you that ends it, or one the student has answered since. For one that's waiting: `what`, what's wanted, 12 words at most, beginning with a verb; `by`, the day it's wanted by as YYYY-MM-DD where it says, else empty; `quote`, the sentence that asks it, 200 characters at most. Otherwise `waiting` false and those empty. When it's unclear, it isn't waiting.
+
+        Apart from that, for any conversation you opened, or whose row says it plainly: where it gives a day, today or later, that the student might want to act on though nobody's waiting on them for it, say it. `dated`: what it is, 20 words at most, naming the thing and its time ("Entries for the essay prize close at noon"), and `on`, its day as YYYY-MM-DD: the day something they could enter, apply for or sign up to closes, a deadline, an event they could go to. Not a day before today, not the day it was sent, and not what `by` already says. Where there are several, the soonest. Else both empty.
 
         `read` is true only where the whole inbox was listed; where it wasn't, say why in `why`, shortly. $HANDS_OFF Opening a message may mark it read: that's allowed. $DATA
     """.trimIndent()
@@ -204,9 +206,13 @@ object NeedsPrompts {
             "items" to InstructionPrompts.obj(
                 "from" to InstructionPrompts.STRING, "subject" to InstructionPrompts.STRING, "received" to InstructionPrompts.STRING, "mine" to mapOf("type" to "boolean"),
                 "waiting" to mapOf("type" to "boolean"), "what" to InstructionPrompts.STRING, "by" to InstructionPrompts.STRING, "quote" to InstructionPrompts.STRING,
+                "dated" to InstructionPrompts.STRING, "on" to InstructionPrompts.STRING,
             ),
         ),
     )
+
+    /** The most notices to everybody a read of the school's mail opens for a date in them (D-198): each is a page opened on the PC. */
+    const val SCHOOL_NOTICES = 5
 
     /** What a read of the school's mail is told: today, and what's judged already, so those aren't opened again as they are. */
     fun schoolRead(known: List<SchoolKnown>, now: Long, zone: ZoneId): String = buildString {

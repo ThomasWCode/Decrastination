@@ -85,7 +85,10 @@ object NeedsAnswers {
     fun draft(text: String): String? = runCatching { json.decodeFromString(Draft.serializer(), text) }.getOrNull()?.body?.trim()?.takeIf { it.isNotEmpty() }
 
     @Serializable
-    private data class SchoolLine(val from: String = "", val subject: String = "", val received: String = "", val mine: Boolean = false, val waiting: Boolean = false, val what: String = "", val by: String = "", val quote: String = "")
+    private data class SchoolLine(
+        val from: String = "", val subject: String = "", val received: String = "", val mine: Boolean = false, val waiting: Boolean = false, val what: String = "", val by: String = "", val quote: String = "",
+        val dated: String = "", val on: String = "",
+    )
 
     @Serializable
     private data class School(val signedIn: Boolean = true, val read: Boolean = false, val why: String = "", val conversations: List<SchoolLine> = emptyList())
@@ -116,7 +119,12 @@ object NeedsAnswers {
         }
         val judged = lines.zip(threads).map { (line, thread) ->
             val waiting = line.waiting && !line.mine && line.what.isNotBlank()
-            Judged(thread.key, thread.version, waiting, if (waiting) line.what.trim() else "", line.by.trim().takeIf(NeedRules::isDay).orEmpty(), if (waiting) line.quote.trim() else "")
+            // A date in it (D-198), with its day, unless the student's own message is its last.
+            val dated = !line.mine && line.dated.isNotBlank() && NeedRules.isDay(line.on.trim())
+            Judged(
+                thread.key, thread.version, waiting, if (waiting) line.what.trim() else "", line.by.trim().takeIf(NeedRules::isDay).orEmpty(), if (waiting) line.quote.trim() else "",
+                dated = if (dated) line.dated.trim() else "", on = if (dated) line.on.trim() else "",
+            )
         }
         return SchoolRead(threads, judged)
     }

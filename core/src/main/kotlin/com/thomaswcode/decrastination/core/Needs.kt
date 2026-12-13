@@ -270,6 +270,13 @@ object NeedRules {
         return dates.filterNot { it.key in taskKeys || it.key in dealt }.let { if (it.size == dates.size) dates else it }
     }
 
+    /** [dates] without the school's whose conversation a read of its inbox, [threads], no longer holds: it's been moved out or deleted, so it's no news. */
+    fun schoolDatesStanding(dates: List<MailDate>, threads: List<MailThread>): List<MailDate> {
+        val here = threads.mapTo(HashSet()) { it.key }
+        val school = key(Place.School, "")
+        return dates.filterNot { it.key.startsWith(school) && it.key !in here }
+    }
+
     /**
      * [dates] with those a reading [judged] of [threads] found (D-198): one a conversation, its newest reading's (none, where
      * that found none); kept from [today] on, the soonest [MAX_DATES].

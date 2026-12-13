@@ -265,6 +265,22 @@ class NeedsTest {
     }
 
     @Test
+    fun `a date in the school's mail is kept from the read that found it, and goes with its conversation from the inbox (D-198)`() = runBlocking {
+        val notice = thread("n", place = Place.School)
+        val form = thread("f", place = Place.School)
+        // A Gmail one beside them, which a read of the school's mail leaves alone.
+        needs.judged(listOf(thread("1")), listOf(Judged("gmail:1", "m1", false, dated = "Applications close at 6pm", on = "2026-12-18")))
+        needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, "m1", false, dated = "Tickets close at noon", on = "2026-12-16"), Judged(form.key, "m1", false)))
+        assertEquals(listOf(notice.key to "2026-12-16", "gmail:1" to "2026-12-18"), store.value.dates.map { it.key to it.on })
+        // Read again as it was, it isn't opened again and is answered with no date: the date found before stands.
+        needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, "m1", false), Judged(form.key, "m1", false)))
+        assertEquals(listOf(notice.key, "gmail:1"), store.value.dates.map { it.key })
+        // Moved out of the inbox, it's no news; Gmail's stays.
+        needs.schoolRead(listOf(form), listOf(Judged(form.key, "m1", false)))
+        assertEquals(listOf("gmail:1"), store.value.dates.map { it.key })
+    }
+
+    @Test
     fun `the school's mail is asked for, read by the PC, and what's put away isn't made again by the same messages`() = runBlocking {
         needs.askSchoolRead()
         val asked = store.value.school.askedAt

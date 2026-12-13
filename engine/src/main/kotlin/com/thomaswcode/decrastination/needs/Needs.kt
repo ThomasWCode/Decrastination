@@ -164,7 +164,9 @@ class Needs(
                 val kept = keptJudged(state.judged, Place.School, threads)
                 val versions = threads.associate { it.key to it.version }
                 val fresh = judged.filter { versions[it.key] == it.version && kept[it.key] != it.version }
-                state.copy(needs = NeedRules.judged(settled, threads, fresh, now), judged = kept + fresh.map { it.key to it.version }, school = PlaceRead(readAt = now))
+                // The dates it found (D-198): of those read afresh, as one judged already isn't opened again; one whose conversation has left the inbox goes.
+                val dates = NeedRules.dated(NeedRules.schoolDatesStanding(state.dates, threads), threads, fresh, Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate(), now)
+                state.copy(needs = NeedRules.judged(settled, threads, fresh, now), judged = kept + fresh.map { it.key to it.version }, school = PlaceRead(readAt = now), dates = dates)
             }
         }
     }

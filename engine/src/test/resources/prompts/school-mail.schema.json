@@ -38,6 +38,12 @@
                     },
                     "quote": {
                         "type": "string"
+                    },
+                    "dated": {
+                        "type": "string"
+                    },
+                    "on": {
+                        "type": "string"
                     }
                 },
                 "required": [
@@ -48,7 +54,9 @@
                     "waiting",
                     "what",
                     "by",
-                    "quote"
+                    "quote",
+                    "dated",
+                    "on"
                 ],
                 "additionalProperties": false
             }

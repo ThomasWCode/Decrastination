@@ -101,6 +101,22 @@ class NeedsAnswersTest {
     }
 
     @Test
+    fun `the school's mail gives a date with its day too, but not where your own message is its last (D-198)`() {
+        val text = """{"signedIn":true,"read":true,"why":"","conversations":[
+            {"from":"The office","subject":"The spring concert","received":"2026-12-10 15:10","mine":false,"waiting":false,"what":"","by":"","quote":"","dated":" Tickets for the spring concert close at noon ","on":"2026-12-18"},
+            {"from":"A teacher","subject":"The trip's form","received":"2026-12-10 16:00","mine":false,"waiting":true,"what":"Send back the form","by":"2026-12-14","quote":"Please return it.","dated":"The trip leaves at 8:00","on":"2026-12-20"},
+            {"from":"A teacher","subject":"Your question","received":"2026-12-11 08:30","mine":true,"waiting":false,"what":"","by":"","quote":"","dated":"The club meets at 4pm","on":"2026-12-15"},
+            {"from":"The office","subject":"A notice","received":"2026-12-11 09:00","mine":false,"waiting":false,"what":"","by":"","quote":"","dated":"Some day soon","on":"soon"}]}"""
+        val read = NeedsAnswers.school(text, now, zone)!!
+        assertEquals(
+            listOf("Tickets for the spring concert close at noon" to "2026-12-18", "The trip leaves at 8:00" to "2026-12-20", "" to "", "" to ""),
+            read.judged.map { it.dated to it.on },
+        )
+        assertEquals(listOf(false, true, false, false), read.judged.map { it.waiting })
+        assertTrue("${NeedsPrompts.SCHOOL_NOTICES} such at most a read" in NeedsPrompts.SCHOOL_READ && "`dated`: what it is, 20 words at most" in NeedsPrompts.SCHOOL_READ)
+    }
+
+    @Test
     fun `a read of the school's mail that didn't happen says why, and is no read`() {
         assertEquals("Outlook is signed out in Chrome on the PC: sign in there", NeedsAnswers.school("""{"signedIn":false,"read":false,"why":"","conversations":[]}""", now, zone)?.failed)
         assertEquals("The school's mail couldn't be read: the browser isn't connected", NeedsAnswers.school("""{"signedIn":true,"read":false,"why":" the browser isn't connected ","conversations":[]}""", now, zone)?.failed)
