@@ -169,7 +169,8 @@ object TaskViews {
 
     /**
      * Whether [task] is done in its lesson (D-196), as its sheet shows it: read so or said so, with *It's homework* where it can
-     * be changed here; or homework by a quick change of yours, with its Undo. None for any other task.
+     * be changed here; homework with steps of a lesson's among it, which are named, as their minutes aren't in its day to start
+     * by; or homework by a quick change of yours, with its Undo. None for any other task.
      */
     fun lesson(task: TaskItem, applied: List<Instruction>, changeable: Boolean): TaskField? {
         if (!task.isOpen || task.kind == Kind.Event) return null
@@ -178,12 +179,18 @@ object TaskViews {
             if (!quick || !InstructionRules.quickInForce(applied, task.id, ChangeType.Homework)) return null
             return TaskField(TaskAsk.LESSON, LESSON, "Homework, as you said", undo = TaskAction("Undo", TakeBackQuick(task.id, ChangeType.Homework)))
         }
-        if (!task.inLesson) return null
         val (change, text) = homeworkChange(task)
+        val homework = TaskAction(HOMEWORK, AddOwnChange(Ids.next(), text, About(taskId = task.id, taskTitle = task.title), change)).takeIf { quick }
+        if (!task.inLesson) {
+            val steps = task.subSteps.filter { it.inLesson && !it.done }
+            if (steps.isEmpty()) return null
+            val says = if (steps.size == 1) "“${steps.single().title}” is done in its lesson, as its text says" else "${steps.size} steps are done in a lesson, as its text says"
+            return TaskField(TaskAsk.LESSON, LESSON, says, note = "Not counted in the day to start by.", undo = homework)
+        }
         return TaskField(
             TaskAsk.LESSON, LESSON, if (task.mine.inLesson != null) "Done in its lesson, as you said" else "Done in its lesson, as its text says",
             note = "Not homework: nothing to start, and not listed as due before its day.",
-            undo = TaskAction(HOMEWORK, AddOwnChange(Ids.next(), text, About(taskId = task.id, taskTitle = task.title), change)).takeIf { quick },
+            undo = homework,
         )
     }
 

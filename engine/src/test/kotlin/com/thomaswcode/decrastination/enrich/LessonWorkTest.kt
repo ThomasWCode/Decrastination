@@ -15,11 +15,17 @@ import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
+import com.thomaswcode.decrastination.core.Mine
+import com.thomaswcode.decrastination.core.OwnStep
 import com.thomaswcode.decrastination.core.SetBy
+import com.thomaswcode.decrastination.core.SetSteps
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.SourceValues
+import com.thomaswcode.decrastination.core.StartBy
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.enriched
+import com.thomaswcode.decrastination.core.withEnrichment
 import com.thomaswcode.decrastination.data.LessonMigration
 import com.thomaswcode.decrastination.data.Migration
 import com.thomaswcode.decrastination.data.TaskState
@@ -157,6 +163,28 @@ class LessonWorkTest {
         assertEquals(TakeBackQuick("teams:a", ChangeType.Homework), TaskViews.lesson(said, listOf(quick), changeable = true)!!.undo!!.action)
         assertNull(TaskViews.lesson(said, emptyList(), changeable = true))
         assertNull(TaskViews.lesson(task("b", "2026-10-12T14:10"), emptyList(), changeable = true))
+        // Homework with a lesson's step among it: the step is named, with the same word against it; nothing once that step's done.
+        val some = TaskViews.lesson(task("c", "2026-10-12T14:10", mixed), emptyList(), changeable = true)!!
+        assertEquals(Triple("“The questions on the sheet” is done in its lesson, as its text says", "Not counted in the day to start by.", "It's homework"), Triple(some.says, some.note, some.undo?.label))
+        assertEquals("2 steps are done in a lesson, as its text says", TaskViews.lesson(task("d", "2026-10-12T14:10", mixed + SubStep("The practical", 30, inLesson = true)), emptyList(), changeable = true)!!.says)
+        assertNull(TaskViews.lesson(task("c", "2026-10-12T14:10", mixed.map { it.copy(done = it.inLesson) }), emptyList(), changeable = true))
+    }
+
+    @Test
+    fun `lesson work split another way by you or Felix is still the lesson's, and a mixed task's new steps are homework`() {
+        fun read(steps: String, minutes: Int) = ReadingAnswers.parse(Enrichments.Job.Assignment, """{"subSteps":[$steps],"effortMin":$minutes,"ankiSections":[],"testDate":null,"question":null,"reason":"In the lesson","summary":""}""", task("a", "2026-10-13T14:10"), "claude-opus-5-5", now, LONDON)!!
+        fun step(title: String, inLesson: Boolean) = """{"title":"$title","minutes":25,"ankiSections":[],"where":"anywhere","from":null,"due":null,"anyOrder":true,"inLesson":$inLesson}"""
+        val yours = Mine(steps = SetSteps(listOf(OwnStep("Questions 1 to 5", 20), OwnStep("Questions 6 to 10", 30)), By.Felix))
+        val whole = task("a", "2026-10-13T14:10").withEnrichment(read(step("The questions on the sheet", true), 25))
+        assertTrue(whole.inLesson)
+        val split = whole.copy(mine = yours).enriched()
+        assertEquals(listOf("Questions 1 to 5" to true, "Questions 6 to 10" to true), split.subSteps.map { it.title to it.inLesson })
+        assertTrue(split.inLesson && split.lessonAhead(now) && StartBy.day(split, Calibration(), now, LONDON) == null)
+        // Said to be homework, it's homework, split or not.
+        assertFalse(split.copy(mine = yours.copy(inLesson = SetBy(false, By.You))).enriched().inLesson)
+        // Homework among the reading's steps: which of the new ones are the lesson's can't be told, so none is.
+        val some = task("a", "2026-10-13T14:10").withEnrichment(read(step("Finish the table", false) + "," + step("The questions on the sheet", true), 50)).copy(mine = yours).enriched()
+        assertEquals(listOf(false, false), some.subSteps.map { it.inLesson })
     }
 
     @Test
