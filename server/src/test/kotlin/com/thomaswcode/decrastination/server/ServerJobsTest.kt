@@ -119,6 +119,16 @@ class ServerJobsTest {
         asleep = false
         loop.tick()
         assertEquals(listOf("heartbeat", "work", "storage"), ran)
+        // Put to sleep while a job runs, nothing after it starts.
+        ran.clear()
+        val falling = ServerJobs(
+            db, clock, { true },
+            listOf(ServerJob.every("first", 1L) { ran += "first"; asleep = true }, ServerJob.every("second", 1L) { ran += "second" }),
+            asleep = { asleep },
+        )
+        asleep = false
+        falling.tick()
+        assertEquals(listOf("first"), ran)
         // The server's own loop, as it's wired: what ran above forgotten.
         db.transaction { c -> c.createStatement().use { it.executeUpdate("DELETE FROM meta WHERE key LIKE 'job:%'") } }
         val graph = ServerGraph(db, dir, Plain, "test")

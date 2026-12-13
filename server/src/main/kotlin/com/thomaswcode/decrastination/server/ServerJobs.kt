@@ -45,10 +45,10 @@ class ServerJobs(
     /** One turn of the loop: what's due now. */
     suspend fun tick() {
         val applying = running()
-        val sleeping = asleep()
         for (job in jobs) {
             if (!applying && !job.inMirror) continue
-            if (sleeping && !job.whileAsleep) continue
+            // Read at each, so one put to sleep while a job before it ran starts nothing more.
+            if (asleep() && !job.whileAsleep) continue
             val key = "job:${job.name}"
             val now = clock.now()
             if (failedAt[job.name]?.let { now - it < job.retryMs } == true) continue
