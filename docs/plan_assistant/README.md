@@ -172,7 +172,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts (built, 7.2.0: [below](#what-stage-3-built)) | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage (built, 7.3.0: [below](#what-stage-4-built)) | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him (built, 7.4.0: [below](#what-stage-5-built)) | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
-| 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
+| 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked (built, 7.5.0: [below](#what-stage-5a-built)) | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
 
 ## What stage 0 found
@@ -285,6 +285,10 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 - **An estimate lengthened by your word**: 1.5× of one class, on the task's sheet and in Stats, then taken back with its Undo on both sides.
 - Not checked: TalkBack; a Start, Moved or Needs message coming by itself; an item from a real chat; the school's mail searched by the PC for a question.
 
+## What stage 5a built
+
+7.5.0, 13 Dec 2026 (D-189): Settings' *Switches* on the phone and the website, as [server.md](../spec/server.md) §The switches has them. Decided in building, each yours to change: Claude off gives the PC's worker no jobs too, as they're Claude's; a reading's second look isn't one task with its first, so let finish ends with the call out; asleep, the heartbeat still goes, as it costs nothing and a box gone quiet would read as down; R2's switch acts within the update script's three minutes, as only the host can stop Litestream.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
@@ -336,6 +340,7 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 - **Q208, an event told to Felix** (stage 5): *Google Calendar too*, in the calendar the deadlines go in, at its time; one he finds himself waits for your yes (D-187).
 - **Q209, when the day to start something is said** (stage 5): *18:15* on a school day and 11:00 on others, one message for all of it (D-184).
 - **Q210, everything turned off** (your word while stage 5 was being built, 13 Dec): "build a new feature that allows me to shut down everything. It should shut down calls to Claude as well as to the box and R2 so that nothing can be spent (should be able to choose which of those to shut down, or all of them). If a claude task is running, ask if to cut that off or let it finish first." Its own release, 7.5.0 (5a above).
+- **Q211, how far the box goes off**: "Asleep (Recommended)". It stops all its work, calls and syncs, and refuses everything but the switches, so it's woken from the phone or the website (D-189).
 
 ## Still open
 
