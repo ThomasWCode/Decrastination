@@ -45,6 +45,9 @@ import pc
 POLL_SECONDS = 60
 """How often the worker says it's there. The server takes it for gone after three minutes of nothing."""
 
+BUSY_POLL_SECONDS = 10
+"""How often it asks while a job runs: a job cut off as Claude's switched off is stopped within this (D-189, Q219)."""
+
 RETRY_SECONDS = 20
 """How soon it asks again after the server couldn't be reached."""
 
@@ -420,9 +423,11 @@ class Worker:
             self.current, self.cut = job.get("id"), threading.Event()
             self.job = threading.Thread(target=self.work, args=(job,), daemon=True)
             self.job.start()
-        elif not self.busy():
+            return BUSY_POLL_SECONDS
+        if not self.busy():
             self.show(IDLE, "Decrastination: nothing running")
-        return POLL_SECONDS
+            return POLL_SECONDS
+        return BUSY_POLL_SECONDS
 
     def work(self, job: dict) -> None:
         kind = str(job.get("kind"))

@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5b are built (7.0.0 to 7.6.0, 11 to 13 Dec 2026): what they built is D-170 to D-191, with the questions building them asked (Q187 to Q218); stage 6 is still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5b are built (7.0.0 to 7.6.0, 11 to 13 Dec 2026): what they built is D-170 to D-191, with the questions building them asked (Q187 to Q219); stage 6 is still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -385,6 +385,7 @@ Tried on 13 Dec 2026 on this PC, through `worker/pc.py` and a stand-in server: a
 - **Q216, what Felix reads of a file** (stage 5b): "text, pdf, word, pictures, excel" (D-191).
 - **Q217, a job asked while the PC's off** (stage 5b): "if before midnight, runs automatically when it comes online. if within 48 hours, asks whether I still want it run. after 48 hours, drops it and alerts me." (D-190).
 - **Q218, how much is asked** (stage 5b, amending Q213): "can the claude on my PC just run in auto mode so claude itself blocks any actually dangerous commands and rarely needs to ask me. outside writes and web fetches are almost always fine." Then *Auto + a short ask list*: auto mode decides, and a delete or a read of your keys is asked whatever it decides (D-190).
+- **Q219, how soon a cut job stops** (stage 5b, from its phone check, amending D-189's "next minute's poll"): *10 s while busy*: the worker asks every ten seconds while a job runs, so a job on your PC cut off stops within that rather than up to a minute after Felix says it's stopped.
 
 ## Still open
 

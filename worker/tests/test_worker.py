@@ -109,8 +109,10 @@ class WorkerTest(unittest.TestCase):
     def test_a_job_is_run_with_no_tools_under_the_subscription_and_its_answer_sent(self):
         self.server.jobs.append(dict(JOB))
         made = self.made()
-        self.assertEqual(worker.POLL_SECONDS, made.step())
+        # A job begun, it asks again sooner, so a cut reaches it in seconds; with none, each minute.
+        self.assertEqual(worker.BUSY_POLL_SECONDS, made.step())
         made.job.join()
+        self.assertEqual(worker.POLL_SECONDS, made.step())
         (job_id, answer), = self.server.answers
         self.assertEqual("job-1", job_id)
         self.assertTrue(answer["ok"])
