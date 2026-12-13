@@ -275,6 +275,8 @@ class MailWork(
                     is LookUp.Chats -> withContext(Dispatchers.IO) { ReachText.messages(look.words, messages().search(look.words.split(Regex("""\s+""")).filter { it.isNotEmpty() }.take(MAX_SEARCH_WORDS), MAX_FOUND), zone) }
                     is LookUp.Recent -> withContext(Dispatchers.IO) { recent(zone) }
                     is LookUp.Chat -> withContext(Dispatchers.IO) { chat(look, zone) }
+                    // Files' are the box's (D-191), looked at by [FileLooks]: none reaches here.
+                    is LookUp.File, is LookUp.Attachments -> ReachText.failed(look, "it isn't the mail's to look at")
                 }
             } catch (unavailable: SourceUnavailable) {
                 ReachText.failed(look, unavailable.message.orEmpty())
@@ -449,7 +451,7 @@ class MailWork(
      * What the PC's running, cut off as Claude's switched off (D-189): each job given back, to wait till Claude's on again, and its worker
      * and the job it's to stop, for the worker's next poll to be told.
      */
-    fun cutPc(): List<Pair<String, String>> = queue.takenByPc().map { taken ->
+    fun cutPc(): List<Pair<String, String>> = queue.takenByPc().filter { it.kind != PcWork.PC }.map { taken ->
         queue.release(taken.id)
         taken.by to taken.id
     }
@@ -667,6 +669,7 @@ class MailWork(
         private val KIND_WORDS = mapOf(
             TRIAGE to "reading what's waiting on you", DRAFT to "writing a reply's draft", SCHOOL_MAIL to "reading school mail",
             SCHOOL_DRAFT to "writing a draft in school mail", SCHOOL_SEARCH to "searching school mail", CHATS to "reading chats for what needs you",
+            PcWork.PC to "doing a job you asked for",
         )
 
         /** What each kind is called on the record of calls. */

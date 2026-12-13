@@ -22,9 +22,17 @@ import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.KeyProblem
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.PhotoTasks
+import com.thomaswcode.decrastination.core.ChatFile
+import com.thomaswcode.decrastination.core.PcAsk
+import com.thomaswcode.decrastination.core.PcStep
+import com.thomaswcode.decrastination.felix.Attached
+import com.thomaswcode.decrastination.views.FilesView
+import com.thomaswcode.decrastination.views.FilesViews
 import com.thomaswcode.decrastination.felix.DraftAsk
 import com.thomaswcode.decrastination.felix.LookUp
 import com.thomaswcode.decrastination.felix.Outbox
+import com.thomaswcode.decrastination.felix.PcJob
+import com.thomaswcode.decrastination.felix.Put
 import com.thomaswcode.decrastination.felix.Reach
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
@@ -267,16 +275,71 @@ class ServerGraph(
         reach = object : Reach {
             override val there = true
 
-            override suspend fun look(look: LookUp): String = mail.reach.look(look)
-
             override suspend fun askSchool(words: String, messageId: String, question: String): Boolean = mail.reach.askSchool(words, messageId, question)
 
             override suspend fun draft(ask: DraftAsk): String? = mail.reach.draft(ask)
+
+            // Files (D-191) and the PC's jobs (D-190): the box's own.
+            override suspend fun look(look: LookUp): String = if (look is LookUp.File) fileLooks.look(look) else mail.reach.look(look)
+
+            override suspend fun pc(job: PcJob): String? = pc.queue(job)
+
+            override suspend fun attached(id: String): Attached? = fileLooks.attached(id)
+
+            override suspend fun put(look: LookUp.Attachments): Put = fileLooks.put(look)
         },
     )
 
-    /** The queue of jobs the PC's worker runs while it's there, and this server otherwise (D-177). */
-    val queue = WorkQueue(db)
+    /** The queue of jobs the PC's worker runs while it's there, and this server otherwise (D-177); a job on your PC is run once at most (D-190). */
+    val queue = WorkQueue(db, once = setOf(PcWork.PC))
+
+    /** Files through the box (D-191): in the data folder, never the database. */
+    val files = FileStore(File(dataDir, FILES), clock)
+
+    /** Felix's looks at Files, and an email's attachments put there (D-191). */
+    private val fileLooks = FileLooks(files, mailReader(stores.secrets))
+
+    /** Jobs on your PC (D-190): queued from Felix's word, their asks and what they did said in the chat. */
+    val pc: PcWork = PcWork(
+        queue, files, clock, chat = { stores.chat.value },
+        felix = object : PcWork.Felix {
+            override suspend fun ask(ask: PcAsk): String = owners.conversation.askPc(ask)
+
+            override suspend fun settle(id: String, state: PcAsk.State): Boolean = owners.conversation.settlePcAsk(id, state)
+
+            override suspend fun done(text: String, files: List<ChatFile>, steps: List<PcStep>) = owners.conversation.pcDone(text, files, steps)
+
+            override suspend fun note(line: String) = owners.conversation.note(line)
+        },
+        pcThere = { mail.pcThere() },
+        profile = { owners.conversation.profile().text },
+        record = { title, seconds, outcome -> gateway.pcJob(title, seconds, outcome) },
+    )
+
+    /** Files as the phone's screen and the website's page show them (D-191). */
+    fun filesView(): FilesView = files.list().let { kept ->
+        FilesViews.of(kept.map { FilesViews.Kept(it.id, it.name, it.size, it.type, it.at, it.from) }, kept.sumOf { it.size }, FileStore.MAX_TOTAL, FileStore.MAX_FILE, FileStore.KEPT_MS, clock.now(), clock.zone())
+    }
+
+    /** The jobs whose answers are being taken in: one at a time each, as the worker sends one again when it's slow to be answered. */
+    private val answering: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    /**
+     * Worker [worker]'s [answer] for job [id], taken in: a job on your PC's by [pc] (D-190), the rest by [mail]. Whether it was theirs to
+     * answer.
+     */
+    suspend fun answered(id: String, worker: String, answer: WorkAnswer): Boolean {
+        val work = queue.taken(id, worker)
+        if (work?.kind != PcWork.PC) return mail.answered(id, worker, answer)
+        if (!answering.add(id)) return false
+        try {
+            if (queue.taken(id, worker) == null) return false
+            pc.answered(work, answer)
+            return true
+        } finally {
+            answering.remove(id)
+        }
+    }
 
     /** The mail's work: Gmail read for what's waiting on you, the readings and drafts queued, and their answers taken in (D-178, D-179). */
     val mail: MailWork = MailWork(
@@ -343,6 +406,8 @@ class ServerGraph(
                 runCatching { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }.onFailure { Log.w(Log.TAG, "The photos couldn't be swept: ${it::class.simpleName}") }
                 // The queue's finished jobs let go.
                 runCatching { mail.tidy() }.onFailure { Log.w(Log.TAG, "The queue couldn't be tidied: ${it::class.simpleName}") }
+                // Files kept a week (D-191).
+                runCatching { files.sweep() }.onFailure { Log.w(Log.TAG, "Files couldn't be swept: ${it::class.simpleName}") }
                 delay(TIDY_EVERY_MS)
             }
         }
@@ -464,6 +529,8 @@ class ServerGraph(
     suspend fun polled(worker: String, busy: Boolean): WorkJob? {
         if (mode != COMMANDS) return null
         mail.presence()
+        // The PC's jobs held for your yes first, so it's never given one you haven't said still runs (D-190).
+        pc.gate()
         // Nothing for it while Claude's off or the box asleep (D-189): its jobs are Claude's too. Under the switches' lock, so a job
         // isn't given as a switch turns Claude off, after it asked what's running and before Claude's off.
         return switching.withLock { if (busy || switches.asleep || !stores.settings.value.aiEnabled) null else mail.forPc(worker) }
@@ -507,7 +574,7 @@ class ServerGraph(
             val finish = change.running == SwitchesChange.FINISH
             // Let finish again with Claude off already: what was let finish stays so, and nothing that's come since joins it.
             if (on || !finish) gateway.stopping(finish)
-            if (!finish) mail.cutPc().forEach { (worker, job) -> stops[worker] = job }
+            if (!finish) (mail.cutPc() + pc.cut()).forEach { (worker, job) -> stops[worker] = job }
         }
         change.claude?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
         change.asleep?.takeIf { it != switches.asleep }?.let(switches::sleep)
@@ -555,6 +622,7 @@ class ServerGraph(
             ServerJob.every("work", MINUTE_MS) {
                 mail.presence()
                 mail.schoolDue()
+                pc.gate()
                 mail.runHere()
                 owners.conversation.answerFound()
             },
@@ -861,6 +929,7 @@ class ServerGraph(
             Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate(), now, clock.zone(), writable,
             finishing = GmailWrites.standing(stores.gmailWrites.value.writes),
             photoHere = { owners.photos.chatPhotoFile(it).isFile },
+            fileHere = { files.kept(it) != null },
         )
     }
 
@@ -1012,6 +1081,9 @@ class ServerGraph(
         const val COMMANDS = "commands"
         private const val SECRETS = "secrets.bin"
         private const val MESSAGES = "messages.db"
+
+        /** Where Files keeps its files, in the data folder (D-191). */
+        private const val FILES = "files"
         private const val GONE = "That task had gone"
         private const val NOT_RESTORED = "Nothing was restored: it couldn't be applied."
         private const val PART_OF_IT = "Only part of that went through"
