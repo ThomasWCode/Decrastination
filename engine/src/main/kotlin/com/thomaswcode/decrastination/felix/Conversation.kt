@@ -870,7 +870,7 @@ class Conversation(
                     // What a message of yours quotes from the archive, past the window: told to him all the same.
                     val quoted = sent.mapNotNull { m -> m.replyTo?.takeIf { r -> sent.none { it.id == r } }?.let { outbox.find(it) } }
                     val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
-                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values
+                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
                     // The photos that can go with it (6.8.0): those whose messages need them still, their files here, read as it's sent.
                     val context = chatContext(at, state, time, instructions.value.applied, noted, sent)
                     ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto)
@@ -1232,7 +1232,7 @@ class Conversation(
                 // What you said of your pace (D-186), learned now, its record's id kept for its Undo.
                 ChatAction.Type.Pace -> {
                     val word = task?.let { t -> a.value?.toDoubleOrNull()?.let { owners.sayPace(t, it) } } ?: return@mapNotNull null
-                    Act(FelixWords.pace(word.kind.label, word.className, learning.value.calibration.multiplier(word.kind, word.className)), a.copy(value = word.id))
+                    Act(FelixWords.pace(word.kind.label, word.className, word.times, learning.value.calibration.multiplier(word.kind, word.className)), a.copy(value = word.id))
                 }
                 // Made from the answer's reminders and notes ([keep]), not its actions.
                 ChatAction.Type.SetReminder, ChatAction.Type.MoveReminder, ChatAction.Type.AddNote -> null

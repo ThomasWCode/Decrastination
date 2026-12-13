@@ -51,6 +51,11 @@ class MessageStore(private val file: File) {
                 s.execute("PRAGMA synchronous=NORMAL")
                 s.execute("PRAGMA busy_timeout=5000")
                 SCHEMA.forEach(s::execute)
+                // A file from before the table was: what it had heard by then counts too.
+                s.execute(
+                    """INSERT INTO live(chat, notified, shown) SELECT chat, MAX(CASE WHEN reader = '${HeardBy.Notification.name}' THEN at ELSE 0 END), MAX(CASE WHEN reader = '${HeardBy.Screen.name}' THEN at ELSE 0 END)
+                        FROM heard WHERE mine = 0 AND NOT EXISTS (SELECT 1 FROM live) GROUP BY chat""",
+                )
             }
             return made
         } catch (failed: SQLException) {

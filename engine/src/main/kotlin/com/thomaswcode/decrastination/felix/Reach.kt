@@ -37,6 +37,12 @@ sealed interface LookUp {
         override val said get() = "Searched your WhatsApp for “$words”."
     }
 
+    /** The newest of what's been said, in each chat spoken in lately. */
+    data object Recent : LookUp {
+        override val word get() = CHATS
+        override val said get() = "Read what's newest in your WhatsApp chats."
+    }
+
     /** What was last said in a chat, or around a [day] of it. */
     data class Chat(val name: String, val day: LocalDate?) : LookUp {
         override val word get() = "$CHAT:$name" + day?.let { "@$it" }.orEmpty()
@@ -61,7 +67,8 @@ sealed interface LookUp {
         /** [word] as something to look at; null for any other word, or one with nothing to look by. */
         fun of(word: String): LookUp? {
             val rest = word.substringAfter(':', "").trim().take(MAX_WORDS)
-            if (rest.isEmpty()) return null
+            // With no words to search for, what's newest in them all.
+            if (rest.isEmpty()) return Recent.takeIf { word.substringBefore(':').trim().lowercase() == CHATS }
             return when (word.substringBefore(':').trim().lowercase()) {
                 MAIL -> Mail(rest)
                 // By a conversation's id, with or without the place its key starts with.
@@ -139,6 +146,9 @@ object ReachText {
     private const val MAX_EMAIL = 8_000
     private const val MAX_CHAT = 6_000
 
+    /** The most of each chat's text where the newest in them all is brought. */
+    private const val MAX_RECENT = 1_500
+
     private fun at(time: Long, zone: ZoneId) = Instant.ofEpochMilli(time).atZone(zone).format(WHEN)
 
     private fun line(text: String) = text.trim().replace(Regex("""\s*\n\s*"""), " / ").let { if (it.length > MAX_LINE) it.take(MAX_LINE).trimEnd() + "…" else it }
@@ -170,6 +180,17 @@ object ReachText {
         append("\n" + newest(found.joinToString("\n") { "- ${at(it.at, zone)} | ${said(it)}" }, MAX_CHAT))
         live(found)
         if (others.isNotEmpty()) append("\nOther chats by that name: " + others.joinToString("; ") { line(it) })
+    }
+
+    /** [chats], each chat's name with its newest messages, oldest first: the chat spoken in last first. */
+    fun recent(chats: List<Pair<String, List<FoundMessage>>>, zone: ZoneId): String = buildString {
+        append("The newest in each WhatsApp chat of theirs spoken in lately, the last spoken in first, each chat's oldest first (when | who: what they said). chat:name reads more of one. $THEIRS:")
+        if (chats.isEmpty()) append("\n(nothing said in any lately)")
+        chats.forEach { (name, found) ->
+            append("\n“${line(name).ifEmpty { "a number with no name" }}”:")
+            append("\n" + newest(found.joinToString("\n") { "- ${at(it.at, zone)} | ${said(it)}" }, MAX_RECENT))
+        }
+        live(chats.flatMap { it.second })
     }
 
     private fun said(m: FoundMessage): String {

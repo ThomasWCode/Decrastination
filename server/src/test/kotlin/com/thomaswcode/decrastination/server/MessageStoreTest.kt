@@ -64,6 +64,19 @@ class MessageStoreTest {
     }
 
     @Test
+    fun `what was heard before chats were read for what needs you counts as told of`() {
+        store.hear(listOf(heard("theirs"), heard("seen", at = noon + 60_000).copy(by = HeardBy.Screen), heard("mine", at = noon + 120_000).copy(mine = true)))
+        DriverManager.getConnection("jdbc:sqlite:${file.path}").use { c -> c.createStatement().use { it.execute("DROP TABLE live") } }
+        store.closeForATest()
+        val again = MessageStore(file)
+        try {
+            assertEquals(noon to noon + 60_000, again.chats(since = 0).single().now.let { it.notified to it.shown })
+        } finally {
+            again.closeForATest()
+        }
+    }
+
+    @Test
     fun `a chat's read by its name, newest last, and messages are found by every word, a wildcard taken as itself`() {
         val names = MessageNames(listOf(WhatsAppChat("1@g.us", "The netball group", true), WhatsAppChat("3@g.us", "Netball committee", true)), mapOf("2@s.whatsapp.net" to "A friend"))
         store.take(MessageBatch(listOf(MessageDay(day, listOf(message("a", text = "Bring 50% of it"), message("b", at = noon + 60_000, text = "bring the rest"), message("c", at = noon + 120_000, text = "fine").copy(chat = "3@g.us"))), MessageDay(day - 1, listOf(message("old", at = noon - 86_400_000, text = "yesterday")))), names = names))

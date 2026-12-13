@@ -272,6 +272,7 @@ class MailWork(
                     is LookUp.Mail -> ReachText.mail(look.words, reader.search(look.words), zone)
                     is LookUp.Email -> reader.whole(look.id, zone).let { found -> ReachText.email(look.id, found?.first, found?.second) }
                     is LookUp.Chats -> withContext(Dispatchers.IO) { ReachText.messages(look.words, messages().search(look.words.split(Regex("""\s+""")).filter { it.isNotEmpty() }.take(MAX_SEARCH_WORDS), MAX_FOUND), zone) }
+                    is LookUp.Recent -> withContext(Dispatchers.IO) { recent(zone) }
                     is LookUp.Chat -> withContext(Dispatchers.IO) { chat(look, zone) }
                 }
             } catch (unavailable: SourceUnavailable) {
@@ -281,6 +282,10 @@ class MailWork(
                 ReachText.failed(look, "the messages couldn't be read")
             }
         }
+
+        /** The newest in each chat spoken in within the last few days. */
+        private fun recent(zone: ZoneId): String =
+            ReachText.recent(messages().chats(since = clock.now() - RECENT_MS).take(MAX_RECENT).map { it.now.name to messages().last(it.chat, RECENT_EACH) }, zone)
 
         /** What was last said in the chat [look] names, or on its day and a little either side. */
         private fun chat(look: LookUp.Chat, zone: ZoneId): String {
@@ -667,6 +672,11 @@ class MailWork(
         private const val MAX_SEARCH_WORDS = 6
         private const val MAX_FOUND = 25
         private const val CHAT_READ = 40
+
+        /** What's newest in the chats ([LookUp.Recent]): how far back a chat counts, how many of them, and how many messages of each. */
+        private const val RECENT_MS = 4 * 24 * 3_600_000L
+        private const val MAX_RECENT = 10
+        private const val RECENT_EACH = 12
         private const val MAX_OTHERS = 5
 
         private const val DAY_MS = 24 * 3_600_000L

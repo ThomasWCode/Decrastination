@@ -281,6 +281,9 @@ class MailWorkTest {
         val chat = reach.look(LookUp.Chat("the lot", null))
         assertTrue(chat.indexOf("bring the speaker") in 1 until chat.indexOf("them, the student: ok"), chat)
         assertTrue("No WhatsApp chat of theirs is called “nobody”" in reach.look(LookUp.Chat("nobody", null)))
+        heard("long gone", 5 * 24, chat = "3@g.us")
+        val recent = reach.look(LookUp.Recent)
+        assertTrue("“The lot”:" in recent && "bring the speaker friday" in recent && "long gone" !in recent, recent)
     }
 
     private val found = """{"signedIn":true,"read":true,"why":"","found":[{"from":"A teacher","subject":"Forms","received":"2026-12-09 10:00","text":"By Friday 18 December."},{"from":"x","subject":"y","received":"","text":" "}]}"""

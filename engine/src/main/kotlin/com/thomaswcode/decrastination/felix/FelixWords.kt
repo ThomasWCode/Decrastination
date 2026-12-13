@@ -102,9 +102,12 @@ object FelixWords {
     /** A draft not made, [why]. */
     fun notDrafted(to: String?, why: String): String = "that draft${to?.let { " to $it" }.orEmpty()} didn't get made: $why."
 
-    /** What you said of your pace kept (D-186): the kind and class's, and what it comes to. */
-    fun pace(kind: String, className: String?, multiplier: Double): String =
-        "Your pace for ${kind.lowercase()}${className?.let { " in $it" }.orEmpty()}: ${"%.2f".format(Locale.UK, multiplier).trimEnd('0').trimEnd('.')}× the app's own estimates now"
+    /** What you said of your pace kept (D-186): the kind and class's, and what it comes to, with the [times] you said where it had been moved already. */
+    fun pace(kind: String, className: String?, times: Double, multiplier: Double): String {
+        fun said(value: Double) = "%.2f".format(Locale.UK, value).trimEnd('0').trimEnd('.') + "×"
+        val before = if (said(times) == said(multiplier)) "" else "${said(times)} what it was, "
+        return "Your pace for ${kind.lowercase()}${className?.let { " in $it" }.orEmpty()}: $before${said(multiplier)} the app's own estimates now"
+    }
 
     /** A reminder's replies (D-100): it's done, or it comes again in 15 minutes or an hour, each with no call; taken whatever their case. */
     const val REMINDER_DONE = "done"
