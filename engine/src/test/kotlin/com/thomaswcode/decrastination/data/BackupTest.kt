@@ -202,6 +202,11 @@ class BackupTest {
         assertNotNull(Backups.problem(backup(calibration = Calibration(multipliers = mapOf("Homework|12.1 Physics" to 1.2), timed = mapOf("Homework|12.1 Physics" to 1), counted = true))))
         assertNull(Backups.problem(backup(calibration = Calibration(multipliers = mapOf("Homework|12.1 Physics" to 1.2), timed = mapOf("Homework|12.1 Physics" to 3), counted = true))))
         assertNull(Backups.problem(backup(calibration = Calibration(multipliers = mapOf("Homework|12.1 Physics" to 1.2)))))
+        // A class's own from what you told Felix of its pace (D-186), with no timed piece: the app's own, as the word that made it is there.
+        val word = PaceWord("w", "teams:a", "Sheet", Kind.Homework, "12.1 Physics", now, 2.0)
+        val said = Calibration(multipliers = mapOf("Homework|12.1 Physics" to 2.0), counted = true)
+        assertNull(Backups.problem(backup(ActivityLog(paces = listOf(word)), calibration = said)))
+        assertNotNull(Backups.problem(backup(ActivityLog(paces = listOf(word.copy(className = "12.2 Chemistry"))), calibration = said)))
         assertNotNull(Backups.problem(backup(answers = mapOf("Trip" to "load:-5"))))
         assertNull(Backups.problem(backup(answers = mapOf("Trip" to "load:180", "Open Day" to "busy"))))
     }

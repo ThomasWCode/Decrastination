@@ -265,7 +265,7 @@ object Backups {
             if (backup.weeksDeleted.any { it.rule.isBlank() || runCatching { LocalDate.parse(it.week) }.getOrNull()?.dayOfWeek != DayOfWeek.MONDAY }) add("a week of weekly work")
             val calibration = backup.calibration
             if (calibration.multipliers.values.any { !it.isFinite() || it !in Calibrator.MIN_MULTIPLIER..Calibrator.MAX_MULTIPLIER }) add("what the app learned about estimates")
-            if (!evidence(calibration)) add("what the app learned's evidence")
+            if (!evidence(calibration, log.paces)) add("what the app learned's evidence")
             // What's remembered as the app keeps it (AI-21): in its room, every fact with a topic, and
             // each within the bounds it's kept to, as all of it goes with every call.
             val memory = backup.memory
@@ -291,13 +291,15 @@ object Backups {
 
     /**
      * Whether [calibration]'s timed counts are ones the app could have kept: each for a kind it knows,
-     * at least one; and, kept since 1.8.0, a class's own multiplier only on its [Calibrator.MIN_CLASS_TIMED].
+     * at least one; and, kept since 1.8.0, a class's own multiplier only on its [Calibrator.MIN_CLASS_TIMED],
+     * or where you told Felix something of that class's pace ([paces], D-186), which gives it one of its own.
      */
-    private fun evidence(calibration: Calibration): Boolean {
+    private fun evidence(calibration: Calibration, paces: List<PaceWord>): Boolean {
         fun known(key: String) = '|' in key && Kind.entries.any { it.name == key.substringBefore('|') }
         if (calibration.timed.any { (key, n) -> !known(key) || n < 1 }) return false
         if (!calibration.counted) return true
-        return calibration.multipliers.keys.all { key -> key.substringAfter('|').isEmpty() || (calibration.timed[key] ?: 0) >= Calibrator.MIN_CLASS_TIMED }
+        val said = paces.mapTo(HashSet()) { Calibration.key(it.kind, it.className) }
+        return calibration.multipliers.keys.all { key -> key.substringAfter('|').isEmpty() || key in said || (calibration.timed[key] ?: 0) >= Calibrator.MIN_CLASS_TIMED }
     }
 
     private const val DAY_MIN = 24 * 60

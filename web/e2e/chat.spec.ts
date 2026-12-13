@@ -260,7 +260,7 @@ test("a focus session he offers starts at its card's Start, and not before", asy
   await his.getByRole("button", { name: "Start", exact: true }).click();
   await page.goto("/work?task=own:seed");
   const sheet = page.getByTestId("task-sheet");
-  await sheet.getByRole("button", { name: "Stop", exact: true }).click();
+  await sheet.getByRole("button", { name: /^Stop \(/ }).click();
   await expect(sheet.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
 

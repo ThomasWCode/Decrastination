@@ -331,11 +331,12 @@ test("what's waiting on you is put away, and brought back", async ({ page }) => 
   await expect(need).toBeVisible();
 });
 
-test("a chat that needs you has no draft to ask for, and is put away as an email is", async ({ page }) => {
+test("a chat with something to do has no draft to ask for, and is done with by its own button", async ({ page }) => {
   await page.goto("/work");
   const need = page.getByTestId("need").filter({ hasText: "Bring the bibs on Saturday" });
   await expect(need.getByRole("button", { name: "Draft a reply" })).toHaveCount(0);
-  await need.getByRole("button", { name: "Not waiting on me" }).click();
+  await expect(need.getByRole("button", { name: "Not waiting on me" })).toHaveCount(0);
+  await need.getByRole("button", { name: "Done with it" }).click();
   await expect(need).toBeHidden();
 });
 
