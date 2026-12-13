@@ -109,6 +109,10 @@
             android:name=".ui.SettingsActivity"
             android:exported="false"
             android:label="Settings" />
+        <activity
+            android:name=".ui.FilesActivity"
+            android:exported="false"
+            android:label="Files" />
 
         <!-- Set-up and test commands from a PC (see CommandActivity). The alias needs DUMP, which
              the adb shell holds and no ordinary app can, so nothing else on the phone reaches it. -->
@@ -205,6 +209,10 @@
 
         <receiver
             android:name=".block.TimerReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".notify.PcAskReceiver"
             android:exported="false" />
 
         <receiver

@@ -89,6 +89,10 @@ object AndroidChannels {
                 NotificationChannel(Channels.TIMER_OVER, "Timer over", NotificationManager.IMPORTANCE_HIGH).apply {
                     description = "When a timer you started reaches its end"
                 },
+                // Popping up, as a job on your PC waits on your answer, and is denied if it isn't given in five minutes.
+                NotificationChannel(Channels.PC_ASKS, "Your PC asking", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "When a job on your PC asks before it deletes something or reads your keys"
+                },
             ),
         )
     }

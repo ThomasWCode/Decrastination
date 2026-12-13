@@ -62,6 +62,7 @@ import com.thomaswcode.decrastination.net.UrlConnectionHttp
 import com.thomaswcode.decrastination.notify.AndroidTray
 import com.thomaswcode.decrastination.notify.NoticeId
 import com.thomaswcode.decrastination.notify.Notifier
+import com.thomaswcode.decrastination.notify.PcAskNotice
 import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sources.anki.AnkiProvider
 import com.thomaswcode.decrastination.sources.anki.AnkiSource
@@ -613,6 +614,12 @@ class AppGraph private constructor(context: Context) : Owners {
         // where the server writes his looks (D-142).
         scope.launch {
             chat.state.map { it.felix.questions to it.felix.assessLater }.distinctUntilChanged().collect { if (!sendsCommands()) FelixWorker.enqueue(app) }
+        }
+        // What a job on your PC asks of you (D-190): its notification shown as it comes, and taken away once it's answered, anywhere.
+        scope.launch {
+            chat.state.map { PcAskNotice.waiting(it.messages, clock.now()) }.distinctUntilChanged().collect { waiting ->
+                runCatching { PcAskNotice.sync(app, waiting, clock.now()) }.onFailure { e -> Log.w(TAG, "Your PC's ask couldn't be shown", e) }
+            }
         }
         // A day off added or taken away: the briefing's next time with it, as a day off has the weekends' (D-74).
         scope.launch { school.state.drop(1).collect { runCatching { DailyAlarms.schedule(app) }.onFailure { e -> Log.w(TAG, "Setting the daily alarms failed", e) } } }

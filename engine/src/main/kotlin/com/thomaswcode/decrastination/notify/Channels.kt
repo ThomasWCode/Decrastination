@@ -25,4 +25,7 @@ object Channels {
 
     /** The storage near a free allowance's end (6.10.0). */
     const val STORAGE = "storage"
+
+    /** What a job on your PC asks of you (D-190), popping up, as the job waits on it. */
+    const val PC_ASKS = "pc-asks"
 }
