@@ -42,27 +42,27 @@ class Stores(
 
     val tasks = store("tasks.json", TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS), onWrite = TaskState::withStepIds)
 
-    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS))
+    val settings = store("settings.json", Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS))
     val runtime = store("runtime.json", RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
 
     /** What the phone keeps from moment to moment: the timer (Focus's). */
     val session = store("session.json", SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION, NoPlanMigration.SESSION))
 
     /** What calling Claude keeps: the month's cost, the last calls, what was refused. */
-    val model = store("model.json", ModelState.serializer(), ::ModelState, migrations = listOf(NoPlanMigration.MODEL))
+    val model = store("model.json", ModelState.serializer(), ::ModelState, migrations = listOf(NoPlanMigration.MODEL, SpeaksMigration.MODEL))
 
     /** What the Anki watch keeps as AnkiDroid is used. */
     val anki = store("anki.json", AnkiState.serializer(), ::AnkiState, migrations = listOf(NoPlanMigration.ANKI))
 
     /** What the app has learned about how long things take you: the calibration. */
     val learning = store("learning.json", LearningState.serializer(), ::LearningState, migrations = listOf(NoPlanMigration.LEARNING))
-    val log = store("log.json", ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG))
+    val log = store("log.json", ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG, SpeaksMigration.LOG))
 
     /** Your instructions about tasks, events and days, and what Claude read them as. */
     val instructions = store("instructions.json", InstructionState.serializer(), ::InstructionState, migrations = listOf(TasksMigration.INSTRUCTIONS, StepOrderMigration.INSTRUCTIONS, OnlyMigration.INSTRUCTIONS, OutsideMigration.INSTRUCTIONS, WeeklyMigration.INSTRUCTIONS, NoPlanMigration.INSTRUCTIONS), onWrite = InstructionState::withStepIds)
 
     /** Your chat with Felix, the live window of it: every message of his and yours, what became of his cards, and his state. */
-    val chat = store("chat.json", ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT, NoMoodMigration.CHAT, DeadlinesMigration.CHAT))
+    val chat = store("chat.json", ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT, NoMoodMigration.CHAT, DeadlinesMigration.CHAT, SpeaksMigration.CHAT))
 
     /**
      * The chat's messages past its window, oldest first, a month a file: each read only when it's wanted
@@ -108,7 +108,7 @@ class Stores(
     val gmailWrites = store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore)
 
     /** What's waiting on you, from every place it can wait: the server's to make, as it reads the mail (D-178). */
-    val needs = store("needs.json", NeedsState.serializer(), ::NeedsState)
+    val needs = store("needs.json", NeedsState.serializer(), ::NeedsState, migrations = listOf(SpeaksMigration.NEEDS))
 
     /** What this phone keeps of WhatsApp: what's been heard that no backup has yet, and the last backup read (D-180). The messages are the server's. */
     val messages = store("messages.json", MessagesState.serializer(), ::MessagesState)

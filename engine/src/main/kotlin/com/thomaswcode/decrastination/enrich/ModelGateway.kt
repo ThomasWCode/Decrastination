@@ -4,14 +4,17 @@ import com.anthropic.client.AnthropicClient
 import com.anthropic.client.okhttp.AnthropicOkHttpClient
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Settings
+import com.thomaswcode.decrastination.core.SpendWatch
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.ModelState
+import com.thomaswcode.decrastination.data.SpendAlert
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.plusCall
 import com.thomaswcode.decrastination.ports.Log
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -59,6 +62,9 @@ class ModelGateway(
 
         /** Withdraws the dropped plans' warnings but those of [standing] (task ids). */
         fun withdrawExcept(standing: Set<String>)
+
+        /** The day's spend on Claude looks wrong (D-188), [says] what it came to: said once a day at most. */
+        fun unusualSpend(says: String) = Unit
     }
 
     /**
@@ -174,13 +180,23 @@ class ModelGateway(
      */
     suspend fun worked(costUsd: Double, refused: Boolean, month: String, at: Long) {
         var mended = false
+        val day = Instant.ofEpochMilli(at).atZone(clock.zone()).toLocalDate().toString()
+        var unusual: SpendAlert? = null
         model.update { state ->
             val before = state.aiUsage.forCall(month)
             val after = before.record(costUsd, refused, at)
             mended = before.keyProblem != null && after.keyProblem == null
-            state.copy(aiUsage = after)
+            // The day's own count (D-188): with no cap, something going round in circles is told by what it costs.
+            val days = SpendWatch.counted(state.days, day, costUsd)
+            val lastHour = state.calls.count { it.job != CallRecord.PC_JOB && it.at > at - HOUR_MS } + 1
+            unusual = SpendWatch.unusual(days, day, lastHour)?.takeIf { state.unusual?.day != day }?.let { SpendAlert(day, it) }
+            state.copy(aiUsage = after, days = days, unusual = unusual ?: state.unusual)
         }
         if (mended) alerts.keyFixed()
+        unusual?.let {
+            Log.w(TAG, "Claude's spend today looks wrong: ${it.says}")
+            alerts.unusualSpend(it.says)
+        }
     }
 
     /**
@@ -289,6 +305,8 @@ class ModelGateway(
 
         /** Past the model's hour of rest, so the retry finds it over. */
         private const val RETRY_SLACK_MS = 60_000L
+
+        private const val HOUR_MS = 3_600_000L
 
         /** The most of what a call was about that its record keeps (AC-07). */
         private const val MAX_CALL_TITLE = 80

@@ -35,6 +35,8 @@ data class SyncReport(
     val reopened: List<TaskItem> = emptyList(),
     val added: List<TaskItem> = emptyList(),
     val missed: List<TaskItem> = emptyList(),
+    /** The open tasks whose deadline their source moved, each with when it was due before (D-184). */
+    val moved: List<Pair<TaskItem, Long>> = emptyList(),
 ) {
     operator fun plus(other: SyncReport) = SyncReport(
         failures + other.failures,
@@ -42,6 +44,7 @@ data class SyncReport(
         reopened + other.reopened,
         added + other.added,
         missed + other.missed,
+        moved + other.moved,
     )
 }
 
@@ -185,7 +188,7 @@ class Syncer(
 
     /** What follows a sync: what's listening, where something changed, then what follows every one. */
     private suspend fun after(report: SyncReport) {
-        if (report.completed.isNotEmpty() || report.reopened.isNotEmpty() || report.added.isNotEmpty() || report.missed.isNotEmpty()) {
+        if (report.completed.isNotEmpty() || report.reopened.isNotEmpty() || report.added.isNotEmpty() || report.missed.isNotEmpty() || report.moved.isNotEmpty()) {
             listeners.forEach { it(report) }
         }
         afterEvery.forEach { it() }
@@ -240,6 +243,7 @@ class Syncer(
                 reopened = merged.reopened,
                 added = merged.added,
                 missed = merged.missed,
+                moved = moved(current.tasks, merged.tasks, source),
             )
             // A deck topic an assignment names, come or changed (DX-10): its reading is out of date, so
             // it's read again with the decks as they are, and its vocabulary isn't planned twice.
@@ -266,6 +270,19 @@ class Syncer(
             )
         }
         return report
+    }
+
+    /**
+     * The open tasks of [source] whose deadline it gives now isn't the one it gave before: by its own values, not what your
+     * instructions laid over them. One given a date for the first time isn't moved, nor one that's lost its date.
+     */
+    private fun moved(before: List<TaskItem>, after: List<TaskItem>, source: Source): List<Pair<TaskItem, Long>> {
+        fun due(t: TaskItem) = t.sourceValues.let { v -> if (v != null) v.dueAt else t.dueAt }
+        val were = before.filter { it.source == source && it.isOpen }.associateBy { it.id }
+        return after.filter { it.source == source && it.isOpen }.mapNotNull { now ->
+            val was = were[now.id]?.let(::due) ?: return@mapNotNull null
+            (now to was).takeIf { due(now).let { it != null && it != was } }
+        }
     }
 
     private suspend fun failed(source: Source, at: Long, why: String): SyncReport {

@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.data
 
+import com.thomaswcode.decrastination.core.DaySpend
 import com.thomaswcode.decrastination.enrich.AiUsage
 import java.time.Instant
 import java.time.ZoneId
@@ -21,9 +22,17 @@ data class ModelState(
      * they can; a later plan dropped for changed content is another warning.
      */
     val droppedAlerted: Map<String, String> = emptyMap(),
+    /** What each of the last days' calls came to ([SpendWatch]). */
+    val days: List<DaySpend> = emptyList(),
+    /** The last unusual day's spend, as it was said (D-188): once a day at most. */
+    val unusual: SpendAlert? = null,
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 2,
+    val version: Int = 3,
 )
+
+/** A [day] (`YYYY-MM-DD`) whose spend on Claude looked wrong, and what was said of it (D-188). */
+@Serializable
+data class SpendAlert(val day: String, val says: String)
 
 /**
  * One model call as it went (AC-07), or a job the PC's worker ran in place of one (D-177, [PC_JOB]): when, its job and what it was about, how hard it thought, its

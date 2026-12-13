@@ -7,6 +7,7 @@ import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
+import com.thomaswcode.decrastination.data.PaceWord
 import com.thomaswcode.decrastination.data.WeekRollup
 import java.time.Instant
 import java.time.LocalDate
@@ -202,9 +203,10 @@ object Stats {
     /**
      * [calibrationLines] as rows (LR-06), each class's figure (and one still coming) with its key, so
      * it can be forgotten ([Calibration.forgotten]), starting afresh from its kind's. A figure from your answers says which,
-     * as [completions] still hold them (the pace with what you said that made it, D-176).
+     * as [completions] still hold them, and how many times you told Felix of it ([paces], D-186): the pace with what you said that
+     * made it (D-176).
      */
-    fun calibrationRows(calibration: Calibration, completions: List<CompletionRecord> = emptyList()): List<CalibrationRow> {
+    fun calibrationRows(calibration: Calibration, completions: List<CompletionRecord> = emptyList(), paces: List<PaceWord> = emptyList()): List<CalibrationRow> {
         fun what(key: String): String {
             val kind = key.substringBefore('|')
             val className = key.substringAfter('|', "")
@@ -219,7 +221,11 @@ object Stats {
         fun answers(key: String): String {
             val of = answered.filter { Calibration.key(it.kind, if (key.substringAfter('|').isEmpty()) null else it.className) == key }
             val said = listOf(Calibrator.HARDER, Calibrator.EASIER).mapNotNull { a -> of.count { it.assessment == a }.takeIf { it > 0 }?.let { "$it $a" } }
-            return if (said.isEmpty()) "your answers" else "your answers: " + said.joinToString(", ")
+            val told = Calibrator.rememberedPaces(paces, calibration).count { Calibration.key(it.kind, it.className) == key }
+            return listOfNotNull(
+                if (said.isEmpty()) "your answers".takeIf { told == 0 } else "your answers: " + said.joinToString(", "),
+                "what you told Felix".takeIf { told == 1 } ?: "what you told Felix, $told times".takeIf { told > 1 },
+            ).joinToString("; ")
         }
         val multipliers = calibration.multipliers.entries.sortedBy { it.key }.map { (key, value) ->
             val n = calibration.timed[key] ?: 0

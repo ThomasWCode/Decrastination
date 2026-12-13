@@ -99,6 +99,34 @@ class CalendarWriterTest {
     }
 
     @Test
+    fun `an event of yours is in the calendar at its own time, follows it, goes with it, and stays once it's over (D-187)`() = runBlocking {
+        settings.value = Settings(calendarWriteId = 7)
+        fun event(at: String, minutes: Int = 0, status: Status = Status.Open) =
+            TaskItem("own:gig", Source.Own, "gig", "Concert", kind = Kind.Event, dueAt = Fixtures.at(at), firstSeenAt = 0, lastSeenAt = 0, status = status, sourceEffortMin = minutes.takeIf { it > 0 })
+        tasks.value = TaskState(listOf(event("2026-10-21T18:00", minutes = 90)))
+        writer.writeDeadlines()
+        val made = calendar.events.single()
+        assertEquals(listOf("Concert", Fixtures.at("2026-10-21T18:00"), Fixtures.at("2026-10-21T19:30"), false), listOf(made.title, made.start, made.end, made.allDay))
+        tasks.value = TaskState(listOf(event("2026-10-21T19:00", minutes = 90)))
+        writer.writeDeadlines()
+        assertEquals(Fixtures.at("2026-10-21T19:00"), calendar.events.single().start)
+        // Over, and its task done, then gone from the list: it happened, so it stays.
+        clock.time = Fixtures.at("2026-10-22T09:00")
+        tasks.value = TaskState(listOf(event("2026-10-21T19:00", minutes = 90, status = Status.Done)))
+        writer.writeDeadlines()
+        assertEquals(1, calendar.events.size)
+        tasks.value = TaskState()
+        writer.writeDeadlines()
+        assertEquals(1, calendar.events.size)
+        // One still to come and taken back is taken out.
+        tasks.value = TaskState(listOf(event("2026-10-24T18:00").copy(id = "own:trip", sourceId = "trip")))
+        writer.writeDeadlines()
+        tasks.value = TaskState()
+        writer.writeDeadlines()
+        assertEquals(listOf(Fixtures.at("2026-10-21T19:00")), calendar.events.map { it.start })
+    }
+
+    @Test
     fun `a task done has its events taken out, days gone by too, and one given another date has them moved`() = runBlocking {
         settings.value = Settings(calendarWriteId = 7)
         tasks.value = TaskState(listOf(task("a", "2026-10-21T23:59"), task("b", "2026-10-21T23:59", title = "Reading")))

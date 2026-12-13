@@ -4,6 +4,7 @@ import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
+import com.thomaswcode.decrastination.data.PaceWord
 import java.util.Locale
 import kotlin.math.abs
 
@@ -33,6 +34,11 @@ object Calibrator {
     /** The calibration the log teaches, and what changed from [previous], in words. */
     data class Learned(val calibration: Calibration, val changes: List<String>)
 
+    /** Of [paces], what you've said of your pace (D-186), those [calibration] hasn't been told to forget, as [remembered]. */
+    fun rememberedPaces(paces: List<PaceWord>, calibration: Calibration): List<PaceWord> = paces.filterNot { p ->
+        calibration.learnFrom?.let { p.at < it } == true || calibration.forgotten[Calibration.key(p.kind, p.className)]?.let { p.at < it } == true
+    }
+
     /** Of [completions], those [calibration] hasn't been told to forget (LR-06): a kind or class's from before it was. */
     fun remembered(completions: List<CompletionRecord>, calibration: Calibration): List<CompletionRecord> =
         completions.filterNot { r ->
@@ -43,7 +49,7 @@ object Calibrator {
         // What came before a reset of the calibration (LR-08) teaches nothing.
         val completions = remembered(whole.completions, previous)
         val next = Calibration(
-            multipliers = multipliers(completions),
+            multipliers = multipliers(completions, rememberedPaces(whole.paces, previous)),
             // No piece is timed now (IMP-P2-016's count): minutes worked teach nothing.
             timed = emptyMap(),
             counted = true,
@@ -59,10 +65,10 @@ object Calibrator {
     /**
      * Effort multipliers per kind and class (and per kind, for classes not yet seen): each "harder" and "easier" a nudge.
      * A class's own is kept only once it has [MIN_CLASS_TIMED] timed pieces (D-70), which none is now; its kind's, which
-     * learns from every piece, stands for it.
+     * learns from every piece, stands for it. But what you said of a class's work ([paces], D-186) gives it a figure of its own at
+     * once, from its kind's as that then stood, which your answers about that class move from there.
      */
-    fun multipliers(completions: List<CompletionRecord>): Map<String, Double> =
-        learnedMultipliers(completions).filterKeys { key -> key.substringAfter('|').isEmpty() }
+    fun multipliers(completions: List<CompletionRecord>, paces: List<PaceWord> = emptyList()): Map<String, Double> = learnedMultipliers(completions, paces)
 
     /**
      * A calibration from before 1.8.0, which counted no timed pieces: its multipliers made again from
@@ -77,23 +83,35 @@ object Calibrator {
     }
 
 
-    private fun learnedMultipliers(completions: List<CompletionRecord>): Map<String, Double> {
+    private fun learnedMultipliers(completions: List<CompletionRecord>, paces: List<PaceWord>): Map<String, Double> {
         val result = HashMap<String, Double>()
-        for (record in completions.sortedBy { it.doneAt }) {
+        /** A figure moved [times], from where it stands: its own, else its kind's, else the estimate itself. */
+        fun move(key: String, times: Double) {
+            val from = result[key] ?: result[key.substringBefore('|') + "|"] ?: 1.0
+            result[key] = (from * times).coerceIn(MIN_MULTIPLIER, MAX_MULTIPLIER)
+        }
+        val answers = completions.mapNotNull { record ->
             // Planned by your own minutes: a multiplier corrects the app's estimates, not yours, which it isn't laid over.
-            if (record.estimateMin <= 0 || record.yourEstimate) continue
-            for (key in listOf(Calibration.key(record.kind, record.className), Calibration.key(record.kind, null)).distinct()) {
-                var m = result[key] ?: 1.0
-                when (record.assessment) {
-                    HARDER -> m *= 1 + NUDGE
-                    EASIER -> m *= 1 - NUDGE
-                    else -> continue
-                }
-                result[key] = m.coerceIn(MIN_MULTIPLIER, MAX_MULTIPLIER)
+            if (record.estimateMin <= 0 || record.yourEstimate) return@mapNotNull null
+            val times = when (record.assessment) {
+                HARDER -> 1 + NUDGE
+                EASIER -> 1 - NUDGE
+                else -> return@mapNotNull null
+            }
+            record.doneAt to {
+                // A class's own only once what you said has given it one (D-186); the kind's always.
+                Calibration.key(record.kind, record.className).takeIf { record.className != null && it in result }?.let { move(it, times) }
+                move(Calibration.key(record.kind, null), times)
             }
         }
+        val said = paces.map { p -> p.at to { move(Calibration.key(p.kind, p.className), p.times) } }
+        (answers + said).sortedBy { it.first }.forEach { it.second() }
         return result
     }
+
+    /** "Longer" or "shorter" than the app thinks with no figure, as how many times (Q180): as *harder* and *easier* go. */
+    const val LONGER = 1 + NUDGE
+    const val SHORTER = 1 - NUDGE
 
     private fun describe(previous: Calibration, next: Calibration): List<String> = buildList {
         // Every key either has, so one whose last completion aged out of the log is said to be back

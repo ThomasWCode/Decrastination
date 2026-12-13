@@ -115,7 +115,7 @@ class CalendarWriter(
                 // An event of yours with a wanted one's very title and times, there before the app wrote that version: the
                 // version isn't remembered while it's there, so no later write takes it for a copy (D-43).
                 val yours = AppEvents.yours(id, desired.map { it.desired }, unmarked, versions)
-                val diff = DeadlineEvents.diff(desired, provider.existing(id), Instant.ofEpochMilli(now).atZone(zone).toLocalDate())
+                val diff = DeadlineEvents.diff(desired, provider.existing(id), Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), now)
                 provider.apply(id, zone, diff.inserts, diff.updates, diff.deletes + copies)
                 (diff.inserts + diff.updates.map { it.second }).map { AppEvents.version(id, it.title, it.start, it.end) }.filterNot { it in yours }
             }

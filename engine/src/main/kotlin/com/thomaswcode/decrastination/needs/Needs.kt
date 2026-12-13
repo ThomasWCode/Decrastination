@@ -1,5 +1,7 @@
 package com.thomaswcode.decrastination.needs
 
+import com.thomaswcode.decrastination.core.ChatNeeds
+import com.thomaswcode.decrastination.core.ChatNow
 import com.thomaswcode.decrastination.core.Judged
 import com.thomaswcode.decrastination.core.MailThread
 import com.thomaswcode.decrastination.core.Need
@@ -24,6 +26,8 @@ class Needs(
     private val needs: JsonStore<NeedsState>,
     private val clock: WallClock,
     private val ports: Ports = Ports.None,
+    /** The items a read or a reading has just opened (D-184): what Felix may speak up about. */
+    private val opened: suspend (List<Need>) -> Unit = {},
 ) {
     /** What the server sets going for it; nothing on a phone. */
     interface Ports {
@@ -54,10 +58,11 @@ class Needs(
 
     /**
      * A reply to [key]'s asked for (D-179): written and saved as a draft where its mail is, never sent. Whether it was asked: not
-     * of one that's closed, nor while one's being written or is saved already.
+     * of one that's closed, nor while one's being written or is saved already, nor of a chat's, which holds no drafts. [say], what
+     * it's to say, where it's asked for through Felix (D-182).
      */
-    suspend fun askDraft(key: String): Boolean {
-        val asked = changed(key, { it.open && it.draft?.state != NeedDraft.State.Asked && it.draft?.state != NeedDraft.State.Saved }) { it.copy(draft = NeedDraft(NeedDraft.State.Asked, clock.now())) }
+    suspend fun askDraft(key: String, say: String? = null): Boolean {
+        val asked = changed(key, { it.open && it.place != Place.WhatsApp && it.draft?.state != NeedDraft.State.Asked && it.draft?.state != NeedDraft.State.Saved }) { it.copy(draft = NeedDraft(NeedDraft.State.Asked, clock.now(), say = say)) }
         if (asked) needs.value.needs.firstOrNull { it.key == key }?.let(ports::draft)
         return asked
     }
@@ -102,7 +107,31 @@ class Needs(
         val versions = threads.associate { it.key to it.version }
         val good = judged.filter { versions[it.key] == it.version }
         if (good.isEmpty()) return
-        needs.update { state -> state.copy(needs = NeedRules.judged(state.needs, threads, good, now), judged = state.judged + good.map { it.key to it.version }) }
+        telling { needs.update { state -> state.copy(needs = NeedRules.judged(state.needs, threads, good, now), judged = state.judged + good.map { it.key to it.version }) } }
+    }
+
+    /** [change] made, and the items it opened said ([opened]). */
+    private suspend fun telling(change: suspend () -> Unit) {
+        val before = needs.value.needs
+        change()
+        NeedRules.opened(before, needs.value.needs).takeIf { it.isNotEmpty() }?.let { opened(it) }
+    }
+
+    /**
+     * WhatsApp's chats as they now stand (D-183), every one with something said lately: what's open is settled by them
+     * ([ChatNeeds.settled]), and those worth their text being read are given back ([ChatNeeds.candidate]). Nothing's written where
+     * nothing changed, but the read's time once an hour.
+     */
+    suspend fun chatsSeen(chats: List<ChatNow>): List<ChatNow> {
+        val now = clock.now()
+        needs.update { state ->
+            val settled = ChatNeeds.settled(state.needs, chats, now)
+            val judged = keptJudged(state.judged, Place.WhatsApp, chats.mapTo(HashSet()) { it.key })
+            if (settled == state.needs && judged == state.judged && state.chats.note == null && (state.chats.readAt ?: 0) > now - READ_AT_EVERY_MS) return@update state
+            state.copy(needs = NeedRules.pruned(settled, now), judged = judged, chats = PlaceRead(readAt = now))
+        }
+        val state = needs.value
+        return chats.filter { chat -> ChatNeeds.candidate(chat, state.judged[chat.key], state.needs.firstOrNull { it.key == chat.key }, now) }
     }
 
     /**
@@ -121,12 +150,14 @@ class Needs(
      */
     suspend fun schoolRead(threads: List<MailThread>, judged: List<Judged>) {
         val now = clock.now()
-        needs.update { state ->
-            val settled = NeedRules.settled(state.needs, Place.School, threads, emptySet(), now)
-            val kept = keptJudged(state.judged, Place.School, threads)
-            val versions = threads.associate { it.key to it.version }
-            val fresh = judged.filter { versions[it.key] == it.version && kept[it.key] != it.version }
-            state.copy(needs = NeedRules.judged(settled, threads, fresh, now), judged = kept + fresh.map { it.key to it.version }, school = PlaceRead(readAt = now))
+        telling {
+            needs.update { state ->
+                val settled = NeedRules.settled(state.needs, Place.School, threads, emptySet(), now)
+                val kept = keptJudged(state.judged, Place.School, threads)
+                val versions = threads.associate { it.key to it.version }
+                val fresh = judged.filter { versions[it.key] == it.version && kept[it.key] != it.version }
+                state.copy(needs = NeedRules.judged(settled, threads, fresh, now), judged = kept + fresh.map { it.key to it.version }, school = PlaceRead(readAt = now))
+            }
         }
     }
 
@@ -137,12 +168,12 @@ class Needs(
 
     /** [key]'s draft written and saved where its mail is: its [text] kept with it, to read here. */
     suspend fun drafted(key: String, text: String) {
-        changed(key, { it.draft?.state == NeedDraft.State.Asked }) { it.copy(draft = NeedDraft(NeedDraft.State.Saved, clock.now(), text.take(NeedRules.MAX_DRAFT))) }
+        changed(key, { it.draft?.state == NeedDraft.State.Asked }) { it.copy(draft = NeedDraft(NeedDraft.State.Saved, clock.now(), text.take(NeedRules.MAX_DRAFT), say = it.draft?.say)) }
     }
 
     /** [key]'s draft not made, [why]: it can be asked for again. */
     suspend fun draftFailed(key: String, why: String) {
-        changed(key, { it.draft?.state == NeedDraft.State.Asked }) { it.copy(draft = NeedDraft(NeedDraft.State.Failed, clock.now(), why = why.take(NeedRules.MAX_WHAT))) }
+        changed(key, { it.draft?.state == NeedDraft.State.Asked }) { it.copy(draft = NeedDraft(NeedDraft.State.Failed, clock.now(), why = why.take(NeedRules.MAX_WHAT), say = it.draft?.say)) }
     }
 
     /** Whether the PC's worker is [there]: kept as it changes, never each minute. */
@@ -153,9 +184,10 @@ class Needs(
     }
 
     /** [judged] without [place]'s conversations a read no longer reaches: one that comes back is read afresh. */
-    private fun keptJudged(judged: Map<String, String>, place: Place, threads: List<MailThread>): Map<String, String> {
+    private fun keptJudged(judged: Map<String, String>, place: Place, threads: List<MailThread>): Map<String, String> = keptJudged(judged, place, threads.mapTo(HashSet()) { it.key })
+
+    private fun keptJudged(judged: Map<String, String>, place: Place, here: Set<String>): Map<String, String> {
         val prefix = NeedRules.key(place, "")
-        val here = threads.mapTo(HashSet()) { it.key }
         return judged.filter { (key, _) -> !key.startsWith(prefix) || key in here }
     }
 
@@ -169,9 +201,17 @@ class Needs(
         return made
     }
 
-    private fun NeedsState.read(place: Place): PlaceRead = if (place == Place.Gmail) gmail else school
+    private fun NeedsState.read(place: Place): PlaceRead = when (place) {
+        Place.Gmail -> gmail
+        Place.School -> school
+        Place.WhatsApp -> chats
+    }
 
-    private fun NeedsState.with(place: Place, read: PlaceRead): NeedsState = if (place == Place.Gmail) copy(gmail = read) else copy(school = read)
+    private fun NeedsState.with(place: Place, read: PlaceRead): NeedsState = when (place) {
+        Place.Gmail -> copy(gmail = read)
+        Place.School -> copy(school = read)
+        Place.WhatsApp -> copy(chats = read)
+    }
 
     private companion object {
         /** How often a read that changes nothing still moves its time on: enough to show the mail's being read. */

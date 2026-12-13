@@ -23,6 +23,8 @@ data class Settings(
     val felixDefaultCheckMin: Int = 20,
     /** Whether he may search the web from the chat when a message needs it (D-62): a search costs about 5¢. */
     val felixSearches: Boolean = true,
+    /** Who he never speaks up about unasked (D-184): a sender's name or address, or a chat's name, as you told him or set it. */
+    val felixLeaves: List<String> = emptyList(),
     /** The screens' first-run hints you've put away (UI-17), by name. */
     val hintsSeen: List<String> = emptyList(),
 
@@ -81,7 +83,7 @@ data class Settings(
     val checkInMin: Int = 19 * 60 + 30,
 
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 7,
+    val version: Int = 8,
 )
 
 /** A stretch of a day, in minutes after midnight; one that ends before it starts crosses midnight. */

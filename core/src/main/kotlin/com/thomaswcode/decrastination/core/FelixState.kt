@@ -20,7 +20,23 @@ data class FelixState(
     val assessLater: List<AssessLater> = emptyList(),
     /** The week's check-in as he asks it (LR-02), its answers so far: null when none is being asked. */
     val checkInDraft: CheckInDraft? = null,
+    /** What's come that he may speak up about (D-184), till he has or it's no longer so. */
+    val events: List<FelixEvent> = emptyList(),
+    /** When each thing he may speak up about was last put to him ([FelixEvent.key]): none twice in a day. */
+    val told: Map<String, Long> = emptyMap(),
+    /** What the PC found in the school's mail for a message of yours, till he's answered with it (D-182). */
+    val found: List<SchoolFind> = emptyList(),
 ) {
+    /** [event] waiting, in place of one waiting of the same thing (a deadline moved twice, from where it was first); the newest [MAX_EVENTS]. */
+    fun withEvent(event: FelixEvent): FelixState {
+        val was = events.firstOrNull { it.key == event.key }
+        return copy(events = (events - listOfNotNull(was).toSet() + if (was == null) event else event.copy(was = was.was)).takeLast(MAX_EVENTS))
+    }
+
+    /** Those of [keys] put to him at [at]: off the list, and on record for a day. */
+    fun toldOf(keys: Collection<String>, at: Long): FelixState =
+        copy(events = events.filterNot { it.key in keys }, told = (told + keys.associateWith { at }).filterValues { it > at - TOLD_MS })
+
     /** [taskIds] seen done on [at]: the last day's kept. */
     fun withActivity(taskIds: Collection<String>, at: Long): FelixState =
         copy(activity = (activity + taskIds.associateWith { at }).filterValues { it > at - 24 * 3_600_000L })
@@ -31,6 +47,26 @@ data class FelixState(
         val next = question?.let { q -> was?.takeIf { it.question == q } ?: FelixQuestion(taskId, q, at) }
         return copy(questions = if (was == null) questions + listOfNotNull(next) else questions.flatMap { if (it.taskId == taskId) listOfNotNull(next) else listOf(it) }.distinct())
     }
+}
+
+/** What the PC found ([text]) in the school's mail for [words], which he asked it to search to answer your message [messageId], [question] what it said (D-182). */
+@Serializable
+data class SchoolFind(val messageId: String, val words: String, val question: String, val text: String, val at: Long)
+
+/** The most things waiting for him to speak up about, and how long one he's been told of isn't put to him again (D-184). */
+private const val MAX_EVENTS = 40
+const val TOLD_MS = 24 * 3_600_000L
+
+/**
+ * Something that's come that he may speak up about (D-184): an item of "Needs you", by its key, or a deadline its source moved, by
+ * its task's id, with when it was due before ([was]). What it says is read as he's told of it, not kept here.
+ */
+@Serializable
+data class FelixEvent(val kind: Kind, val ref: String, val at: Long, val was: Long? = null) {
+    val key: String get() = "${kind.name}:$ref"
+
+    @Serializable
+    enum class Kind { Needs, Moved }
 }
 
 /** A message whose call didn't come back (held, failed): its reason, tried again from [notBefore] (LR-03); [key], none now. */
