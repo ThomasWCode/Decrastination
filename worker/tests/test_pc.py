@@ -155,8 +155,8 @@ class RelayTest(unittest.TestCase):
         try:
             self.assertIn("Sent to Files", self.call(relay, "/upload", {"path": str(note)}))
             self.assertIn("no file", self.call(relay, "/upload", {"path": str(self.play / "missing.txt")}))
-            self.assertIn("Saved", self.call(relay, "/fetch", {"id": "0123456789abcdef0123", "path": str(target)}))
-            self.assertIn("full path", self.call(relay, "/fetch", {"id": "0123456789abcdef0123", "path": "relative.txt"}))
+            self.assertIn("Saved", self.call(relay, "/fetch", {"id": "0a1b2c3d4e5f6a7b8c9d", "path": str(target)}))
+            self.assertIn("full path", self.call(relay, "/fetch", {"id": "0a1b2c3d4e5f6a7b8c9d", "path": "relative.txt"}))
             self.assertIn("isn't a file's id", self.call(relay, "/fetch", {"id": "../token", "path": str(target)}))
         finally:
             relay.close()

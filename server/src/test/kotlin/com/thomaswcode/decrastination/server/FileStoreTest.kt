@@ -57,11 +57,11 @@ class FileStoreTest {
         val old = put("old.txt", "old")
         clock.time += FileStore.KEPT_MS - 1_000
         val young = put("young.txt", "young")
-        File(dir, "0123456789abcdef0123").writeText("no name beside it")
+        File(dir, "0a1b2c3d4e5f6a7b8c9d").writeText("no name beside it")
         clock.time += 2_000
         files.sweep()
         assertNull(files.kept(old.id))
         assertEquals(listOf(young.id), files.list().map { it.id })
-        assertFalse(File(dir, "0123456789abcdef0123").exists())
+        assertFalse(File(dir, "0a1b2c3d4e5f6a7b8c9d").exists())
     }
 }

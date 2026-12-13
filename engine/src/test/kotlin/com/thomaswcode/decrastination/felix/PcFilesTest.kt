@@ -30,19 +30,19 @@ class PcFilesTest {
 
     private fun pc(brief: String, files: String = "") = """{"type":"Pc","title":"$brief","eventKey":"$files","taskId":""}"""
 
-    private val essay = ChatFile("0123456789abcdef0123", "essay.docx", 48_213, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+    private val essay = ChatFile("0a1b2c3d4e5f6a7b8c9d", "essay.docx", 48_213, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
 
     @Test
     fun `a file or an email's attachments are looked at by their own words`() {
-        assertEquals(LookUp.File("0123456789abcdef0123"), LookUp.of("file: 0123456789ABCDEF0123"))
+        assertEquals(LookUp.File("0a1b2c3d4e5f6a7b8c9d"), LookUp.of("file: 0A1B2C3D4E5F6A7B8C9D"))
         assertEquals(LookUp.Attachments("1789012345"), LookUp.of("attach:gmail:1789012345"))
         for (word in listOf("file:", "file:notes.pdf", "file:0123", "attach:", "attach:abc")) assertNull(LookUp.of(word), word)
-        for (look in listOf(LookUp.File("0123456789abcdef0123"), LookUp.Attachments("12"))) assertEquals(look, LookUp.of(look.word))
+        for (look in listOf(LookUp.File("0a1b2c3d4e5f6a7b8c9d"), LookUp.Attachments("12"))) assertEquals(look, LookUp.of(look.word))
     }
 
     @Test
     fun `a job for your PC is asked from your own words, given them beside his brief and the files it needs`() = runBlocking {
-        felix.answers(felix.chatAnswer("asking your pc", changes = "[${pc("save the essay to Documents as a PDF", "files:0123456789abcdef0123, nonsense")}]"))
+        felix.answers(felix.chatAnswer("asking your pc", changes = "[${pc("save the essay to Documents as a PDF", "files:0a1b2c3d4e5f6a7b8c9d, nonsense")}]"))
         assertTrue(felix.conversation.ask("save my essay to documents as a pdf", files = listOf(essay)))
         felix.settle()
         val job = felix.reach.pcs.single()

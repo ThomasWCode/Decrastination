@@ -121,7 +121,7 @@ test("a file not kept says why, and the message waits for one still uploading", 
   await page.route("**/api/files?*", async (route) => {
     if (route.request().url().includes("refused")) return route.fulfill({ status: 413, json: { error: "made up" } });
     await held;
-    await route.fulfill({ json: { id: "0123456789abcdef0123", name: "made-up slow.txt", size: 4, type: "text/plain" } });
+    await route.fulfill({ json: { id: "0a1b2c3d4e5f6a7b8c9d", name: "made-up slow.txt", size: 4, type: "text/plain" } });
   });
   await page.goto("/");
   const input = page.getByTestId("chat-file-input");
@@ -152,7 +152,7 @@ test("what a job on your PC asks is shown in full, with Allow and Deny while it 
     view.rows.push(
       row("made-up-ask", "Your PC wants to look at something.", { ask: { heading: "Your PC: this would read your keys", what: "cat ~/made-up/keys/a-made-up-key-with-a-very-long-name-that-goes-on-and-on-past-the-edge-of-its-card.txt", keys: true, waiting: true, state: null, allow, deny, until } }),
       row("made-up-asked", "Your PC wanted to delete something.", { ask: { heading: "Your PC wants to", what: "rm made-up-file.txt", keys: false, waiting: false, state: "Denied", allow: null, deny: null, until } }),
-      row("made-up-done", "Made the made-up list.", { folds: true, did: "Steps: 2", steps: ["Bash: ls made-up-folder", "You denied: Bash: rm made-up-file.txt"], files: [{ id: "0123456789abcdef0124", name: "made-up list.txt", size: "1 KB", url: null }] }),
+      row("made-up-done", "Made the made-up list.", { folds: true, did: "Steps: 2", steps: ["Bash: ls made-up-folder", "You denied: Bash: rm made-up-file.txt"], files: [{ id: "0a1b2c3d4e5f6a7b8c9e", name: "made-up list.txt", size: "1 KB", url: null }] }),
     );
     await route.fulfill({ response, json: view });
   });

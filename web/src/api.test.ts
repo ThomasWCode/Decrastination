@@ -14,7 +14,7 @@ const fileOf = (size: number, type = "application/pdf") => {
 
 describe("a file put in Files", () => {
   it("goes as it is, under its name and type, with the header a cross-site form can't send, and comes back as Files names it", async () => {
-    const kept = { id: "0123456789abcdef0123", name: "made-up notes #1.pdf", size: 7, type: "application/pdf" };
+    const kept = { id: "0a1b2c3d4e5f6a7b8c9d", name: "made-up notes #1.pdf", size: 7, type: "application/pdf" };
     const fetching = vi.fn().mockResolvedValue(new Response(JSON.stringify(kept), { status: 200 }));
     vi.stubGlobal("fetch", fetching);
     expect(await putFile(fileOf(7))).toEqual(kept);
