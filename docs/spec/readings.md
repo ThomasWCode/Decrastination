@@ -145,7 +145,7 @@ On a phone that makes its own calls, `enrich/EnrichWorker.kt` runs it after a sy
 ## The request
 
 Each reading is one Messages API call through the Anthropic Java SDK (`ClaudeEnricher.send`):
-- model `claude-opus-5-5`, `max_tokens` 16 000 (thinking counts towards it, and a call costs only what it uses), at high effort for the three readings (AC-02, `ModelEffort`);
+- model `claude-opus-5-5`, `max_tokens` 16 000 (thinking counts towards it, and a call costs only what it uses), at high effort, as every job is (AC-02, `ModelEffort`);
 - two system blocks (`ModelCalls.systemBlocks`): the job's prompt, marked to be cached for an hour (AC-01), then the profile (AI-05, `enrich/Profile.kt`), not cached, as it changes;
 - the answer held to the job's schema (`output_config.format`), and the server-side fallback on (`fallbacks: "default"` and its beta header), so a request the model's safety classifiers decline runs on a model the API picks;
 - the item cut to 40 000 characters (`Pricing.MAX_INPUT_CHARS`), a 3-minute timeout and two retries.
@@ -154,7 +154,7 @@ Each reading is one Messages API call through the Anthropic Java SDK (`ClaudeEnr
 
 ## Web research
 
-Felix's look-ups are a call of their own (`enrich/WebResearcher.kt`, the tool `web_search_20250305`, medium effort, no profile sent), never part of the chat's: the search tool beside the chat's answer schema makes a grammar the API refuses as too large. One that searches past its turn isn't carried on, and its answer is kept to 3 000 characters; the rest is in [felix.md](felix.md) §Web research.
+Felix's look-ups are a call of their own (`enrich/WebResearcher.kt`, the tool `web_search_20250305`, high effort, no profile sent), never part of the chat's: the search tool beside the chat's answer schema makes a grammar the API refuses as too large. One that searches past its turn isn't carried on, and its answer is kept to 3 000 characters; the rest is in [felix.md](felix.md) §Web research.
 
 ## Cost, the cap and rest after failures
 

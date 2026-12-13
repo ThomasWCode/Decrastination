@@ -25,7 +25,7 @@ object SetupPage {
     data class Answer(val label: String, val action: AnswerTimetable)
 
     /** How hard Claude thinks, as Settings says it. */
-    const val EFFORT_NOTE = "By job, not set here: high for what the plan is made from, medium for what someone's waiting for (AC-02)."
+    const val EFFORT_NOTE = "High for every job, not set here (AC-02)."
 
     private val SourceStatus.works: Boolean get() = lastSuccessAt != null && error == null
 

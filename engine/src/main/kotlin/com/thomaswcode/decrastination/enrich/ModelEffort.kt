@@ -6,10 +6,9 @@ import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * How hard the model thinks, by job (AC-02): high for the readings the lists are made from (an email,
- * an assignment, an estimate, an instruction, a photo of homework read as tasks); medium for the
- * answers someone waits for (the chat, a reply, Felix, a tidy, a web search), which come sooner and
- * cost less, and for the mail's reading for what's waiting on you and a reply's draft (D-178, D-179), of which there are many.
+ * How hard the model thinks (AC-02): high for every job, the readings the lists are made from, the
+ * answers someone waits for, the mail's reading and a reply's draft (D-178, D-179). A job's own level
+ * can still be set from a PC for testing ([overrides]).
  */
 object ModelEffort {
     enum class Job { Email, Assignment, Effort, Instruction, PhotoToTask, Chat, Reply, Felix, Tidy, Research, Mail, Draft }
@@ -29,9 +28,7 @@ object ModelEffort {
     /** Set from a PC for testing (`ai-effort`), till the app restarts: never kept. */
     val overrides: MutableMap<Job, OutputConfig.Effort> = ConcurrentHashMap()
 
-    private val HIGH = setOf(Job.Email, Job.Assignment, Job.Effort, Job.Instruction, Job.PhotoToTask)
-
-    fun of(job: Job): OutputConfig.Effort = overrides[job] ?: if (job in HIGH) OutputConfig.Effort.HIGH else OutputConfig.Effort.MEDIUM
+    fun of(job: Job): OutputConfig.Effort = overrides[job] ?: OutputConfig.Effort.HIGH
 
     private val SAYS = mapOf(
         Job.Email to "emails", Job.Assignment to "assignments", Job.Effort to "estimates", Job.Instruction to "instructions",

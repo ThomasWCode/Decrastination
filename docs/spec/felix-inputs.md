@@ -19,7 +19,7 @@ Messages in his name that no call writes, and what becomes of your replies, are 
 ## Every call
 
 - **Model**: `claude-opus-5-5`, with the API's fallback to another model where it must (`fallbacks: default`, beta `server-side-fallback-2026-07-01`); its cost is reckoned at that model's rates (`Pricing.costUsd`). Which model gave his answer isn't kept: only a reading is credited to one (D-24).
-- **Effort**: medium, as for every answer someone waits for (AC-02, `ModelEffort`); at most 16,000 tokens out.
+- **Effort**: high, as for every job (AC-02, `ModelEffort`); at most 16,000 tokens out.
 - **System**: two blocks, the call's own prompt (cached for an hour), then [the profile](#the-profile) (not cached). The web search has no profile, and its prompt isn't cached.
 - **Input**: at most 40,000 characters (`Pricing.MAX_INPUT_CHARS`), as the cap's dearest call assumes.
 - **Answer**: JSON in a fixed schema for the chat and his own messages, which the API compiles into a grammar that holds the answer to it as it's written ([readings.md](readings.md#the-prompts-version-ac-06)); the search answers in words.

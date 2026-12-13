@@ -43,7 +43,7 @@ The conversations to judge go to the queue eight a job at most (`mail-triage`), 
 
 **What's new is put to Felix** (D-184). A reading, or the school's read, that opens an item, or opens one again for a newer message (`NeedRules.opened`), tells his looks (`Looks.needsOpened`), but of a sender or chat under *Who he doesn't message you about unasked* (`NeedRules.left`: its address, its whole name, or words all in the name). *Bring back* tells him nothing.
 
-The same words are run whoever runs the job, the PC's worker under Claude Code or the server through the API (`ModelEffort.Job.Mail`, medium effort): the job holds them. Their golden copies are `mail-triage`, `mail-draft`, `mail-fresh`, `school-mail`, `school-draft`, `school-search` and `chat-triage` in `engine/src/test/resources/prompts/`.
+The same words are run whoever runs the job, the PC's worker under Claude Code or the server through the API (`ModelEffort.Job.Mail`, high effort): the job holds them. Their golden copies are `mail-triage`, `mail-draft`, `mail-fresh`, `school-mail`, `school-draft`, `school-search` and `chat-triage` in `engine/src/test/resources/prompts/`.
 
 ## WhatsApp's chats (`core/ChatNeeds.kt`)
 
