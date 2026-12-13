@@ -100,7 +100,8 @@
       "subject": "This term's workshops",
       "what": "Booking for the January workshop closes at noon",
       "on": "2026-12-18",
-      "foundAt": 1797000600000
+      "foundAt": 1797000600000,
+      "address": "schools@example.org"
     }
   ]
 }

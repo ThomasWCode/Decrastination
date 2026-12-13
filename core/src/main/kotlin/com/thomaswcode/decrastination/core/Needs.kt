@@ -111,11 +111,12 @@ data class Judged(
 
 /**
  * A date found in your mail that you might act on, though nobody's waiting on you for it (D-198): a closing date, a deadline,
- * an event. What it is ([what], a reading's words), its day ([on], YYYY-MM-DD), whose conversation it was found in and when:
- * shown to the morning's look round until its day has gone by.
+ * an event. What it is ([what], a reading's words), its day ([on], YYYY-MM-DD), whose conversation it was found in (with
+ * their [address], by which Felix may be told to leave them, D-184) and when: shown to the morning's look round until its day
+ * has gone by, or its conversation's a task or answered.
  */
 @Serializable
-data class MailDate(val key: String, val who: String, val subject: String, val what: String, val on: String, val foundAt: Long)
+data class MailDate(val key: String, val who: String, val subject: String, val what: String, val on: String, val foundAt: Long, val address: String = "")
 
 /** The rules of what's waiting on you (D-178). Pure, for the tests. */
 object NeedRules {
@@ -230,12 +231,15 @@ object NeedRules {
      * Whether [need]'s sender, or its chat, is one Felix is to leave alone ([leaves], D-184): named whole by one of them, by its
      * address, or by words all in its name ("Miss Hart" of "Miss J Hart").
      */
-    fun left(need: Need, leaves: List<String>): Boolean {
+    fun left(need: Need, leaves: List<String>): Boolean = left(need.who, need.address, leaves)
+
+    /** Whether the sender called [who], writing from [address], is one of [leaves]: as an item's is, so a date found in their mail is left too (D-198). */
+    fun left(who: String, address: String, leaves: List<String>): Boolean {
         fun words(s: String) = s.lowercase().split(WORDS).filter { it.isNotEmpty() }
-        val who = words(need.who)
+        val name = words(who)
         return leaves.any { leave ->
             val named = words(leave)
-            leave.isNotBlank() && (leave.trim().equals(need.address, ignoreCase = true) || leave.trim().equals(need.who.trim(), ignoreCase = true) || (named.isNotEmpty() && who.containsAll(named)))
+            leave.isNotBlank() && (leave.trim().equals(address, ignoreCase = true) || leave.trim().equals(who.trim(), ignoreCase = true) || (named.isNotEmpty() && name.containsAll(named)))
         }
     }
 
@@ -256,6 +260,17 @@ object NeedRules {
     fun isDay(text: String): Boolean = DAY.matches(text) && runCatching { LocalDate.parse(text) }.isSuccess
 
     /**
+     * [dates] without those whose conversation a read of [threads] shows is a task now (starred, or the task [taskKeys] names)
+     * or has your reply as its newest message: it's on your list, or you've answered them, so it's no news. One archived
+     * unanswered stays: a date in mail put away unread to its end is the one worth telling.
+     */
+    fun datesStanding(dates: List<MailDate>, threads: List<MailThread>, taskKeys: Set<String>): List<MailDate> {
+        if (dates.isEmpty()) return dates
+        val dealt = threads.filter { it.starred || it.newestMine }.mapTo(HashSet()) { it.key }
+        return dates.filterNot { it.key in taskKeys || it.key in dealt }.let { if (it.size == dates.size) dates else it }
+    }
+
+    /**
      * [dates] with those a reading [judged] of [threads] found (D-198): one a conversation, its newest reading's (none, where
      * that found none); kept from [today] on, the soonest [MAX_DATES].
      */
@@ -265,7 +280,7 @@ object NeedRules {
         val found = read.mapNotNull { one ->
             val thread = byKey.getValue(one.key)
             val what = one.dated.trim().replace(Regex("""\s+"""), " ").take(MAX_DATED)
-            if (what.isEmpty() || !isDay(one.on)) null else MailDate(one.key, thread.who.take(MAX_NAME), thread.subject.take(MAX_NAME), what, one.on, now)
+            if (what.isEmpty() || !isDay(one.on)) null else MailDate(one.key, thread.who.take(MAX_NAME), thread.subject.take(MAX_NAME), what, one.on, now, thread.address.orEmpty().take(MAX_NAME))
         }
         val keys = read.mapTo(HashSet()) { it.key }
         return (dates.filterNot { it.key in keys } + found).filter { isDay(it.on) && !LocalDate.parse(it.on).isBefore(today) }.sortedWith(compareBy<MailDate> { it.on }.thenBy { it.foundAt }).take(MAX_DATES)

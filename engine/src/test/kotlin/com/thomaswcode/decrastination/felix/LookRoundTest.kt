@@ -161,12 +161,13 @@ class LookRoundTest {
     @Test
     fun `it's shown the dates found in the mail from today on, but those of who he's to leave (D-198)`() = runBlocking {
         felix.reach.there = true
-        stores.settings.update { it.copy(felixLeaves = listOf("Mr Cole")) }
+        stores.settings.update { it.copy(felixLeaves = listOf("Mr Cole", "news@example.org")) }
         stores.needs.update {
             it.copy(
                 dates = listOf(
                     MailDate("gmail:0", "A club", "Last week", "It's gone", "2026-10-18", now), MailDate("gmail:1", "A museum", "This term's workshops", "Booking for the workshop closes at noon", "2026-10-19", now),
                     MailDate("gmail:2", "Mr Cole", "The trip", "The trip leaves at 8", "2026-10-21", now),
+                    MailDate("gmail:3", "The Club", "This month", "The quiz night is at 7", "2026-10-22", now, address = "news@example.org"),
                 ),
             )
         }
@@ -174,7 +175,8 @@ class LookRoundTest {
         felix.lookRound.run()
         val asked = felix.server.takeRequest().body.readUtf8()
         assertTrue("Booking for the workshop closes at noon, on Mon 19 Oct (an email from A museum" in asked, asked)
-        assertFalse("It's gone" in asked || "The trip leaves" in asked, asked)
+        // One left by name, one by their address, as an item's sender is.
+        assertFalse("It's gone" in asked || "The trip leaves" in asked || "quiz night" in asked, asked)
         assertTrue("A date found in their mail (listed below) that's close" in LookRoundPrompts.SYSTEM)
     }
 

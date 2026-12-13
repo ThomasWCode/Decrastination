@@ -245,7 +245,7 @@ class LookRound(
             val left = settings.value.felixLeaves
             val waiting = NeedRules.listed(needs().needs).filterNot { NeedRules.left(it, left) }.map(WeekNote::need)
             // The dates the mail's reading found (D-198), from today on, but of who he's to leave.
-            val dates = needs().dates.filter { NeedRules.isDay(it.on) && !LocalDate.parse(it.on).isBefore(day(now)) }.filterNot { LookRoundAnswers.names(it.who, left) }.map(LookRoundPrompts::date)
+            val dates = needs().dates.filter { NeedRules.isDay(it.on) && !LocalDate.parse(it.on).isBefore(day(now)) }.filterNot { NeedRules.left(it.who, it.address, left) }.map(LookRoundPrompts::date)
             val told = chat.value.messages.filter { it.from == Speaker.Felix && it.kind == MessageKind.Morning && it.text.isNotBlank() && it.at > now - LookRoundPrompts.TOLD_MS }
                 .takeLast(LookRoundPrompts.TOLD).map { it.text.replace('\n', ' ') }
             val shown = LookRoundPrompts.describe(tasks.value.tasks, calendarTime().events, waiting, told, look(LookUp.Mail(LookRoundPrompts.NEWEST_MAIL)), look(LookUp.Recent), now, zone, left, dates)

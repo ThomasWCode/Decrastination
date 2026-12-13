@@ -74,7 +74,7 @@ class NeedsTest {
         // One nobody's waiting on you for makes no item, but its date is kept; a day gone by isn't.
         assertEquals(listOf("gmail:2"), store.value.needs.map { it.key })
         assertEquals(listOf("gmail:2" to "2026-12-13", "gmail:1" to "2026-12-18"), store.value.dates.map { it.key to it.on })
-        assertEquals(MailDate("gmail:1", "A club organiser", "Saturday's session", "Applications close at 6pm", "2026-12-18", clock.time), store.value.dates.last())
+        assertEquals(MailDate("gmail:1", "A club organiser", "Saturday's session", "Applications close at 6pm", "2026-12-18", clock.time, "organiser@example.org"), store.value.dates.last())
         // Read again with a new message: its newest reading's date stands, or none; another's is left as it was.
         clock.time += 24 * 3_600_000L
         val again = listOf(thread("1", "m2"), thread("2", "m2"))
@@ -84,6 +84,13 @@ class NeedsTest {
         // A reading of messages since replaced is nothing's.
         needs.judged(again, listOf(Judged("gmail:2", "m1", false, dated = "Old", on = "2026-12-30")))
         assertEquals(1, store.value.dates.size)
+        // Starred, a task of its own, or answered by you: it's no news, and its date goes at the next read. One archived stays.
+        needs.judged(listOf(thread("5"), thread("6"), thread("7")), listOf("5", "6", "7").map { Judged("gmail:$it", "m1", false, dated = "It closes", on = "2026-12-2$it") })
+        assertEquals(listOf("gmail:1", "gmail:5", "gmail:6", "gmail:7"), store.value.dates.map { it.key })
+        needs.observed(Place.Gmail, listOf(thread("5").copy(starred = true), thread("6", mine = true)), taskKeys = setOf("gmail:7"))
+        assertEquals(listOf("gmail:1"), store.value.dates.map { it.key })
+        val standing = store.value.dates
+        assertTrue(NeedRules.datesStanding(standing, listOf(thread("1", inbox = false)), emptySet()) === standing)
         // Pure: the day itself is kept, the day after it's gone; thirty at most.
         val one = MailDate("gmail:9", "A", "B", "C", "2026-12-12", 0)
         assertEquals(listOf(one), NeedRules.dated(listOf(one), emptyList(), emptyList(), LocalDate.parse("2026-12-12"), 0))
