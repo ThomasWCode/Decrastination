@@ -265,7 +265,7 @@ object Backups {
             if (backup.weeksDeleted.any { it.rule.isBlank() || runCatching { LocalDate.parse(it.week) }.getOrNull()?.dayOfWeek != DayOfWeek.MONDAY }) add("a week of weekly work")
             val calibration = backup.calibration
             if (calibration.multipliers.values.any { !it.isFinite() || it !in Calibrator.MIN_MULTIPLIER..Calibrator.MAX_MULTIPLIER }) add("what the app learned about estimates")
-            if (!evidence(calibration, log.paces)) add("what the app learned's evidence")
+            if (!evidence(calibration)) add("what the app learned's evidence")
             // What's remembered as the app keeps it (AI-21): in its room, every fact with a topic, and
             // each within the bounds it's kept to, as all of it goes with every call.
             val memory = backup.memory
@@ -290,16 +290,13 @@ object Backups {
     }
 
     /**
-     * Whether [calibration]'s timed counts are ones the app could have kept: each for a kind it knows,
-     * at least one; and, kept since 1.8.0, a class's own multiplier only on its [Calibrator.MIN_CLASS_TIMED],
-     * or where you told Felix something of that class's pace ([paces], D-186), which gives it one of its own.
+     * Whether [calibration]'s timed counts and figures are ones the app could have kept: each for a kind it knows, a count at
+     * least one. A class's own figure needs no count since what you tell Felix of a class's pace gives it one (D-186), and the
+     * word it came from can be past the log's months while the figure still stands till it's learned again.
      */
-    private fun evidence(calibration: Calibration, paces: List<PaceWord>): Boolean {
+    private fun evidence(calibration: Calibration): Boolean {
         fun known(key: String) = '|' in key && Kind.entries.any { it.name == key.substringBefore('|') }
-        if (calibration.timed.any { (key, n) -> !known(key) || n < 1 }) return false
-        if (!calibration.counted) return true
-        val said = paces.mapTo(HashSet()) { Calibration.key(it.kind, it.className) }
-        return calibration.multipliers.keys.all { key -> key.substringAfter('|').isEmpty() || key in said || (calibration.timed[key] ?: 0) >= Calibrator.MIN_CLASS_TIMED }
+        return calibration.timed.all { (key, n) -> known(key) && n >= 1 } && calibration.multipliers.keys.all(::known)
     }
 
     private const val DAY_MIN = 24 * 60
@@ -325,7 +322,9 @@ object Backups {
             // estimate, a source's extras), nor a miss, which only a source's counts and a week's end can make (D-124).
             task.stepsPerDay == null && !task.derived && task.aiEffortMin == null &&
             // Its one extra of yours: where it's done, when that's at home (PL-15).
-            task.extra.keys.all { it == OwnTaskRules.EXTRA_WHERE } && task.extra[OwnTaskRules.EXTRA_WHERE].let { it == null || it == "home" } &&
+            task.extra.keys.all { it == OwnTaskRules.EXTRA_WHERE || it == OwnTaskRules.EXTRA_LENGTH } && task.extra[OwnTaskRules.EXTRA_WHERE].let { it == null || it == "home" } &&
+            // An event's length, an event's alone, as the form takes one (D-187).
+            task.extra[OwnTaskRules.EXTRA_LENGTH].let { it == null || (task.kind == Kind.Event && it.toIntOrNull() in OwnTaskRules.MINUTES) } &&
             (task.status != Status.Missed || task.weekly != null) && task.weekly?.let { runCatching { LocalDate.parse(it.week) }.isSuccess } != false &&
             task.subSteps.all { it.timedMin in minutes } &&
             task.enrichment == null &&
