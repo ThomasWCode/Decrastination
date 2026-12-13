@@ -112,9 +112,6 @@ object FelixWords {
     /** A job on your PC let go after waiting two days for it (D-190). */
     fun pcDropped(brief: String): String = "dropped the job for your pc, “${brief.trim().lineSequence().first().take(PC_BRIEF)}”: it wasn't on for two days. ask again if you still want it."
 
-    /** A job on your PC you said not to run after all. */
-    const val PC_NOT_RUN = "ok, dropped it."
-
     /** A job on your PC that didn't finish, [why]. */
     fun pcFailed(why: String): String = "the job on your pc didn't finish: ${why.trim().trimEnd('.')}."
 

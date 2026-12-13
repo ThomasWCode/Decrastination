@@ -60,9 +60,9 @@ class WorkQueue(
         return id
     }
 
-    /** What the jobs of [kind] still to finish are about: nothing of these is queued again. */
+    /** What the jobs of [kind] still to finish are about, held ones too: nothing of these is queued again. */
     fun pending(kind: String): Set<String> = db.transactionless { c ->
-        c.prepareStatement("SELECT keys FROM work WHERE kind = ? AND state IN ('$WAITING', '$TAKEN')").use { q ->
+        c.prepareStatement("SELECT keys FROM work WHERE kind = ? AND state IN ('$WAITING', '$TAKEN', '$HELD')").use { q ->
             q.setString(1, kind)
             q.executeQuery().use { r -> buildSet { while (r.next()) addAll(r.getString(1).split('\n').filter { it.isNotEmpty() }) } }
         }

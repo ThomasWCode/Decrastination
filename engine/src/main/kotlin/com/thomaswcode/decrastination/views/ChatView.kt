@@ -216,7 +216,7 @@ data class ChatFileView(val id: String, val name: String, val size: String, val 
  * and [allow] and [deny] to send while it [waiting]s.
  */
 @Serializable
-data class ChatAskView(val heading: String, val what: String, val keys: Boolean = false, val waiting: Boolean = false, val state: String? = null, val allow: Action? = null, val deny: Action? = null, val until: Long = 0)
+data class ChatAskView(val heading: String, val what: String, val keys: Boolean = false, val waiting: Boolean = false, val state: String? = null, val allow: Action? = null, val deny: Action? = null, val until: Long = 0, val yes: String = "Allow", val no: String = "Deny")
 
 /** A photo of yours in the chat (6.8.0): where it's fetched from ([url]), none once its file's gone; Felix's line of it, shown in its place then. */
 @Serializable
@@ -263,6 +263,8 @@ object ChatViews {
             allow = AnswerPcAsk(messageId, true).takeIf { live && waiting },
             deny = AnswerPcAsk(messageId, false).takeIf { live && waiting },
             until = ask.until,
+            yes = if (run) "Run it" else "Allow",
+            no = if (run) "Drop it" else "Deny",
         )
     }
 

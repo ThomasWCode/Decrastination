@@ -494,6 +494,9 @@ export interface ChatAskView {
   allow?: Action | null;
   deny?: Action | null;
   until: number;
+  /** Its buttons' words: Allow and Deny, or for a job asked before today, Run it and Drop it. */
+  yes: string;
+  no: string;
 }
 
 /** A file as Files names it (D-191), its size in bytes: what a message sends of one put there ahead of it. */

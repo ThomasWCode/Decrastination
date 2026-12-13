@@ -150,8 +150,8 @@ test("what a job on your PC asks is shown in full, with Allow and Deny while it 
     const his = view.rows.findLast((row: { yours: boolean }) => !row.yours);
     const row = (id: string, words: string, more: object) => ({ ...his, id, texts: [words], day: null, quote: null, about: null, waiting: false, mark: null, note: null, said: null, chips: [], unsent: [], folds: false, did: "", wrong: "", searched: null, sources: [], shown: [], cards: [], lines: [], photos: [], files: [], ask: null, steps: [], ...more });
     view.rows.push(
-      row("made-up-ask", "Your PC wants to look at something.", { ask: { heading: "Your PC: this would read your keys", what: "cat ~/made-up/keys/a-made-up-key-with-a-very-long-name-that-goes-on-and-on-past-the-edge-of-its-card.txt", keys: true, waiting: true, state: null, allow, deny, until } }),
-      row("made-up-asked", "Your PC wanted to delete something.", { ask: { heading: "Your PC wants to", what: "rm made-up-file.txt", keys: false, waiting: false, state: "Denied", allow: null, deny: null, until } }),
+      row("made-up-ask", "Your PC wants to look at something.", { ask: { heading: "Your PC: this would read your keys", what: "cat ~/made-up/keys/a-made-up-key-with-a-very-long-name-that-goes-on-and-on-past-the-edge-of-its-card.txt", keys: true, waiting: true, state: null, allow, deny, until, yes: "Allow", no: "Deny" } }),
+      row("made-up-asked", "Your PC wanted to delete something.", { ask: { heading: "Your PC wants to", what: "rm made-up-file.txt", keys: false, waiting: false, state: "Denied", allow: null, deny: null, until, yes: "Allow", no: "Deny" } }),
       row("made-up-done", "Made the made-up list.", { folds: true, did: "Steps: 2", steps: ["Bash: ls made-up-folder", "You denied: Bash: rm made-up-file.txt"], files: [{ id: "0a1b2c3d4e5f6a7b8c9e", name: "made-up list.txt", size: "1 KB", url: null }] }),
     );
     await route.fulfill({ response, json: view });

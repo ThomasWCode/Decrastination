@@ -56,6 +56,7 @@ import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.PcStep
 import com.thomaswcode.decrastination.files.BoxFiles
 import com.thomaswcode.decrastination.sync.protocol.AnswerPcAsk
@@ -197,16 +198,16 @@ internal fun PcAskCard(graph: AppGraph, message: ChatMessage, live: Boolean, now
             }
             if (view.keys) Text("This would read your keys.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (view.waiting && live) {
-                val run = view.heading.startsWith("Still")
+                val run = ask.kind == PcAsk.Kind.Run
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(enabled = !sending, onClick = {
                         sending = true
                         graph.scope.launch { runCatching { graph.act(AnswerPcAsk(message.id, true)) }; sending = false }
-                    }) { Text(if (run) "Run it" else "Allow") }
+                    }) { Text(view.yes) }
                     OutlinedButton(enabled = !sending, onClick = {
                         sending = true
                         graph.scope.launch { runCatching { graph.act(AnswerPcAsk(message.id, false)) }; sending = false }
-                    }) { Text(if (run) "Drop it" else "Deny") }
+                    }) { Text(view.no) }
                 }
                 Text("Unanswered by ${Format.time(view.until, graph.clock.zone())}, it's " + if (run) "dropped." else "denied.", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else {

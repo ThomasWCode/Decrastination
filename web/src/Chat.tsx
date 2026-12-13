@@ -96,12 +96,12 @@ function PcAsk({ ask }: { ask: ChatAskView }) {
         <div className="chat-buttons">
           {ask.allow ? (
             <button className="action" disabled={busy} onClick={() => ask.allow && answer(ask.allow)}>
-              Allow
+              {ask.yes}
             </button>
           ) : null}
           {ask.deny ? (
             <button className="action" disabled={busy} onClick={() => ask.deny && answer(ask.deny)}>
-              Deny
+              {ask.no}
             </button>
           ) : null}
         </div>

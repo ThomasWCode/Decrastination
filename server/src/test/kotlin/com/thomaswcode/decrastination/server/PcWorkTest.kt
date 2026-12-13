@@ -93,6 +93,8 @@ class PcWorkTest {
         assertEquals(PcAsk.Kind.Run, ask.kind)
         assertEquals("tidy the desktop", ask.what)
         assertNull(queue.takeForPc("pc", clock.now()), "held till you say")
+        job()
+        assertTrue(queue.list(PcWork.PC, WorkQueue.WAITING).isEmpty() && queue.list(PcWork.PC, WorkQueue.HELD).size == 1, "a held job isn't queued again")
         felix.settle(messages.single().id, PcAsk.State.Allowed)
         pc.gate()
         assertNotNull(queue.takeForPc("pc", clock.now()))
