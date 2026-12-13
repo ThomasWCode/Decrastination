@@ -337,9 +337,10 @@ private fun Route.signedInRoutes(web: Web) {
     // The PC's worker saying it's there, each minute, and taking a job if one waits and it's free (D-177): none while the server mirrors.
     post("/worker/poll") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker takes jobs"))
-        val job = graph.polled(worker.id, call.receive<WorkerPoll>().busy)
+        val busy = call.receive<WorkerPoll>().busy
+        val job = graph.polled(worker.id, busy)
         // A job cut off as Claude was switched off (D-189): its worker stops it.
-        call.respond(WorkerPolled(job, graph.stopFor(worker.id)))
+        call.respond(WorkerPolled(job, graph.stopFor(worker.id, busy)))
     }
 
     // The switches (D-189): read and changed by a phone or the website, the box asleep too, as they're how it's woken (Q211).

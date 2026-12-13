@@ -76,7 +76,11 @@ internal fun SwitchesSection(graph: AppGraph) {
                 if (v.running.isNotEmpty()) {
                     Text(SwitchesPage.RUNNING, style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(start = 16.dp, top = 8.dp))
                     SwitchesPage.running(v).forEach { Quiet(it) }
-                    if (v.finishing) Quiet(SwitchesPage.FINISHING)
+                    if (v.finishing) {
+                        Quiet(SwitchesPage.FINISHING)
+                        // Let finish, and still to be cut off (D-189).
+                        TextButton(onClick = { change(SwitchesChange(claude = false, running = SwitchesChange.CUT)) }, enabled = !busy, modifier = Modifier.padding(start = 8.dp)) { Text(SwitchesPage.CUT) }
+                    }
                 }
                 problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) }
             }

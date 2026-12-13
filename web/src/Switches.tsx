@@ -81,7 +81,14 @@ export function Switches({ woken }: { woken?: () => void }) {
               <li key={`${one.since}-${one.words}`}>{one.words}</li>
             ))}
           </ul>
-          {view.finishing ? <p className="note">{WORDS.finishing}</p> : null}
+          {view.finishing ? (
+            <>
+              <p className="note">{WORDS.finishing}</p>
+              <button className="quiet" disabled={busy} onClick={() => change({ claude: false, running: "cut" })}>
+                {WORDS.cut}
+              </button>
+            </>
+          ) : null}
         </>
       ) : null}
       {problem ? (
@@ -127,6 +134,19 @@ export function Switches({ woken }: { woken?: () => void }) {
 
 /** The site while the box is asleep (Q211): all it answers is the switches, so they're all there is, to wake it. */
 export function AsleepPage() {
+  // Woken from elsewhere (the phone), the site's itself again: its switches read again each half minute while it's shown.
+  useEffect(() => {
+    const clock = setInterval(() => {
+      if (document.hidden) return;
+      api.switches().then(
+        (now) => {
+          if (!now.asleep) window.location.reload();
+        },
+        () => undefined,
+      );
+    }, 30_000);
+    return () => clearInterval(clock);
+  }, []);
   return (
     <main className="asleep">
       <h1>The box is asleep</h1>

@@ -397,6 +397,22 @@ class ApiTest {
     }
 
     @Test
+    fun `what's let finish can still be cut off, all off asking again while it runs (D-189)`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        assertTrue(switch("""{"claude":false,"running":"finish"}""", cookie).finishing, "the PC's job is said as let finish, with its Cut")
+        val all = """{"claude":false,"asleep":true,"r2":false}"""
+        val asked = switch(all, cookie)
+        assertTrue(asked.ask)
+        assertFalse(asked.asleep, "nothing's changed till you say")
+        val cut = switch(all.dropLast(1) + ""","running":"cut"}""", cookie)
+        assertTrue(cut.asleep)
+        assertEquals(id, stopOf(poll(pc, busy = true)))
+        assertEquals(HttpStatusCode.NotFound, answered(pc, id))
+        assertTrue(switch("""{"r2":true}""", cookie).r2)
+    }
+
+    @Test
     fun `Claude switched off with the PC's job cut off gives it back, tells its worker to stop it once, and runs it again once Claude's on (D-189)`() = server {
         val (pc, id) = pcAtWork()
         val cookie = signIn()
@@ -406,8 +422,11 @@ class ApiTest {
         val told = poll(pc, busy = true)
         assertEquals(id, stopOf(told))
         assertNull(jobOf(told))
-        // Said once; and an answer it sends after isn't taken, as the job's the server's again.
+        // Said again while it's busy, as an answer can be lost; let go once it's free. An answer it sends after isn't taken, as the
+        // job's the server's again.
+        assertEquals(id, stopOf(poll(pc, busy = true)))
         assertNull(stopOf(poll(pc)))
+        assertNull(stopOf(poll(pc, busy = true)))
         assertEquals(HttpStatusCode.NotFound, answered(pc, id))
         // On again, it runs again.
         assertTrue(switch("""{"claude":true}""", cookie).claude)

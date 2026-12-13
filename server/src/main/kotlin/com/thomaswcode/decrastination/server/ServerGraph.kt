@@ -471,14 +471,19 @@ class ServerGraph(
     /** The job each PC's worker is to stop at its next poll, cut off as Claude was switched off (D-189). */
     private val stops = ConcurrentHashMap<String, String>()
 
-    /** The job [worker] is to stop now, if one was cut off (D-189): said once. */
-    fun stopFor(worker: String): String? = stops.remove(worker)
+    /**
+     * The job [worker] is to stop now, if one was cut off (D-189): said at each poll while it's [busy], as an answer can be lost on
+     * its way, and let go once it says it's free, its run stopped or ended.
+     */
+    fun stopFor(worker: String, busy: Boolean): String? = if (busy) stops[worker] else stops.remove(worker).let { null }
 
     /** The switches as they stand (D-189), with what's asking Claude now: the server's calls and tasks, and the PC's job. */
-    fun switchesView(ask: Boolean = false): SwitchesView = SwitchesView(
-        claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = switches.r2,
-        running = (gateway.running() + mail.runningOnPc()).sortedBy { it.since }, finishing = gateway.finishingNow(), ask = ask,
-    )
+    fun switchesView(ask: Boolean = false): SwitchesView {
+        val running = (gateway.running() + mail.runningOnPc()).sortedBy { it.since }
+        val on = stores.settings.value.aiEnabled && !switches.asleep
+        // What runs while Claude's off was let finish: the PC's job as much as the gateway's tasks.
+        return SwitchesView(claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = switches.r2, running = running, finishing = !on && running.isNotEmpty(), ask = ask)
+    }
 
     /** One change to the switches at a time. */
     private val switching = Mutex()
@@ -490,9 +495,11 @@ class ServerGraph(
      */
     suspend fun switch(change: SwitchesChange): SwitchesView = switching.withLock {
         val on = stores.settings.value.aiEnabled && !switches.asleep
-        val stopsClaude = on && (change.claude == false || change.asleep == true)
+        val running = switchesView().running.isNotEmpty()
+        // Claude stopped, or asked to while what was let finish still runs: so a let-finish can still be cut off.
+        val stopsClaude = (on || running) && (change.claude == false || change.asleep == true)
         if (stopsClaude) {
-            if (change.running == null && switchesView().running.isNotEmpty()) return@withLock switchesView(ask = true)
+            if (change.running == null && running) return@withLock switchesView(ask = true)
             val finish = change.running == SwitchesChange.FINISH
             gateway.stopping(finish)
             if (!finish) mail.cutPc().forEach { (worker, job) -> stops[worker] = job }
@@ -500,6 +507,8 @@ class ServerGraph(
         change.claude?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
         change.asleep?.takeIf { it != switches.asleep }?.let(switches::sleep)
         change.r2?.takeIf { it != switches.r2 }?.let(switches::r2)
+        // On again, nothing's let finish: what runs runs as any task does.
+        if (stores.settings.value.aiEnabled && !switches.asleep) gateway.stopping(finish = false)
         Log.i(Log.TAG, "Switches: Claude ${stores.settings.value.aiEnabled}, asleep ${switches.asleep}, R2 ${switches.r2}" + if (stopsClaude) ", what ran ${change.running}" else "")
         switchesView()
     }
