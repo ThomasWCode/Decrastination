@@ -17,7 +17,7 @@ timeout 300 docker compose pull --quiet
 # starts it again.
 if [ -f data/r2-off ]; then
   timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120 server web
-  docker compose stop litestream >/dev/null 2>&1
+  timeout 60 docker compose stop litestream >/dev/null 2>&1 || true
 else
   timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120
 fi
