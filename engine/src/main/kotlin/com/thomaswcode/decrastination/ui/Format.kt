@@ -17,6 +17,12 @@ object Format {
     private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
     private val WEEKDAY_ALONE = DateTimeFormatter.ofPattern("EEE", Locale.UK)
 
+    /** A file's size (D-191): whole kilobytes, or megabytes to one place past a thousand of them, as an attachment's is said. */
+    fun bytes(size: Long): String {
+        val kb = maxOf(1L, (size + 512) / 1024)
+        return if (kb < 1024) "$kb KB" else "%.1f MB".format(Locale.UK, size / (1024.0 * 1024.0))
+    }
+
     /** A slot's time on its day (PL-12): "17:00–17:30". */
     fun span(start: Long, end: Long, zone: ZoneId): String =
         Instant.ofEpochMilli(start).atZone(zone).format(TIME) + "–" + Instant.ofEpochMilli(end).atZone(zone).format(TIME)

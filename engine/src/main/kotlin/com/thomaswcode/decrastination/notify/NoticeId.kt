@@ -58,6 +58,9 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     /** A day's spend on Claude that looks wrong (D-188): its tap opens Settings' Claude. */
     Spend(5110, 5110..5110),
 
+    /** What a job on your PC asks of you (D-190): its tap opens the chat; its Allow and its Deny. */
+    PcAsk(5120, 5120..5122),
+
     /** His conversation, one notification holding his unread messages: its tap, and its reply with his replies as choices. */
     Felix(6000, 6001..6099),
     ;

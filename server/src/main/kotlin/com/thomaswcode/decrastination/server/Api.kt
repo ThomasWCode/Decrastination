@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.block.Photos
+import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.messages.HeardBatch
 import com.thomaswcode.decrastination.messages.MessageBatch
@@ -29,6 +30,7 @@ import io.ktor.server.application.Application
 import io.ktor.server.application.ApplicationCall
 import io.ktor.server.application.createRouteScopedPlugin
 import io.ktor.server.application.install
+import io.ktor.server.http.content.LocalFileContent
 import io.ktor.server.plugins.contentnegotiation.ContentNegotiation
 import io.ktor.server.plugins.forwardedheaders.XForwardedHeaders
 import io.ktor.server.plugins.origin
@@ -41,6 +43,7 @@ import io.ktor.server.request.header
 import io.ktor.server.request.httpMethod
 import io.ktor.server.request.path
 import io.ktor.server.request.receive
+import io.ktor.server.request.receiveChannel
 import io.ktor.server.response.header
 import io.ktor.server.response.respond
 import io.ktor.server.response.respondBytes
@@ -61,6 +64,10 @@ import io.ktor.server.sse.sse
 import io.ktor.sse.ServerSentEvent
 import io.ktor.util.AttributeKey
 import io.ktor.util.cio.ChannelWriteException
+import io.ktor.utils.io.jvm.javaio.toInputStream
+import java.net.URLEncoder
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.flow.onSubscription
@@ -203,6 +210,45 @@ private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
             else -> call.respond(HttpStatusCode.Unauthorized, Problem("Sign in first"))
         }
     }
+}
+
+/**
+ * A file put in Files (D-191) from this request's body, named by `name` and of the type it says, from [from]: its length said first and
+ * held to, [FileStore.MAX_FILE] at most. The file as a message names it, or null where it was refused, the answer made.
+ */
+private suspend fun ApplicationCall.putFile(graph: ServerGraph, from: String): ChatFile? {
+    val length = request.contentLength()
+    if (length == null || length > FileStore.MAX_FILE) {
+        respond(HttpStatusCode.PayloadTooLarge, Problem("A file is ${FileStore.MAX_FILE_WORDS} at most"))
+        return null
+    }
+    val name = request.queryParameters["name"].orEmpty()
+    val type = request.header(HttpHeaders.ContentType)?.substringBefore(';')?.trim()
+    return try {
+        withContext(Dispatchers.IO) { receiveChannel().toInputStream().use { graph.files.put(name, type, from, length, it) } }.file
+    } catch (refused: FileStore.Refused) {
+        respond(HttpStatusCode.BadRequest, Problem(refused.message.orEmpty()))
+        null
+    }
+}
+
+/**
+ * File [id] sent whole as a download, under its own name, never kept by a cache on the way. *Delete after downloading* (D-191) is the
+ * client's `DELETE` once its copy is whole, as only it knows that.
+ */
+private suspend fun ApplicationCall.sendFile(graph: ServerGraph, id: String) {
+    val kept = graph.files.kept(id)
+    val file = graph.files.file(id)
+    if (kept == null || file == null) return respond(HttpStatusCode.NotFound, Problem("That file's gone"))
+    response.header(HttpHeaders.CacheControl, "no-store")
+    response.header(HttpHeaders.ContentDisposition, attachment(kept.name))
+    respond(LocalFileContent(file, runCatching { ContentType.parse(kept.type) }.getOrDefault(ContentType.Application.OctetStream)))
+}
+
+/** A download's Content-Disposition for [name]: plain where it's plain, and in full by RFC 6266's `filename*`. */
+private fun attachment(name: String): String {
+    val plain = name.map { if (it.code in 0x20..0x7e && it != '"' && it != '\\') it else '_' }.joinToString("")
+    return "attachment; filename=\"$plain\"; filename*=UTF-8''" + URLEncoder.encode(name, Charsets.UTF_8).replace("+", "%20")
 }
 
 /** The session a request came with. */
@@ -351,8 +397,30 @@ private fun Route.signedInRoutes(web: Web) {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker answers jobs"))
         val length = call.request.contentLength()
         if (length == null || length > MAX_ANSWER_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That answer's too big"))
-        if (!graph.mail.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
+        if (!graph.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
         call.respond(HttpStatusCode.NoContent)
+    }
+    // What a job on your PC asks of you (D-190): put to you on the phone and the website, its id what the worker waits on; and how it stands.
+    post("/worker/asks") {
+        val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker asks for its jobs"))
+        val id = graph.pc.ask(worker.id, call.receive<WorkerAsk>()) ?: return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        call.respond(WorkerAsked(id, "waiting"))
+    }
+    post("/worker/asks/{id}") {
+        val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker asks for its jobs"))
+        val id = call.parameters["id"].orEmpty()
+        call.respond(WorkerAsked(id, graph.pc.asked(worker.id, id)))
+    }
+    // A file from the PC to you, and one from Files to the PC (D-191), while it runs a job on your PC.
+    post("/worker/files") {
+        val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker sends its files here"))
+        if (graph.queue.taken(call.request.queryParameters["job"].orEmpty(), worker.id)?.kind != PcWork.PC) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        call.respond(call.putFile(graph, FileStore.FROM_PC) ?: return@post)
+    }
+    get("/worker/files/{id}") {
+        val worker = call.client as? Client.Worker ?: return@get call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker fetches its files here"))
+        if (graph.queue.taken(call.request.queryParameters["job"].orEmpty(), worker.id)?.kind != PcWork.PC) return@get call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        call.sendFile(graph, call.parameters["id"].orEmpty())
     }
 
     get("/state") {
@@ -540,6 +608,24 @@ private fun Route.signedInRoutes(web: Web) {
         // The same name is always the same photo, so the browser keeps it; for this account alone.
         call.response.header(HttpHeaders.CacheControl, "private, max-age=$PHOTO_CACHE_S")
         call.respondBytes(jpeg, ContentType.Image.JPEG)
+    }
+    // Files (D-191): what's kept, a file put there by you, downloaded (and let go then, where asked) and deleted. Never a worker's: its own are above.
+    get("/files") {
+        if (call.client is Client.Worker) return@get call.respond(HttpStatusCode.Forbidden, Problem("Files are yours"))
+        call.respond(graph.filesView())
+    }
+    post("/files") {
+        if (call.client is Client.Worker) return@post call.respond(HttpStatusCode.Forbidden, Problem("Files are yours"))
+        call.respond(call.putFile(graph, FileStore.FROM_YOU) ?: return@post)
+    }
+    get("/files/{id}") {
+        if (call.client is Client.Worker) return@get call.respond(HttpStatusCode.Forbidden, Problem("Files are yours"))
+        call.sendFile(graph, call.parameters["id"].orEmpty())
+    }
+    delete("/files/{id}") {
+        if (call.client is Client.Worker) return@delete call.respond(HttpStatusCode.Forbidden, Problem("Files are yours"))
+        if (!graph.files.delete(call.parameters["id"].orEmpty())) return@delete call.respond(HttpStatusCode.NotFound, Problem("That file's gone"))
+        call.respond(HttpStatusCode.NoContent)
     }
     get("/views/settings") { call.respond(graph.settings()) }
     get("/views/task/{id}") {

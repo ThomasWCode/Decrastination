@@ -194,7 +194,8 @@ class Outbox(
         fun notice(state: ChatState, name: String, quiet: Boolean, alertFor: String? = null): Notice? {
             val after = state.messages.filter { it.at > state.readAt }
             val morning = state.messages.lastOrNull { it.kind == MessageKind.Morning }?.at ?: Long.MIN_VALUE
-            val his = after.filter { unread(it, state.readAt) && it.answeredAt == null && !(it.at > morning && NotifyRules.waitsForMorning(it.kind, quiet)) }
+            // What a job on your PC asks of you has a notification of its own, with its Allow and Deny (D-190).
+            val his = after.filter { unread(it, state.readAt) && it.answeredAt == null && it.kind != MessageKind.Ask && !(it.at > morning && NotifyRules.waitsForMorning(it.kind, quiet)) }
             if (his.isEmpty()) return null
             val shown = his.mapTo(HashSet()) { it.id }
             // In the chat's order, which is the order they were said in.

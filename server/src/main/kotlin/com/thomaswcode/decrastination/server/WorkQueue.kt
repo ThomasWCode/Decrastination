@@ -23,8 +23,8 @@ data class WorkPayload(
     val about: Map<String, String> = emptyMap(),
 )
 
-/** A job waiting, or taken. */
-class Work(val id: String, val kind: String, val payload: WorkPayload, val needsPc: Boolean, val createdAt: Long, val attempts: Int)
+/** A job waiting, or taken; or held, for your yes (D-190). */
+class Work(val id: String, val kind: String, val payload: WorkPayload, val needsPc: Boolean, val createdAt: Long, val attempts: Int, val state: String = WorkQueue.WAITING)
 
 /** A job as the PC's worker is given it: what to run, never what it's about. */
 @Serializable
@@ -36,7 +36,11 @@ data class WorkJob(val id: String, val kind: String, val system: String, val sec
  * school's mail). A table of the server's own, not a store: neither the phone nor a backup has any use for it. One job is taken
  * at a time by each; one the PC took and didn't finish in its time goes back to waiting; one that fails twice is given up.
  */
-class WorkQueue(private val db: Database) {
+class WorkQueue(
+    private val db: Database,
+    /** The kinds that are never tried again, nor given back late by [overdue]: a job on your PC, which may have done some of it (D-190). */
+    private val once: Set<String> = emptySet(),
+) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /** A job of [kind] added, about [keys] (the conversations it reads, so none is queued twice): its id. */
@@ -56,11 +60,32 @@ class WorkQueue(private val db: Database) {
         return id
     }
 
-    /** What the jobs of [kind] still to finish are about: nothing of these is queued again. */
+    /** What the jobs of [kind] still to finish are about, held ones too: nothing of these is queued again. */
     fun pending(kind: String): Set<String> = db.transactionless { c ->
-        c.prepareStatement("SELECT keys FROM work WHERE kind = ? AND state IN ('$WAITING', '$TAKEN')").use { q ->
+        c.prepareStatement("SELECT keys FROM work WHERE kind = ? AND state IN ('$WAITING', '$TAKEN', '$HELD')").use { q ->
             q.setString(1, kind)
             q.executeQuery().use { r -> buildSet { while (r.next()) addAll(r.getString(1).split('\n').filter { it.isNotEmpty() }) } }
+        }
+    }
+
+    /** The jobs of [kind] in [state], the oldest first. */
+    fun list(kind: String, state: String): List<Work> = db.transactionless { c ->
+        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE kind = ? AND state = ? ORDER BY created_at, id").use { q ->
+            q.setString(1, kind)
+            q.setString(2, state)
+            q.executeQuery().use { r -> buildList { while (r.next()) add(Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), state)) } }
+        }
+    }
+
+    /** Job [id] from [from] to [to], where it's still [from]: held for your yes, or given out once it's said (D-190). */
+    fun move(id: String, from: String, to: String) {
+        db.transaction { c ->
+            c.prepareStatement("UPDATE work SET state = ? WHERE id = ? AND state = ?").use {
+                it.setString(1, to)
+                it.setString(2, id)
+                it.setString(3, from)
+                it.executeUpdate()
+            }
         }
     }
 
@@ -103,11 +128,11 @@ class WorkQueue(private val db: Database) {
      * up: what it was for is then said to have failed.
      */
     fun failed(id: String, why: String, now: Long): Boolean = db.transaction { c ->
-        val attempts = c.prepareStatement("SELECT attempts FROM work WHERE id = ?").use { q ->
+        val (attempts, kind) = c.prepareStatement("SELECT attempts, kind FROM work WHERE id = ?").use { q ->
             q.setString(1, id)
-            q.executeQuery().use { r -> if (r.next()) r.getInt(1) else return@transaction true }
+            q.executeQuery().use { r -> if (r.next()) r.getInt(1) to r.getString(2) else return@transaction true }
         }
-        if (attempts + 1 >= MAX_ATTEMPTS) {
+        if (attempts + 1 >= MAX_ATTEMPTS || kind in once) {
             finish(id, FAILED, why, now)
             true
         } else {
@@ -133,8 +158,14 @@ class WorkQueue(private val db: Database) {
      * The jobs the PC took and hasn't answered within their minutes and a few more (its lid closed, its run stopped), each
      * failed once ([failed]): those given up, for what they were for to be told.
      */
-    fun overdue(now: Long): List<Work> {
-        val late = db.transactionless { c ->
+    fun overdue(now: Long): List<Work> = pastTime(now).filter { it.kind !in once }.filter { failed(it.id, "The PC didn't answer in time", now) }
+
+    /** The jobs of [kind] the PC took and hasn't answered within their minutes and a few more: for whoever runs them to settle, as [once] kinds aren't by [overdue]. */
+    fun late(kind: String, now: Long): List<Work> = pastTime(now).filter { it.kind == kind }
+
+    /** The jobs a PC's worker took and hasn't answered within their minutes and a few more. */
+    private fun pastTime(now: Long): List<Work> {
+        return db.transactionless { c ->
             c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER'").use { q ->
                 q.executeQuery().use { r ->
                     buildList {
@@ -146,7 +177,6 @@ class WorkQueue(private val db: Database) {
                 }
             }
         }
-        return late.filter { failed(it.id, "The PC didn't answer in time", now) }
     }
 
     /** What a restart left taken by the server, back to waiting: nothing here is running it any more. */
@@ -212,6 +242,9 @@ class WorkQueue(private val db: Database) {
         const val TAKEN = "taken"
         const val DONE = "done"
         const val FAILED = "failed"
+
+        /** A job on your PC asked for before today, held till you say it still runs (D-190). */
+        const val HELD = "held"
 
         /** A job that fails is tried once more, by whoever takes it next. */
         const val MAX_ATTEMPTS = 2

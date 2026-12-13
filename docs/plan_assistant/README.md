@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5 are built (7.0.0 to 7.4.0, 11 to 13 Dec 2026): what they built is D-170 to D-188, with the questions building them asked (Q187 to Q209); the switches that turn it all off (7.5.0) and stage 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5b are built (7.0.0 to 7.6.0, 11 to 13 Dec 2026): what they built is D-170 to D-191, with the questions building them asked (Q187 to Q219); stage 6 is still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -196,7 +196,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 4 | WhatsApp's three readers and the messages' own storage (built, 7.3.0: [below](#what-stage-4-built)) | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him (built, 7.4.0: [below](#what-stage-5-built)) | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
 | 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked (built, 7.5.0: [below](#what-stage-5a-built)) | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
-| 5b | Felix on your PC, and files through the box (A-14, A-15; Q212 to Q214, 7.6.0): a job run as you with Bash, each risky step asked on the phone; Files on the phone and the website, both ways | installed before the merge; checked: a file pulled from the PC to the phone, one sent to a folder on the PC, an attachment downloaded, a command denied and then allowed, a run cut off |
+| 5b | Felix on your PC, and files through the box (A-14, A-15; Q212 to Q214, 7.6.0): a job run as you with Bash, each risky step asked on the phone; Files on the phone and the website, both ways (built, 7.6.0: [below](#what-stage-5b-built)) | installed before the merge; checked: a file pulled from the PC to the phone, one sent to a folder on the PC, an attachment downloaded, a command denied and then allowed, a run cut off |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
 
 ## What stage 0 found
@@ -313,6 +313,19 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 
 7.5.0, 13 Dec 2026 (D-189): Settings' *Switches* on the phone and the website, as [server.md](../spec/server.md) §The switches has them. Decided in building, each yours to change: Claude off gives the PC's worker no jobs too, as they're Claude's; a reading's second look isn't one task with its first, so let finish ends with the call out; asleep, the heartbeat still goes, as it costs nothing and a box gone quiet would read as down; R2's switch acts within the update script's three minutes, as only the host can stop Litestream.
 
+## What stage 5b built
+
+7.6.0, 13 Dec 2026 (D-190, D-191): how each works is in [spec/server.md](../spec/server.md) §The queue and §Files, [spec/felix.md](../spec/felix.md) and [worker/README.md](../../worker/README.md). Built otherwise than planned above:
+
+- **Auto mode, not each step asked** (Q218): Claude Code's auto mode judges each step itself, so writes anywhere and web fetches go ahead. Only a delete and a command that reads your keys are asked, by a hook of the worker's before each step; the worker's own folder is denied there. There's no list of folders in Settings.
+- **A job asked before today waits for your word** (Q217), and one two days old is dropped. The plan had it run whenever the PC came on.
+- **The PC's Claude writes what it did in Felix's voice**, so a job needs no call to the API beyond the chat's own.
+- **An ask is a notification of its own** (Q215), with Allow and Deny, besides the chat's card.
+- **Felix reads text, PDFs, Word, Excel and pictures** (Q216): a PDF or a picture goes to Claude as it is, the rest is read into words on the server.
+- **A job is never run twice.** One that fails, runs late or is cut off by the switches is over and said, where the mail's jobs are given back. It may have done part of what it was asked.
+
+Tried on 13 Dec 2026 on this PC, through `worker/pc.py` and a stand-in server: a job asked to make a folder, write a file, change one, delete one, fetch one from Files and send one back. Its delete was asked and allowed, and both files it overwrote were copied aside first. A command that also read a variable named for a key was asked and denied, and the job said what it hadn't done.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
@@ -368,6 +381,11 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 - **Q213, how it's fenced with Bash**: "As you, risky steps OK'd (Recommended)": it runs as you; reading and writing in the folders you list go ahead; each other Bash command, and any write or delete elsewhere, comes to the phone to allow or deny, unanswered being no. (not: a Windows user of its own, which couldn't save just anywhere; one approval for the whole job.)
 - **Q214, how long files are kept**: "7 days. However, I'm given the option to manually delete. Also, when I download them, I'm given the option to delete after the download." Asked with it whether a file of yours can go to the PC: yes, the same way back, from the chat's attach (any file, not photos alone) or the website's Files page.
 - **Q211, how far the box goes off**: "Asleep (Recommended)". It stops all its work, calls and syncs, and refuses everything but the switches, so it's woken from the phone or the website (D-189).
+- **Q215, how a step is asked** (stage 5b): *Notification + chat*: a notification of its own with Allow and Deny, and the same card in the chat and on the website (D-190).
+- **Q216, what Felix reads of a file** (stage 5b): "text, pdf, word, pictures, excel" (D-191).
+- **Q217, a job asked while the PC's off** (stage 5b): "if before midnight, runs automatically when it comes online. if within 48 hours, asks whether I still want it run. after 48 hours, drops it and alerts me." (D-190).
+- **Q218, how much is asked** (stage 5b, amending Q213): "can the claude on my PC just run in auto mode so claude itself blocks any actually dangerous commands and rarely needs to ask me. outside writes and web fetches are almost always fine." Then *Auto + a short ask list*: auto mode decides, and a delete or a read of your keys is asked whatever it decides (D-190).
+- **Q219, how soon a cut job stops** (stage 5b, from its phone check, amending D-189's "next minute's poll"): *10 s while busy*: the worker asks every ten seconds while a job runs, so a job on your PC cut off stops within that rather than up to a minute after Felix says it's stopped.
 
 ## Still open
 

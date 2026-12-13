@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import android.widget.Toast
 import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -593,6 +594,10 @@ class AskActivity : ComponentActivity() {
                     val drafted by chatDraft.collectAsStateWithLifecycle()
                     var deleting by rememberSaveable { mutableStateOf(true) }
                     val pickPhoto = rememberChatPhoto(graph, this@AskActivity, settings.felixName) { if (chatDraft.value.size == 1) deleting = true }
+                    // The files waiting to go with it (D-191), each sent to Files as it's picked.
+                    val filed by chatFiles.collectAsStateWithLifecycle()
+                    val filing by chatFilesSending.collectAsStateWithLifecycle()
+                    val pickFile = rememberChatFile(graph) { said -> Toast.makeText(this@AskActivity, said, Toast.LENGTH_LONG).show() }
                     InputBar(
                         name = settings.felixName,
                         draft = draft,
@@ -606,6 +611,10 @@ class AskActivity : ComponentActivity() {
                         photos = drafted.isNotEmpty(),
                         onPhoto = pickPhoto.takeIf { drafted.size < ChatPhoto.MAX },
                         pictures = { DraftPhotos(this@AskActivity, drafted, deleting) { deleting = it } },
+                        files = filed.isNotEmpty() || filing.isNotEmpty(),
+                        sendable = filing.isEmpty(),
+                        onFile = pickFile.takeIf { filed.size + filing.size < MAX_CHAT_FILES },
+                        attached = { DraftFiles(filed, filing.size) },
                     ) {
                         // Kept whatever the screen does meanwhile (Back at once): sent from the app's scope, the
                         // box cleared at once and filled again only if it couldn't be.
@@ -614,10 +623,12 @@ class AskActivity : ComponentActivity() {
                         val replying = screen.replyingTo
                         // Its photos (6.8.0), each let go once it's answered, or kept a fortnight, as the box was ticked.
                         val pictures = drafted.map { ChatPhoto(it, kept = !deleting) }
+                        val attached = filed
                         val app = applicationContext
                         setDraft(graph, "")
                         about.value = About()
                         chatDraft.value = emptyList()
+                        chatFiles.value = emptyList()
                         screen.sent()
                         seenBySending()
                         graph.scope.launch {
@@ -629,7 +640,7 @@ class AskActivity : ComponentActivity() {
                             val id = UUID.randomUUID().toString()
                             // Its photos where the message that names them finds them, and the server's copy is sent from, first.
                             val kept = withContext(Dispatchers.IO) { pictures.all { keepDrafted(graph, app, it.hash) } }
-                            val sent = kept && runCatching { graph.act(SendMessage(text, subject, id, (replying ?: quiet?.takeIf { subject == About() })?.id, replying != null, pictures)) }
+                            val sent = kept && runCatching { graph.act(SendMessage(text, subject, id, (replying ?: quiet?.takeIf { subject == About() })?.id, replying != null, pictures, attached)) }
                                 .getOrElse { error ->
                                     if (graph.chat.value.messages.any { it.id == id }) {
                                         Log.w(AppGraph.TAG, "Your message was kept, a write after it failed: its answer asked for", error)
@@ -644,6 +655,8 @@ class AskActivity : ComponentActivity() {
                             if (!sent) graph.conversation.unsent.update { waiting -> waiting?.copy(text = text + "\n\n" + waiting.text) ?: Unsent(text, subject, replying) }
                             // Its photos back in the box with it; gone with it, their waiting copies let go.
                             if (!sent) chatDraft.update { (pictures.map { it.hash } + it).distinct().take(ChatPhoto.MAX) } else withContext(Dispatchers.IO) { pictures.forEach { File(draftDir(app), "${it.hash}.jpg").delete() } }
+                            // Its files back in the box with it.
+                            if (!sent) chatFiles.update { (attached + it).distinctBy { f -> f.id }.take(MAX_CHAT_FILES) }
                         }
                     }
                 } else {
@@ -1126,6 +1139,8 @@ private fun Yours(graph: AppGraph, message: ChatMessage, quote: ChatMessage?, na
             quote?.let { Quote(it, name) { onQuote(it.id) } }
             if (message.about != About()) Text(aboutLine(message.about, now, zone), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
             MessagePhotos(graph, message, now)
+            // Its files (D-191), each to download from Files.
+            MessageFiles(graph, message)
             if (message.text.isNotBlank()) Text(message.text, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onPrimaryContainer)
         }
         Time(message, zone)
@@ -1234,6 +1249,9 @@ private fun Claudes(graph: AppGraph, screen: ChatScreenState, message: ChatMessa
         }
         // A photo check's line and what was left out, in the chat under his words, not folded (6.10.1).
         Outside(message)
+        // What a job on your PC asks of you, with Allow and Deny, and the files it sent (D-190, D-191): the point of the message, never folded.
+        PcAskCard(graph, message, live, now)
+        MessageFiles(graph, message)
         // A message in the app's words carries its own button: the week's review to open, its summary to send.
         // A task he shows you (AI-14), the point of the message: never folded.
         message.proposals.filter { it.open != null }.forEach { ProposalCard(graph, message.id, it, tasks, now, zone, onEdit, live) }
@@ -1241,6 +1259,8 @@ private fun Claudes(graph: AppGraph, screen: ChatScreenState, message: ChatMessa
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // What he searched the web for, and the pages it found, each to open.
                 Searched(message)
+                // What a job on your PC did, a step a line (D-190).
+                PcSteps(message)
                 message.proposals.filter { it.open == null }.forEach { ProposalCard(graph, message.id, it, tasks, now, zone, onEdit, live) }
                 // What it remembered or forgot (AI-21), in small type under its words, each with its Undo.
                 Remembered(graph, message, live)
@@ -1584,6 +1604,10 @@ private fun InputBar(
     photos: Boolean = false,
     onPhoto: (() -> Unit)? = null,
     pictures: @Composable () -> Unit = {},
+    files: Boolean = false,
+    sendable: Boolean = true,
+    onFile: (() -> Unit)? = null,
+    attached: @Composable () -> Unit = {},
     onSend: () -> Unit,
 ) {
     // Your words by voice (UI-07): put in the box after what's there, not sent, so they're read first.
@@ -1620,8 +1644,9 @@ private fun InputBar(
                     trailingIcon = { Icon(painterResource(R.drawable.ic_close), contentDescription = "Not about it", modifier = Modifier.size(16.dp)) },
                 )
             }
-            // The photos waiting to go with it (6.8.0).
+            // The photos waiting to go with it (6.8.0), and the files (D-191).
             if (photos) pictures()
+            if (files) attached()
             Row(verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
                     draft,
@@ -1635,13 +1660,17 @@ private fun InputBar(
                 IconButton(enabled = onPhoto != null, onClick = { onPhoto?.invoke() }) {
                     Icon(painterResource(R.drawable.ic_camera), contentDescription = "Add a photo")
                 }
+                // A file with it (D-191), eight at most.
+                IconButton(enabled = onFile != null, onClick = { onFile?.invoke() }) {
+                    Icon(painterResource(R.drawable.ic_attach), contentDescription = "Add a file")
+                }
                 if (canSpeak) {
                     IconButton(onClick = { listen.launch(speech) }) {
                         Icon(painterResource(R.drawable.ic_mic), contentDescription = "Say it")
                     }
                 }
-                // A photo alone is a message: it counts as words.
-                IconButton(enabled = draft.isNotBlank() || photos, onClick = onSend) {
+                // A photo alone is a message, and a file: each counts as words. Not while a file's still being sent to Files.
+                IconButton(enabled = sendable && (draft.isNotBlank() || photos || files), onClick = onSend) {
                     Icon(painterResource(R.drawable.ic_send), contentDescription = "Send")
                 }
             }

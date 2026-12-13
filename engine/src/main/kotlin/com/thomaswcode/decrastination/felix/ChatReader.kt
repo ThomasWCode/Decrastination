@@ -3,7 +3,9 @@ package com.thomaswcode.decrastination.felix
 import com.anthropic.client.AnthropicClient
 import com.anthropic.core.JsonValue
 import com.anthropic.models.messages.Base64ImageSource
+import com.anthropic.models.messages.Base64PdfSource
 import com.anthropic.models.messages.ContentBlockParam
+import com.anthropic.models.messages.DocumentBlockParam
 import com.anthropic.models.messages.ImageBlockParam
 import com.anthropic.models.messages.JsonOutputFormat
 import com.anthropic.models.messages.MessageCreateParams
@@ -51,9 +53,9 @@ class ChatReader(
      * the calendar further out, each a block of its own), why a search it asked for wasn't made [notLooked], the [last]
      * round said to be so; its reminders and notes
      * checked against [felix]'s. The photos that can be sent ([live], 6.8.0) go as pictures before the newest turn's words, read by
-     * [photo], with those he asked to see again ([seen]).
+     * [photo], with those he asked to see again ([seen]); and the files he read that are PDFs or pictures ([attached], D-191), after them.
      */
-    suspend fun answer(messages: List<ChatMessage>, tasks: List<TaskItem>, events: List<CalendarEvent>, context: ChatPrompts.Context, now: Long, found: Found? = null, read: List<TaskItem> = emptyList(), quoted: List<ChatMessage> = emptyList(), felix: FelixStore = FelixStore(), brought: List<String> = emptyList(), last: Boolean = false, notLooked: String? = null, live: Set<String> = emptySet(), seen: List<String> = emptyList(), photo: (String) -> ByteArray? = { null }): Result {
+    suspend fun answer(messages: List<ChatMessage>, tasks: List<TaskItem>, events: List<CalendarEvent>, context: ChatPrompts.Context, now: Long, found: Found? = null, read: List<TaskItem> = emptyList(), quoted: List<ChatMessage> = emptyList(), felix: FelixStore = FelixStore(), brought: List<String> = emptyList(), last: Boolean = false, notLooked: String? = null, live: Set<String> = emptySet(), seen: List<String> = emptyList(), photo: (String) -> ByteArray? = { null }, attached: List<Attached> = emptyList()): Result {
         val schema = JsonOutputFormat.Schema.builder().apply { ChatPrompts.SCHEMA.forEach { (k, v) -> putAdditionalProperty(k, JsonValue.from(v)) } }.build()
         val builder = MessageCreateParams.builder()
             .model(model)
@@ -66,8 +68,9 @@ class ChatReader(
         sent.turns.forEachIndexed { i, (from, text) ->
             when {
                 from != Speaker.You -> builder.addAssistantMessage(text)
-                // The newest turn's photos (6.8.0), each named before its picture, then its words.
-                i == sent.turns.lastIndex && sent.pictures.isNotEmpty() -> builder.addUserMessageOfBlockParams(pictures(sent.pictures, photo) + ContentBlockParam.ofText(TextBlockParam.builder().text(text).build()))
+                // The newest turn's photos (6.8.0), each named before its picture, and the files he read (D-191), then its words.
+                i == sent.turns.lastIndex && (sent.pictures.isNotEmpty() || attached.isNotEmpty()) ->
+                    builder.addUserMessageOfBlockParams(pictures(sent.pictures, photo) + files(attached) + ContentBlockParam.ofText(TextBlockParam.builder().text(text).build()))
                 else -> builder.addUserMessage(text)
             }
         }
@@ -82,6 +85,16 @@ class ChatReader(
         val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
         val about = messages.lastOrNull { it.from == Speaker.You }?.about ?: About()
         return Result(ChatAnswers.parse(text, tasks, events, about, now, zone, settings, felix, context), cost, usage = usage, sent = sent.ids, pictures = sent.pictures)
+    }
+
+    /** [attached], files he read (D-191), each named before it: a PDF as a document, a picture as an image. */
+    private fun files(attached: List<Attached>): List<ContentBlockParam> = attached.flatMap { file ->
+        val data = Base64.getEncoder().encodeToString(file.bytes)
+        listOf(
+            ContentBlockParam.ofText(TextBlockParam.builder().text("The file “${file.name.take(120)}” (file:${file.id}), from Files:").build()),
+            if (file.pdf) ContentBlockParam.ofDocument(DocumentBlockParam.builder().source(Base64PdfSource.builder().data(data).build()).build())
+            else ContentBlockParam.ofImage(ImageBlockParam.builder().source(Base64ImageSource.builder().data(data).mediaType(Base64ImageSource.MediaType.of(file.mediaType)).build()).build()),
+        )
     }
 
     /** [hashes]' pictures as the newest turn sends them (6.8.0): each named before it ([ChatPrompts.pictureName]); one whose file's gone since said so in its place. */

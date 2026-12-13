@@ -189,6 +189,8 @@ class MainActivity : ComponentActivity() {
         internal val MENU = listOfNotNull(
             "This week" to CheckInActivity::class.java,
             "Reviews" to ReviewsActivity::class.java,
+            // Files on the box (D-191): from your PC, your emails and you.
+            "Files" to FilesActivity::class.java,
             "Settings" to SettingsActivity::class.java,
             // The debug page (AR-03), on a debug build.
             ("Debug" to DebugActivity::class.java).takeIf { BuildConfig.DEBUG },

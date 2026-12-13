@@ -6,6 +6,7 @@ import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
+import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.Fetched
@@ -83,7 +84,7 @@ class CommandsTest {
         TakeBackQuick("t", ChangeType.DueBy), ApplyInstruction("i"), DeleteInstruction("i"), RereadInstruction("i", "words"), NotSame("a", "b"), AnswerTimetable(keep = true),
         AddNoSchool(NoSchool("2026-11-02", "2026-11-03", "a break")), AddHalfDay(HalfDay("2026-11-02", 780)), DeleteNoSchool(NoSchool("2026-11-02", "2026-11-03")), DeleteHalfDay(HalfDay("2026-11-02", 780)),
         TickBlock("t", 1, "a step"), StartTimer("t", 1), StopTimer, NoteActivity(listOf("t")),
-        SendMessage("hello", About(taskId = "t"), "m", "r", false), ReplyFromNotification("hello", "m"), WithdrawQuestion("m"), CancelAnswer, MarkAnswered(listOf("m")), UnmarkAnswered(Conversation.Marked(setOf("m"), 5L)),
+        SendMessage("hello", About(taskId = "t"), "m", "r", false), SendMessage("", id = "m", files = listOf(ChatFile("0a1b2c3d4e5f6a7b8c9d", "notes.pdf", 5L, "application/pdf"))), AnswerPcAsk("m", true), ReplyFromNotification("hello", "m"), WithdrawQuestion("m"), CancelAnswer, MarkAnswered(listOf("m")), UnmarkAnswered(Conversation.Marked(setOf("m"), 5L)),
         RateMessage("m", true, "good", "this one"), ReadChat(5L), ClearChat, ApplyProposal("m", "p", OwnTask(title = "t")), UndoProposal("m", "p"), DiscardProposal("m", "p", false), UndoAct("m", 1), UndoMemory("m", 1), EndCheckInFlow,
         Remember(listOf(Given(text = "a rule", kind = Given.RULE))), DeleteRule(Rule("a rule", 5L)), DeleteFact(Fact("topic", "a fact", 5L)), AddNote("t", "a note"), DeleteNote("n"),
         ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(30))),

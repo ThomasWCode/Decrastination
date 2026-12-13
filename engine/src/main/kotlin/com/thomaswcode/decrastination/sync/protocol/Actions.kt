@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.sync.protocol
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
+import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.core.ChatPhoto
 import com.thomaswcode.decrastination.core.Given
 import com.thomaswcode.decrastination.core.HalfDay
@@ -188,11 +189,21 @@ data class NoteActivity(val taskIds: List<String>) : Action, Answers<Unit> {
 
 // The chat.
 
-/** [id] is the client's, so a message sent twice is one. Its [photos] by their hashes alone, each file sent ahead of it (6.8.0). */
+/**
+ * [id] is the client's, so a message sent twice is one. Its [photos] by their hashes alone, each file sent ahead of it (6.8.0); its
+ * [files] as Files named them, each put there ahead of it (D-191).
+ */
 @Serializable
 @SerialName("SendMessage")
-data class SendMessage(val text: String, val about: About = About(), val id: String, val replyTo: String? = null, val takeItsSubject: Boolean = true, val photos: List<ChatPhoto> = emptyList()) : Action, Answers<Boolean> {
-    override suspend fun run(owners: Owners): Boolean = owners.conversation.ask(text, about, id, replyTo, takeItsSubject, photos)
+data class SendMessage(val text: String, val about: About = About(), val id: String, val replyTo: String? = null, val takeItsSubject: Boolean = true, val photos: List<ChatPhoto> = emptyList(), val files: List<ChatFile> = emptyList()) : Action, Answers<Boolean> {
+    override suspend fun run(owners: Owners): Boolean = owners.conversation.ask(text, about, id, replyTo, takeItsSubject, photos, files)
+}
+
+/** Your answer to what a job on your PC asks (D-190): [allow] it or not. Kept only while it still waits. */
+@Serializable
+@SerialName("AnswerPcAsk")
+data class AnswerPcAsk(val id: String, val allow: Boolean) : Action, Answers<Boolean> {
+    override suspend fun run(owners: Owners): Boolean = owners.conversation.answerPcAsk(id, allow)
 }
 
 @Serializable

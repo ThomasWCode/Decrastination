@@ -86,6 +86,8 @@ What only the phone can know (W-24; `sync/protocol/Observations.kt`, 5.13.0), se
 | `AnkiCame`, `AnkiWent`, `AnkiReset` | AnkiDroid come to the front and gone, the decks as read then: the stretch's time as work on the decks' tasks | `AnkiWatch.came`, `went`: the decks are read on the phone, the rest made on both sides |
 | `TimerOver` | the timer's zero, heard by its alarm: told once, not again at each pull | `Focus.timerOver` |
 | `AttachPhoto` | a photo of a task's work kept with it, the file this phone's | `Photos.keep` |
+| `SendMessage`'s `files` (7.6.0) | a message's files by their ids in Files, each sent to `POST /api/files` as it's picked (`BoxFiles.upload`), never through the exchange | `Conversation.send` |
+| `AnswerPcAsk` (7.6.0) | your Allow or Deny to what a job on your PC asks, from the chat's card or its notification (D-190): kept only while the ask still waits | `Conversation.answerPcAsk` |
 | `SendMessage`'s `photos` (6.8.0) | a message's photos by their hashes, each file sent to `POST /api/chat-photos/<hash>` ahead of it in the same exchange (`Replica.sendChatPhoto`), as a task's photo is; one sent from the website fetched by the phone for its bubble (`Replica.fetchChatPhoto`) | `Conversation.send` |
 
 A chat photo Felix keeps with a task (`keepPhoto`, 6.8.0) is kept by the server, where his answers are made, by its hash: no copy comes down to the phone, which needs none while it sends commands, as the server reads the task. A phone mirroring again would read the task without it, as it holds no file of it; nothing says so.

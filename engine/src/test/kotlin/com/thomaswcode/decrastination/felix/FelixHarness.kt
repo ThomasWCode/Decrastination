@@ -147,6 +147,12 @@ class FelixHarness(
         var pcThere = true
         var noDraft: String? = null
 
+        /** The jobs asked of the PC (D-190), and why the next is refused, if it is; files' PDFs and pictures, and emails' attachments put in Files (D-191). */
+        val pcs: MutableList<PcJob> = Collections.synchronizedList(mutableListOf())
+        var noPc: String? = null
+        val attachedFiles: MutableMap<String, Attached> = Collections.synchronizedMap(mutableMapOf())
+        val puts: MutableMap<String, Put> = Collections.synchronizedMap(mutableMapOf())
+
         override suspend fun look(look: LookUp): String {
             looked += look.word
             return brings[look.word] ?: throw java.io.IOException("unreachable")
@@ -160,6 +166,18 @@ class FelixHarness(
         override suspend fun draft(ask: DraftAsk): String? {
             drafts += ask
             return noDraft
+        }
+
+        override suspend fun pc(job: PcJob): String? {
+            pcs += job
+            return noPc
+        }
+
+        override suspend fun attached(id: String): Attached? = attachedFiles[id]
+
+        override suspend fun put(look: LookUp.Attachments): Put {
+            looked += look.word
+            return puts[look.threadId] ?: Put(ReachText.failed(look, "unreachable"), emptyList())
         }
     }
 

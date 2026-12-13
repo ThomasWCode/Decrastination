@@ -15,6 +15,7 @@ import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Memories
 import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.OwnTaskRules
+import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Settings
@@ -31,6 +32,7 @@ import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.felix.Replies
 import com.thomaswcode.decrastination.sync.protocol.Action
+import com.thomaswcode.decrastination.sync.protocol.AnswerPcAsk
 import com.thomaswcode.decrastination.sync.protocol.ApplyInstruction
 import com.thomaswcode.decrastination.sync.protocol.ApplyProposal
 import com.thomaswcode.decrastination.sync.protocol.CancelAnswer
@@ -197,7 +199,24 @@ data class ChatRow(
     val said: String? = null,
     /** Yours, its photos (6.8.0): each where it can be fetched while its file's here, and Felix's line of it. */
     val photos: List<ChatPhotoView> = emptyList(),
+    /** Its files on the box (D-191): yours sent with it, his from your PC or an email, each to download while it's kept. */
+    val files: List<ChatFileView> = emptyList(),
+    /** What a job on your PC asks of you (D-190), with Allow and Deny while it waits. */
+    val ask: ChatAskView? = null,
+    /** What a job on your PC did (D-190), a line a step, folded with the rest. */
+    val steps: List<String> = emptyList(),
 )
+
+/** A file on the box in the chat (D-191): its name and size, and where it's downloaded from ([url]), none once it's gone. */
+@Serializable
+data class ChatFileView(val id: String, val name: String, val size: String, val url: String? = null)
+
+/**
+ * What a job on your PC asks (D-190): [what] in full, [keys] said where it would read your keys, [state] once answered (or not, in time),
+ * and [allow] and [deny] to send while it [waiting]s.
+ */
+@Serializable
+data class ChatAskView(val heading: String, val what: String, val keys: Boolean = false, val waiting: Boolean = false, val state: String? = null, val allow: Action? = null, val deny: Action? = null, val until: Long = 0, val yes: String = "Allow", val no: String = "Deny")
 
 /** A photo of yours in the chat (6.8.0): where it's fetched from ([url]), none once its file's gone; Felix's line of it, shown in its place then. */
 @Serializable
@@ -223,6 +242,32 @@ object ChatViews {
     /** Where the website fetches a chat photo from, by its hash (6.8.0). */
     const val CHAT_PHOTOS = "/api/chat-photos/"
 
+    /** Where a file in Files is downloaded from, by its id (D-191). */
+    const val FILES = "/api/files/"
+
+    /** [ask], message [messageId]'s, as its card shows it at [now], its buttons where it still waits and [live]. */
+    fun ask(messageId: String, ask: PcAsk, live: Boolean, now: Long): ChatAskView {
+        val waiting = ask.waiting(now)
+        val run = ask.kind == PcAsk.Kind.Run
+        return ChatAskView(
+            heading = if (run) "Still run this on your PC?" else if (ask.keys) "Your PC: this would read your keys" else "Your PC wants to",
+            what = ask.what,
+            keys = ask.keys,
+            waiting = waiting,
+            state = when {
+                waiting -> null
+                ask.state == PcAsk.State.Allowed -> if (run) "Run" else "Allowed"
+                ask.state == PcAsk.State.Denied -> if (run) "Dropped" else "Denied"
+                else -> if (run) "Not answered: dropped" else "Not answered in time: denied"
+            },
+            allow = AnswerPcAsk(messageId, true).takeIf { live && waiting },
+            deny = AnswerPcAsk(messageId, false).takeIf { live && waiting },
+            until = ask.until,
+            yes = if (run) "Run it" else "Allow",
+            no = if (run) "Drop it" else "Deny",
+        )
+    }
+
     private val CLEAR_DETAIL = "Its messages go, the earlier ones too. What you added or applied from it stays: your tasks, and your changes (taken back under Your changes)."
 
     /** The chat at [now], with [earlier] of the [archive]'s newest over its window (it holds [older] past them, not read yet), [quotes] those read for a reply further back. */
@@ -247,6 +292,8 @@ object ChatViews {
         finishing: Set<String> = emptySet(),
         /** Whether a chat photo's file is here to be fetched, by its hash (6.8.0). */
         photoHere: (String) -> Boolean = { false },
+        /** Whether a file is still kept in Files, by its id (D-191). */
+        fileHere: (String) -> Boolean = { false },
     ): ChatView {
         val name = settings.felixName
         val byId = tasks.tasks.associateBy { it.id }
@@ -274,7 +321,10 @@ object ChatViews {
         fun row(item: ChatRows.Item.Message, day: String?): ChatRow {
             val message = item.message
             val live = writable && !item.archived
-            val common = ChatRow(message.id, message.from == Speaker.You, message.at, Format.time(message.at, zone), day, listOf(message.text), archived = item.archived, quote = item.quote?.let(::quote))
+            val common = ChatRow(
+                message.id, message.from == Speaker.You, message.at, Format.time(message.at, zone), day, listOf(message.text), archived = item.archived, quote = item.quote?.let(::quote),
+                files = message.files.map { f -> ChatFileView(f.id, f.name, Format.bytes(f.size), (FILES + f.id).takeIf { fileHere(f.id) }) },
+            )
             if (message.from == Speaker.You) {
                 val why = message.note.takeIf { message.answeredAt == null }
                 return common.copy(
@@ -308,6 +358,8 @@ object ChatViews {
                 cards = message.proposals.filter { it.open == null }.map { card(message, it, byId, live, now, zone) },
                 lines = lines(message, live),
                 said = message.note,
+                ask = message.ask?.let { ask(message.id, it, live, now) },
+                steps = message.steps.map { it.line },
             )
         }
 

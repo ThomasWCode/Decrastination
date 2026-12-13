@@ -114,7 +114,8 @@
                             "Remind",
                             "Note",
                             "Draft",
-                            "Pace"
+                            "Pace",
+                            "Pc"
                         ]
                     },
                     "taskId": {

@@ -1,0 +1,19 @@
+{
+  "written": [
+    4102000001,
+    4102000002,
+    4102000003
+  ],
+  "calendarsToClear": [
+    4
+  ],
+  "eventAnswers": {
+    "football training": "load:90"
+  },
+  "eventsAsked": [
+    "football training",
+    "dentist"
+  ],
+  "version": 4,
+  "deadlinesIn": 12
+}

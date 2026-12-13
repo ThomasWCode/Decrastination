@@ -1,8 +1,8 @@
 # The PC's worker
 
-`worker.py` runs the server's heavy work on the PC while the PC is on (D-177; [docs/spec/server.md](../docs/spec/server.md) §The queue). Each minute it tells the server it's there and takes the oldest job waiting; it runs the job with Claude Code, headless, under the subscription this PC is signed in to, and sends the answer back. With the PC off, the server runs the same jobs itself. Two jobs are the PC's alone, as only its browser is signed in to school mail: reading it, and writing a reply into it as a draft ([docs/spec/needs.md](../docs/spec/needs.md)). Nothing is ever sent.
+`worker.py` runs the server's heavy work on the PC while the PC is on (D-177; [docs/spec/server.md](../docs/spec/server.md) §The queue). Each minute it tells the server it's there and takes the oldest job waiting; it runs the job with Claude Code, headless, under the subscription this PC is signed in to, and sends the answer back. With the PC off, the server runs the same jobs itself. Two jobs are the PC's alone, as only its browser is signed in to school mail: reading it, and writing a reply into it as a draft ([docs/spec/needs.md](../docs/spec/needs.md)). Nothing is ever sent. A third is the PC's alone too: what you ask Felix to do on this PC (D-190, [docs/spec/felix.md](../docs/spec/felix.md) §Your PC), run as you (below, *A job on your PC*).
 
-It holds no prompt and no rule: a job carries the words it's run from.
+It holds no prompt: a job carries the words it's run from. Its only rules are a job on your PC's checks (`pc.py`).
 
 ## What it needs
 
@@ -27,7 +27,7 @@ It holds no prompt and no rule: a job carries the words it's run from.
 
    and type the code. `--chrome-device` is the Claude in Chrome id of this PC's browser, which school mail's jobs pick it by; leave it out and a job has to find the one browser connected for itself.
 
-A worker's token opens the queue's two routes and nothing else. Revoke it on the Phone page.
+A worker's token opens the queue's routes (`/api/worker/`) and nothing else. Revoke it on the Phone page.
 
 ## Running
 
@@ -38,6 +38,7 @@ python worker/worker.py once          one poll, and its job if there is one
 python worker/worker.py selftest      one small job run here and sent nowhere: is Claude Code usable?
 python worker/worker.py autostart     start it at sign-in (this account's Run key, no administrator needed)
 python worker/worker.py no-autostart  take that away
+python worker/worker.py hook          what Claude Code calls before each step of a job on your PC: never run by hand
 ```
 
 One worker runs at a time for a Windows account.
@@ -60,8 +61,21 @@ Under `%LOCALAPPDATA%\Decrastination\worker`:
 - `config.json`: the server's address, this device's id there, and the browser's id.
 - `token.bin`: the device's token, encrypted for this Windows account (DPAPI).
 - `worker.log`: each job's kind, how long it took and how it went. Never a word of a prompt or an answer, and no token.
+- `kept/`: what a job on your PC overwrote with the file tools (Write, Edit, `fetch_file`), each copied just before (not what a Bash command overwrites; the job is told not to), in a folder of its own; one a week old is let go as the next such job starts.
 
-A job runs in an empty folder of its own, deleted as it ends, with none of this account's Claude Code settings (`--setting-sources ""`), so its `CLAUDE.md` and output style don't colour an answer. A job with no browser is given no tools; one with the browser, the browser's alone.
+A job runs in an empty folder of its own, deleted as it ends, with none of this account's Claude Code settings (`--setting-sources ""`), so its `CLAUDE.md` and output style don't colour an answer. A job with no browser is given no tools; one with the browser, the browser's alone; a job on your PC, those below.
+
+## A job on your PC
+
+A job of kind `pc-task` (D-190) is what you asked Felix to do on this PC, run once at most (`pc.py`): `claude -p`, as you, from an empty folder of its own.
+
+- **Auto mode** (`--permission-mode auto`): Claude Code decides for itself what's safe to run.
+- **Its own settings, and none of the account's** (`--settings`, `--setting-sources ""`, `--strict-mcp-config`, no session kept): the hook below, and what auto mode's told of where it runs.
+- **Its tools**: Bash, Read, Write, Edit, Glob, Grep and WebFetch (`--tools`), PowerShell's tool off (`CLAUDE_CODE_USE_POWERSHELL_TOOL=0`), so every command goes by the same checks; and its own three, below. Opus, unless `config.json` names another `model`; 100 turns and 30 minutes, then it's stopped; its output as stream-json, read for each step it took.
+- **The hook** (`python worker.py hook`, a PreToolUse hook, before each step): the worker's own folder (its token, its log, `kept/`) is always denied; a command that deletes (rm, del, rmdir, Remove-Item, `find -delete`, `git rm`, `git clean` and their kin) or that would read your keys (env, printenv, set, `$env:`, a variable named for a key, token, secret or password, the registry) is asked of you; a file about to be overwritten is copied into `kept/` first, and isn't overwritten where it can't be. A step it can't read is asked. Everything else is auto mode's to judge: the checks go by a command's words, so one that deletes some other way isn't caught by them.
+- **The approval tool** (`--permission-prompt-tool mcp__pc__approve`): what's to be asked goes to `pc_tools.py`, a stdio MCP server Claude Code starts for the job, which passes it to the worker over localhost with a secret of the job's own, so the worker's token never leaves it. The worker puts it to you through the server (`/api/worker/asks`), on the phone and the website, and looks every two seconds for your answer. Allowed, it runs; denied, unanswered in five minutes, or with the server out of reach, it doesn't, and the job's told to find another way, or stop and say so.
+- **Files** (D-191): `upload_file` sends a file of this PC's to Files for you, 200 MB at most; `fetch_file` saves one from Files at the full path given, a file there already copied into `kept/` first. Both through the worker, by its routes for that job alone (`/api/worker/files`).
+- **Its answer**: `{said, steps, files}`: what it did, in Felix's voice, written by this PC's Claude, so no API call is made; each step, its tool and the command or path in full, with how it was let (ran, allowed, denied, not let); and the ids of the files it sent. A job that fails, runs out of time or is cut off sends what it has, and isn't run again.
 
 ## Tests
 
@@ -69,4 +83,4 @@ A job runs in an empty folder of its own, deleted as it ends, with none of this 
 python -m unittest discover -s worker/tests
 ```
 
-Against a stand-in server and a stand-in Claude Code (`tests/fake_claude.py`): nothing is asked of Claude. CI runs them.
+Against a stand-in server and a stand-in Claude Code (`tests/fake_claude.py`): nothing is asked of Claude. `tests/test_pc.py` holds a job on your PC's: the hook's checks and its copies, the asks and the files through the worker, `pc_tools.py`'s tools, and a job run with its settings and its steps. CI runs them.

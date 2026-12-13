@@ -91,6 +91,103 @@ test("a photo alone is a message, shown till he's answered it and his line of it
   await expect(message(page, "This one's kept").getByRole("img", { name: "a page of questions" })).toBeVisible();
 });
 
+test("a file alone is a message, put in Files first, its card under it to download till it's gone from there", async ({ page }) => {
+  await page.goto("/");
+  const offered = page.getByRole("button", { name: "Not replying to this" });
+  if (await offered.isVisible()) await offered.click();
+  await page.getByTestId("chat-file-input").setInputFiles({ name: "made-up essay.txt", mimeType: "text/plain", buffer: Buffer.from("A made-up essay") });
+  const chosen = page.getByRole("group", { name: "Files to send" });
+  await expect(chosen).toContainText("made-up essay.txt");
+  await expect(chosen.getByText("uploading…")).toBeHidden();
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(chosen).toBeHidden();
+  const sent = page.getByTestId("message").filter({ hasText: "made-up essay.txt" });
+  await expect(sent.getByRole("link", { name: "Download made-up essay.txt" })).toBeVisible();
+  // Deleted in Files, the message keeps its name alone.
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Files" }).click();
+  const row = page.getByTestId("file").filter({ hasText: "made-up essay.txt" });
+  await expect(row).toContainText("from you");
+  await row.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.getByRole("alertdialog", { name: "Delete made-up essay.txt?" }).getByRole("button", { name: "Delete" }).click();
+  await expect(row).toHaveCount(0);
+  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Chat" }).click();
+  await expect(sent.getByText("(gone from Files)")).toBeVisible();
+  await expect(sent.getByRole("link", { name: "Download made-up essay.txt" })).toHaveCount(0);
+});
+
+test("a file not kept says why, and the message waits for one still uploading", async ({ page }) => {
+  let letGo: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (letGo = resolve));
+  await page.route("**/api/files?*", async (route) => {
+    if (route.request().url().includes("refused")) return route.fulfill({ status: 413, json: { error: "made up" } });
+    await held;
+    await route.fulfill({ json: { id: "0a1b2c3d4e5f6a7b8c9d", name: "made-up slow.txt", size: 4, type: "text/plain" } });
+  });
+  await page.goto("/");
+  const input = page.getByTestId("chat-file-input");
+  await input.setInputFiles({ name: "made-up refused.bin", mimeType: "application/octet-stream", buffer: Buffer.from("made") });
+  await expect(page.getByRole("form", { name: /^Write to/ }).getByRole("status")).toHaveText("made-up refused.bin: A file is 200 MB at most");
+  await expect(page.getByRole("group", { name: "Files to send" })).toBeHidden();
+  await input.setInputFiles({ name: "made-up slow.txt", mimeType: "text/plain", buffer: Buffer.from("slow") });
+  const chosen = page.getByRole("group", { name: "Files to send" });
+  await expect(chosen.getByText("uploading…")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+  letGo();
+  await expect(chosen.getByText("uploading…")).toBeHidden();
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  await chosen.getByRole("button", { name: "Not made-up slow.txt" }).click();
+  await expect(chosen).toBeHidden();
+});
+
+test("what a job on your PC asks is shown in full, with Allow and Deny while it waits, and what it did is folded", async ({ page }) => {
+  const until = Date.now() + 5 * 60_000;
+  const allow = { type: "AnswerPcAsk", id: "made-up-ask", allow: true };
+  const deny = { type: "AnswerPcAsk", id: "made-up-ask", allow: false };
+  // The real view, with made-up messages of his from a job on the PC put at its end.
+  await page.route("**/api/views/chat*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    const his = view.rows.findLast((row: { yours: boolean }) => !row.yours);
+    const row = (id: string, words: string, more: object) => ({ ...his, id, texts: [words], day: null, quote: null, about: null, waiting: false, mark: null, note: null, said: null, chips: [], unsent: [], folds: false, did: "", wrong: "", searched: null, sources: [], shown: [], cards: [], lines: [], photos: [], files: [], ask: null, steps: [], ...more });
+    view.rows.push(
+      row("made-up-ask", "Your PC wants to look at something.", { ask: { heading: "Your PC: this would read your keys", what: "cat ~/made-up/keys/a-made-up-key-with-a-very-long-name-that-goes-on-and-on-past-the-edge-of-its-card.txt", keys: true, waiting: true, state: null, allow, deny, until, yes: "Allow", no: "Deny" } }),
+      row("made-up-asked", "Your PC wanted to delete something.", { ask: { heading: "Your PC wants to", what: "rm made-up-file.txt", keys: false, waiting: false, state: "Denied", allow: null, deny: null, until, yes: "Allow", no: "Deny" } }),
+      row("made-up-done", "Made the made-up list.", { folds: true, did: "Steps: 2", steps: ["Bash: ls made-up-folder", "You denied: Bash: rm made-up-file.txt"], files: [{ id: "0a1b2c3d4e5f6a7b8c9e", name: "made-up list.txt", size: "1 KB", url: null }] }),
+    );
+    await route.fulfill({ response, json: view });
+  });
+  const sent: unknown[] = [];
+  await page.route("**/api/commands", async (route) => {
+    const action = route.request().postDataJSON().commands[0].action;
+    if (action.type !== "AnswerPcAsk") return route.fallback();
+    sent.push(action);
+    await route.fulfill({ json: [{ id: "x", state: sent.length === 1 ? "applied" : "dropped", why: sent.length === 1 ? null : "A made-up reason", revision: 1 }] });
+  });
+  await page.goto("/");
+  const asking = message(page, "Your PC wants to look at something.").getByTestId("pc-ask");
+  await expect(asking.getByText("Your PC: this would read your keys")).toBeVisible();
+  await expect(asking.getByText("a-made-up-key-with-a-very-long-name", { exact: false })).toBeVisible();
+  await expect(asking.getByText("This would read your keys", { exact: true })).toBeVisible();
+  await asking.getByRole("button", { name: "Allow" }).click();
+  await expect.poll(() => sent).toEqual([allow]);
+  await expect(asking.getByRole("status")).toHaveCount(0);
+  await asking.getByRole("button", { name: "Deny" }).click();
+  await expect(asking.getByRole("status")).toHaveText("A made-up reason");
+  expect(sent).toEqual([allow, deny]);
+  // Answered, it says how, with nothing to press.
+  const asked = message(page, "Your PC wanted to delete something.").getByTestId("pc-ask");
+  await expect(asked.getByText("Denied")).toBeVisible();
+  await expect(asked.getByRole("button")).toHaveCount(0);
+  await expect(asked.getByText("This would read your keys", { exact: true })).toHaveCount(0);
+  // What it did, folded; its file gone from Files, its name alone.
+  const done = message(page, "Made the made-up list.");
+  await expect(done.getByText("made-up list.txt")).toBeVisible();
+  await expect(done.getByText("(gone from Files)")).toBeVisible();
+  await expect(done.getByText("Bash: ls made-up-folder")).toBeHidden();
+  await done.getByRole("button", { name: /Show what he did/ }).click();
+  await expect(done.getByRole("list", { name: "What it did on your PC" }).getByRole("listitem")).toHaveText(["Bash: ls made-up-folder", "You denied: Bash: rm made-up-file.txt"]);
+});
+
 test("Enter sends, and what's unsent stays through a move to another page", async ({ page }) => {
   await page.goto("/");
   const box = page.getByRole("textbox", { name: /^Tell / });

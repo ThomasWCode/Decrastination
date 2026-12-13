@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.felix.FoundMail
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sources.SourceUnavailable
 import java.io.IOException
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -50,14 +51,30 @@ interface MailReader {
     /** Conversation [threadId] to read, its subject and its newest messages oldest first, whether or not it holds a draft; null where it's gone. */
     suspend fun whole(threadId: String, zone: ZoneId): Pair<String, String>?
 
+    /**
+     * The files attached to conversation [threadId]'s messages (D-191), each once, those past [MAX_ATTACHMENT] or what's left of
+     * [MAX_ATTACHMENTS] named in [MailFiles.left]; null where the conversation's gone. Read only, as every read here is.
+     */
+    suspend fun attachments(threadId: String): MailFiles? = null
+
     companion object {
         /** Conversations a search lists at most. */
         const val MAX_FOUND = 10
 
         /** Conversations whose text one read fetches at most: the rest wait for the next, a quarter of an hour on. */
         const val MAX_TEXTS = 12
+
+        /** The largest file of a conversation's taken, and all of them together: Gmail's own limit is 25 MB a message. */
+        const val MAX_ATTACHMENT = 30L * 1024 * 1024
+        const val MAX_ATTACHMENTS = 100L * 1024 * 1024
     }
 }
+
+/** A conversation's attachments (D-191): the [files] read, and the names of those [left], too big or too many. */
+class MailFiles(val files: List<MailFile>, val left: List<String>)
+
+/** One file attached to an email: its [name], its [type], and its [bytes] as the file itself. */
+class MailFile(val name: String, val type: String, val bytes: ByteArray)
 
 /** One connection to Gmail over IMAP with the app password, as a sync's read makes its own: logged in, [block] run, logged out. */
 internal suspend fun <T> gmailSession(secrets: SecretStore, log: (String) -> Unit, block: suspend (ImapClient) -> T): T = withContext(Dispatchers.IO) {
@@ -196,6 +213,43 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
     }
 
     override suspend fun whole(threadId: String, zone: ZoneId): Pair<String, String>? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap -> whole(imap, threadId, zone) }
+
+    override suspend fun attachments(threadId: String): MailFiles? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap -> attachments(imap, threadId) }
+
+    internal fun attachments(imap: ImapClient, threadId: String): MailFiles? {
+        imap.examine(StarredConversations.allMail(imap.list()))
+        val uids = imap.uidSearch(GmailThreads.messagesOf(listOf(threadId))).sorted()
+        if (uids.isEmpty()) return null
+        val files = mutableListOf<MailFile>()
+        val left = mutableListOf<String>()
+        val seen = HashSet<String>()
+        var room = MailReader.MAX_ATTACHMENTS
+        // The newest first: a file sent again later is that one; an older copy of it, quoted on, is the same file.
+        for (uid in uids.reversed()) {
+            val structure = imap.uidFetch(listOf(uid), "UID BODYSTRUCTURE").firstOrNull()?.get("BODYSTRUCTURE") ?: continue
+            for (part in Mime.attachedParts(structure)) {
+                val named = part.attachment
+                val size = named.size ?: 0
+                if (size > MailReader.MAX_ATTACHMENT || size > room) {
+                    left += named.label
+                    continue
+                }
+                val body = imap.uidFetch(listOf(uid), "UID BODY.PEEK[${part.section}]").firstOrNull()?.entries?.firstOrNull { it.key.startsWith("BODY[") }?.value as? ImapValue.Str
+                if (body == null) {
+                    left += named.label
+                    continue
+                }
+                val bytes = Mime.fileBytes(body.bytes, part.encoding)
+                // A copy quoted on in a later message is the same file: kept once, by what's in it.
+                if (!seen.add(named.name + "\n" + sha256(bytes))) continue
+                room -= bytes.size
+                files += MailFile(named.name, named.type, bytes)
+            }
+        }
+        return MailFiles(files, left)
+    }
+
+    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     internal fun whole(imap: ImapClient, threadId: String, zone: ZoneId): Pair<String, String>? {
         imap.examine(StarredConversations.allMail(imap.list()))

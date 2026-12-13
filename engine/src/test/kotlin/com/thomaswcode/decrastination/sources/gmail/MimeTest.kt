@@ -49,6 +49,23 @@ class MimeTest {
     }
 
     @Test
+    fun `each attached file is found with where it is and how it's sent, to be fetched whole`() {
+        val parts = Mime.attachedParts(
+            structure(
+                "(((\"TEXT\" \"HTML\" (\"CHARSET\" \"utf-8\") NIL NIL \"BASE64\" 900 12 NIL NIL NIL)" +
+                    "(\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 300 9 NIL NIL NIL) \"ALTERNATIVE\" (\"BOUNDARY\" \"b1\") NIL NIL)" +
+                    "(\"APPLICATION\" \"PDF\" (\"NAME\" \"ticket.pdf\") NIL NIL \"BASE64\" 5000 NIL (\"ATTACHMENT\" (\"FILENAME\" \"ticket.pdf\")) NIL)" +
+                    "(\"TEXT\" \"PLAIN\" (\"NAME\" \"notes.txt\") NIL NIL \"QUOTED-PRINTABLE\" 40 1 NIL (\"ATTACHMENT\" (\"FILENAME\" \"notes.txt\")) NIL) \"MIXED\" (\"BOUNDARY\" \"b0\") NIL NIL)",
+            ),
+        )
+        assertEquals(listOf("2" to "ticket.pdf", "3" to "notes.txt"), parts.map { it.section to it.attachment.name })
+        assertEquals(listOf("base64", "quoted-printable"), parts.map { it.encoding.lowercase() })
+        assertEquals("hi there", Mime.fileBytes("aGkgdGhlcmU=".toByteArray(), "BASE64").decodeToString())
+        assertEquals("a=b", Mime.fileBytes("a=3Db".toByteArray(), "quoted-printable").decodeToString())
+        assertEquals("as is", Mime.fileBytes("as is".toByteArray(), "7bit").decodeToString())
+    }
+
+    @Test
     fun `no text at all`() {
         assertNull(Mime.textPart(structure("(\"IMAGE\" \"PNG\" NIL NIL NIL \"BASE64\" 100 NIL NIL NIL)")))
     }

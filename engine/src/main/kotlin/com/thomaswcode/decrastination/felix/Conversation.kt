@@ -10,7 +10,11 @@ import com.thomaswcode.decrastination.core.By
 import com.thomaswcode.decrastination.core.ChatAction
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.core.ChatPhoto
+import com.thomaswcode.decrastination.core.PcAsk
+import com.thomaswcode.decrastination.core.PcJobs
+import com.thomaswcode.decrastination.core.PcStep
 import com.thomaswcode.decrastination.core.ChatState
 import com.thomaswcode.decrastination.core.CheckInDraft
 import com.thomaswcode.decrastination.core.DueKind
@@ -506,7 +510,7 @@ class Conversation(
      * again with them, never searching or asking for them again, as each is paid for; a search held
      * back (Claude off or resting, the cap) isn't kept, so it can be made later.
      */
-    private data class Gathered(val id: String, val found: Found?, val notLooked: String?, val read: List<String>, val stats: Boolean = false, val calendar: List<String> = emptyList(), val seen: List<String> = emptyList(), val looked: Map<String, String> = emptyMap(), val school: String? = null)
+    private data class Gathered(val id: String, val found: Found?, val notLooked: String?, val read: List<String>, val stats: Boolean = false, val calendar: List<String> = emptyList(), val seen: List<String> = emptyList(), val looked: Map<String, String> = emptyMap(), val school: String? = null, val put: List<ChatFile> = emptyList())
 
     @Volatile
     private var gathered: Gathered? = null
@@ -534,8 +538,8 @@ class Conversation(
      * for and unused, and he answers both together (D-98). False only with no words and no [photos], which count as words (6.8.0).
      * Kept, it's shown in his notification under what it answers.
      */
-    suspend fun ask(text: String, about: About = About(), id: String = Ids.next(), replyTo: String? = null, takeItsSubject: Boolean = true, photos: List<ChatPhoto> = emptyList()): Boolean =
-        send(text, about, id, replyTo, takeItsSubject, photos) != Asked.Nothing
+    suspend fun ask(text: String, about: About = About(), id: String = Ids.next(), replyTo: String? = null, takeItsSubject: Boolean = true, photos: List<ChatPhoto> = emptyList(), files: List<ChatFile> = emptyList()): Boolean =
+        send(text, about, id, replyTo, takeItsSubject, photos, files) != Asked.Nothing
 
     /** What became of words sent ([send]): nothing (there were none), an answer taken as one (with no call, but a reading's question's, read by Claude), or a turn of the chat waiting for his answer. */
     enum class Asked { Nothing, Answer, Turn }
@@ -547,21 +551,23 @@ class Conversation(
      * here is one sent twice (a chip pressed again), and stands: only the window's looked at, as the second
      * press comes straight after, and a miss in the archive reads every month of it.
      */
-    suspend fun send(text: String, about: About = About(), id: String = Ids.next(), replyTo: String? = null, takeItsSubject: Boolean = true, photos: List<ChatPhoto> = emptyList()): Asked {
+    suspend fun send(text: String, about: About = About(), id: String = Ids.next(), replyTo: String? = null, takeItsSubject: Boolean = true, photos: List<ChatPhoto> = emptyList(), files: List<ChatFile> = emptyList()): Asked {
         val words = text.trim().take(ChatPrompts.MAX_TEXT)
         // Its photos by their hashes, each once, [ChatPhoto.MAX] at most, Felix's notes his own to write (6.8.0).
         val pictures = photos.filter { Photos.HASH.matches(it.hash) }.distinctBy { it.hash }.take(ChatPhoto.MAX).map { it.copy(note = "") }
-        if (words.isEmpty() && pictures.isEmpty()) return Asked.Nothing
+        // Its files on the box (D-191), each once, by an id as Files gives them.
+        val sentFiles = files.filter { LookUp.FILE_ID.matches(it.id) }.distinctBy { it.id }.take(MAX_FILES).map { it.copy(name = it.name.trim().take(MAX_FILE_NAME)) }
+        if (words.isEmpty() && pictures.isEmpty() && sentFiles.isEmpty()) return Asked.Nothing
         if (chat.value.messages.any { it.id == id }) return Asked.Turn
         val repliedTo = replyTo?.let { outbox.find(it) }
-        // One with photos is a turn of the chat: taken as the answer to a question of his, he'd never see them.
-        if (repliedTo != null && pictures.isEmpty() && routed(repliedTo, words, id)) return Asked.Answer
+        // One with photos or files is a turn of the chat: taken as the answer to a question of his, he'd never see them.
+        if (repliedTo != null && pictures.isEmpty() && sentFiles.isEmpty() && routed(repliedTo, words, id)) return Asked.Answer
         // Yours still waiting go with it, answered together: only the newest says why it waits. Each keeps
         // whether it waits for Try again, for if the newest is taken back ([withdrawQuestion]).
         chat.update { state ->
             state.copy(
                 messages = state.messages.map { if (it.from == Speaker.You && it.answeredAt == null) it.copy(note = null) else it } +
-                    ChatMessage(id, Speaker.You, words, clock.now(), about.takeIf { it != About() } ?: repliedTo?.about?.takeIf { takeItsSubject } ?: About(), replyTo = replyTo, photos = pictures),
+                    ChatMessage(id, Speaker.You, words, clock.now(), about.takeIf { it != About() } ?: repliedTo?.about?.takeIf { takeItsSubject } ?: About(), replyTo = replyTo, photos = pictures, files = sentFiles),
             )
         }
         outbox.delivered()
@@ -792,6 +798,43 @@ class Conversation(
         }
     }
 
+    /**
+     * What a job on your PC asks of you (D-190), [ask]: a message in the app's words with its card's Allow and Deny, a notification of
+     * its own on the phone. Its id, which the job waits on.
+     */
+    suspend fun askPc(ask: PcAsk): String {
+        val message = ChatMessage(Ids.next(), Speaker.Felix, FelixWords.pcAsk(ask), clock.now(), kind = MessageKind.Ask, byApp = true, ask = ask)
+        outbox.send(message)
+        return message.id
+    }
+
+    /**
+     * Your answer to what a job on your PC asked (D-190), [allow] or not: kept only while it still waits, its five minutes not past, so
+     * an answer that comes late (sent from a phone that was offline) never lets a step its worker has stopped waiting for. Whether it was.
+     */
+    suspend fun answerPcAsk(id: String, allow: Boolean): Boolean = settlePcAsk(id, if (allow) PcAsk.State.Allowed else PcAsk.State.Denied, yours = true)
+
+    /** Ask [id] settled as [state] while it still waits (your answer, none in time, its job over): answered, so it leaves the notifications. Whether it was. */
+    suspend fun settlePcAsk(id: String, state: PcAsk.State, yours: Boolean = false): Boolean {
+        var settled = false
+        val now = clock.now()
+        chat.update { s ->
+            s.copy(
+                messages = s.messages.map { m ->
+                    val ask = m.ask
+                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting || (yours && !ask.waiting(now))) m
+                    else m.copy(ask = ask.copy(state = state, answeredAt = now), answeredAt = now).also { settled = true }
+                },
+            )
+        }
+        if (settled) outbox.delivered()
+        return settled
+    }
+
+    /** What a job on your PC did (D-190): [text] in his words as the PC wrote them, the [files] it sent you and its [steps]. */
+    suspend fun pcDone(text: String, files: List<ChatFile>, steps: List<PcStep>) =
+        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, text.trim().take(ChatPrompts.MAX_TEXT).ifEmpty { FelixWords.PC_DONE }, clock.now(), kind = MessageKind.Pc, files = files, steps = steps))
+
     /** [find] answered, or let go: false where Claude can't be asked just now, and it waits. */
     private suspend fun answered(find: SchoolFind): Boolean {
         suspend fun done() = chat.update { s -> s.copy(felix = s.felix.copy(found = s.felix.found - find)) }
@@ -873,11 +916,17 @@ class Conversation(
                     val sent = upTo(chat.value.messages)
                     // What a message of yours quotes from the archive, past the window: told to him all the same.
                     val quoted = sent.mapNotNull { m -> m.replyTo?.takeIf { r -> sent.none { it.id == r } }?.let { outbox.find(it) } }
+                    // The files he read that are PDFs or pictures (D-191), sent as Claude reads them itself, [MAX_ATTACHED] in all at most, as a
+                    // request has a size: one past it is said to him as not sent, for him to ask for on its own.
+                    var room = MAX_ATTACHED
+                    val readable = looked.keys.mapNotNull { (LookUp.of(it) as? LookUp.File)?.id }.mapNotNull { reach.attached(it) }
+                    val attached = readable.filter { f -> (f.bytes.size <= room).also { fits -> if (fits) room -= f.bytes.size } }
+                    val unsent = readable.filter { f -> attached.none { it === f } }.map { ReachText.fileNot(it.id, it.name, "it didn't fit with the other files sent this round: ask for it on its own") }
                     val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
-                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
+                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + unsent + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
                     // The photos that can go with it (6.8.0): those whose messages need them still, their files here, read as it's sent.
                     val context = chatContext(at, state, time, instructions.value.applied, noted, sent)
-                    ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto)
+                    ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto, attached = attached)
                 } finally {
                     sentAt.value = null
                 }
@@ -891,8 +940,9 @@ class Conversation(
             var stats = before?.stats == true
             var calendar = before?.calendar.orEmpty()
             var seen = before?.seen.orEmpty()
-            // What he looked at in your mail and messages (D-182): each look's words, and what it brought.
+            // What he looked at in your mail and messages (D-182): each look's words, and what it brought; and an email's attachments put in Files (D-191).
             var looked = before?.looked.orEmpty()
+            var put = before?.put.orEmpty()
             // Let go while it ran (AC-08: the message says so already), or another of yours sent meanwhile, to be
             // answered with it (D-98): the answer goes unused, and nothing more is looked up or read for it.
             fun unwanted(): Boolean {
@@ -937,7 +987,9 @@ class Conversation(
                 next.looks.filter { it !in looked }.mapNotNull(LookUp::of).takeIf { it.isNotEmpty() }?.let { asked ->
                     sentAt.value = clock.now()
                     try {
-                        looked = looked + coroutineScope { asked.map { look -> async { look.word to look(look) } }.awaitAll() }
+                        val results = coroutineScope { asked.map { look -> async { look.word to look(look) } }.awaitAll() }
+                        looked = looked + results.map { (word, brought) -> word to brought.text }
+                        put = (put + results.flatMap { it.second.files }).distinctBy { it.id }
                     } finally {
                         sentAt.value = null
                     }
@@ -984,7 +1036,7 @@ class Conversation(
                 seen = next.see
                 // Nothing new to answer with (a search that found nothing, no texts asked for): his answer stands.
                 if (!looks && !reads && !brings && !sees) break
-                gathered = Gathered(waiting.id, found, tried, read.map { it.id }, stats, calendar, seen, looked, school)
+                gathered = Gathered(waiting.id, found, tried, read.map { it.id }, stats, calendar, seen, looked, school, put)
                 val again = ask(found, read, stats, calendar, last = round == ChatRounds.MAX_ROUNDS, notLooked = notLooked.takeIf { found == null }, seen = seen, looked = looked)
                 if (unwanted()) return@withLock
                 val second = when (again) {
@@ -1017,6 +1069,8 @@ class Conversation(
                 // Everything on a card made as it comes (D-60), each with its Undo.
                 proposals = ChatAnswers.cards(reading, tasks.value.tasks.associateBy { it.id }, clock.zone()),
                 suggestedReplies = reading.suggestedReplies,
+                // An email's attachments he put in Files (D-191): each a card to download.
+                files = put,
                 searched = found?.let { it.searched.ifEmpty { listOf(it.question) } }.orEmpty(),
                 sources = found?.sources.orEmpty(),
                 note = reading.leftOut.takeIf { it.isNotEmpty() }?.let { LEFT_OUT_OF_IT + it.joinToString("; ") },
@@ -1033,6 +1087,8 @@ class Conversation(
                     *calendar.map { Act("Read: the calendar for " + ChatPrompts.calendarWhat(it, shownAt, clock.zone()) + ".") }.toTypedArray(),
                     // What he looked at in your mail and messages (D-182).
                     *looked.keys.mapNotNull(LookUp::of).map { Act(it.said) }.distinct().toTypedArray(),
+                    // The attachments those looks put in Files (D-191), named: none where an email had none, or they couldn't be had.
+                    Act("Put in Files: " + put.joinToString("; ") { "“${it.name}”" } + ".").takeIf { put.isNotEmpty() },
                     Act(Act.NOT_BROUGHT + "he asked for more than one message brings (four rounds, three texts, two spans of the calendar, six looks in your mail and messages): ask again to go on.", problem = true).takeIf { unserved },
                 ),
             )
@@ -1073,12 +1129,12 @@ class Conversation(
         }
     }
 
-    /** [look], what it brought in words; what goes wrong in it is said in them, never his answer's failure. */
-    private suspend fun look(look: LookUp): String = try {
-        reach.look(look)
+    /** [look], what it brought in words, and the files an email's attachments became; what goes wrong in it is said in them, never his answer's failure. */
+    private suspend fun look(look: LookUp): Put = try {
+        if (look is LookUp.Attachments) reach.put(look) else Put(reach.look(look), emptyList())
     } catch (failed: IOException) {
         Log.w(Log.TAG, "A look of Felix's failed: ${failed::class.simpleName}")
-        ReachText.failed(look, "it couldn't be reached")
+        Put(ReachText.failed(look, "it couldn't be reached"), emptyList())
     }
 
     /**
@@ -1116,6 +1172,14 @@ class Conversation(
             reading.drafts.map { ask ->
                 val who = ask.replyTo?.let { key -> needs().needs.firstOrNull { it.key == key }?.who }
                 reach.draft(ask)?.let { why -> Act(Act.NOT_MADE + "the draft: $why.", problem = true) } ?: Act(FelixWords.drafting(ask, who))
+            },
+        )
+        // A job for your PC (D-190): only from your own message, with your words beside his brief; never from a turn of the app's.
+        under(
+            reading.pcs.map { pc ->
+                if (answers?.from != Speaker.You) return@map Act(Act.NOT_MADE + "a job for your PC: only your own words start one.", problem = true)
+                reach.pc(PcJob(pc.brief, answers.said.take(PcJobs.MAX_SAID), pc.files, answers.id))?.let { why -> Act(Act.NOT_MADE + "a job for your PC: $why.", problem = true) }
+                    ?: Act(FelixWords.pcAsked(pc.brief, needs().pc.there))
             },
         )
         // The school's mail for the PC to search (D-182), for the message he's answering.
@@ -1770,6 +1834,13 @@ class Conversation(
 
         /** What you write of a message you rate, at most. */
         const val MAX_FEEDBACK = 1_000
+
+        /** Files a message of yours carries at most (D-191), and the longest name kept of one. */
+        const val MAX_FILES = 8
+
+        /** The most a round's PDFs and pictures come to (D-191): base64 makes it about 27 MB, under the API's 32 MB for a request. */
+        private const val MAX_ATTACHED = 20 * 1024 * 1024
+        private const val MAX_FILE_NAME = 200
 
         /** Completions kept for his evening question, at most: the newest. */
         private const val MAX_ASKS = 20

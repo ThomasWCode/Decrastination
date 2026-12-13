@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.block.Photos
+import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.DayMark
 import com.thomaswcode.decrastination.core.HeardBy
@@ -35,7 +36,9 @@ import com.thomaswcode.decrastination.sync.StoreText
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.felix.PcJob
 import com.thomaswcode.decrastination.views.Asked
+import com.thomaswcode.decrastination.views.FilesView
 import com.thomaswcode.decrastination.views.SettingsView
 import com.thomaswcode.decrastination.views.SwitchesView
 import com.thomaswcode.decrastination.views.TaskView
@@ -86,9 +89,14 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.addJsonObject
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
 
 class ApiTest {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -1142,6 +1150,91 @@ class ApiTest {
         val work = json.decodeFromString<WorkView>(plain().get("/api/views/work") { header(HttpHeaders.Cookie, cookie) }.bodyAsText())
         assertTrue(work.byDue.flatMap { it.tasks }.isNotEmpty() || work.finished.isNotEmpty())
         assertNotNull(work.asOf)
+    }
+
+    /** [text] put in Files as [name] by [phone], or by a website's session where [cookie]'s given; the answer. */
+    private suspend fun ApplicationTestBuilder.putFile(name: String, text: String, phone: DeviceToken? = null, cookie: String? = null, path: String = "/api/files"): HttpResponse =
+        plain().post(path + (if ('?' in path) "&" else "?") + "name=" + name.encodeURLPathPart()) {
+            phone?.let { bearerAuth(it.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }
+            cookie?.let { header(HttpHeaders.Cookie, it); header("X-Requested-With", "test") }
+            setBody(TextContent(text, ContentType.Text.Plain))
+        }
+
+    @Test
+    fun `Files, a file sent is listed, downloaded under its name, let go after a download that asks, and deleted (D-191)`() = server {
+        val phone = paired()
+        val cookie = signIn()
+        val sent = putFile("notes one.txt", "hello", phone = phone)
+        assertEquals(HttpStatusCode.OK, sent.status, sent.bodyAsText())
+        val file = json.decodeFromString<ChatFile>(sent.bodyAsText())
+        assertEquals(ChatFile(file.id, "notes one.txt", 5, "text/plain"), file)
+        val listed = json.decodeFromString<FilesView>(plain().get("/api/files") { header(HttpHeaders.Cookie, cookie) }.bodyAsText())
+        assertEquals(listOf("notes one.txt" to "you"), listed.files.map { it.name to it.from })
+        val got = plain().get("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }
+        assertEquals("hello", got.bodyAsText())
+        assertTrue("filename*=UTF-8''notes%20one.txt" in got.headers[HttpHeaders.ContentDisposition].orEmpty(), got.headers[HttpHeaders.ContentDisposition])
+        // Downloading never deletes it: Delete after downloading is the client's DELETE once its copy is whole.
+        assertEquals("hello", plain().get("/api/files/${file.id}?then=delete") { header(HttpHeaders.Cookie, cookie) }.bodyAsText())
+        assertEquals("hello", plain().get("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.bodyAsText())
+        assertEquals(HttpStatusCode.NoContent, plain().delete("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
+        assertEquals(HttpStatusCode.NotFound, plain().get("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
+        // From the website, and deleted.
+        val other = json.decodeFromString<ChatFile>(putFile("marks.csv", "a,b", cookie = cookie).bodyAsText())
+        assertEquals(HttpStatusCode.NoContent, plain().delete("/api/files/${other.id}") { header(HttpHeaders.Cookie, cookie); header("X-Requested-With", "test") }.status)
+        assertEquals(HttpStatusCode.NotFound, plain().delete("/api/files/${other.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
+        assertTrue(json.decodeFromString<FilesView>(plain().get("/api/files") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.bodyAsText()).files.isEmpty())
+        // Never the worker's: its own are only those of the job it holds.
+        val pc = pairedWorker()
+        assertEquals(HttpStatusCode.Forbidden, plain().get("/api/files") { bearerAuth(pc.token) }.status)
+        assertEquals(HttpStatusCode.NotFound, putFile("out.txt", "x", phone = pc, path = "/api/worker/files?job=nothing").status)
+    }
+
+    @Test
+    fun `a job on your PC, its worker asks you, sends and fetches files while it holds the job, and its answer is his message (D-190)`() = server {
+        graph.commandsForATest()
+        graph.stores.settings.update { it.copy(quietHours = Window(0, 0), aiEnabled = true) }
+        val phone = paired()
+        val given = json.decodeFromString<ChatFile>(putFile("essay.docx", "words", phone = phone).bodyAsText())
+        val pc = pairedWorker()
+        assertNull(jobOf(poll(pc)))
+        assertNull(graph.pc.queue(PcJob("put the essay on the desktop", "put my essay on my desktop", listOf(given.id), "m1")))
+        val job = assertNotNull(jobOf(poll(pc)))
+        val id = job.getValue("id").jsonPrimitive.content
+        assertEquals(PcWork.PC, job.getValue("kind").jsonPrimitive.content)
+        assertTrue(given.id in job.getValue("prompt").jsonPrimitive.content)
+        // A step asked of you: waiting, then as you answered.
+        val asking = json.encodeToString(WorkerAsk.serializer(), WorkerAsk(id, "Bash", "rm old.txt"))
+        val ask = json.decodeFromString<WorkerAsked>(plain().post("/api/worker/asks") { bearerAuth(pc.token); contentType(ContentType.Application.Json); setBody(asking) }.bodyAsText()).id
+        suspend fun state() = json.decodeFromString<WorkerAsked>(plain().post("/api/worker/asks/$ask") { bearerAuth(pc.token); contentType(ContentType.Application.Json); setBody("{}") }.bodyAsText()).state
+        assertEquals("waiting", state())
+        assertEquals("rm old.txt", graph.stores.chat.value.messages.single { it.id == ask }.ask?.what)
+        assertTrue(graph.owners.conversation.answerPcAsk(ask, allow = true))
+        assertEquals("allowed", state())
+        // Its files, while it holds the job.
+        val fetched = plain().get("/api/worker/files/${given.id}?job=$id") { bearerAuth(pc.token) }
+        assertEquals("words", fetched.bodyAsText())
+        assertEquals(HttpStatusCode.NotFound, plain().get("/api/worker/files/${given.id}?job=another") { bearerAuth(pc.token) }.status)
+        val back = json.decodeFromString<ChatFile>(putFile("essay.pdf", "a pdf", phone = pc, path = "/api/worker/files?job=$id").bodyAsText())
+        assertEquals("your PC", graph.files.kept(back.id)?.from)
+        // Its answer: his message, with the file it sent and its steps.
+        val done = buildJsonObject {
+            put("said", "done, it's on your desktop")
+            putJsonArray("steps") { addJsonObject { put("tool", "Bash"); put("what", "rm old.txt"); put("how", "Allowed") } }
+            putJsonArray("files") { add(back.id) }
+        }.toString()
+        val answered = plain().post("/api/worker/jobs/$id") {
+            bearerAuth(pc.token)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(WorkAnswer.serializer(), WorkAnswer(true, done, 60)))
+        }
+        assertEquals(HttpStatusCode.NoContent, answered.status, answered.bodyAsText())
+        val said = graph.stores.chat.value.messages.last { it.from == Speaker.Felix }
+        assertEquals("done, it's on your desktop", said.text)
+        assertEquals(listOf("essay.pdf"), said.files.map { it.name })
+        assertEquals("You allowed: Bash: rm old.txt", said.steps.single().line)
+        // Over, the job's files are no longer its worker's.
+        assertEquals(HttpStatusCode.NotFound, putFile("more.txt", "x", phone = pc, path = "/api/worker/files?job=$id").status)
+        assertEquals(PcWork.UNANSWERED, state())
     }
 
     private fun versionOf(text: String): Int = (JsonStore.json.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject)["version"]?.toString()?.toIntOrNull() ?: 1

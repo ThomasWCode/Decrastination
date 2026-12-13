@@ -20,6 +20,12 @@ elif mode == "text":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": ' {"body": "Yes."} '}))
 elif mode == "turns":
     print(json.dumps({"type": "result", "subtype": "error_max_turns", "is_error": True, "result": "the secret text of the job"}))
+elif mode == "pc":
+    # A job on the PC, as stream-json gives it: a step run, one denied by the hook's ask, its answer.
+    print(json.dumps({"type": "system", "subtype": "init", "mcp_servers": [{"name": "pc", "status": "connected"}]}))
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}))
+    print(json.dumps({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "rm old.txt"}}]}}))
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "", "structured_output": {"said": "listed it, didn't delete"}, "permission_denials": [{"tool_use_id": "t2", "tool_name": "Bash"}]}))
 elif mode == "prose":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "Here you go"}))
 else:
