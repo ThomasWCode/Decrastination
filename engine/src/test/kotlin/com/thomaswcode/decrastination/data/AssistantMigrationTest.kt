@@ -26,10 +26,11 @@ class AssistantMigrationTest {
 
     @Test
     fun `a line from before 4-7-0 comes to the default now through every migration`() {
-        // SpeechMigration brings its old defaults to the default now, whatever that is.
+        // SpeechMigration brings its old defaults to the default now, whatever that is, and each one after leaves it there.
+        val since = listOf(SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS)
         for (old in SpeechMigration.OLD_LINES) {
-            val moved = SpeechMigration.SETTINGS.apply(JsonObject(mapOf("version" to JsonPrimitive(3), "felixLine" to JsonPrimitive(old))))
-            assertEquals(Settings().felixLine, line(moved))
+            val moved = since.fold(JsonObject(mapOf("version" to JsonPrimitive(3), "felixLine" to JsonPrimitive(old)))) { json, migration -> migration.apply(json) }
+            assertEquals(Settings().felixLine to 10, line(moved) to Migration.versionOf(moved))
         }
     }
 }
