@@ -2,8 +2,9 @@
 
 While the PC is on it says so to the server each minute, takes the queue's jobs one at a time and runs each with Claude Code,
 headless, under the subscription this PC is signed in to; its answer goes back to the server, which takes it in exactly as it
-would its own. A job that drives the browser (the school's mail) is the PC's alone. An icon in the taskbar's tray says when a
-job is running, so the lid isn't closed on it.
+would its own. A job that drives the browser (the school's mail) is the PC's alone, as is a job you asked Felix to do on your PC
+(D-190, `pc.py`): run as you, under Claude Code's auto mode, a delete or a read of your keys asked of you on the phone first. An
+icon in the taskbar's tray says when a job is running, so the lid isn't closed on it.
 
     python worker/worker.py pair --server https://your.server    type the code the website's Phone page shows for the PC
     python worker/worker.py run                                  the loop, with the tray icon (pythonw for no console)
@@ -11,6 +12,7 @@ job is running, so the lid isn't closed on it.
     python worker/worker.py status                               what's paired, and whether the server answers
     python worker/worker.py selftest                             one small job run here, never sent: is Claude Code usable?
     python worker/worker.py autostart | no-autostart             started at sign-in (this account's Run key), or not
+    python worker/worker.py hook                                 what Claude Code calls before each step of a job on your PC
 
 Needs Python 3.10+, Claude Code signed in (`claude`, then /login) and, for the tray icon, `pip install pystray pillow`; without
 those two it runs with no icon. The school's mail also needs the Claude in Chrome extension and Outlook signed in in Chrome.
@@ -34,8 +36,11 @@ import tempfile
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
+
+import pc
 
 POLL_SECONDS = 60
 """How often the worker says it's there. The server takes it for gone after three minutes of nothing."""
@@ -177,6 +182,58 @@ class Server:
         except (ValueError, AttributeError):
             raise Unreachable("not the server's answer") from None
 
+    def ask(self, job_id: str, tool: str, what: str, keys: bool) -> str | None:
+        """A step of a job on your PC put to you (D-190): the ask's id, which its answer's looked for by; None where the job's no longer this worker's."""
+        status, body = self._post("/api/worker/asks", {"job": job_id, "tool": tool, "what": what, "keys": keys})
+        if status == 404:
+            return None
+        if status != 200:
+            raise Unreachable(f"HTTP {status}")
+        return json.loads(body)["id"]
+
+    def asked(self, ask_id: str) -> str:
+        """How ask [ask_id] stands: waiting, allowed, denied or unanswered."""
+        status, body = self._post(f"/api/worker/asks/{ask_id}", {})
+        if status != 200:
+            raise Unreachable(f"HTTP {status}")
+        return str(json.loads(body).get("state", "unanswered"))
+
+    def upload(self, job_id: str, path: Path) -> dict:
+        """[path] sent to Files from job [job_id] (D-191): the file as Files names it."""
+        size = path.stat().st_size
+        url = f"{self.url}/api/worker/files?job={urllib.parse.quote(job_id)}&name={urllib.parse.quote(path.name)}"
+        with path.open("rb") as data:
+            request = urllib.request.Request(url, data=data, method="POST")
+            request.add_header("Content-Type", "application/octet-stream")
+            request.add_header("Content-Length", str(size))
+            request.add_header("Authorization", "Bearer " + str(self.token))
+            try:
+                with urllib.request.urlopen(request, timeout=600) as answer:
+                    return json.loads(answer.read())
+            except urllib.error.HTTPError as refused:
+                with refused:
+                    raise Unreachable(f"HTTP {refused.code}") from None
+            except (urllib.error.URLError, OSError) as failed:
+                raise Unreachable(type(failed).__name__) from None
+
+    def fetch(self, job_id: str, file_id: str, path: Path) -> int:
+        """File [file_id] in Files saved at [path] for job [job_id] (D-191), through a part file, so a fetch cut short leaves nothing half there: its size."""
+        request = urllib.request.Request(f"{self.url}/api/worker/files/{file_id}?job={urllib.parse.quote(job_id)}")
+        request.add_header("Authorization", "Bearer " + str(self.token))
+        part = path.with_name(path.name + ".part")
+        try:
+            with urllib.request.urlopen(request, timeout=600) as answer, part.open("wb") as out:
+                shutil.copyfileobj(answer, out)
+            os.replace(part, path)
+            return path.stat().st_size
+        except urllib.error.HTTPError as refused:
+            with refused:
+                raise Unreachable("it isn't in Files any more" if refused.code == 404 else f"HTTP {refused.code}") from None
+        except (urllib.error.URLError, OSError) as failed:
+            raise Unreachable(type(failed).__name__) from None
+        finally:
+            part.unlink(missing_ok=True)
+
     def answer(self, job_id: str, ok: bool, answer: str, seconds: int, why: str) -> bool:
         """The job's answer sent: whether the server took it (a job given back for running late is no longer this worker's)."""
         status, _ = self._post(f"/api/worker/jobs/{job_id}", {"ok": ok, "answer": answer, "seconds": seconds, "why": why}, timeout=60)
@@ -216,12 +273,19 @@ def stopped(process: subprocess.Popen) -> None:
         pass
 
 
-def run_job(job: dict, config: dict, cut: threading.Event | None = None) -> tuple[bool, str, str]:
+def run_job(job: dict, config: dict, cut: threading.Event | None = None, server: "Server | None" = None) -> tuple[bool, str, str]:
     """[job] run headless: whether it worked, its answer (the JSON its schema asks for) and, where it didn't, why in a few words.
 
     The words are the job's own, so the same job gives the same kind of answer here as on the server. A job with no browser
-    gets no tools at all; one with the browser gets the browser's alone. [cut], set, stops it there (D-189).
+    gets no tools at all; one with the browser gets the browser's alone; a job on your PC, Bash and the file tools under auto mode
+    (D-190), through [server] for what it asks of you and the files it sends and fetches. [cut], set, stops it there (D-189).
     """
+    if job.get("kind") == PC_JOB:
+        if server is None:
+            return False, "", "the worker has no server to ask"
+        env = {name: value for name, value in os.environ.items() if name not in NO_KEYS}
+        flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
+        return pc.run_pc_job(job, config, cut, server, home(), claude_command(config), env, flags, stopped)
     # A process just stopped can hold its folder a moment on Windows: one left behind is the temp folder's to clear.
     with tempfile.TemporaryDirectory(prefix="decrastination-job-", ignore_cleanup_errors=True) as folder:
         system = job["system"] + ("\n\n" + job["second"] if job.get("second") else "")
@@ -299,18 +363,21 @@ def read_result(code: int, stdout: str) -> tuple[bool, str, str]:
 
 IDLE, WORKING, OFFLINE, UNPAIRED, PAUSED = "idle", "working", "offline", "unpaired", "paused"
 
+PC_JOB = "pc-task"
+"""A job you asked Felix to do on your PC (D-190)."""
+
 KINDS = {"mail-triage": "reading what's waiting on you", "mail-draft": "writing a reply's draft", "school-mail": "reading school mail", "school-draft": "writing a draft in school mail",
-         "school-search": "searching school mail", "chat-triage": "reading chats for what needs you"}
+         "school-search": "searching school mail", "chat-triage": "reading chats for what needs you", PC_JOB: "doing a job you asked for"}
 
 
 class Worker:
     """The loop: a poll a minute, a job at a time on a thread of its own, and what it's doing said to whatever shows it."""
 
-    def __init__(self, server: Server, config: dict, show=lambda state, text: None, run=run_job, sleep=None):
+    def __init__(self, server: Server, config: dict, show=lambda state, text: None, run=None, sleep=None):
         self.server = server
         self.config = config
         self.show = show
-        self.run = run
+        self.run = run or (lambda job, config, cut: run_job(job, config, cut, server))
         self.stop = threading.Event()
         self.paused = False
         self.job: threading.Thread | None = None
@@ -494,9 +561,13 @@ def main(argv: list[str] | None = None) -> int:
     pair.add_argument("--code", help="the six-digit code (asked for if not given)")
     pair.add_argument("--chrome-device", help="the Claude in Chrome deviceId of this PC's browser, for the school's mail")
     for name, text in (("run", "the loop, with the tray icon"), ("once", "one poll, and its job if there is one"), ("status", "what's paired, and whether the server answers"),
-                       ("selftest", "one small job run here, never sent"), ("autostart", "start at sign-in"), ("no-autostart", "don't start at sign-in")):
+                       ("selftest", "one small job run here, never sent"), ("autostart", "start at sign-in"), ("no-autostart", "don't start at sign-in"),
+                       ("hook", "what Claude Code calls before each step of a job on your PC")):
         commands.add_parser(name, help=text)
     args = parser.parse_args(argv)
+
+    if args.command == "hook":
+        return pc.hook_main(home())
 
     if args.command == "pair":
         config = load_config()
