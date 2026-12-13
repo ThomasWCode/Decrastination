@@ -196,6 +196,7 @@ Every call goes through `ModelGateway.call`, so the cap and rests above apply; e
 | A photo of homework read as tasks (NF-01) | high | this file, sources.md |
 | An instruction | high | felix.md |
 | Felix's messages, the chat, the tidy of what he remembers, web research | medium | felix.md |
+| The morning's look round (D-197): two calls a morning at most, about 13 cents a morning by three runs on real data | high | felix.md |
 
 ## The evaluation set
 
