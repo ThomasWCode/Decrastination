@@ -41,7 +41,12 @@ import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.yours
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.enrich.AiUsage
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import java.io.ByteArrayInputStream
+import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -348,6 +353,46 @@ class BackupTest {
         val read = assertNotNull(Backups.decode(older, shapes))
         assertNull(Backups.problem(read))
         assertEquals(Settings(), read.settings)
+    }
+
+    @Test
+    fun `a backup from before 7_7_0 restores without its answers about events, its quiet hours or an event's change (D-193, D-194)`() {
+        val dir = Files.createTempDirectory("backup-7.6").toFile()
+        try {
+            val shapes = Stores(dir, Plain).shapes
+            fun json(text: String): JsonElement = JsonStore.json.parseToJsonElement(text)
+            fun instruction(id: String, changes: String) = """{"id":"$id","text":"A made-up instruction","at":$now,"state":"Applied","appliedAt":$now,"changes":[$changes]}"""
+            val event = """{"type":"EventTime","eventKey":"open day","eventTitle":"Open day","eventAnswer":"busy"}"""
+            val due = """{"type":"DueBy","taskId":"teams:a","time":${now + 86_400_000L},"eventKey":null,"eventTitle":null,"eventAnswer":null}"""
+            val question = """{"id":"q","from":"Claude","text":"Open day: how much of your day does that take?","at":$now,"kind":"EventQuestion",
+                "about":{"eventKey":"open day","eventTitle":"Open day"},"byApp":true,"suggestedReplies":["all of it","a few hours","none"]}"""
+            val written = json(Backups.encode(backup())).jsonObject
+            val versions = mapOf("settings.json" to 8, "instructions.json" to 7, "chat.json" to 19, "calendar.json" to 4).mapValues { JsonPrimitive(it.value) }
+            val older = JsonObject(
+                written + mapOf(
+                    "settings" to JsonObject(written.getValue("settings").jsonObject + ("quietHours" to json("""{"startMin":1350,"endMin":420}"""))),
+                    "instructions" to json("[${instruction("event", event)},${instruction("both", "$event,$due")}]"),
+                    "eventAnswers" to json("""{"open day":"busy"}"""),
+                    "chat" to json("""{"messages":[$question],"version":19}"""),
+                    "versions" to JsonObject((written["versions"]?.jsonObject ?: JsonObject(emptyMap())) + versions),
+                ),
+            )
+            val read = assertNotNull(Backups.decode(older.toString(), shapes))
+            assertNull(Backups.problem(read))
+            // The instruction of an event's time alone goes; the other keeps its own change.
+            assertEquals(listOf("both"), read.instructions.map { it.id })
+            assertEquals(listOf(ChangeType.DueBy), read.instructions.single().changes.map { it.type })
+            // His question kept as a note, with no answers to offer.
+            val note = read.chat.messages.single()
+            assertEquals(MessageKind.Note to emptyList(), note.kind to note.suggestedReplies)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    private object Plain : SecretCipher {
+        override fun encrypt(plain: ByteArray) = plain
+        override fun decrypt(sealed: ByteArray) = sealed
     }
 
     @Test

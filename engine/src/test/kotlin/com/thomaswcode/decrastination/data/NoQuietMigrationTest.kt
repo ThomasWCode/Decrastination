@@ -75,9 +75,9 @@ class NoQuietMigrationTest {
     @Test
     fun `an event's question is kept as a note with no answers to offer, and a card's event changes go`() {
         val text = """{"version":19,"messages":[
-            {"id":"q","from":"Felix","text":"Open day, saturday 24 october: how much of your day does that take?","at":1,"kind":"EventQuestion",
+            {"id":"q","from":"Claude","text":"Open day, saturday 24 october: how much of your day does that take?","at":1,"kind":"EventQuestion",
              "about":{"eventKey":"open day","eventTitle":"Open day","eventStart":5},"byApp":true,"suggestedReplies":["all of it","a few hours","none"]},
-            {"id":"c","from":"Felix","text":"done","at":2,"kind":"Chat","proposals":[{"id":"p","changes":[
+            {"id":"c","from":"Claude","text":"done","at":2,"kind":"Chat","proposals":[{"id":"p","changes":[
               {"type":"EventTime","eventKey":"train","eventAnswer":"free"},{"type":"Minutes","taskId":"teams:a","minutes":30,"eventKey":null}]}]}]}"""
         val chat = moved(NoQuietMigration.CHAT, text)
         val (question, card) = chat.getValue("messages").jsonArray.map { it.jsonObject }
