@@ -139,6 +139,8 @@ class Server:
     def __init__(self, url: str, token: str | None):
         self.url = url.rstrip("/")
         self.token = token
+        # The job the server last said to stop (D-189), if any.
+        self.stopping: str | None = None
 
     def _post(self, path: str, body: dict, timeout: float = 30) -> tuple[int, bytes]:
         request = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), method="POST")
@@ -161,14 +163,17 @@ class Server:
         return json.loads(body)
 
     def poll(self, busy: bool) -> dict | None:
-        """Says the worker's there; the job to run, if it's free and one waits."""
+        """Says the worker's there; the job to run, if it's free and one waits. The job it's to stop, cut off as Claude was
+        switched off (D-189), is kept in `stopping`."""
         status, body = self._post("/api/worker/poll", {"busy": busy})
         if status in (401, 403):
             raise Unpaired()
         if status != 200:
             raise Unreachable(f"HTTP {status}")
         try:
-            return json.loads(body).get("job")
+            answer = json.loads(body)
+            self.stopping = answer.get("stop")
+            return answer.get("job")
         except (ValueError, AttributeError):
             raise Unreachable("not the server's answer") from None
 
@@ -196,13 +201,29 @@ def claude_command(config: dict) -> list[str]:
     return [found]
 
 
-def run_job(job: dict, config: dict) -> tuple[bool, str, str]:
+CUT_OFF = "it was cut off"
+
+
+def stopped(process: subprocess.Popen) -> None:
+    """[process] stopped with all it started: on Windows Claude Code's children (its browser's bridge) go with it."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)  # type: ignore[attr-defined]
+    if process.poll() is None:
+        process.kill()
+    try:
+        process.communicate(timeout=10)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def run_job(job: dict, config: dict, cut: threading.Event | None = None) -> tuple[bool, str, str]:
     """[job] run headless: whether it worked, its answer (the JSON its schema asks for) and, where it didn't, why in a few words.
 
     The words are the job's own, so the same job gives the same kind of answer here as on the server. A job with no browser
-    gets no tools at all; one with the browser gets the browser's alone.
+    gets no tools at all; one with the browser gets the browser's alone. [cut], set, stops it there (D-189).
     """
-    with tempfile.TemporaryDirectory(prefix="decrastination-job-") as folder:
+    # A process just stopped can hold its folder a moment on Windows: one left behind is the temp folder's to clear.
+    with tempfile.TemporaryDirectory(prefix="decrastination-job-", ignore_cleanup_errors=True) as folder:
         system = job["system"] + ("\n\n" + job["second"] if job.get("second") else "")
         system_file = Path(folder) / "system.txt"
         system_file.write_text(system, encoding="utf-8")
@@ -230,15 +251,28 @@ def run_job(job: dict, config: dict) -> tuple[bool, str, str]:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
         try:
             # In the job's own empty folder: no project's instructions or settings are found from there.
-            done = subprocess.run(
-                command, input=prompt, capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=folder, env=env,
-                timeout=int(job.get("minutes", 5)) * 60, creationflags=flags,
+            process = subprocess.Popen(
+                command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                cwd=folder, env=env, creationflags=flags,
             )
-        except subprocess.TimeoutExpired:
-            return False, "", "it ran out of time"
         except OSError:
             return False, "", "Claude Code couldn't be started"
-    return read_result(done.returncode, done.stdout)
+        deadline = time.monotonic() + int(job.get("minutes", 5)) * 60
+        given = prompt
+        while True:
+            try:
+                # Looked in on each second, for a cut and its time; what it printed meanwhile is kept by each try.
+                stdout, _ = process.communicate(input=given, timeout=1)
+                break
+            except subprocess.TimeoutExpired:
+                given = None
+                if cut is not None and cut.is_set():
+                    stopped(process)
+                    return False, "", CUT_OFF
+                if time.monotonic() > deadline:
+                    stopped(process)
+                    return False, "", "it ran out of time"
+    return read_result(process.returncode, stdout)
 
 
 def read_result(code: int, stdout: str) -> tuple[bool, str, str]:
@@ -280,6 +314,9 @@ class Worker:
         self.stop = threading.Event()
         self.paused = False
         self.job: threading.Thread | None = None
+        # The job under way's id, and what cuts it off (D-189).
+        self.current: str | None = None
+        self.cut = threading.Event()
         self.sleep = sleep or (lambda seconds: self.stop.wait(seconds))
         # Set as a job ends, so the next is asked for at once.
         self.wake = threading.Event()
@@ -296,6 +333,9 @@ class Worker:
             return POLL_SECONDS
         try:
             job = self.server.poll(busy=self.busy())
+            # The job under way cut off, as Claude was switched off (D-189): stopped now, and given back on the server already.
+            if self.busy() and self.server.stopping is not None and self.server.stopping == self.current:
+                self.cut.set()
         except Unreachable:
             if not self.busy():
                 self.show(OFFLINE, "Decrastination: can't reach the server")
@@ -305,6 +345,7 @@ class Worker:
             self.stop.set()
             return 0
         if job and not self.busy():
+            self.current, self.cut = job.get("id"), threading.Event()
             self.job = threading.Thread(target=self.work, args=(job,), daemon=True)
             self.job.start()
         elif not self.busy():
@@ -317,12 +358,13 @@ class Worker:
         started = time.monotonic()
         with awake():
             try:
-                ok, answer, why = self.run(job, self.config)
+                ok, answer, why = self.run(job, self.config, self.cut)
             except Exception as failed:  # A job must never take the loop down with it.
                 ok, answer, why = False, "", "the worker failed: " + type(failed).__name__
         seconds = int(time.monotonic() - started)
         taken = None
-        for _ in range(3):
+        # Cut off, it's the server's again: there's nothing to answer.
+        for _ in range(0 if why == CUT_OFF else 3):
             try:
                 taken = self.server.answer(job["id"], ok, answer, seconds, why)
                 break

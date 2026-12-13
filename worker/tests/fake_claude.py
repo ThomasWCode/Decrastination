@@ -10,6 +10,10 @@ system = open(args[args.index("--system-prompt-file") + 1], encoding="utf-8").re
 with open(record, "w", encoding="utf-8") as out:
     json.dump({"args": args, "prompt": sys.stdin.read(), "system": system, "cwd": os.getcwd(), "keys": sorted(k for k in os.environ if k.startswith("ANTHROPIC_"))}, out)
 mode = os.environ.get("FAKE_CLAUDE_MODE", "structured")
+if mode == "slow":
+    # A job that runs on till it's stopped.
+    import time
+    time.sleep(60)
 if mode == "structured":
     print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "done", "structured_output": {"body": "Yes."}}))
 elif mode == "text":
