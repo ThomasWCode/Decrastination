@@ -80,6 +80,10 @@ class CalibratorTest {
         // The kind's 1.1 by then, twice over; then harder moves both.
         assertEquals(mapOf("Homework|" to 1.1, class1 to 2.2), Calibrator.multipliers(listOf(before), listOf(word)).mapValues { Math.round(it.value * 1000) / 1000.0 })
         assertEquals(mapOf("Homework|" to 1.21, class1 to 2.42), Calibrator.multipliers(listOf(before, after), listOf(word)).mapValues { Math.round(it.value * 1000) / 1000.0 })
+        // Another class's answer before the word moves the kind's, which the word starts from; one after it doesn't move this class's.
+        val other = done("b", doneAt = Fixtures.at("2026-10-10T19:00"), assessment = Calibrator.HARDER).copy(className = "12.2 Chemistry")
+        assertEquals(2.2, Calibrator.multipliers(listOf(other), listOf(word)).getValue(class1), 1e-9)
+        assertEquals(2.0, Calibrator.multipliers(listOf(other.copy(doneAt = Fixtures.at("2026-10-12T19:00"))), listOf(word)).getValue(class1), 1e-9)
         // With no word of it, a class has none of its own; with no class, the word is the kind's.
         assertEquals(setOf("Homework|"), Calibrator.multipliers(listOf(before, after)).keys)
         assertEquals(mapOf("Homework|" to 2.0), Calibrator.multipliers(emptyList(), listOf(word(2.0, className = null))))

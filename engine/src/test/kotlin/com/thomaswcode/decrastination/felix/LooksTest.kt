@@ -141,6 +141,7 @@ class LooksTest {
         felix.clock.time = Fixtures.at("2026-10-19T20:00")
         felix.looks.check()
         assertEquals(1, stores.chat.value.messages.size, "once a day")
+        assertEquals(1, felix.server.requestCount, "not asked again")
     }
 
     @Test
