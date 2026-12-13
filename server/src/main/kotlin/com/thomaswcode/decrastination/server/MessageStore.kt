@@ -1,5 +1,7 @@
 package com.thomaswcode.decrastination.server
 
+import com.thomaswcode.decrastination.core.ChatNeeds
+import com.thomaswcode.decrastination.core.ChatNow
 import com.thomaswcode.decrastination.core.DayMark
 import com.thomaswcode.decrastination.core.HeardBy
 import com.thomaswcode.decrastination.core.HeardMessage
@@ -7,14 +9,17 @@ import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.core.WhatsAppMessage
+import com.thomaswcode.decrastination.felix.FoundMessage
 import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.messages.MessageDay
 import com.thomaswcode.decrastination.messages.MessageNames
 import com.thomaswcode.decrastination.messages.MessagesHeld
 import com.thomaswcode.decrastination.ports.Log
 import java.io.File
+import java.security.MessageDigest
 import java.sql.Connection
 import java.sql.DriverManager
+import java.sql.PreparedStatement
 import java.sql.SQLException
 
 /**
@@ -160,6 +165,16 @@ class MessageStore(private val file: File) {
     }
 
     private fun keep(messages: List<HeardMessage>) {
+        // Whether WhatsApp tells you of a chat (D-183): kept beside the messages, as what's heard goes once a backup stands for it.
+        connection.prepareStatement("INSERT INTO live(chat, notified, shown) VALUES(?, ?, ?) ON CONFLICT(chat) DO UPDATE SET notified = MAX(notified, excluded.notified), shown = MAX(shown, excluded.shown)").use { q ->
+            for (m in messages.filter { !it.mine }) {
+                q.setString(1, m.chat)
+                q.setLong(2, if (m.by == HeardBy.Notification) m.at else 0)
+                q.setLong(3, if (m.by == HeardBy.Screen) m.at else 0)
+                q.addBatch()
+            }
+            q.executeBatch()
+        }
         connection.prepareStatement("INSERT OR REPLACE INTO heard(id, chat, name, grouped, mine, sender, at, heard_at, kind, text, reader) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)").use { q ->
             for (m in messages) {
                 q.setString(1, m.id)
@@ -201,6 +216,69 @@ class MessageStore(private val file: File) {
         }
     }
 
+    /** A chat as it stands: WhatsApp's own id of it, and what "Needs you" goes by ([ChatNow]), its key made of the id's hash, as the id can be a number. */
+    class ChatHeld(val chat: String, val now: ChatNow)
+
+    /** Every chat with something said in it since [since], the newest first. */
+    @Synchronized
+    fun chats(since: Long): List<ChatHeld> = connection.prepareStatement(
+        """SELECT s.chat, COALESCE(c.name, p.name, MAX(s.name), ''), MAX(CASE WHEN s.mine = 0 THEN s.at ELSE 0 END), MAX(CASE WHEN s.mine = 1 THEN s.at ELSE 0 END), COALESCE(l.notified, 0), COALESCE(l.shown, 0)
+            FROM (SELECT chat, mine, at, '' AS name FROM messages WHERE at >= ? UNION ALL SELECT chat, mine, at, name FROM heard WHERE at >= ?) s
+            LEFT JOIN chats c ON c.chat = s.chat LEFT JOIN people p ON p.id = s.chat LEFT JOIN live l ON l.chat = s.chat
+            GROUP BY s.chat ORDER BY MAX(s.at) DESC""",
+    ).use { q ->
+        q.setLong(1, since)
+        q.setLong(2, since)
+        q.executeQuery().use { r ->
+            buildList { while (r.next()) add(ChatHeld(r.getString(1), ChatNow(ChatNeeds.key(hash(r.getString(1))), r.getString(2), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6)))) }
+        }
+    }
+
+    /** The newest [max] messages of [chat] before [before], oldest first: those heard live among them, till a backup stands for them. */
+    @Synchronized
+    fun last(chat: String, max: Int, before: Long = Long.MAX_VALUE, from: Long = 0): List<FoundMessage> =
+        found("s.chat = ? AND s.at < ? AND s.at >= ?", max) { q ->
+            q.setString(1, chat)
+            q.setLong(2, before)
+            q.setLong(3, from)
+        }.reversed()
+
+    /** The newest [max] messages with every one of [words] in what they say, the newest first. */
+    @Synchronized
+    fun search(words: List<String>, max: Int): List<FoundMessage> {
+        if (words.isEmpty()) return emptyList()
+        return found(words.joinToString(" AND ") { "s.text LIKE ? ESCAPE '!'" }, max) { q -> words.forEachIndexed { i, w -> q.setString(i + 1, "%" + w.replace(Regex("[!%_]")) { "!${it.value}" } + "%") } }
+    }
+
+    /** The messages [where] finds, backed up and heard live, the newest [max], each with its chat's name and its writer's. */
+    private fun found(where: String, max: Int, set: (PreparedStatement) -> Unit): List<FoundMessage> = connection.prepareStatement(
+        """SELECT COALESCE(c.name, o.name, s.name, ''), COALESCE(c.grouped, s.grouped, 0), COALESCE(p.name, s.said, ''), s.mine, s.at, s.kind, s.text, s.live
+            FROM (SELECT chat, sender, mine, at, kind, text, NULL AS name, NULL AS grouped, NULL AS said, 0 AS live FROM messages
+                UNION ALL SELECT chat, sender, mine, at, kind, text, name, grouped, sender AS said, 1 AS live FROM heard) s
+            LEFT JOIN chats c ON c.chat = s.chat LEFT JOIN people o ON o.id = s.chat LEFT JOIN people p ON p.id = CASE WHEN s.sender = '' THEN s.chat ELSE s.sender END
+            WHERE $where ORDER BY s.at DESC LIMIT $max""",
+    ).use { q ->
+        set(q)
+        q.executeQuery().use { r ->
+            buildList { while (r.next()) add(FoundMessage(r.getString(1), r.getInt(2) == 1, r.getString(3), r.getInt(4) == 1, r.getLong(5), WhatsAppKind.valueOf(r.getString(6)), r.getString(7), r.getInt(8) == 1)) }
+        }
+    }
+
+    /**
+     * The chats called [name], by WhatsApp's own ids and their names, the one spoken in last first: the one called just that, else those with every word of it in
+     * their names.
+     */
+    @Synchronized
+    fun named(name: String): List<Pair<String, String>> {
+        fun words(s: String) = s.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotEmpty() }
+        val all = chats(since = 0).map { it.chat to it.now.name }.filter { it.second.isNotBlank() }
+        val whole = all.filter { it.second.trim().equals(name.trim(), ignoreCase = true) }
+        val asked = words(name)
+        return whole.ifEmpty { if (asked.isEmpty()) emptyList() else all.filter { (_, n) -> words(n).containsAll(asked) } }
+    }
+
+    private fun hash(chat: String): String = MessageDigest.getInstance("SHA-256").digest(chat.encodeToByteArray()).take(8).joinToString("") { "%02x".format(it) }
+
     /** Every message let go, and the room they took given back (a reset). */
     @Synchronized
     fun clear() {
@@ -229,7 +307,7 @@ class MessageStore(private val file: File) {
     internal fun closeForATest() = connection.close()
 
     private companion object {
-        val TABLES = listOf("messages", "days", "chats", "people", "heard")
+        val TABLES = listOf("messages", "days", "chats", "people", "heard", "live")
 
         val SCHEMA = listOf(
             """CREATE TABLE IF NOT EXISTS messages(
@@ -243,6 +321,8 @@ class MessageStore(private val file: File) {
             """CREATE TABLE IF NOT EXISTS heard(
                 id TEXT PRIMARY KEY, chat TEXT NOT NULL, name TEXT NOT NULL, grouped INTEGER NOT NULL, mine INTEGER NOT NULL, sender TEXT NOT NULL,
                 at INTEGER NOT NULL, heard_at INTEGER NOT NULL, kind TEXT NOT NULL, text TEXT NOT NULL, reader TEXT NOT NULL)""",
+            // When a message of theirs was last notified of, and last read with the chat open (D-183).
+            "CREATE TABLE IF NOT EXISTS live(chat TEXT PRIMARY KEY, notified INTEGER NOT NULL, shown INTEGER NOT NULL)",
         )
     }
 }

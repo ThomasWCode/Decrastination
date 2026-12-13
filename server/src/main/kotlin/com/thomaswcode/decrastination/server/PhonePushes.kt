@@ -55,6 +55,9 @@ class PhonePushes(
 
         /** [words], the storage's alert (6.10.0), to the phone at [fid], shown as a notification of its own, as [send] goes. */
         fun storage(fid: String, words: String): Boolean = true
+
+        /** [words], Claude's spend looking wrong today (D-188), to the phone at [fid], as [send] goes. */
+        fun spend(fid: String, words: String): Boolean = true
     }
 
     val on: Boolean get() = sender != null
@@ -138,20 +141,25 @@ class PhonePushes(
      * [words], the storage's alert (6.10.0, D-161), to each paired phone, a notification of its own there; in either mode, as the box's
      * storage is watched in both. A failure's only logged: the website's notices and Settings say it too.
      */
-    fun tellStorage(words: String) {
+    fun tellStorage(words: String) = alert("the storage") { fid -> storage(fid, words) }
+
+    /** [words], the day's spend on Claude looking wrong (D-188), to each paired phone, as [tellStorage] goes. */
+    fun tellSpend(words: String) = alert("the spend") { fid -> spend(fid, words) }
+
+    private fun alert(what: String, send: Sender.(String) -> Boolean) {
         val sender = sender ?: return
         val reached = try {
             fids()
         } catch (failed: Exception) {
-            Log.w(Log.TAG, "Reading which phones to tell of the storage failed: ${failed::class.simpleName}")
+            Log.w(Log.TAG, "Reading which phones to tell of $what failed: ${failed::class.simpleName}")
             return
         }
         scope.launch(Dispatchers.IO) {
             for ((device, fid) in reached) {
                 try {
-                    if (!sender.storage(fid, words)) forget(device, fid)
+                    if (!sender.send(fid)) forget(device, fid)
                 } catch (failed: Exception) {
-                    Log.w(Log.TAG, "Telling a phone of the storage failed: ${failed::class.simpleName}")
+                    Log.w(Log.TAG, "Telling a phone of $what failed: ${failed::class.simpleName}")
                 }
             }
         }
@@ -283,6 +291,8 @@ class FcmSender(
     // Kept a day: an alert's still worth having when the phone's back.
     override fun storage(fid: String, words: String): Boolean = deliver(fid, "storage" to words, STORAGE_COLLAPSE, STORAGE_TTL_SECONDS)
 
+    override fun spend(fid: String, words: String): Boolean = deliver(fid, "spend" to words, SPEND_COLLAPSE, STORAGE_TTL_SECONDS)
+
     private fun deliver(fid: String, data: Pair<String, String>, collapse: String, ttlSeconds: Int): Boolean {
         val first = post(fid, data, collapse, ttlSeconds, bearer())
         // A token Google's let go of before its time: a new one, once.
@@ -384,6 +394,9 @@ class FcmSender(
         /** The storage's alert's own (6.10.0), so it and a revision's never take each other's place. */
         const val STORAGE_COLLAPSE = "storage"
         const val STORAGE_TTL_SECONDS = 86_400
+
+        /** The spend's alert's own (D-188). */
+        const val SPEND_COLLAPSE = "spend"
 
         /** A quarter-hour: the phone's own sync reads them by then. */
         const val READ_TTL_SECONDS = 900

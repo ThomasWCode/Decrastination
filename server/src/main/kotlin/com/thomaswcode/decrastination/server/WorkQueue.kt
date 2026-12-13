@@ -154,6 +154,15 @@ class WorkQueue(private val db: Database) {
         db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE work SET state = '$WAITING', taken_by = NULL, taken_at = NULL WHERE state = '$TAKEN' AND taken_by = '$SERVER'") } }
     }
 
+    /** The jobs of [kind] waiting since before [before]: nothing's taken them. */
+    fun waitingSince(kind: String, before: Long): List<Work> = db.transactionless { c ->
+        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE kind = ? AND state = '$WAITING' AND created_at < ?").use { q ->
+            q.setString(1, kind)
+            q.setLong(2, before)
+            q.executeQuery().use { r -> buildList { while (r.next()) add(Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6))) } }
+        }
+    }
+
     /** How many jobs wait that only the PC can run. */
     fun waitingForPc(): Int = count("needs_pc = 1 AND state = '$WAITING'", null)
 

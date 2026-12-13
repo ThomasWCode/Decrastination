@@ -1,22 +1,31 @@
 package com.thomaswcode.decrastination.server
 
 import com.sun.net.httpserver.HttpServer
+import com.thomaswcode.decrastination.core.HeardBy
+import com.thomaswcode.decrastination.core.HeardMessage
+import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MailThread
+import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.NeedDraft
 import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
+import com.thomaswcode.decrastination.enrich.Pricing
+import com.thomaswcode.decrastination.felix.DraftAsk
+import com.thomaswcode.decrastination.felix.FoundMail
+import com.thomaswcode.decrastination.felix.LookUp
 import com.thomaswcode.decrastination.needs.NeedsPrompts
+import com.thomaswcode.decrastination.sources.SourceUnavailable
 import com.thomaswcode.decrastination.sources.gmail.DraftThere
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
-import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.DeviceToken
@@ -96,7 +105,25 @@ class MailWorkTest {
             drafts += threadId to body
         }
 
-        override suspend fun fresh(to: String, subject: String, body: String) = Unit
+        /** Fresh emails put into its drafts (D-182): who to, the subject and the words. */
+        val fresh: MutableList<Triple<String, String, String>> = Collections.synchronizedList(mutableListOf())
+
+        override suspend fun fresh(to: String, subject: String, body: String) {
+            if (refuses) throw IOException("refused")
+            fresh += Triple(to, subject, body)
+        }
+
+        /** No sign-in saved, as a look finds it. */
+        var signedOut = false
+        val searched: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+        override suspend fun search(words: String): List<FoundMail> {
+            if (signedOut) throw SourceUnavailable("No Gmail address and app password saved")
+            searched += words
+            return listOf(FoundMail("1789", "Miss Hart <hart@example.org>", "Trip form", 0, mine = false))
+        }
+
+        override suspend fun whole(threadId: String, zone: ZoneId): Pair<String, String>? = conversation?.let { "Trip form" to it }
     }
 
     private val dir: File = Files.createTempDirectory("mail-work").toFile()
@@ -169,6 +196,193 @@ class MailWorkTest {
         graph.mail.readGmail()
         val job = assertNotNull(poll(pc))
         assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, triage, seconds = 4)))
+    }
+
+    private val notes get() = graph.stores.chat.value.messages.filter { it.kind == MessageKind.Note }.map { it.text }
+
+    /** WhatsApp's messages heard [hoursAgo] by a notification, the chat's by its name till a backup names it. */
+    private fun heard(text: String, hoursAgo: Long, mine: Boolean = false, by: HeardBy = HeardBy.Notification, chat: String = "1@g.us") {
+        val at = now - hoursAgo * 3_600_000
+        graph.messages.hear(listOf(HeardMessage(HeardRules.id(chat, mine, "", at, WhatsAppKind.Text, text), chat, "The lot", true, mine, if (mine) "" else "A friend", at, at, text = text, by = by)))
+    }
+
+    private val chatItem = """{"chats":[{"n":1,"item":true,"task":true,"what":"Bring the speaker on Friday","know":"","by":"2026-12-18","quote":"can you bring the speaker"}]}"""
+
+    @Test
+    fun `a chat left a few hours is read beside the calendar and the tasks, and an item of it made, told to Felix (D-183)`() = runBlocking {
+        val pc = worker()
+        graph.stores.tasks.update { it.copy(tasks = listOf(TaskItem("own:1", Source.Own, "1", "Essay plan", kind = Kind.Homework, dueAt = now, firstSeenAt = 0, lastSeenAt = 0))) }
+        heard("anyone about friday?", 5)
+        heard("can you bring the speaker", 4)
+        graph.mail.readChats()
+        val job = assertNotNull(poll(pc))
+        assertEquals(MailWork.CHATS, job.kind)
+        assertTrue("Group: The lot" in job.prompt && "A friend: can you bring the speaker" in job.prompt && "- Essay plan, due " in job.prompt, job.prompt)
+        assertFalse("1@g.us" in job.prompt, "no id of WhatsApp's goes")
+        // Looked over again while it's being read: not queued twice.
+        graph.mail.readChats()
+        assertNull(poll(pc))
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, chatItem, seconds = 3)))
+        val need = needs.needs.single()
+        assertEquals(listOf(Place.WhatsApp, "The lot", "Bring the speaker on Friday", "2026-12-18", true), listOf(need.place, need.who, need.what, need.by, need.task))
+        assertFalse("1@g.us" in need.key)
+        assertEquals(listOf(need.key), graph.stores.chat.value.felix.events.map { it.ref })
+        // Judged as it stands: nothing more's queued till somebody writes again, and it's left a while.
+        graph.mail.readChats()
+        assertNull(poll(pc))
+        heard("actually I've got one", 3)
+        graph.mail.readChats()
+        assertNotNull(poll(pc))
+        Unit
+    }
+
+    @Test
+    fun `a chat's answer is nothing once somebody's written since, and one wanting only a reply makes no item`() = runBlocking {
+        val pc = worker()
+        heard("you free saturday?", 5)
+        graph.mail.readChats()
+        val job = assertNotNull(poll(pc))
+        heard("never mind", 1)
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, chatItem)))
+        assertTrue(needs.needs.isEmpty())
+        assertTrue(needs.judged.isEmpty(), "read again once it's been left")
+        heard("what about sunday", 4, chat = "2@g.us")
+        graph.mail.readChats()
+        val other = assertNotNull(poll(pc))
+        assertTrue(graph.mail.answered(other.id, pc.id, WorkAnswer(true, """{"chats":[{"n":1,"item":true,"task":false,"what":"Say if you're free","know":"","by":"","quote":"what about sunday"}]}""")))
+        assertTrue(needs.needs.isEmpty())
+        assertEquals(1, needs.judged.size)
+    }
+
+    @Test
+    fun `with no message held, or nothing that can read one, no chat's read`() = runBlocking {
+        graph.mail.readChats()
+        assertNull(needs.chats.readAt)
+        heard("hello", 4)
+        graph.mail.readChats()
+        assertFalse(graph.queue.any(MailWork.CHATS))
+        assertNotNull(needs.chats.readAt)
+        Unit
+    }
+
+    @Test
+    fun `Felix's looks read Gmail and the messages, a failure said in what they bring`() = runBlocking {
+        heard("bring the speaker friday", 2)
+        heard("ok", 1, mine = true)
+        val reach = graph.mail.reach
+        assertTrue("- 1789 | Miss Hart <hart@example.org> | Trip form" in reach.look(LookUp.Mail("trip form")))
+        assertTrue("From them: can you come on Saturday?" in reach.look(LookUp.Email("1789")))
+        mail.conversation = null
+        assertTrue("isn't in their Gmail" in reach.look(LookUp.Email("1789")))
+        mail.signedOut = true
+        assertTrue("couldn't be looked at (No Gmail address and app password saved)" in reach.look(LookUp.Mail("x")))
+        assertTrue("A friend: bring the speaker friday (heard live)" in reach.look(LookUp.Chats("SPEAKER friday")))
+        assertTrue("(none" in reach.look(LookUp.Chats("speaker monday")))
+        val chat = reach.look(LookUp.Chat("the lot", null))
+        assertTrue(chat.indexOf("bring the speaker") in 1 until chat.indexOf("them, the student: ok"), chat)
+        assertTrue("No WhatsApp chat of theirs is called “nobody”" in reach.look(LookUp.Chat("nobody", null)))
+    }
+
+    private val found = """{"signedIn":true,"read":true,"why":"","found":[{"from":"A teacher","subject":"Forms","received":"2026-12-09 10:00","text":"By Friday 18 December."},{"from":"x","subject":"y","received":"","text":" "}]}"""
+
+    @Test
+    fun `the school's mail is searched by the PC, once for one asking, and what it found waits for Felix`() = runBlocking {
+        val pc = worker()
+        assertFalse(graph.mail.reach.askSchool("forms", "m1", "when's it due?"), "the PC isn't on")
+        assertFalse(graph.mail.reach.askSchool("forms", "m1", "when's it due?"))
+        val job = assertNotNull(poll(pc))
+        assertEquals(MailWork.SCHOOL_SEARCH to true, job.kind to job.chrome)
+        assertTrue("Search for: forms" in job.prompt && "when's it due?" in job.prompt)
+        assertNull(poll(pc))
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, found)))
+        val find = graph.stores.chat.value.felix.found.single()
+        assertEquals(listOf("m1", "forms", "when's it due?", "From A teacher, “Forms”, 2026-12-09 10:00:\nBy Friday 18 December."), listOf(find.messageId, find.words, find.question, find.text))
+        assertTrue(notes.isEmpty())
+        assertTrue(graph.mail.reach.askSchool("more", "m2", "?"), "the PC's just been heard from")
+        val second = assertNotNull(poll(pc))
+        assertTrue(graph.mail.answered(second.id, pc.id, WorkAnswer(true, """{"signedIn":false,"read":false,"why":"","found":[]}""")))
+        assertEquals("couldn't search your school email for “more”: Outlook is signed out in Chrome on the PC.", notes.single())
+    }
+
+    @Test
+    fun `a search the PC never came for is let go after two days, and said`() = runBlocking {
+        worker()
+        graph.mail.reach.askSchool("forms", "m1", "?")
+        graph.mail.oldSearches()
+        assertTrue(graph.queue.any(MailWork.SCHOOL_SEARCH))
+        db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE work SET created_at = created_at - ${MailWork.SEARCH_KEPT_MS + 60_000}") } }
+        graph.mail.oldSearches()
+        assertFalse(graph.queue.any(MailWork.SCHOOL_SEARCH))
+        assertTrue("the PC hasn't been on for two days" in notes.single())
+    }
+
+    @Test
+    fun `a listed item's draft asked for through Felix is written from what he says, and said in the chat`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        assertNull(graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1", say = "say yes, but late")))
+        val job = next(pc)
+        assertTrue("What it's to say, as the student put it: say yes, but late" in job.prompt, job.prompt)
+        assertEquals("one's being written for it already", graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1")))
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"body":"Hi,\n\nYes."}""")))
+        assertEquals(listOf("1" to "Hi,\n\nYes."), mail.drafts.toList())
+        assertTrue(notes.single().startsWith("draft's saved in gmail, in the conversation") && notes.single().endsWith("Hi,\n\nYes."), notes.toString())
+        assertEquals("there's one saved for it already: open it in your mail", graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1")))
+        assertEquals(1, notes.size)
+    }
+
+    @Test
+    fun `a draft asked for by its button says nothing in the chat, as its item does`() = runBlocking {
+        signedIn()
+        val pc = worker()
+        waiting(pc)
+        fromThePhone("ask", AskDraft("gmail:1"))
+        val job = next(pc)
+        assertFalse("What it's to say" in job.prompt)
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"body":"Yes."}""")))
+        assertEquals(1, mail.drafts.size)
+        assertTrue(notes.isEmpty())
+    }
+
+    @Test
+    fun `a conversation that isn't listed, and a new email, are drafted by a job of their own, what came of each said`() = runBlocking {
+        val pc = worker()
+        assertNull(graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1789", say = "")))
+        val reply = next(pc)
+        assertTrue("A reply in the conversation \"Trip form\"" in reply.prompt && "What it's to say: what the conversation calls for." in reply.prompt)
+        assertTrue(graph.mail.answered(reply.id, pc.id, WorkAnswer(true, """{"body":"Thanks."}""")))
+        assertEquals(listOf("1789" to "Thanks."), mail.drafts.toList())
+        assertNull(graph.mail.reach.draft(DraftAsk(Place.Gmail, to = "office@example.org", say = "ask when the trip is")))
+        val fresh = next(pc)
+        assertTrue("Give the email's `subject`" in fresh.system && "A new email, not a reply, to office@example.org." in fresh.prompt)
+        assertTrue(graph.mail.answered(fresh.id, pc.id, WorkAnswer(true, """{"subject":"Trip\ndate","body":"When is it?"}""")))
+        assertEquals(Triple("office@example.org", "Trip date", "When is it?"), mail.fresh.single())
+        assertNull(graph.mail.reach.draft(DraftAsk(Place.School, to = "Miss Hart", say = "thank her")))
+        val school = next(pc)
+        assertTrue(school.chrome && "A new email, to Miss Hart" in school.prompt)
+        assertTrue(graph.mail.answered(school.id, pc.id, WorkAnswer(true, """{"saved":false,"body":"Thank you","why":"Two people by that name."}""")))
+        assertEquals(3, notes.size)
+        assertTrue(notes[0].startsWith("draft's saved in gmail, in the conversation. yours"), notes[0])
+        assertTrue(notes[1].startsWith("draft's saved in gmail (office@example.org). yours"), notes[1])
+        assertEquals("that draft to Miss Hart didn't get made: two people by that name.", notes[2])
+        assertEquals("that conversation isn't waiting on you any more", graph.mail.reach.draft(DraftAsk(Place.School, replyTo = "school:zz")))
+    }
+
+    @Test
+    fun `a conversation with a draft in it already, and one Gmail won't take, are said, and nothing's written twice`() = runBlocking {
+        val pc = worker()
+        mail.held = true
+        assertNull(graph.mail.reach.draft(DraftAsk(Place.Gmail, replyTo = "gmail:1789")))
+        withTimeout(10_000) { while (notes.isEmpty()) delay(20) }
+        assertFalse(graph.queue.any(MailWork.DRAFT))
+        mail.held = false
+        mail.refuses = true
+        assertNull(graph.mail.reach.draft(DraftAsk(Place.Gmail, to = "office@example.org", say = "hello")))
+        val job = next(pc)
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, """{"subject":"Hi","body":"Hello"}""")))
+        assertEquals("that draft to office@example.org didn't get made: gmail didn't take it.", notes.last())
+        assertNull(poll(pc))
     }
 
     @Test

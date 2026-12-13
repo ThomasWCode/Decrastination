@@ -18,9 +18,10 @@ import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CalendarRead
+import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.PaceWord
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.ReadingPrompts
 import com.thomaswcode.decrastination.enrich.Readings
@@ -29,6 +30,7 @@ import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixPorts
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.felix.Outbox
+import com.thomaswcode.decrastination.felix.Reach
 import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.learn.Briefing
 import com.thomaswcode.decrastination.learn.CheckIn
@@ -149,6 +151,8 @@ class ServerOwners(
     needsPorts: Needs.Ports = Needs.Ports.None,
     /** WhatsApp's messages let go, at a reset (D-181). */
     clearMessages: suspend () -> Unit = {},
+    /** Where Felix looks in your mail and messages, and has an email drafted (D-182): the queue's and the messages' ([MailWork.reach]). */
+    reach: Reach = Reach.None,
 ) : Owners {
     override val tasks: JsonStore<TaskState> = stores.tasks
 
@@ -224,6 +228,8 @@ class ServerOwners(
         applyProposal = { messageId, proposalId -> conversation.applyProposal(messageId, proposalId) },
         settled = afterCommands,
         calibration = { stores.learning.value.calibration },
+        needs = { stores.needs.value },
+        schoolDay = { stores.school.value.isSchoolDay(it) },
     )
 
     override val conversation: Conversation = Conversation(
@@ -253,6 +259,8 @@ class ServerOwners(
             override suspend fun finishGmail(taskId: String): GmailFinishes.Finish = gmailFinishes.finish(taskId, explicit = true)
             override suspend fun unfinishGmail(taskId: String, writeId: String?): Boolean = gmailFinishes.unfinish(taskId, writeId)
             override fun gmailWriteOf(taskId: String): String? = gmailFinishes.latestFinish(taskId)
+            override suspend fun sayPace(task: TaskItem, times: Double): PaceWord = learning.sayPace(task, times)
+            override suspend fun takeBackPace(id: String): Boolean = learning.takeBackPace(id)
         },
         calendarTime = calendarTime,
         answered = { record, words -> looks.answered(record, words) },
@@ -265,6 +273,8 @@ class ServerOwners(
         },
         teamsOnPhone = { true },
         settled = afterCommands,
+        reach = reach,
+        needs = { stores.needs.value },
     )
 
     override val instructions: Instructions = Instructions(
@@ -396,8 +406,8 @@ class ServerOwners(
 
     override val gmail: GmailFinishes get() = gmailFinishes
 
-    /** What's waiting on you (D-178): made here, as the mail's read here and its jobs are the queue's, and pulled by the phone. */
-    override val needs: Needs = Needs(stores.needs, clock, needsPorts)
+    /** What's waiting on you (D-178): made here, as the mail's read here and its jobs are the queue's, and pulled by the phone. What's new of it Felix may speak up about (D-184). */
+    override val needs: Needs = Needs(stores.needs, clock, needsPorts) { looks.needsOpened(it) }
 
     /** The sources that need no phone (D-133): read here, merged as the phone merges them. */
     val syncer: Syncer = Syncer(
@@ -435,6 +445,7 @@ class ServerOwners(
     init {
         // What follows a read, as `AppGraph` has it, less what's the phone's: its calendar, its notifications.
         syncer.addListener { settleCompletions() }
+        syncer.addListener { report -> looks.deadlinesMoved(report.moved, conversation::watches) }
         syncer.addAfterEverySync { conversation.afterSync() }
         syncer.addAfterEverySync { conversation.askKept() }
         syncer.addAfterEverySync { instructions.layTaskOverrides() }
@@ -453,7 +464,7 @@ class ServerOwners(
 
     /** A message or an instruction waiting for Claude: asked now. Never inside a command: a call mustn't hold the state's write lock. */
     suspend fun answerWhatWaits() {
-        if (stores.chat.value.unanswered != null) conversation.answerChat()
+        if (stores.chat.value.unanswered != null) conversation.answerChat() else conversation.answerFound()
         if (stores.instructions.value.instructions.any { it.state == InstructionStatus.Reading }) instructions.readInstructions()
     }
 

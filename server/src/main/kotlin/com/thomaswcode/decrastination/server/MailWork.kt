@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.block.QuietHours
+import com.thomaswcode.decrastination.core.ChatNeeds
 import com.thomaswcode.decrastination.core.MailThread
 import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.NeedDraft
@@ -11,11 +12,18 @@ import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.enrich.Called
+import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.enrich.ModelCalls
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.Pricing
 import com.thomaswcode.decrastination.enrich.WorkReader
+import com.thomaswcode.decrastination.felix.DraftAsk
+import com.thomaswcode.decrastination.felix.FelixWords
+import com.thomaswcode.decrastination.felix.LookUp
+import com.thomaswcode.decrastination.felix.Reach
+import com.thomaswcode.decrastination.felix.ReachText
+import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.needs.Needs
 import com.thomaswcode.decrastination.needs.NeedsAnswers
 import com.thomaswcode.decrastination.needs.NeedsPrompts
@@ -25,11 +33,17 @@ import com.thomaswcode.decrastination.sources.gmail.DraftThere
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import java.io.IOException
+import java.sql.SQLException
+import java.time.Instant
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
@@ -66,12 +80,31 @@ class MailWork(
     /** Whether a PC's worker is paired, and when one was last heard from. */
     private val hasWorker: () -> Boolean,
     private val workerSeen: () -> Long?,
+    /** WhatsApp's messages (D-181), and the calendar's events as the phone last read them: what a chat's reading is made from (D-183). */
+    private val messages: () -> MessageStore,
+    private val calendar: () -> List<CalendarEvent>,
+    /** What comes of what Felix asked for (D-182), said in the chat. */
+    private val felix: Felix,
 ) {
+    /** What the jobs Felix set going come back to: the conversation. */
+    interface Felix {
+        /** What the PC [found] in the school's mail for [words], to answer message [messageId] with. */
+        suspend fun found(messageId: String, words: String, question: String, found: String)
+
+        /** That search not made, [why]. */
+        suspend fun notFound(words: String, why: String)
+
+        /** [line], what came of a draft, as a note in the chat. */
+        suspend fun say(line: String)
+
+        /** Him asked, with what's been found, if he can be. */
+        suspend fun answer()
+    }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /** A conversation a reading was asked of, kept with its job: what its answer is laid on. */
     @Serializable
-    private data class ThreadRef(val key: String, val version: String, val who: String, val subject: String, val receivedAt: Long)
+    private data class ThreadRef(val key: String, val version: String, val who: String, val subject: String, val receivedAt: Long, val address: String? = null)
 
     /**
      * Gmail's conversations as the last read here found them, by their keys and without their text: what a reading's answer is
@@ -116,13 +149,51 @@ class MailWork(
         lastRead = threads.associate { it.key to it.copy(text = null) }
         // Those in a job already came with no text (they weren't wanted), so they aren't among these.
         batches(needs.observed(Place.Gmail, threads, taskKeys, since = now), now, zone).forEach { batch ->
-            val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt) }
+            val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt, it.address) }
             queue.add(
                 TRIAGE,
                 WorkPayload(NeedsPrompts.TRIAGE, profile(), NeedsPrompts.triage(batch, now, zone), schema(NeedsPrompts.TRIAGE_SCHEMA), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
                 needsPc = false, keys = batch.map { it.key }, now = now,
             )
         }
+    }
+
+    /**
+     * WhatsApp's chats looked over for what needs you beyond a reply (D-183): what's listed settled by them, and those left a few hours,
+     * of which WhatsApp told you, queued for a reading, a few a job, beside the fortnight's calendar and the open tasks. Nothing while
+     * no message is held, as that says nothing of the chats.
+     */
+    suspend fun readChats() {
+        val now = clock.now()
+        val zone = clock.zone()
+        val held = messages().chats(since = now - ChatNeeds.AGED_MS)
+        if (held.isEmpty()) return
+        val wanted = needs.chatsSeen(held.map { it.now }).mapTo(HashSet()) { it.key }
+        if (gateway.claudeKey() == null && !hasWorker()) return
+        val pending = queue.pending(CHATS)
+        val events = calendar().filter { it.end > now && it.start < now + InstructionPrompts.EVENTS_AHEAD_MS }.sortedBy { it.start }.take(InstructionPrompts.MAX_EVENTS).map { eventLine(it, zone) }
+        val tasks = stores.tasks.value.tasks.filter { it.isOpen && !it.hidden }.sortedBy { it.dueAt ?: Long.MAX_VALUE }.take(MAX_TASKS)
+            .map { t -> t.title + t.dueAt?.let { ", due " + Instant.ofEpochMilli(it).atZone(zone).format(WHEN) }.orEmpty() }
+        held.filter { it.now.key in wanted && it.now.key !in pending }.chunked(CHAT_BATCH).forEach { batch ->
+            val refs = batch.map { ThreadRef(it.now.key, it.now.newest.toString(), it.now.name.ifBlank { "A chat" }, "", it.now.theirs) }
+            val texts = batch.map { one -> messages().last(one.chat, CHAT_MESSAGES).let { said -> NeedsPrompts.ChatText(one.now.name.ifBlank { "a number with no name" }, said.any { it.group }, said) } }
+            queue.add(
+                CHATS,
+                WorkPayload(NeedsPrompts.CHATS, profile(), NeedsPrompts.chats(texts, events, tasks, now, zone), schema(NeedsPrompts.CHATS_SCHEMA), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
+                needsPc = false, keys = batch.map { it.now.key }, now = now,
+            )
+        }
+    }
+
+    /** [e] as a chat's reading is shown it: "Driving lesson, Fri 18 Dec 16:00 to 17:00"; an all-day one by its day, as the calendar keeps it, in UTC. */
+    private fun eventLine(e: CalendarEvent, zone: ZoneId): String =
+        if (e.allDay) "${e.title}, all day ${Instant.ofEpochMilli(e.start).atZone(ZoneId.of("UTC")).format(DAY)}"
+        else "${e.title}, ${Instant.ofEpochMilli(e.start).atZone(zone).format(WHEN)} to ${Instant.ofEpochMilli(e.end).atZone(zone).format(if (e.end - e.start < DAY_MS) TIME else WHEN)}"
+
+    /** Those of [asked], chats a reading was asked of, with nothing said in them since: a newer message is read by itself, once it's been left a while. */
+    private fun chatsAsAsked(asked: List<MailThread>): List<MailThread> {
+        val now = messages().chats(since = clock.now() - ChatNeeds.AGED_MS).associate { it.now.key to it.now.newest }
+        return asked.filter { ref -> now[ref.key]?.let { ChatNeeds.same(ref.version, it) } == true }
     }
 
     /** The Gmail conversations that are tasks already, by their keys: never listed beside their task. */
@@ -187,6 +258,124 @@ class MailWork(
         override fun readSchool() = db.afterCommit { later("Queuing a read of the school's mail") { schoolDue() } }
     }
 
+    /**
+     * Where Felix looks in your mail and messages, has the PC search the school's, and has an email drafted (D-182). Each look reads and
+     * changes nothing; a look that fails is said in what it brings, as his answer's to go on without it.
+     */
+    val reach = object : Reach {
+        override val there = true
+
+        override suspend fun look(look: LookUp): String {
+            val zone = clock.zone()
+            return try {
+                when (look) {
+                    is LookUp.Mail -> ReachText.mail(look.words, reader.search(look.words), zone)
+                    is LookUp.Email -> reader.whole(look.id, zone).let { found -> ReachText.email(look.id, found?.first, found?.second) }
+                    is LookUp.Chats -> withContext(Dispatchers.IO) { ReachText.messages(look.words, messages().search(look.words.split(Regex("""\s+""")).filter { it.isNotEmpty() }.take(MAX_SEARCH_WORDS), MAX_FOUND), zone) }
+                    is LookUp.Chat -> withContext(Dispatchers.IO) { chat(look, zone) }
+                }
+            } catch (unavailable: SourceUnavailable) {
+                ReachText.failed(look, unavailable.message.orEmpty())
+            } catch (failed: SQLException) {
+                Log.w(Log.TAG, "A look in the messages failed: ${failed::class.simpleName}")
+                ReachText.failed(look, "the messages couldn't be read")
+            }
+        }
+
+        /** What was last said in the chat [look] names, or on its day and a little either side. */
+        private fun chat(look: LookUp.Chat, zone: ZoneId): String {
+            val chats = messages().named(look.name)
+            val (id, name) = chats.firstOrNull() ?: return ReachText.chat(look.name, null, emptyList(), emptyList(), zone)
+            val found = look.day.let { day ->
+                if (day == null) messages().last(id, CHAT_READ)
+                else messages().last(id, CHAT_READ, before = day.plusDays(1).atStartOfDay(zone).plusHours(6).toInstant().toEpochMilli(), from = day.atStartOfDay(zone).toInstant().toEpochMilli())
+            }
+            return ReachText.chat(look.name, name, found, chats.drop(1).map { it.second }.distinct().take(MAX_OTHERS), zone)
+        }
+
+        override suspend fun askSchool(words: String, messageId: String, question: String): Boolean {
+            val now = clock.now()
+            val key = "$messageId|$words"
+            if (key !in queue.pending(SCHOOL_SEARCH)) queue.add(
+                SCHOOL_SEARCH,
+                WorkPayload(
+                    NeedsPrompts.SCHOOL_SEARCH, "", NeedsPrompts.schoolSearch(words, question, now, clock.zone()), schema(NeedsPrompts.SCHOOL_SEARCH_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES,
+                    about = mapOf(WORDS to words, MESSAGE to messageId, QUESTION to question),
+                ),
+                needsPc = true, keys = listOf(key), now = now,
+            )
+            return pcThere(now)
+        }
+
+        override suspend fun draft(ask: DraftAsk): String? {
+            val listed = ask.replyTo?.let { key -> stores.needs.value.needs.firstOrNull { it.key == key && it.open } }
+            if (listed != null) return when {
+                needs.askDraft(listed.key, ask.say) -> null
+                listed.draft?.state == NeedDraft.State.Saved -> "there's one saved for it already: open it in your mail"
+                else -> "one's being written for it already"
+            }
+            if (ask.place == Place.School && ask.replyTo != null) return "that conversation isn't waiting on you any more"
+            later("Queuing a draft") { queueDraft(ask) }
+            return null
+        }
+    }
+
+    /** [ask]'s draft queued, a reply in a conversation that isn't listed, or a new email (D-182): what it's about goes with the job, as nothing else keeps it. */
+    private suspend fun queueDraft(ask: DraftAsk) {
+        val now = clock.now()
+        val zone = clock.zone()
+        val voice = NeedsPrompts.voice(stores.settings.value.mailVoice)
+        val second = listOf(profile(), voice).filter { it.isNotBlank() }.joinToString("\n\n")
+        if (ask.place == Place.School) {
+            queue.add(
+                SCHOOL_DRAFT,
+                WorkPayload(NeedsPrompts.SCHOOL_DRAFT, voice, NeedsPrompts.schoolFresh(ask.to, ask.say, now, zone), schema(NeedsPrompts.SCHOOL_DRAFT_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES, about = mapOf(TO to ask.to)),
+                needsPc = true, keys = emptyList(), now = now,
+            )
+            return
+        }
+        val thread = ask.replyTo?.substringAfter(':')
+        if (thread == null) {
+            queue.add(DRAFT, WorkPayload(NeedsPrompts.FRESH, second, NeedsPrompts.fresh(Place.Gmail, ask.to, ask.say, now, zone), schema(NeedsPrompts.FRESH_SCHEMA), about = mapOf(TO to ask.to)), needsPc = false, keys = emptyList(), now = now)
+            return
+        }
+        val (subject, conversation) = try {
+            // Read as a draft's always is, so one there already stops it ([DraftThere]); its subject beside it.
+            val text = reader.conversation(thread, zone)
+            reader.whole(thread, zone)?.first.orEmpty() to text
+        } catch (there: DraftThere) {
+            return felix.say(FelixWords.notDrafted(null, NeedRules.DRAFT_THERE.lowerFirst()))
+        } catch (failed: IOException) {
+            "" to null
+        } catch (unavailable: SourceUnavailable) {
+            "" to null
+        }
+        if (conversation == null) return felix.say(FelixWords.notDrafted(null, "its conversation couldn't be read in Gmail"))
+        queue.add(DRAFT, WorkPayload(NeedsPrompts.DRAFT, second, NeedsPrompts.reply(subject, ask.say, conversation, now, zone), schema(NeedsPrompts.DRAFT_SCHEMA), about = mapOf(THREAD to thread)), needsPc = false, keys = emptyList(), now = now)
+    }
+
+    private fun String.lowerFirst() = replaceFirstChar(Char::lowercase)
+
+    /** The draft of [key] saved, its words [text]: said on its item, and in the chat where it was asked for there (D-182). */
+    private suspend fun saved(key: String, text: String) {
+        val need = stores.needs.value.needs.firstOrNull { it.key == key }
+        needs.drafted(key, text)
+        if (need?.draft?.say != null) felix.say(FelixWords.drafted(need.place, need.who, reply = true, text))
+    }
+
+    /** The draft of [key] not made, [why]: said as [saved] is. */
+    private suspend fun notSaved(key: String, why: String) {
+        val need = stores.needs.value.needs.firstOrNull { it.key == key }
+        needs.draftFailed(key, why)
+        if (need?.draft?.say != null) felix.say(FelixWords.notDrafted(need.who, why.lowerFirst().trimEnd('.')))
+    }
+
+    /** The PC's searches nobody's come to make in two days let go, and said (D-182): an answer that late is no answer. */
+    suspend fun oldSearches() = queue.waitingSince(SCHOOL_SEARCH, clock.now() - SEARCH_KEPT_MS).forEach { work ->
+        queue.done(work.id, OVERTAKEN, clock.now())
+        felix.notFound(work.payload.about[WORDS].orEmpty(), "the PC hasn't been on for two days")
+    }
+
     /** The drafts asked for with no job of theirs to finish, queued: what a stop between the asking and the queuing left. */
     suspend fun rearm() {
         stores.needs.value.needs.filter { it.open && it.draft?.state == NeedDraft.State.Asked }.forEach { queueDraft(it.key) }
@@ -218,12 +407,12 @@ class MailWork(
             reader.conversation(key.substringAfter(':'), zone)
         } catch (there: DraftThere) {
             // Nothing's written for it: a second draft would hide the one that's there.
-            return needs.draftFailed(key, NeedRules.DRAFT_THERE)
+            return notSaved(key, NeedRules.DRAFT_THERE)
         } catch (failed: IOException) {
             null
         } catch (unavailable: SourceUnavailable) {
             null
-        } ?: return needs.draftFailed(key, "its conversation couldn't be read in Gmail")
+        } ?: return notSaved(key, "its conversation couldn't be read in Gmail")
         queue.add(
             DRAFT,
             WorkPayload(NeedsPrompts.DRAFT, listOf(profile(), voice).filter { it.isNotBlank() }.joinToString("\n\n"), NeedsPrompts.draft(need, conversation, now, zone), schema(NeedsPrompts.DRAFT_SCHEMA), about = about),
@@ -244,8 +433,8 @@ class MailWork(
         return stores.needs.value.needs.firstOrNull { it.key == about[KEY] && it.open && it.draft?.state == NeedDraft.State.Asked && it.draft?.at.toString() == about[ASKED] }
     }
 
-    /** Whether [work] is a draft's job that's been overtaken ([asked]): not worth running, as its words would answer nothing. */
-    private fun overtaken(work: Work): Boolean = (work.kind == DRAFT || work.kind == SCHOOL_DRAFT) && asked(work) == null
+    /** Whether [work] is an item's draft's job that's been overtaken ([asked]): not worth running, as its words would answer nothing. */
+    private fun overtaken(work: Work): Boolean = (work.kind == DRAFT || work.kind == SCHOOL_DRAFT) && KEY in work.payload.about && asked(work) == null
 
     /** The oldest job waiting, for the PC's worker [worker] to run: what to run, never what it's about. A draft's overtaken is let go, never run. */
     fun forPc(worker: String): WorkJob? {
@@ -303,6 +492,7 @@ class MailWork(
      */
     suspend fun runHere() {
         queue.overdue(clock.now()).forEach { gaveUp(it, "the PC didn't answer in time") }
+        oldSearches()
         repeat(MAX_A_TURN) {
             if (gateway.claudeKey() == null || !gateway.available()) return
             val now = clock.now()
@@ -348,9 +538,10 @@ class MailWork(
     private suspend fun gaveUp(work: Work, why: String) {
         Log.w(Log.TAG, "A job of the queue was given up (${work.kind})")
         when (work.kind) {
-            DRAFT, SCHOOL_DRAFT -> asked(work)?.let { needs.draftFailed(it.key, why) }
+            DRAFT, SCHOOL_DRAFT -> if (KEY in work.payload.about) asked(work)?.let { notSaved(it.key, why) } else felix.say(FelixWords.notDrafted(work.payload.about[TO], why))
             SCHOOL_MAIL -> needs.readFailed(Place.School, "The school's mail couldn't be read: $why")
-            TRIAGE -> needs.unjudged(threads(work))
+            SCHOOL_SEARCH -> felix.notFound(work.payload.about[WORDS].orEmpty(), why)
+            TRIAGE, CHATS -> needs.unjudged(threads(work))
         }
     }
 
@@ -362,22 +553,33 @@ class MailWork(
                 val judged = NeedsAnswers.triage(text, asked) ?: return false
                 needs.judged(asAsked(asked), judged)
             }
+            CHATS -> {
+                val asked = threads(work)
+                val judged = NeedsAnswers.chats(text, asked) ?: return false
+                needs.judged(chatsAsAsked(asked), judged)
+            }
+            SCHOOL_SEARCH -> {
+                val search = NeedsAnswers.schoolSearch(text) ?: return false
+                val about = work.payload.about
+                val words = about[WORDS].orEmpty()
+                search.failed?.let { felix.notFound(words, it) } ?: run {
+                    felix.found(about[MESSAGE].orEmpty(), words, about[QUESTION].orEmpty(), search.text)
+                    // Asked on its own time: the PC's answer is being taken in, and a call can take a minute.
+                    later("Answering from the school's mail") { felix.answer() }
+                }
+            }
+            // One with no item of its own, asked for in the chat (D-182): what comes of it is said there.
+            DRAFT if KEY !in work.payload.about -> return unlisted(work, text)
+            SCHOOL_DRAFT if KEY !in work.payload.about -> {
+                val drafted = NeedsAnswers.schoolDraft(text) ?: return false
+                val to = work.payload.about[TO]
+                felix.say(drafted.text?.let { FelixWords.drafted(Place.School, to, reply = false, it) } ?: FelixWords.notDrafted(to, drafted.why.lowerFirst().trimEnd('.')))
+            }
             DRAFT -> {
                 // Overtaken while it was written: its words answer messages no longer the newest, or an asking since made again.
                 val key = asked(work)?.key ?: return true
                 val body = NeedsAnswers.draft(text) ?: return false
-                try {
-                    drafts.reply(key.substringAfter(':'), body)
-                    needs.drafted(key, body)
-                } catch (there: DraftThere) {
-                    // One came while this was written: it stays the only one.
-                    needs.draftFailed(key, NeedRules.DRAFT_THERE)
-                } catch (failed: IOException) {
-                    Log.w(Log.TAG, "A draft couldn't be put into Gmail: ${failed::class.simpleName}")
-                    needs.draftFailed(key, "Gmail didn't take it")
-                } catch (unavailable: SourceUnavailable) {
-                    needs.draftFailed(key, unavailable.message.orEmpty())
-                }
+                put { drafts.reply(key.substringAfter(':'), body) }?.let { why -> notSaved(key, why) } ?: saved(key, body)
             }
             SCHOOL_MAIL -> {
                 val read = NeedsAnswers.school(text, clock.now(), clock.zone()) ?: return false
@@ -386,17 +588,41 @@ class MailWork(
             SCHOOL_DRAFT -> {
                 val key = asked(work)?.key ?: return true
                 val drafted = NeedsAnswers.schoolDraft(text) ?: return false
-                drafted.text?.let { needs.drafted(key, it) } ?: needs.draftFailed(key, drafted.why)
+                drafted.text?.let { saved(key, it) } ?: notSaved(key, drafted.why)
             }
             else -> return false
         }
         return true
     }
 
+    /** A draft put into Gmail: null where it was, else why not. */
+    private suspend fun put(draft: suspend () -> Unit): String? = try {
+        draft()
+        null
+    } catch (there: DraftThere) {
+        // One came while this was written: it stays the only one.
+        NeedRules.DRAFT_THERE
+    } catch (failed: IOException) {
+        Log.w(Log.TAG, "A draft couldn't be put into Gmail: ${failed::class.simpleName}")
+        "Gmail didn't take it"
+    } catch (unavailable: SourceUnavailable) {
+        unavailable.message.orEmpty()
+    }
+
+    /** [text], the words of a Gmail draft with no item of its own (D-182), put there, a reply or a new email, and what came of it said in the chat. */
+    private suspend fun unlisted(work: Work, text: String): Boolean {
+        val to = work.payload.about[TO]
+        val thread = work.payload.about[THREAD]
+        val (subject, body) = (if (thread != null) NeedsAnswers.draft(text)?.let { "" to it } else NeedsAnswers.fresh(text)) ?: return false
+        val why = put { if (thread != null) drafts.reply(thread, body) else drafts.fresh(to.orEmpty(), subject, body) }
+        felix.say(if (why == null) FelixWords.drafted(Place.Gmail, to, reply = thread != null, body) else FelixWords.notDrafted(to, why.lowerFirst().trimEnd('.')))
+        return true
+    }
+
     /** The conversations [work], a reading, was asked of. */
     private fun threads(work: Work): List<MailThread> =
         work.payload.about[THREADS]?.let { runCatching { json.decodeFromString(ListSerializer(ThreadRef.serializer()), it) }.getOrNull() }.orEmpty()
-            .map { MailThread(it.key, Place.Gmail, it.version, it.who, null, it.subject, it.receivedAt, newestMine = false, inInbox = true, starred = false) }
+            .map { MailThread(it.key, if (work.kind == CHATS) Place.WhatsApp else Place.Gmail, it.version, it.who, it.address, it.subject, it.receivedAt, newestMine = false, inInbox = true, starred = false) }
 
     /** The jobs long finished let go. */
     fun tidy() = queue.tidy(clock.now() - KEEP_DONE_MS)
@@ -416,9 +642,37 @@ class MailWork(
         const val DRAFT = "mail-draft"
         const val SCHOOL_MAIL = "school-mail"
         const val SCHOOL_DRAFT = "school-draft"
+        const val SCHOOL_SEARCH = "school-search"
+        const val CHATS = "chat-triage"
 
         /** What each kind is called on the record of calls. */
-        private val TITLES = mapOf(TRIAGE to "what's waiting on you", DRAFT to "a reply's draft", SCHOOL_MAIL to "the school's mail read", SCHOOL_DRAFT to "a draft in the school's mail")
+        private val TITLES = mapOf(TRIAGE to "what's waiting on you", DRAFT to "a reply's draft", SCHOOL_MAIL to "the school's mail read", SCHOOL_DRAFT to "a draft in the school's mail", SCHOOL_SEARCH to "the school's mail searched", CHATS to "what's waiting in your chats")
+
+        /** What a job Felix asked for holds: who a new email's to, or the conversation it answers; the words searched for, and the message and question they're for. */
+        private const val TO = "to"
+        private const val THREAD = "thread"
+        private const val WORDS = "words"
+        private const val MESSAGE = "message"
+        private const val QUESTION = "question"
+
+        /** How long a search waits for the PC. */
+        const val SEARCH_KEPT_MS = 2 * 24 * 3_600_000L
+
+        /** A chat's reading: the chats a job, the newest messages of each, and the tasks beside them. */
+        private const val CHAT_BATCH = 6
+        private const val CHAT_MESSAGES = 25
+        private const val MAX_TASKS = 40
+
+        /** A look in the messages: the words it goes by, what it finds, and a chat's newest; and the other chats of a name it says. */
+        private const val MAX_SEARCH_WORDS = 6
+        private const val MAX_FOUND = 25
+        private const val CHAT_READ = 40
+        private const val MAX_OTHERS = 5
+
+        private const val DAY_MS = 24 * 3_600_000L
+        private val WHEN = DateTimeFormatter.ofPattern("EEE d MMM HH:mm", Locale.UK)
+        private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
+        private val TIME = DateTimeFormatter.ofPattern("HH:mm", Locale.UK)
         private const val THREADS = "threads"
         private const val KEY = "key"
         private const val ASKED = "asked"
