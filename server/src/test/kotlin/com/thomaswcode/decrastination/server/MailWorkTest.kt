@@ -170,6 +170,8 @@ class MailWorkTest {
     /** The worker [pc] asking for a job, as its token's check and its poll do: seen, and given the oldest waiting unless it's [busy]. */
     private suspend fun poll(pc: DeviceToken, busy: Boolean = false): WorkJob? {
         assertEquals(Device(pc.id, Devices.WORKER), graph.devices.check(pc.token))
+        // Claude on, as the PC's jobs are Claude's too (D-189): with no key here, the server still runs none itself.
+        if (!graph.stores.settings.value.aiEnabled) graph.stores.settings.update { it.copy(aiEnabled = true) }
         return graph.polled(pc.id, busy)
     }
 

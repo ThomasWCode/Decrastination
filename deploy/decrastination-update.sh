@@ -13,5 +13,12 @@ flock -n 9 || exit 0
 if [ -f .hold ]; then exit 0; fi
 
 timeout 300 docker compose pull --quiet
-timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120
+# R2 switched off in the app (D-189): the server leaves this file, and Litestream is kept stopped while it's there. Gone, `up -d`
+# starts it again.
+if [ -f data/r2-off ]; then
+  timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120 server web
+  docker compose stop litestream >/dev/null 2>&1
+else
+  timeout 180 docker compose up -d --remove-orphans --wait --wait-timeout 120
+fi
 docker image prune --force --filter "until=72h" >/dev/null
