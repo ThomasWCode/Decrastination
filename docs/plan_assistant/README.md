@@ -41,7 +41,7 @@ What you asked for instead is an assistant on the lines of OpenAI's dots (announ
 Three decisions among those stay as they are:
 
 - **D-43**, the app never deletes an event of yours that it can tell from its own. Stage 1's removal of the slots' events and A-4's own events both go by it, with the fingerprints in `calendar.json`.
-- **D-44**, calendar events judged busy one by one (`EventJudge`). A busy event no longer takes time from a plan; it's still when Felix keeps quiet (D-58) and when a session isn't offered.
+- **D-44**, calendar events judged busy one by one (`EventJudge`). A busy event no longer takes time from a plan; it's still when Felix keeps quiet (D-58) and when a session isn't offered. (Reversed since by D-193, 7.7.0: events aren't judged, and nothing waits for one.)
 - **D-56**, the blocker checked by hand on the phone: a focus session's blocking is.
 
 ## What goes

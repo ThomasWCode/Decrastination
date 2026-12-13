@@ -56,7 +56,7 @@ The server's `chats` job, every 15 minutes (`MailWork.readChats`), from the mess
 
 ## The school's mail
 
-Outlook on the web has no API the app can use, so the PC reads it, in the browser it's signed in to (`school-mail`, a job only the PC can run). `MailWork.schoolDue` queues one where a worker is paired and none waits: every three hours, outside quiet hours, as a read has the PC's browser for some minutes; and at once when it's asked for, quiet hours or not.
+Outlook on the web has no API the app can use, so the PC reads it, in the browser it's signed in to (`school-mail`, a job only the PC can run). `MailWork.schoolDue` queues one where a worker is paired and none waits: every three hours, at any hour (D-194); and at once when it's asked for.
 
 - **Asked for**: *Read school mail now* on Work (`ReadSchoolMail`), or Felix's `sync` naming Outlook ([felix.md](felix.md); he calls it Outlook, school mail or school email). With the PC there his line says it's reading; with it away, that it's read as soon as the PC is on. The asking is kept (`school.askedAt`) till a read answers it.
 - **The read** (`NeedsPrompts.SCHOOL_READ`): the browser picked by the device id the worker's own config holds, a tab of its own on Outlook, the inbox's list read back three weeks, and a conversation that may want something opened. It's told the open items, so one listed with the same last message isn't opened again. It answers every conversation in the inbox: who it's from, its subject, when its last message came, whether that's yours, and whether its sender is waiting on you, by the same rule as Gmail's reading. It never signs in: a sign-in page is answered as signed out, and the page says so.
