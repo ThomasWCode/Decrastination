@@ -18,7 +18,7 @@ data class ChatState(
     /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 17,
+    val version: Int = 18,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
@@ -39,10 +39,11 @@ enum class Speaker {
 /**
  * Why a message was written (docs/spec/felix.md §His messages): [Chat] for yours and his answers to you;
  * else why he wrote unasked: the morning, a reading's question, how the day's completions went, the week's
- * check-in, a calendar event's question; a reminder and a note of the app's; his note on the week (D-176).
+ * check-in, a calendar event's question; a reminder and a note of the app's; his note on the week (D-176); and what he speaks up
+ * about (D-184): work whose day to start it has come, a deadline its source moved, something new that needs you.
  */
 @Serializable
-enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note, Week }
+enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note, Week, Start, Moved, Needs }
 
 @Serializable
 data class ChatMessage(
@@ -151,7 +152,7 @@ data class WebSource(val title: String, val url: String)
 data class ChatArchive(
     val messages: List<ChatMessage> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 16,
+    val version: Int = 17,
 )
 
 /** The conversation read as a thread. Pure. */
@@ -209,6 +210,8 @@ data class Proposal(
     val note: String? = null,
     /** A task to show you (AI-14: the chat's open), by id: a card with its Open. */
     val open: String? = null,
+    /** With [open]: a focus session offered on it (D-185), the card's Start beside its Open. Nothing starts till it's tapped. */
+    val session: SessionOffer? = null,
     /**
      * The school calendar as it was before its days off and half-days went in (PL-16), and as they
      * left it: what *Undo* takes back, as no instruction holds them either.
@@ -218,11 +221,26 @@ data class Proposal(
 )
 
 /**
+ * A focus session offered on a task (D-185): on the step named as he was shown it, by its id where it had one and its title, or on
+ * the whole task where both are empty. Where that step is now is looked for as Start is tapped ([stepIn]).
+ */
+@Serializable
+data class SessionOffer(val stepId: String = "", val stepTitle: String = "") {
+    /** The step's place in [task] now, while it's still to do; null for the whole task, or where the step's gone or done. */
+    fun stepIn(task: TaskItem): Int? {
+        if (stepId.isEmpty() && stepTitle.isEmpty()) return null
+        val at = task.subSteps.indexOfFirst { stepId.isNotEmpty() && it.id == stepId }.takeIf { it >= 0 }
+            ?: task.subSteps.indices.filter { task.subSteps[it].title == stepTitle }.singleOrNull()
+        return at?.takeIf { !task.subSteps[it].done }
+    }
+}
+
+/**
  * Something the chat does for you beyond a change (AI-14): a step of a task ticked, or a task shown;
  * a step unticked, a task of yours done, open again or deleted, and a setting about the work set (D-61),
  * [setting] to [value] ([FelixSettings]; [taskId] empty); a reminder set, moved or cancelled, and a note
  * added or deleted, the reminder's or the note's id its [value] ([taskId] its task's, or empty); a chat
- * photo kept with a task, its hash its [value]; and a source asked to read, its name its [setting], the task asked about its [taskId] (G2: said, with no Undo). A step's
+ * photo kept with a task, its hash its [value]; what you said of your pace kept (D-186), its record's id its [value]; and a source asked to read, its name its [setting], the task asked about its [taskId] (G2: said, with no Undo). A step's
  * action names the step as he was shown it: its place then ([stepIndex]), its [stepTitle], and its [stepId]
  * where it had one, so it lands on that step, wherever it is now, or on none ([ChatActs.stepOf]).
  */
@@ -236,7 +254,7 @@ data class ChatAction(
     val stepTitle: String? = null,
     val stepId: String? = null,
 ) {
-    enum class Type { TickStep, Open, UntickStep, Done, Reopen, Delete, Setting, SetReminder, MoveReminder, CancelReminder, AddNote, DeleteNote, Sync, KeepPhoto }
+    enum class Type { TickStep, Open, UntickStep, Done, Reopen, Delete, Setting, SetReminder, MoveReminder, CancelReminder, AddNote, DeleteNote, Sync, KeepPhoto, Pace }
 }
 
 /**
@@ -371,6 +389,8 @@ object ChatActs {
             ChatAction.Type.AddNote -> note != null && note.deletedAt == null
             ChatAction.Type.DeleteNote -> note?.deletedAt != null && Notes.hasRoom(note, notes)
             ChatAction.Type.Sync -> false
+            // What you said of your pace: taken back by its record's id, whatever's been learned since.
+            ChatAction.Type.Pace -> a.value != null
             // A chat photo kept with a task (6.8.0): while the task has that photo still, the one before it goes back.
             ChatAction.Type.KeepPhoto -> act.was != null && task?.photo?.hash == a.value
         }

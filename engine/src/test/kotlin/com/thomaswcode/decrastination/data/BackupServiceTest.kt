@@ -224,7 +224,7 @@ class BackupServiceTest {
         val full = Phone(full = true)
         val backup = Backups.decode(full.service.exportBackup(), full.stores.shapes)!!
         assertEquals(full.stores.shapes.mapValues { it.value.version }, backup.versions)
-        assertEquals(setOf("anki.json", "calendar.json", "chat.json", "chat-archive.json", "felix.json", "instructions.json", "learning.json", "log.json", "memory.json", "model.json", "outbox.json", "runtime.json", "session.json", "settings.json", "sync.json", "tasks.json"), backup.versions.filterValues { it > 1 }.keys)
+        assertEquals(setOf("anki.json", "calendar.json", "chat.json", "chat-archive.json", "felix.json", "instructions.json", "learning.json", "log.json", "memory.json", "model.json", "needs.json", "outbox.json", "runtime.json", "session.json", "settings.json", "sync.json", "tasks.json"), backup.versions.filterValues { it > 1 }.keys)
     }
 
     @Test

@@ -8,9 +8,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognizerIntent
 import android.util.Log
-import com.thomaswcode.decrastination.core.ChatPhoto
-import java.io.File
-import java.util.UUID
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,9 +19,9 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.StartOffset
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -63,9 +60,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -80,6 +78,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
@@ -88,6 +87,7 @@ import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
@@ -127,12 +127,9 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.SuggestionChip
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -142,11 +139,13 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
+import com.thomaswcode.decrastination.block.TimerAlarms
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.ChatActs
-import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.ChatPhoto
 import com.thomaswcode.decrastination.core.ChatSummary
+import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
@@ -163,6 +162,7 @@ import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.Draft
 import com.thomaswcode.decrastination.felix.FelixAnswers
+import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.felix.Replies
 import com.thomaswcode.decrastination.felix.Unsent
 import com.thomaswcode.decrastination.sync.protocol.ApplyProposal
@@ -178,9 +178,11 @@ import com.thomaswcode.decrastination.sync.protocol.UndoMemory
 import com.thomaswcode.decrastination.sync.protocol.UndoProposal
 import com.thomaswcode.decrastination.sync.protocol.UnmarkAnswered
 import com.thomaswcode.decrastination.sync.protocol.WithdrawQuestion
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.UUID
 import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1472,17 +1474,28 @@ private fun ProposalCard(graph: AppGraph, messageId: String, proposal: Proposal,
                 // A task shown (AI-14): its name, and Open, to its sheet.
                 proposal.open?.let { id ->
                     val context = LocalContext.current
-                    Text("Task", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                    Text(tasks[id]?.title ?: "A task no longer listed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (id in tasks) {
-                        Button(onClick = {
-                            context.startActivity(
-                                Intent(context, MainActivity::class.java)
-                                    .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TASKS)
-                                    .putExtra(MainActivity.EXTRA_TASK, id)
-                                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
-                            )
-                        }) { Text("Open") }
+                    val shown = tasks[id]
+                    // A focus session offered on it (D-185): on its step, while that's still to do.
+                    val session = proposal.session
+                    val step = session?.let { shown?.let(it::stepIn) }
+                    Text(if (session != null) FelixWords.SESSION else "Task", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                    Text(shown?.title ?: "A task no longer listed", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    if (shown != null && step != null) Text(FelixWords.sessionStep(shown.subSteps[step].title), style = MaterialTheme.typography.bodyMedium)
+                    if (shown != null) {
+                        var said by remember(proposal.id) { mutableStateOf<String?>(null) }
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (session != null && live && shown.isOpen) Button(onClick = { scope.launch { said = TimerAlarms.start(context, id, step) } }) { Text("Start") }
+                            val open = {
+                                context.startActivity(
+                                    Intent(context, MainActivity::class.java)
+                                        .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TASKS)
+                                        .putExtra(MainActivity.EXTRA_TASK, id)
+                                        .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+                                )
+                            }
+                            if (session == null) Button(onClick = open) { Text("Open") } else TextButton(onClick = open) { Text("Open") }
+                        }
+                        (said ?: "Done".takeIf { session != null && !shown.isOpen })?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
                     }
                     return@Column
                 }

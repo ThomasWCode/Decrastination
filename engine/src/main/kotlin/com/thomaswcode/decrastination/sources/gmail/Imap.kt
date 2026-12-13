@@ -254,6 +254,12 @@ class ImapClient(input: InputStream, private val output: OutputStream, private v
             .filter { it.values.firstOrNull()?.string.equals("SEARCH", ignoreCase = true) }
             .flatMap { line -> line.values.drop(1).mapNotNull { it.string?.toLongOrNull() } }
 
+    /** What Gmail's own search finds for [words] (`X-GM-RAW`): sent as a literal, so [log] hears only their length. */
+    fun uidSearchRaw(words: String): List<Long> =
+        sendLiteral("UID SEARCH CHARSET UTF-8 X-GM-RAW", words.encodeToByteArray(), "UID SEARCH")
+            .filter { it.values.firstOrNull()?.string.equals("SEARCH", ignoreCase = true) }
+            .flatMap { line -> line.values.drop(1).mapNotNull { it.string?.toLongOrNull() } }
+
     /** Each FETCH response's attributes, name (upper case) to value. */
     fun uidFetch(uids: Collection<Long>, items: String): List<Map<String, ImapValue>> {
         if (uids.isEmpty()) return emptyList()

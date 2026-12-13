@@ -1,8 +1,8 @@
 package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.block.Focus
-import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.block.Photos
+import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Act
 import com.thomaswcode.decrastination.core.AssessLater
@@ -38,6 +38,7 @@ import com.thomaswcode.decrastination.core.Reminder
 import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.SchoolCalendar
+import com.thomaswcode.decrastination.core.SchoolFind
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
@@ -50,6 +51,8 @@ import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
+import com.thomaswcode.decrastination.data.NeedsState
+import com.thomaswcode.decrastination.data.PaceWord
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.Found
@@ -69,6 +72,7 @@ import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.Notices
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.GmailFinishes
+import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeFormatter
 import java.util.Collections
@@ -76,6 +80,9 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -152,6 +159,10 @@ class Conversation(
      * Claude here, nor written in his name by the app's own work, which the server does, its words reaching the phone as it pulls.
      */
     private val byServer: () -> Boolean = { false },
+    /** Where your mail and messages can be looked in and an email drafted (D-182): the server's; a phone has none. */
+    private val reach: Reach = Reach.None,
+    /** What's waiting on you and whether the PC's there (D-178), as he's told it where there's the [reach]. */
+    private val needs: () -> NeedsState = { NeedsState() },
 ) {
     /**
      * What the chat changes through those who own it: your own tasks,
@@ -193,6 +204,12 @@ class Conversation(
 
         /** [photo] [taskId]'s photo again, or none: a chat photo kept with it taken back (6.8.0). */
         suspend fun restoreTaskPhoto(taskId: String, photo: TaskPhoto?) {}
+
+        /** What you said of how long [task]'s work takes you, learned ([com.thomaswcode.decrastination.learn.Learning.sayPace], D-186): its record. */
+        suspend fun sayPace(task: TaskItem, times: Double): PaceWord? = null
+
+        /** The record [id] of it taken back: whether it was there. */
+        suspend fun takeBackPace(id: String): Boolean = false
 
     }
 
@@ -489,7 +506,7 @@ class Conversation(
      * again with them, never searching or asking for them again, as each is paid for; a search held
      * back (Claude off or resting, the cap) isn't kept, so it can be made later.
      */
-    private data class Gathered(val id: String, val found: Found?, val notLooked: String?, val read: List<String>, val stats: Boolean = false, val calendar: List<String> = emptyList(), val seen: List<String> = emptyList())
+    private data class Gathered(val id: String, val found: Found?, val notLooked: String?, val read: List<String>, val stats: Boolean = false, val calendar: List<String> = emptyList(), val seen: List<String> = emptyList(), val looked: Map<String, String> = emptyMap(), val school: String? = null)
 
     @Volatile
     private var gathered: Gathered? = null
@@ -638,14 +655,16 @@ class Conversation(
         val diary = log.value.let { Story.diary(it.completions, it.checkIns, today, clock.zone()) }
         val lessons = lessons(state, now)
         val waiting = waiting(now, messages)
+        val needs = needs().takeIf { reach.there }
         return ChatPrompts.Context(
-            known = ChatPrompts.context(state.tasks, time.events, applied, now, clock.zone(), settings.value.classMap, state.notSame, settings.value, learning.value.calibration, kept.notes, kept.reminders, moments, lessons, waiting),
+            known = ChatPrompts.context(state.tasks, time.events, applied, now, clock.zone(), settings.value.classMap, state.notSame, settings.value, learning.value.calibration, kept.notes, kept.reminders, moments, lessons, waiting, needs),
             today = ChatPrompts.today(now, clock.zone(), focus.timer, story, diary),
             lessons = lessons,
             waiting = waiting.mapTo(HashSet()) { it.id },
             weekly = WeeklyRules.inForce(applied),
             // The chat's photos still here (6.8.0): their messages need them, their files are here.
             photos = messages.flatMap { m -> m.photos.filter { it.live(m, now) } }.map { it.hash }.filterTo(HashSet(), owners::hasChatPhoto),
+            needs = needs?.needs.orEmpty().filter { it.open }.associateBy { it.key },
         )
     }
 
@@ -678,6 +697,9 @@ class Conversation(
 
     /** The tasks he asked sources to read about (G2), by id: in memory, as a read comes within minutes or not at all. */
     private val watching = ConcurrentHashMap<String, Watch>()
+
+    /** Whether he asked a source to read about task [id] (G2), so what changes of it is said by that ([afterSync]). */
+    fun watches(id: String): Boolean = watching.containsKey(id)
 
     /**
      * After every sync (G2): each task he asked a source to read about that the read changed (finished,
@@ -735,6 +757,86 @@ class Conversation(
         if (byServer()) return
         settled()
         answeringChat(retry)
+        answerFound()
+    }
+
+    /**
+     * What the PC [found] in the school's mail for your message [messageId] (D-182), [words] what it was searched for and [question]
+     * what you'd said: kept till he's answered with it ([answerFound]).
+     */
+    suspend fun schoolFound(messageId: String, words: String, question: String, found: String) {
+        val find = SchoolFind(messageId, words, question, found.take(MAX_FOUND_TEXT), clock.now())
+        chat.update { s -> s.copy(felix = s.felix.copy(found = s.felix.found.filterNot { it.messageId == messageId && it.words == words } + find)) }
+    }
+
+    /** The PC's search of the school's mail for [words] not made, [why]: said in the app's words, as you were told it was coming. */
+    suspend fun schoolNotFound(words: String, why: String) = note(FelixWords.schoolNotSearched(words, why))
+
+    /** What came of an email he was to draft (D-182), [line] in the app's words: saved, with its words, or why not. */
+    suspend fun note(line: String) = outbox.send(ChatMessage(Ids.next(), Speaker.Felix, line, clock.now(), kind = MessageKind.Note, byApp = true))
+
+    /**
+     * His answers with what the PC found in the school's mail (D-182), one a find, the oldest first: asked as a turn of the app's own,
+     * which isn't kept, his answer a message of the chat like any. Your own message waiting for its answer goes first. One that can't be
+     * asked now waits, a day at most; one Claude declines, or whose answer can't be read, is said so and let go.
+     */
+    suspend fun answerFound() {
+        if (byServer() || chat.value.felix.found.isEmpty()) return
+        settled()
+        answering.withLock {
+            while (!byServer() && chat.value.unanswered == null) {
+                val find = chat.value.felix.found.firstOrNull() ?: return@withLock
+                if (!answered(find)) return@withLock
+            }
+        }
+    }
+
+    /** [find] answered, or let go: false where Claude can't be asked just now, and it waits. */
+    private suspend fun answered(find: SchoolFind): Boolean {
+        suspend fun done() = chat.update { s -> s.copy(felix = s.felix.copy(found = s.felix.found - find)) }
+        if (clock.now() - find.at > FOUND_KEPT_MS) {
+            done()
+            schoolNotFound(find.words, "it was searched, but I couldn't answer from it in time. ask me again")
+            return true
+        }
+        val client = gateway.client(ModelEffort.Job.Chat) ?: return false
+        val state = tasks.value
+        val time = calendarTime()
+        val noted = felix.value
+        val called = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, "The school's mail, for: ${find.question}") { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { at ->
+            val messages = chat.value.messages
+            val asked = messages + ChatMessage(Ids.next(), Speaker.You, ReachText.schoolBack(find.words, find.question), at, answeredAt = at)
+            val context = chatContext(at, state, time, instructions.value.applied, noted, messages)
+            ChatReader(client, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there)
+                .answer(asked, state.tasks, time.events, context, at, felix = noted, brought = listOf(ReachText.school(find.words, find.text)), last = true)
+        }
+        val result = when (called) {
+            is Called.Held -> return false
+            is Called.Failed -> {
+                // Let go and said, as a chat's failed answer waits for your Try again: asked each minute, it would be a loop of calls.
+                Log.w(Log.TAG, "Felix's answer with what the PC found failed", called.error)
+                done()
+                schoolNotFound(find.words, "it was searched, but I couldn't answer from it just now. ask me again")
+                return true
+            }
+            is Called.Answered -> called.value
+        }
+        done()
+        val reading = result.reading?.copy(research = null, details = emptyList(), stats = false, calendar = null, see = emptyList(), looks = emptyList(), school = null)
+        if (reading == null) {
+            schoolNotFound(find.words, "it was searched, but the answer from it couldn't be read. ask me again")
+            return true
+        }
+        val reply = ChatMessage(
+            Ids.next(), Speaker.Felix, reading.reply, clock.now(),
+            proposals = ChatAnswers.cards(reading, tasks.value.tasks.associateBy { it.id }, clock.zone()),
+            suggestedReplies = reading.suggestedReplies,
+            note = reading.leftOut.takeIf { it.isNotEmpty() }?.let { LEFT_OUT_OF_IT + it.joinToString("; ") },
+            acts = listOf(Act("Read: what your PC found in your school email for “${find.words}”.")),
+        )
+        chat.update { s -> s.copy(messages = s.messages + reply) }
+        make(reading, reply, emptyMap())
+        return true
     }
 
     private suspend fun answeringChat(retry: Boolean): Unit = answering.withLock {
@@ -761,7 +863,7 @@ class Conversation(
             // text he asked to [read] (D-93), and the week's numbers and the calendar further out where he asked
             // for them ([stats], [calendar]), as of the moment it's asked, why a search he asked for couldn't be made ([notLooked]),
             // so he doesn't ask for it again; at the [last] round a message has, told so.
-            suspend fun ask(found: Found?, read: List<TaskItem> = emptyList(), stats: Boolean = false, calendar: List<String> = emptyList(), last: Boolean = false, notLooked: String? = null, seen: List<String> = emptyList()) = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, waiting.said) { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { at ->
+            suspend fun ask(found: Found?, read: List<TaskItem> = emptyList(), stats: Boolean = false, calendar: List<String> = emptyList(), last: Boolean = false, notLooked: String? = null, seen: List<String> = emptyList(), looked: Map<String, String> = emptyMap()) = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, waiting.said) { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { at ->
                 // Being asked now: whatever it said before (a failed call) is gone.
                 chat.update { s -> s.copy(messages = s.messages.map { if (it.id == waiting.id) it.copy(note = null, stuck = false) else it }) }
                 sentAt.value = at
@@ -771,10 +873,10 @@ class Conversation(
                     // What a message of yours quotes from the archive, past the window: told to him all the same.
                     val quoted = sent.mapNotNull { m -> m.replyTo?.takeIf { r -> sent.none { it.id == r } }?.let { outbox.find(it) } }
                     val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
-                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) }
+                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
                     // The photos that can go with it (6.8.0): those whose messages need them still, their files here, read as it's sent.
                     val context = chatContext(at, state, time, instructions.value.applied, noted, sent)
-                    ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto)
+                    ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto)
                 } finally {
                     sentAt.value = null
                 }
@@ -788,6 +890,8 @@ class Conversation(
             var stats = before?.stats == true
             var calendar = before?.calendar.orEmpty()
             var seen = before?.seen.orEmpty()
+            // What he looked at in your mail and messages (D-182): each look's words, and what it brought.
+            var looked = before?.looked.orEmpty()
             // Let go while it ran (AC-08: the message says so already), or another of yours sent meanwhile, to be
             // answered with it (D-98): the answer goes unused, and nothing more is looked up or read for it.
             fun unwanted(): Boolean {
@@ -795,7 +899,7 @@ class Conversation(
                 if (letGo == waiting.id) letGo = null
                 return gone
             }
-            val called = ask(before?.found, read, stats, calendar, notLooked = before?.notLooked.takeIf { before?.found == null }, seen = seen)
+            val called = ask(before?.found, read, stats, calendar, notLooked = before?.notLooked.takeIf { before?.found == null }, seen = seen, looked = looked)
             if (unwanted()) return@withLock
             val result = when (called) {
                 is Called.Held -> return@call gateway.because(called.hold)
@@ -823,9 +927,22 @@ class Conversation(
             var notLooked = before?.notLooked
             // Why a search made found nothing, kept with the rest; one held back isn't, so it can be made later.
             var tried = before?.notLooked
+            // The words he asked the PC to search the school's mail for (D-182), in whichever round he did: asked for once he's answered.
+            var school = before?.school ?: reading.school
             for (round in 1..ChatRounds.MAX_ROUNDS) {
-                val next = ChatRounds.next(reading, searched = found != null || notLooked != null, searches = settings.value.felixSearches, read = read.map { it.id }, stats = stats, calendar = calendar, seen = seen) ?: break
+                val next = ChatRounds.next(reading, searched = found != null || notLooked != null, searches = settings.value.felixSearches, read = read.map { it.id }, stats = stats, calendar = calendar, seen = seen, looked = looked.keys.toList()) ?: break
                 var looks = false
+                // Your mail and messages, where they can be looked in: those he hasn't looked at yet, together.
+                next.looks.filter { it !in looked }.mapNotNull(LookUp::of).takeIf { it.isNotEmpty() }?.let { asked ->
+                    sentAt.value = clock.now()
+                    try {
+                        looked = looked + coroutineScope { asked.map { look -> async { look.word to look(look) } }.awaitAll() }
+                    } finally {
+                        sentAt.value = null
+                    }
+                    looks = true
+                    if (unwanted()) return@withLock
+                }
                 next.search?.let { question ->
                     val search = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Research, question) { r: WebResearcher.Result -> r.usage to ModelCalls.outcome(r.refused, r.found == null) }, cost = { r: WebResearcher.Result -> r.costUsd to r.refused }) { at ->
                         sentAt.value = at
@@ -866,8 +983,8 @@ class Conversation(
                 seen = next.see
                 // Nothing new to answer with (a search that found nothing, no texts asked for): his answer stands.
                 if (!looks && !reads && !brings && !sees) break
-                gathered = Gathered(waiting.id, found, tried, read.map { it.id }, stats, calendar, seen)
-                val again = ask(found, read, stats, calendar, last = round == ChatRounds.MAX_ROUNDS, notLooked = notLooked.takeIf { found == null }, seen = seen)
+                gathered = Gathered(waiting.id, found, tried, read.map { it.id }, stats, calendar, seen, looked, school)
+                val again = ask(found, read, stats, calendar, last = round == ChatRounds.MAX_ROUNDS, notLooked = notLooked.takeIf { found == null }, seen = seen, looked = looked)
                 if (unwanted()) return@withLock
                 val second = when (again) {
                     is Called.Held -> return@call gateway.because(again.hold)
@@ -883,12 +1000,13 @@ class Conversation(
                     stuck = true
                     return@call if (second.refused) "Claude declined to answer that: Try again, or put it another way" else "Claude's answer couldn't be read: Try again"
                 }
+                school = school ?: reading.school
             }
             // Still asking after the last round a message has: said under his answer, not his "looking" passed off as one.
-            val unserved = ChatRounds.asking(reading, searched = found != null || notLooked != null, searches = settings.value.felixSearches, read = read.map { it.id }, stats = stats, calendar = calendar, seen = seen)
-            reading = reading.copy(research = null, details = emptyList(), stats = false, calendar = null, see = emptyList())
+            val unserved = ChatRounds.asking(reading, searched = found != null || notLooked != null, searches = settings.value.felixSearches, read = read.map { it.id }, stats = stats, calendar = calendar, seen = seen, looked = looked.keys.toList())
+            reading = reading.copy(research = null, details = emptyList(), stats = false, calendar = null, see = emptyList(), looks = emptyList(), school = school)
             // Those he asked to see that went with the call answered: one the pictures' room left out wasn't seen.
-            val looked = seen.filter { it in pictured }
+            val seenAgain = seen.filter { it in pictured }
             gathered = null
             val reply = ChatMessage(
                 id = Ids.next(),
@@ -900,7 +1018,7 @@ class Conversation(
                 suggestedReplies = reading.suggestedReplies,
                 searched = found?.let { it.searched.ifEmpty { listOf(it.question) } }.orEmpty(),
                 sources = found?.sources.orEmpty(),
-                note = reading.leftOut.takeIf { it.isNotEmpty() }?.let { "Left out, as the app can't use it: ${it.joinToString("; ")}" },
+                note = reading.leftOut.takeIf { it.isNotEmpty() }?.let { LEFT_OUT_OF_IT + it.joinToString("; ") },
                 // Asked to look something up, and it couldn't be: his first answer stands, saying why.
                 // What he read in full to answer (D-93), said under it.
                 acts = listOfNotNull(
@@ -909,10 +1027,12 @@ class Conversation(
                     // What else he read to answer, said under it as the texts are.
                     Act("Read: the week's numbers.").takeIf { stats },
                     // The photos kept that he looked at again (6.8.0), said as the texts are: those sent, and any there wasn't room for.
-                    Act("Looked again: ${looked.size} photo${if (looked.size == 1) "" else "s"} kept.").takeIf { looked.isNotEmpty() },
-                    Act(Act.NOT_BROUGHT + "a photo he asked to see again, as there wasn't room for it with the rest: ask again to go on.", problem = true).takeIf { looked.size < seen.size },
+                    Act("Looked again: ${seenAgain.size} photo${if (seenAgain.size == 1) "" else "s"} kept.").takeIf { seenAgain.isNotEmpty() },
+                    Act(Act.NOT_BROUGHT + "a photo he asked to see again, as there wasn't room for it with the rest: ask again to go on.", problem = true).takeIf { seenAgain.size < seen.size },
                     *calendar.map { Act("Read: the calendar for " + ChatPrompts.calendarWhat(it, shownAt, clock.zone()) + ".") }.toTypedArray(),
-                    Act(Act.NOT_BROUGHT + "he asked for more than one message brings (two rounds, three texts, two spans of the calendar): ask again to go on.", problem = true).takeIf { unserved },
+                    // What he looked at in your mail and messages (D-182).
+                    *looked.keys.mapNotNull(LookUp::of).map { Act(it.said) }.distinct().toTypedArray(),
+                    Act(Act.NOT_BROUGHT + "he asked for more than one message brings (four rounds, three texts, two spans of the calendar, six looks in your mail and messages): ask again to go on.", problem = true).takeIf { unserved },
                 ),
             )
             // The photos his actions keep with tasks, read now (6.8.0): a ticked one's let go once your message is answered, which comes first.
@@ -941,41 +1061,7 @@ class Conversation(
                     )
                 }
             }
-            // What it remembered (AI-21), with an answer kept only, and said under it with its Undo.
-            val edits = if (kept) remember(reading.memories) else emptyList()
-            if (edits.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(memoryEdits = edits) else it }) }
-            // Its actions (AI-14; D-60), said under it with their Undo: before its
-            // changes, as its steps are the ones it was shown.
-            val acts = if (kept) act(reading.actions, reply.id, photosKept) else emptyList()
-            if (acts.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = acts + it.acts) else it }) }
-            // Its cards, made now, as if Apply were tapped: Undo takes them back.
-            if (kept) {
-                val instant = reply.proposals.filter { it.instant }
-                instant.forEach { applyProposal(reply.id, it.id) }
-                // Its reminders and notes, after its changes, so one before a deadline it sets has it.
-                // By the deadlines of its cards that were made: one refused (a due date before a start of yours) sets none.
-                val made = chat.value.messages.firstOrNull { it.id == reply.id }?.proposals.orEmpty().filter { it.instant && it.state == ProposalState.Applied }
-                val noted = keep(reading.reminders, reading.notes, ChatAnswers.deadlines(made.flatMap { it.changes }))
-                if (noted.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = it.acts + noted) else it }) }
-                // A reminder set or moved into his window is written for at once, not at the next plan or look.
-                if (noted.any { it.action?.type == ChatAction.Type.SetReminder || it.action?.type == ChatAction.Type.MoveReminder }) scope.launch { draftReminders(clock.now()) }
-                // One that couldn't be made after all, said under the answer that says it was.
-                val refused = chat.value.messages.firstOrNull { it.id == reply.id }?.proposals.orEmpty()
-                    .filter { p -> p.instant && p.state != ProposalState.Applied && p.note != null }.map { Act(Act.NOT_MADE + "${it.note!!.replaceFirstChar(Char::lowercase)}.", problem = true) }
-                val lines = refused
-                if (lines.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = it.acts + lines) else it }) }
-                // His messages still waiting that your words answered, at his word (D-99): marked as *Mark answered* marks them,
-                // and said under his answer, so one that stops waiting doesn't just vanish.
-                if (reading.answered.isNotEmpty()) {
-                    val marked = mark(reading.answered, reply.at)
-                    if (marked.isNotEmpty()) chat.update { s ->
-                        val taken = s.messages.filter { it.id in marked }.map { Act("Taken as answered: “${it.text.trim().take(TAKEN_TEXT)}”") }
-                        s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = it.acts + taken) else it })
-                    }
-                }
-                // His answer, in the chat whole: the window moved, and it's his notification while the chat isn't on screen.
-                outbox.delivered(alertFor = reply.id)
-            }
+            if (kept) make(reading, reply, photosKept, waiting)
             null
         }
         // Why it waits, said once: written only when it changes, as this runs after every sync; and under
@@ -984,6 +1070,66 @@ class Conversation(
             chat.update { s -> s.copy(messages = s.messages.map { if (it.id == waiting.id && it.answeredAt == null) it.copy(note = note, stuck = stuck) else it }) }
             outbox.notify(clock.now())
         }
+    }
+
+    /** [look], what it brought in words; what goes wrong in it is said in them, never his answer's failure. */
+    private suspend fun look(look: LookUp): String = try {
+        reach.look(look)
+    } catch (failed: IOException) {
+        Log.w(Log.TAG, "A look of Felix's failed: ${failed::class.simpleName}")
+        ReachText.failed(look, "it couldn't be reached")
+    }
+
+    /**
+     * What [reading], kept in the chat as [reply], gives beside its words, made now and said under it: what it remembered, its
+     * actions, its cards, its reminders and notes, the emails to draft, the school's mail to search for your message [answers], and his messages your words
+     * answered; then his answer told. [photos]: those its actions keep with tasks, their bytes read already.
+     */
+    private suspend fun make(reading: ChatAnswers.Reading, reply: ChatMessage, photos: Map<String, ByteArray>, answers: ChatMessage? = null) {
+        suspend fun under(lines: List<Act>) {
+            if (lines.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = it.acts + lines) else it }) }
+        }
+        // What it remembered (AI-21), said under it with its Undo.
+        val edits = remember(reading.memories)
+        if (edits.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(memoryEdits = edits) else it }) }
+        // Its actions (AI-14; D-60), said under it with their Undo: before its
+        // changes, as its steps are the ones it was shown.
+        val acts = act(reading.actions, reply.id, photos)
+        if (acts.isNotEmpty()) chat.update { s -> s.copy(messages = s.messages.map { if (it.id == reply.id) it.copy(acts = acts + it.acts) else it }) }
+        // Its cards, made now, as if Apply were tapped: Undo takes them back.
+        reply.proposals.filter { it.instant }.forEach { applyProposal(reply.id, it.id) }
+        // Its reminders and notes, after its changes, so one before a deadline it sets has it.
+        // By the deadlines of its cards that were made: one refused (a due date before a start of yours) sets none.
+        val made = chat.value.messages.firstOrNull { it.id == reply.id }?.proposals.orEmpty().filter { it.instant && it.state == ProposalState.Applied }
+        val noted = keep(reading.reminders, reading.notes, ChatAnswers.deadlines(made.flatMap { it.changes }))
+        under(noted)
+        // A reminder set or moved into his window is written for at once, not at the next plan or look.
+        if (noted.any { it.action?.type == ChatAction.Type.SetReminder || it.action?.type == ChatAction.Type.MoveReminder }) scope.launch { draftReminders(clock.now()) }
+        // One that couldn't be made after all, said under the answer that says it was.
+        under(
+            chat.value.messages.firstOrNull { it.id == reply.id }?.proposals.orEmpty()
+                .filter { p -> p.instant && p.state != ProposalState.Applied && p.note != null }.map { Act(Act.NOT_MADE + "${it.note!!.replaceFirstChar(Char::lowercase)}.", problem = true) },
+        )
+        // The emails to draft (D-182): each set going, what comes of it said in the chat by itself ([note]).
+        under(
+            reading.drafts.map { ask ->
+                val who = ask.replyTo?.let { key -> needs().needs.firstOrNull { it.key == key }?.who }
+                reach.draft(ask)?.let { why -> Act(Act.NOT_MADE + "the draft: $why.", problem = true) } ?: Act(FelixWords.drafting(ask, who))
+            },
+        )
+        // The school's mail for the PC to search (D-182), for the message he's answering.
+        if (reading.school != null && answers != null && reach.there) {
+            val there = reach.askSchool(reading.school, answers.id, answers.said)
+            under(listOf(Act(FelixWords.searchingSchool(reading.school, there))))
+        }
+        // His messages still waiting that your words answered, at his word (D-99): marked as *Mark answered* marks them,
+        // and said under his answer, so one that stops waiting doesn't just vanish.
+        if (reading.answered.isNotEmpty()) {
+            val marked = mark(reading.answered, reply.at)
+            under(chat.value.messages.filter { it.id in marked }.map { Act("Taken as answered: “${it.text.trim().take(TAKEN_TEXT)}”") })
+        }
+        // His answer, in the chat whole: the window moved, and it's his notification while the chat isn't on screen.
+        outbox.delivered(alertFor = reply.id)
     }
 
     /**
@@ -1085,6 +1231,11 @@ class Conversation(
                     var was: Note? = null
                     felix.update { st -> st.copy(notes = st.notes.map { n -> if (n.id == a.value && n.deletedAt == null) n.copy(deletedAt = clock.now()).also { was = n } else n }) }
                     was?.let { Act("Note deleted: “${it.text}”", a) } ?: Act(Act.NOT_MADE + "the note wasn't deleted: it went while he answered.", problem = true)
+                }
+                // What you said of your pace (D-186), learned now, its record's id kept for its Undo.
+                ChatAction.Type.Pace -> {
+                    val word = task?.let { t -> a.value?.toDoubleOrNull()?.let { owners.sayPace(t, it) } } ?: return@mapNotNull null
+                    Act(FelixWords.pace(word.kind.label, word.className, word.times, learning.value.calibration.multiplier(word.kind, word.className)), a.copy(value = word.id))
                 }
                 // Made from the answer's reminders and notes ([keep]), not its actions.
                 ChatAction.Type.SetReminder, ChatAction.Type.MoveReminder, ChatAction.Type.AddNote -> null
@@ -1231,6 +1382,7 @@ class Conversation(
                 if (back) ports.scheduleReminders()
                 back
             }
+            ChatAction.Type.Pace -> a.value?.let { owners.takeBackPace(it) } == true
             // A photo kept with a task (6.8.0): the one it had before back, or none, while it has this one still.
             ChatAction.Type.KeepPhoto -> act.was.let { was ->
                 was != null && task != null && a.value != null && task.photo?.hash == a.value && run {
@@ -1631,6 +1783,13 @@ class Conversation(
         private const val TAKEN_TEXT = 60
 
         /** His messages whose answer the app keeps, by a reply to them alone: never marked answered by his word. */
+        /** Said on an answer some of which couldn't be used. */
+        private const val LEFT_OUT_OF_IT = "Left out, as the app can't use it: "
+
+        /** The most of what the PC found kept till he's answered with it, and how long it waits for him at most (D-182). */
+        private const val MAX_FOUND_TEXT = 12_000
+        private const val FOUND_KEPT_MS = 24 * 3_600_000L
+
         private val ANSWERS_KEPT = setOf(MessageKind.Question, MessageKind.Completions, MessageKind.EventQuestion, MessageKind.CheckIn, MessageKind.Reminder)
     }
 }

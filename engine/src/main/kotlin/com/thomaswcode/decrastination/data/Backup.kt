@@ -290,14 +290,13 @@ object Backups {
     }
 
     /**
-     * Whether [calibration]'s timed counts are ones the app could have kept: each for a kind it knows,
-     * at least one; and, kept since 1.8.0, a class's own multiplier only on its [Calibrator.MIN_CLASS_TIMED].
+     * Whether [calibration]'s timed counts and figures are ones the app could have kept: each for a kind it knows, a count at
+     * least one. A class's own figure needs no count since what you tell Felix of a class's pace gives it one (D-186), and the
+     * word it came from can be past the log's months while the figure still stands till it's learned again.
      */
     private fun evidence(calibration: Calibration): Boolean {
         fun known(key: String) = '|' in key && Kind.entries.any { it.name == key.substringBefore('|') }
-        if (calibration.timed.any { (key, n) -> !known(key) || n < 1 }) return false
-        if (!calibration.counted) return true
-        return calibration.multipliers.keys.all { key -> key.substringAfter('|').isEmpty() || (calibration.timed[key] ?: 0) >= Calibrator.MIN_CLASS_TIMED }
+        return calibration.timed.all { (key, n) -> known(key) && n >= 1 } && calibration.multipliers.keys.all(::known)
     }
 
     private const val DAY_MIN = 24 * 60
@@ -323,7 +322,9 @@ object Backups {
             // estimate, a source's extras), nor a miss, which only a source's counts and a week's end can make (D-124).
             task.stepsPerDay == null && !task.derived && task.aiEffortMin == null &&
             // Its one extra of yours: where it's done, when that's at home (PL-15).
-            task.extra.keys.all { it == OwnTaskRules.EXTRA_WHERE } && task.extra[OwnTaskRules.EXTRA_WHERE].let { it == null || it == "home" } &&
+            task.extra.keys.all { it == OwnTaskRules.EXTRA_WHERE || it == OwnTaskRules.EXTRA_LENGTH } && task.extra[OwnTaskRules.EXTRA_WHERE].let { it == null || it == "home" } &&
+            // An event's length, an event's alone, as the form takes one (D-187).
+            task.extra[OwnTaskRules.EXTRA_LENGTH].let { it == null || (task.kind == Kind.Event && it.toIntOrNull() in OwnTaskRules.MINUTES) } &&
             (task.status != Status.Missed || task.weekly != null) && task.weekly?.let { runCatching { LocalDate.parse(it.week) }.isSuccess } != false &&
             task.subSteps.all { it.timedMin in minutes } &&
             task.enrichment == null &&
@@ -531,5 +532,6 @@ object Backups {
         reviews = (current.reviews + imported.reviews).distinctBy { it.at }.sortedBy { it.at },
         weeks = (current.weeks + imported.weeks).distinctBy { it.week }.sortedBy { it.week },
         sessions = (current.sessions + imported.sessions).distinctBy { it.taskId to it.startedAt }.sortedBy { it.startedAt },
+        paces = (current.paces + imported.paces).distinctBy { it.id }.sortedBy { it.at },
     ).trimmed(now)
 }

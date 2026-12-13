@@ -67,6 +67,8 @@ export interface NeedLine {
   line: string;
   by?: string | null;
   quote: string;
+  /** What the app knows that's worth knowing as you answer a chat. */
+  know?: string | null;
   draft?: string | null;
   draftText: string;
   askDraft?: NeedButton | null;
@@ -74,13 +76,14 @@ export interface NeedLine {
   reopen?: NeedButton | null;
 }
 
-/** What's waiting on you in your mail, and how the mail and the PC stand. */
+/** What's waiting on you in your mail and messages, and how the mail and the PC stand. */
 export interface NeedsView {
   items: NeedLine[];
   putAway: NeedLine[];
   pc: string;
   gmail: string;
   school: string;
+  chats?: string | null;
   readSchool?: Action | null;
   readSchoolLabel: string;
 }
@@ -277,6 +280,8 @@ export interface TaskAction {
   confirm?: string | null;
   detail?: string | null;
   undo?: Action | null;
+  /** The page it goes to once it's gone through. */
+  then?: string | null;
 }
 
 export interface TaskField {
@@ -491,6 +496,8 @@ export interface NoticesView {
   setup: boolean;
   /** The storage nearest a free allowance's end, where one's past 80% (6.10.0). */
   storage?: string | null;
+  /** Claude's spend today, where it looks wrong. */
+  spend?: string | null;
 }
 
 export interface PeriodChoice {

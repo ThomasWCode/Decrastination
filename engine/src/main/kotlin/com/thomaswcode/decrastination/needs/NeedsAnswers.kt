@@ -36,6 +36,49 @@ object NeedsAnswers {
     }
 
     @Serializable
+    private data class ChatLine(val n: Int = 0, val item: Boolean = false, val task: Boolean = false, val what: String = "", val know: String = "", val by: String = "", val quote: String = "")
+
+    @Serializable
+    private data class Chats(val chats: List<ChatLine> = emptyList())
+
+    /**
+     * A reading's answer for the chats it was [asked] of (D-183), as [triage]'s: an item only where it's a task of yours or there's
+     * something worth knowing, whatever it says of itself, as a chat that only wants a reply is WhatsApp's to show.
+     */
+    fun chats(text: String, asked: List<MailThread>): List<Judged>? {
+        val answer = runCatching { json.decodeFromString(Chats.serializer(), text) }.getOrNull() ?: return null
+        return answer.chats.distinctBy { it.n }.mapNotNull { line ->
+            val thread = asked.getOrNull(line.n - 1) ?: return@mapNotNull null
+            val waiting = line.item && line.what.isNotBlank() && (line.task || line.know.isNotBlank())
+            if (!waiting) Judged(thread.key, thread.version, false)
+            else Judged(thread.key, thread.version, true, line.what.trim(), line.by.trim().takeIf(NeedRules::isDay).orEmpty(), line.quote.trim(), line.task, line.know.trim())
+        }
+    }
+
+    @Serializable
+    private data class Fresh(val subject: String = "", val body: String = "")
+
+    /** A fresh email's draft: its subject and its words, or null where there are no words. */
+    fun fresh(text: String): Pair<String, String>? =
+        runCatching { json.decodeFromString(Fresh.serializer(), text) }.getOrNull()?.takeIf { it.body.isNotBlank() }?.let { it.subject.replace('\n', ' ').trim() to it.body.trim() }
+
+    @Serializable
+    private data class FoundLine(val from: String = "", val subject: String = "", val received: String = "", val text: String = "")
+
+    @Serializable
+    private data class SchoolFound(val signedIn: Boolean = true, val read: Boolean = false, val why: String = "", val found: List<FoundLine> = emptyList())
+
+    /** What a search of the school's mail came to (D-182): [text] in words for Felix, empty where nothing was found; or [failed], why it wasn't made. */
+    data class SchoolSearch(val text: String, val failed: String? = null)
+
+    fun schoolSearch(text: String): SchoolSearch? {
+        val answer = runCatching { json.decodeFromString(SchoolFound.serializer(), text) }.getOrNull() ?: return null
+        if (!answer.signedIn) return SchoolSearch("", "Outlook is signed out in Chrome on the PC")
+        if (!answer.read) return SchoolSearch("", answer.why.trim().take(NeedRules.MAX_WHAT).ifEmpty { "the PC didn't say why" }.replaceFirstChar(Char::lowercase).trimEnd('.'))
+        return SchoolSearch(answer.found.filter { it.text.isNotBlank() }.joinToString("\n\n") { "From ${it.from.trim()}, “${it.subject.trim()}”, ${it.received.trim()}:\n${it.text.trim()}" })
+    }
+
+    @Serializable
     private data class Draft(val body: String = "")
 
     /** A draft's words, or null where there are none. */

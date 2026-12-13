@@ -253,6 +253,24 @@ test("a task he shows you opens its sheet", async ({ page }) => {
   await expect(page.getByTestId("task-sheet").getByRole("heading", { name: "A task he shows you" })).toBeVisible();
 });
 
+test("a focus session he offers starts at its card's Start, and not before", async ({ page }) => {
+  await page.goto("/");
+  const his = message(page, "Just the first ten minutes of it.");
+  await expect(his).toContainText("A task he shows you");
+  await his.getByRole("button", { name: "Start", exact: true }).click();
+  await page.goto("/work?task=own:seed");
+  const sheet = page.getByTestId("task-sheet");
+  await sheet.getByRole("button", { name: /^Stop \(/ }).click();
+  await expect(sheet.getByRole("button", { name: "Start", exact: true })).toBeVisible();
+});
+
+test("Help me start asks him in the chat", async ({ page }) => {
+  await page.goto("/work?task=own:seed");
+  await page.getByTestId("task-sheet").getByRole("button", { name: "Help me start" }).click();
+  await expect(page).toHaveURL(/:\d+\/$/);
+  await expect(page.getByTestId("message").filter({ hasText: "Help me start" }).first()).toBeVisible();
+});
+
 test("scrolling back reads the archive, and it's there to read but not to act on", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Earlier messages" }).click();

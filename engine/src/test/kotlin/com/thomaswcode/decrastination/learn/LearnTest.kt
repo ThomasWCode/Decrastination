@@ -9,10 +9,11 @@ import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.NoSchool
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.SchoolDays
+import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
-import com.thomaswcode.decrastination.core.Settings
+import com.thomaswcode.decrastination.data.PaceWord
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -66,6 +67,45 @@ class CalibratorTest {
         assertEquals(0.90, Calibrator.multipliers(listOf(done("a", assessment = Calibrator.EASIER))).getValue("Homework|"), 1e-9)
         // No answer, whatever was worked: nothing learned.
         assertEquals(emptyMap(), Calibrator.multipliers(listOf(done("a"), done("b", worked = 90))))
+    }
+
+    private fun word(times: Double, at: String = "2026-10-11T19:00", className: String? = "12.1 Physics") = PaceWord("w$at", "t", "Sheet", Kind.Homework, className, Fixtures.at(at), times)
+
+    @Test
+    fun `what you say of a class's work gives it a figure of its own from its kind's then, which your answers move after (D-186)`() {
+        val before = done("a", doneAt = Fixtures.at("2026-10-10T19:00"), assessment = Calibrator.HARDER)
+        val after = done("b", doneAt = Fixtures.at("2026-10-12T19:00"), assessment = Calibrator.HARDER)
+        val class1 = "Homework|${before.className}"
+        val word = word(2.0, className = before.className)
+        // The kind's 1.1 by then, twice over; then harder moves both.
+        assertEquals(mapOf("Homework|" to 1.1, class1 to 2.2), Calibrator.multipliers(listOf(before), listOf(word)).mapValues { Math.round(it.value * 1000) / 1000.0 })
+        assertEquals(mapOf("Homework|" to 1.21, class1 to 2.42), Calibrator.multipliers(listOf(before, after), listOf(word)).mapValues { Math.round(it.value * 1000) / 1000.0 })
+        // Another class's answer before the word moves the kind's, which the word starts from; one after it doesn't move this class's.
+        val other = done("b", doneAt = Fixtures.at("2026-10-10T19:00"), assessment = Calibrator.HARDER).copy(className = "12.2 Chemistry")
+        assertEquals(2.2, Calibrator.multipliers(listOf(other), listOf(word)).getValue(class1), 1e-9)
+        assertEquals(2.0, Calibrator.multipliers(listOf(other.copy(doneAt = Fixtures.at("2026-10-12T19:00"))), listOf(word)).getValue(class1), 1e-9)
+        // With no word of it, a class has none of its own; with no class, the word is the kind's.
+        assertEquals(setOf("Homework|"), Calibrator.multipliers(listOf(before, after)).keys)
+        assertEquals(mapOf("Homework|" to 2.0), Calibrator.multipliers(emptyList(), listOf(word(2.0, className = null))))
+        // Held to what a pace can be, however often it's said.
+        assertEquals(Calibrator.MAX_MULTIPLIER, Calibrator.multipliers(emptyList(), listOf(word(2.0), word(2.0, at = "2026-10-12T19:00"))).getValue("Homework|12.1 Physics"))
+        assertEquals(Calibrator.MIN_MULTIPLIER, Calibrator.multipliers(emptyList(), listOf(word(0.5), word(0.5, at = "2026-10-12T19:00"))).getValue("Homework|12.1 Physics"))
+    }
+
+    @Test
+    fun `a class forgotten, or a reset, forgets what you'd said of it, not what you say after`() {
+        val log = ActivityLog(paces = listOf(word(2.0)))
+        val key = "Homework|12.1 Physics"
+        assertEquals(2.0, Calibrator.learn(log, Calibration()).calibration.multipliers[key])
+        assertEquals(null, Calibrator.learn(log, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).calibration.multipliers[key])
+        assertEquals(null, Calibrator.learn(log, Calibration(learnFrom = Fixtures.at("2026-10-12T00:00"))).calibration.multipliers[key])
+        val again = log.copy(paces = log.paces + word(1.5, at = "2026-10-13T19:00"))
+        assertEquals(1.5, Calibrator.learn(again, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).calibration.multipliers[key])
+        val rows = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 3.0)), paces = again.paces)
+        assertEquals("Homework, 12.1 Physics: takes 3× the estimate (from what you told Felix: 2×, 1.5×)", rows.single().line)
+        // Said on a figure that stood elsewhere: what you said beside what it comes to.
+        val onKind = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 1.35, "Homework|" to 0.9)), paces = listOf(word(1.5)))
+        assertEquals("Homework, 12.1 Physics: takes 1.35× the estimate (from what you told Felix: 1.5×)", onKind.single { it.forget == key }.line)
     }
 
     @Test

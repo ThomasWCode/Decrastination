@@ -87,6 +87,7 @@ class SettingsActivity : ComponentActivity() {
 
         /** Storage's key, the page the storage's alert opens. */
         const val STORAGE_PAGE = STORAGE
+        const val CLAUDE_PAGE = CLAUDE
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -253,6 +254,22 @@ class SettingsActivity : ComponentActivity() {
                             TextField("Who he is", draft.felixLine, SettingsLimits.MAX_FELIX_LINE, "felixLine", form) { draft = draft.copy(felixLine = it) }
                             NumberField("He checks again after, if he doesn't say (minutes)", draft.felixDefaultCheckMin, SettingsLimits.FELIX_CHECK_MIN, "felixDefaultCheckMin", form) { draft = draft.copy(felixDefaultCheckMin = it) }
                             SwitchRow("He searches the web when a message needs it (about 5¢ a search)", draft.felixSearches) { draft = draft.copy(felixSearches = it) }
+                        }
+                        // Who he never speaks up about unasked (D-184): a line each, as typed, the blank ones left out of what's kept.
+                        item {
+                            var lines by rememberSaveable { mutableStateOf(draft.felixLeaves.joinToString("\n")) }
+                            OutlinedTextField(
+                                value = lines,
+                                onValueChange = { typed ->
+                                    lines = typed
+                                    draft = draft.copy(felixLeaves = typed.lines().map { it.trim().take(SettingsLimits.MAX_LEAVE) }.filter { it.isNotEmpty() }.distinct().take(SettingsLimits.MAX_LEAVES))
+                                },
+                                label = { Text("Who he doesn't message you about") },
+                                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                                minLines = 2,
+                                maxLines = 8,
+                            )
+                            Note("A name or address a line. What they send stays on your list: he just never brings it up himself.")
                         }
                         item { MemorySection(graph) }
                     }

@@ -1,44 +1,37 @@
 package com.thomaswcode.decrastination.sync
 
-import com.thomaswcode.decrastination.core.PpSchedule
-import com.thomaswcode.decrastination.core.PpClass
-import com.thomaswcode.decrastination.core.EmptyTimetable
+import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.AnkiDay
+import com.thomaswcode.decrastination.core.EmptyTimetable
 import com.thomaswcode.decrastination.core.Fetched
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.PpClass
+import com.thomaswcode.decrastination.core.PpSchedule
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Timetable
-import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.DeadlinesMigration
+import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NeedsMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
+import com.thomaswcode.decrastination.data.SpeaksMigration
+import com.thomaswcode.decrastination.data.SpeechMigration
 import com.thomaswcode.decrastination.data.StepOrderMigration
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.data.SpeechMigration
+import com.thomaswcode.decrastination.data.TasksMigration
 import com.thomaswcode.decrastination.data.WeeklyMigration
 import com.thomaswcode.decrastination.data.ZoomMigration
-import com.thomaswcode.decrastination.data.TasksMigration
 import com.thomaswcode.decrastination.sources.ReadContext
 import com.thomaswcode.decrastination.sources.SourceRead
 import com.thomaswcode.decrastination.sources.TaskSource
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sync.protocol.SourceObserved
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.StandardTestDispatcher
-import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
@@ -48,13 +41,22 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 
 class SyncerTest {
     private val dir: File = Files.createTempDirectory("sync").toFile()
     private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS))
     private val clock = FixedClock.at("2026-10-08T17:00:00+01:00")
 
     private class FakeSource(override val source: Source, var answer: suspend (ReadContext) -> SourceRead) : TaskSource {
@@ -296,6 +298,21 @@ class SyncerTest {
         assertEquals(1, heard)
         syncer.sync(setOf(Source.Gmail))
         assertEquals(1, heard)
+    }
+
+    @Test
+    fun `a deadline the source gives another time is moved, one given its first or losing it isn't (D-184)`() = runTest {
+        val first = Fixtures.at("2026-12-17T23:59")
+        var due: Map<String, Long?> = mapOf("a" to first, "b" to null, "c" to first)
+        val syncer = syncer(listOf(FakeSource(Source.Teams) { SourceRead(due.map { (id, at) -> Fetched(id, "Work $id", Kind.Homework, dueAt = at) }) }))
+        val moved = mutableListOf<Pair<String, Long>>()
+        syncer.addListener { report -> moved += report.moved.map { (task, was) -> task.sourceId to was } }
+        syncer.sync()
+        due = mapOf("a" to first + 86_400_000L, "b" to first, "c" to null)
+        syncer.sync()
+        assertEquals(listOf("a" to first), moved)
+        syncer.sync()
+        assertEquals(1, moved.size, "said once")
     }
 
     @Test

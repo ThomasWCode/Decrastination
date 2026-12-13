@@ -64,6 +64,9 @@ class GoldenPromptsTest {
         prompt("mail-draft", NeedsPrompts.DRAFT, NeedsPrompts.DRAFT_SCHEMA)
         prompt("school-mail", NeedsPrompts.SCHOOL_READ, NeedsPrompts.SCHOOL_READ_SCHEMA)
         prompt("school-draft", NeedsPrompts.SCHOOL_DRAFT, NeedsPrompts.SCHOOL_DRAFT_SCHEMA)
+        prompt("school-search", NeedsPrompts.SCHOOL_SEARCH, NeedsPrompts.SCHOOL_SEARCH_SCHEMA)
+        prompt("mail-fresh", NeedsPrompts.FRESH, NeedsPrompts.FRESH_SCHEMA)
+        prompt("chat-triage", NeedsPrompts.CHATS, NeedsPrompts.CHATS_SCHEMA)
     }
 
     @Test

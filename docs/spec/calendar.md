@@ -1,7 +1,7 @@
 # The calendar
 
 How your calendar is read and judged (`sync/Sync.kt`'s `refreshCalendar`, `learn/CalendarReader.kt`, `learn/CalendarTime.kt`, `learn/EventJudge.kt`), the calendars picked in Settings → Calendar, the deadlines' all-day events (`calendar/DeadlineEvents.kt`), and how the events earlier releases wrote are taken out (`calendar/CalendarWriter.kt`, `calendar/AppEvents.kt`, through `CalendarProvider`: `calendar/PhoneCalendar.kt` on the phone).
-The app writes only each dated task's deadline to the calendar, as three all-day events (D-174); none of the plan's (D-170).
+The app writes only each dated task's deadline to the calendar, as three all-day events (D-174), and your own events at their times (D-187); none of the plan's (D-170).
 
 ## Reading your calendar
 
@@ -51,9 +51,10 @@ A backup restored keeps this phone's calendar choices, as their ids are this pho
 ## The deadlines' events (D-174)
 
 `calendar/DeadlineEvents.kt` says what's wanted, pure; `CalendarWriter.writeDeadlines` writes it. It's the phone's alone: the server has no calendar.
-- **Which tasks**: every open task on the list with a date, but an event: its deadline in force (`TaskItem.deadlineAt`) or its due date. A guessed date, weekly work and the daily cards have them too (Q190).
+- **Which tasks**: every open task on the list with a date, but an event (below): its deadline in force (`TaskItem.deadlineAt`) or its due date. A guessed date, weekly work and the daily cards have them too (Q190).
 - **Three a task**, all-day, each on a day of its own so its title never changes: two days before ("DUE 2 DAYS: "), the day before ("DUE TOMORROW: ") and on the day ("DUE TODAY: "), then its title. A deadline before 23:59 has its time after the words ("DUE TODAY 08:30: "). Its description is its source and when it's due ("Teams. Due Fri 11 Dec 08:30."), worded as the app's events are, so a copy is known (below).
-- **The app's own**: its package (`CUSTOM_APP_PACKAGE`) and a URI of its task and day (`decrastination://due/<task>/<day>`), all-day as Android keeps them (UTC midnights, `ALL_DAY`).
+- **An event of your own** (a task of yours of kind Event, told to Felix or added with the form; D-187) has one event in place of the three, at its own time (`DeadlineEvents.happening`): its title as given, as long as you or Felix said (kept apart from work's minutes, `OwnTaskRules.EXTRA_LENGTH`, so an event counts none) or an hour, shown busy. It moves and is renamed with its task, and goes with it deleted while it's still to come; once it's over it stays, its task finished or gone from the list. An event of another source's has none.
+- **The app's own**: its package (`CUSTOM_APP_PACKAGE`) and a URI of its task and day (`decrastination://due/<task>/<day>`, or `…/event` for an event of yours), all-day as Android keeps them (UTC midnights, `ALL_DAY`) but for an event of yours.
 - **Kept as wanted** (`DeadlineEvents.diff`, from the app's events in the calendar, `CalendarProvider.existing`): one missing is written, but only on a day from today on, so a task seen late has only its days to come and one overdue none; one renamed is changed; one no longer wanted (its task done, deleted, hidden or given another date) is deleted, days gone by too; a second of the same is deleted. One you delete by hand on a day to come is written again.
 - **When**: at the app's start, and once the tasks, the calendar picked or the calendar itself have been quiet 5 seconds after a change, so a sync's burst of changes is one write (`CalendarWriter.start`). It runs under the same lock as the clearing below. A write is skipped while neither the calendar nor what's wanted has changed since the last.
 - **Another calendar picked**: the one before (`CalendarState.deadlinesIn`) is put on the list to clear (below), and cleared before the new one's are written.

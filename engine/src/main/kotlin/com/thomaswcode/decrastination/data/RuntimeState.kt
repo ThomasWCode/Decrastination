@@ -68,8 +68,10 @@ data class ActivityLog(
     val weeks: List<WeekRollup> = emptyList(),
     /** Each focus session's minutes on its task (D-175), as the timer counted them: Stats' minutes by subject. */
     val sessions: List<SessionRecord> = emptyList(),
+    /** What you've told Felix of your pace (D-186): the pace learns from it beside your answers. */
+    val paces: List<PaceWord> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 6,
+    val version: Int = 7,
 ) {
     fun trimmed(now: Long): ActivityLog {
         val since = now - KEEP_DAYS * 24 * 3_600_000L
@@ -79,6 +81,7 @@ data class ActivityLog(
             reviews = reviews.filter { it.at >= since },
             weeks = weeks.sortedBy { it.week }.takeLast(WEEKS_KEPT),
             sessions = sessions.filter { it.startedAt >= since },
+            paces = paces.filter { it.at >= since },
             version = version,
         )
     }
@@ -96,6 +99,7 @@ data class ActivityLog(
             reviews = reviews - copied.reviews.toSet(),
             weeks = weeks.filterNot { it.week in reviewed },
             sessions = sessions - copied.sessions.toSet(),
+            paces = paces - copied.paces.toSet(),
             version = version,
         )
     }
@@ -107,6 +111,13 @@ data class ActivityLog(
         const val WEEKS_KEPT = 104
     }
 }
+
+/**
+ * What you told Felix of how long a task takes you (D-186): its kind and class, whose pace it moves, and by how much ([times]: 1.1
+ * for "longer" with no figure, 2 for "twice as long"), from [at].
+ */
+@Serializable
+data class PaceWord(val id: String, val taskId: String, val title: String, val kind: Kind, val className: String? = null, val at: Long, val times: Double)
 
 /** A focus session's minutes on its task (D-175), as the timer counted them at its stop, its replacing or its task done. */
 @Serializable

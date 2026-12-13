@@ -101,6 +101,12 @@ function Bar({ url, go, signOut, stillIn }: { url: URL; go: Go; signOut: () => v
           {value.storage}
         </Link>
       ) : null}
+      {/* Claude's spend today looking wrong: its line, to Settings, where it can be switched off. */}
+      {value?.spend ? (
+        <Link to="/settings" go={go} className="storage-notice">
+          {value.spend}
+        </Link>
+      ) : null}
       {stillIn ? (
         <span className="still-in" role="status">
           You're still signed in: that didn't reach the server.
@@ -146,7 +152,7 @@ export function App() {
     <div className="site">
       <Bar url={url} go={go} signOut={signOut} stillIn={stillIn} />
       {url.pathname === "/work" ? (
-        <WorkPage />
+        <WorkPage go={go} />
       ) : url.pathname === "/stats" ? (
         <StatsPage />
       ) : url.pathname === "/week" ? (

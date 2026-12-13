@@ -27,6 +27,7 @@ import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixAnswers
+import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.felix.Replies
 import com.thomaswcode.decrastination.sync.protocol.Action
@@ -38,6 +39,7 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteInstruction
 import com.thomaswcode.decrastination.sync.protocol.DiscardProposal
 import com.thomaswcode.decrastination.sync.protocol.MarkAnswered
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
+import com.thomaswcode.decrastination.sync.protocol.StartTimer
 import com.thomaswcode.decrastination.sync.protocol.UndoAct
 import com.thomaswcode.decrastination.sync.protocol.UndoMemory
 import com.thomaswcode.decrastination.sync.protocol.UndoProposal
@@ -106,7 +108,7 @@ data class ChatView(
 
 /** What's said wherever you are on the website (W-9): how many of his wait unread, and whether Setup needs you (UI-18). */
 @Serializable
-data class NoticesView(val unread: Int, val setup: Boolean = false, /** The storage nearest a free allowance's end, where one's past 80% (6.10.0). */ val storage: String? = null)
+data class NoticesView(val unread: Int, val setup: Boolean = false, /** The storage nearest a free allowance's end, where one's past 80% (6.10.0). */ val storage: String? = null, /** Claude's spend today looking wrong (D-188). */ val spend: String? = null)
 
 /** Who wrote a message replied to, and its first line. */
 @Serializable
@@ -364,6 +366,16 @@ object ChatViews {
 
     private fun card(message: ChatMessage, proposal: Proposal, tasks: Map<String, TaskItem>, live: Boolean, now: Long, zone: ZoneId): ChatCard {
         val open = proposal.open
+        val session = proposal.session
+        // A focus session offered (D-185): its Start while the task's still to do, on its step while that is.
+        if (open != null && session != null) {
+            val task = tasks[open]
+            val step = task?.let(session::stepIn)
+            return ChatCard(
+                proposal.id, FelixWords.SESSION, task?.title ?: "A task no longer listed", line = step?.let { FelixWords.sessionStep(task.subSteps[it].title) }, open = open.takeIf { it in tasks },
+                state = "Done".takeIf { task?.isOpen == false }, buttons = if (live && task?.isOpen == true) listOf(ChatButton("Start", StartTimer(task.id, step), primary = true)) else emptyList(),
+            )
+        }
         if (open != null) return ChatCard(proposal.id, "Task", tasks[open]?.title ?: "A task no longer listed", open = open.takeIf { it in tasks })
         val applied = proposal.state == ProposalState.Applied
         val discarded = proposal.state == ProposalState.Discarded

@@ -1,0 +1,48 @@
+{
+    "type": "object",
+    "properties": {
+        "signedIn": {
+            "type": "boolean"
+        },
+        "read": {
+            "type": "boolean"
+        },
+        "why": {
+            "type": "string"
+        },
+        "found": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "from": {
+                        "type": "string"
+                    },
+                    "subject": {
+                        "type": "string"
+                    },
+                    "received": {
+                        "type": "string"
+                    },
+                    "text": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "from",
+                    "subject",
+                    "received",
+                    "text"
+                ],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": [
+        "signedIn",
+        "read",
+        "why",
+        "found"
+    ],
+    "additionalProperties": false
+}

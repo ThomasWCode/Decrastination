@@ -33,8 +33,19 @@ object FelixSettings {
         time("briefingWeekdayMin", "Morning briefing, school days", { it.briefingWeekdayMin }) { s, v -> s.copy(briefingWeekdayMin = v) },
         time("briefingWeekendMin", "Morning briefing, weekends and days off", { it.briefingWeekendMin }) { s, v -> s.copy(briefingWeekendMin = v) },
         time("checkInMin", "Sunday check-in", { it.checkInMin }) { s, v -> s.copy(checkInMin = v) },
+        // A list, said in words: the names with commas between them, or "nobody".
+        Field("felixLeaves", "Who Felix doesn't message you about unasked (senders' or chats' names, commas between; \"nobody\" for none)", Shape.Words, { it.felixLeaves.joinToString(", ").ifEmpty { NOBODY } }) { s, v ->
+            s.copy(felixLeaves = names(v))
+        },
         number("ankiTextbook", "Current German textbook", SettingsLimits.TEXTBOOK, { it.ankiTextbook }) { s, v -> s.copy(ankiTextbook = v) },
     )
+
+    /** How an empty list of names is said. */
+    const val NOBODY = "nobody"
+
+    /** [text] as a list of names, each once: what's between its commas and its lines. */
+    fun names(text: String): List<String> =
+        text.split(',', '\n').map(String::trim).filter { it.isNotEmpty() && !it.equals(NOBODY, ignoreCase = true) }.distinctBy(String::lowercase)
 
     fun field(name: String): Field? = FIELDS.firstOrNull { it.name == name.trim() }
 

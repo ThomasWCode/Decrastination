@@ -38,6 +38,7 @@ function chatFrom(fixture: string, now: number) {
         ],
       }),
       his("seed-shows", 37, "Here's the one to look at.", { proposals: [{ id: "seed-card", open: "own:seed" }] }),
+      his("seed-start", 36, "Just the first ten minutes of it.", { kind: "Start", proposals: [{ id: "seed-session", open: "own:seed", session: { stepId: "", stepTitle: "" } }] }),
       question("seed-first", 30, "first"),
       question("seed-second", 29, "second"),
       his("seed-new", 2, "A new word for you"),
@@ -86,8 +87,14 @@ async function seeded(server: string, sessionFile: string, commands: boolean) {
   const waiting = JSON.parse(needs.text);
   waiting.school.askedAt = null;
   waiting.pc = { there: false, since: waiting.pc.since };
+  // Claude's spend looking wrong today, as a day's alert is only said on its day.
+  const model = given.find((store) => store.name === "model.json");
+  if (!model) throw new Error("No model.json");
+  const spent = JSON.parse(model.text);
+  spent.unusual = { day: new Intl.DateTimeFormat("en-CA", { timeZone: ZONE }).format(new Date(now)), says: "Claude has cost a made-up lot today." };
   const stores = [
-    ...given.filter((store) => store !== tasks && store !== needs),
+    ...given.filter((store) => store !== tasks && store !== needs && store !== model),
+    { ...model, text: JSON.stringify(spent) },
     { ...tasks, text: JSON.stringify(held) },
     { ...needs, text: JSON.stringify(waiting) },
     ...chatFrom(readFileSync(join(shape, "chat.json"), "utf-8"), now),

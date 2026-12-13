@@ -55,6 +55,9 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     /** The storage near a free allowance's end, the server's alert (6.10.0): its tap opens Settings' Storage. */
     Storage(5100, 5100..5100),
 
+    /** A day's spend on Claude that looks wrong (D-188): its tap opens Settings' Claude. */
+    Spend(5110, 5110..5110),
+
     /** His conversation, one notification holding his unread messages: its tap, and its reply with his replies as choices. */
     Felix(6000, 6001..6099),
     ;

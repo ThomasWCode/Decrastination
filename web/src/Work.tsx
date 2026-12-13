@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { api, saying } from "./api";
+import type { Go } from "./App";
 import { ago, useLive } from "./live";
 import { Needs } from "./Needs";
 import { NewTask } from "./NewTask";
@@ -131,7 +132,7 @@ function Folded({ view, only, open }: { view: WorkView; only: string | null; ope
   );
 }
 
-export function WorkPage() {
+export function WorkPage({ go }: { go: Go }) {
   const load = useCallback(() => api.work(), []);
   const { value: view, failed } = useLive(load);
   const [bySubject, setBySubject] = useState(false);
@@ -184,7 +185,7 @@ export function WorkPage() {
         <p className="empty">Nothing to do. New tasks appear as the sources are read, or add your own.</p>
       )}
       <Folded view={view} only={only} open={setOpened} />
-      {opened ? <TaskSheet key={opened} id={opened} form={view.form ?? null} close={shut} /> : null}
+      {opened ? <TaskSheet key={opened} id={opened} form={view.form ?? null} go={go} close={shut} /> : null}
     </main>
   );
 }

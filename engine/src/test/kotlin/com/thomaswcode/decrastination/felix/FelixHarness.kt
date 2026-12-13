@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.TaskPhoto
+import com.thomaswcode.decrastination.data.PaceWord
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
@@ -90,6 +91,8 @@ class FelixHarness(
     /** Android's notifications, as the morning's briefing posts what the night held back to them. */
     val notices: Notices = Shown()
     val outbox = Outbox(stores.chat, stores.chatArchive, stores.settings, notices, ports, { chatOnScreen }, { chatSeen }, clock)
+    /** Where he looks in your mail and messages (D-182): what each look brings, and what was asked of it. None there, as on a phone, till a test says so. */
+    val reach = FakeReach()
     val conversation: Conversation = Conversation(
         stores.tasks, stores.settings, stores.learning, stores.log, stores.instructions, stores.chat, stores.school, stores.memory, stores.felix,
         clock, scope, gateway, notices, focus, ports, outbox, owners,
@@ -101,6 +104,8 @@ class FelixHarness(
         requestTeamsSync = { teamsSyncs++; teamsRefusal },
         teamsOnPhone = { teamsOnPhone },
         byServer = { byServer },
+        reach = reach,
+        needs = { stores.needs.value },
     )
 
     /** Teams read on the phone, as the server's Conversation has it. */
@@ -124,7 +129,39 @@ class FelixHarness(
         assess = { taskId, doneAt, answer -> assessed += Triple(taskId, doneAt, answer) },
         applyProposal = { messageId, proposalId -> conversation.applyProposal(messageId, proposalId) },
         byServer = { byServer },
+        calibration = { stores.learning.value.calibration },
+        needs = { stores.needs.value },
+        schoolDay = { schoolDay },
     )
+
+    /** Whether today's a school day, as his looks are told. */
+    @Volatile var schoolDay = true
+
+    /** Your mail and messages, faked. */
+    class FakeReach : Reach {
+        override var there = false
+        val brings: MutableMap<String, String> = Collections.synchronizedMap(mutableMapOf())
+        val looked: MutableList<String> = Collections.synchronizedList(mutableListOf())
+        val schoolAsked: MutableList<Triple<String, String, String>> = Collections.synchronizedList(mutableListOf())
+        val drafts: MutableList<DraftAsk> = Collections.synchronizedList(mutableListOf())
+        var pcThere = true
+        var noDraft: String? = null
+
+        override suspend fun look(look: LookUp): String {
+            looked += look.word
+            return brings[look.word] ?: throw java.io.IOException("unreachable")
+        }
+
+        override suspend fun askSchool(words: String, messageId: String, question: String): Boolean {
+            schoolAsked += Triple(words, messageId, question)
+            return pcThere
+        }
+
+        override suspend fun draft(ask: DraftAsk): String? {
+            drafts += ask
+            return noDraft
+        }
+    }
 
     /**
      * Your instructions as AppGraph keeps them ([Instructions]), read through the real reader to the stand-in, your
@@ -267,6 +304,12 @@ class FelixHarness(
 
     /** Your own tasks and your instructions, as AppGraph keeps them: made, applied and taken back on the stores, the checks left out. */
     inner class Owners : Conversation.Owners {
+        private val learning by lazy { Learning(stores.log, stores.learning, stores.settings, stores.memory, clock, gateway, resets = { 0 }, profile = { _, _ -> conversation.profile() }, forgetExpired = {}) }
+
+        override suspend fun sayPace(task: TaskItem, times: Double): PaceWord = learning.sayPace(task, times)
+
+        override suspend fun takeBackPace(id: String): Boolean = learning.takeBackPace(id)
+
         override suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean {
             if (OwnTaskRules.problem(task) != null) return false
             val made = OwnTaskRules.create(task, sourceId, clock.now())

@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.core.WhatsAppChat
 import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.core.WhatsAppMessage
+import com.thomaswcode.decrastination.felix.FoundMessage
 import com.thomaswcode.decrastination.messages.BackupThrough
 import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.messages.MessageDay
@@ -43,6 +44,55 @@ class MessageStoreTest {
 
     /** What a table holds, asked of the file itself. */
     private fun count(table: String): Int = DriverManager.getConnection("jdbc:sqlite:${file.path}").use { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM $table").use { it.next(); it.getInt(1) } } }
+
+    @Test
+    fun `a chat stands as its newest messages each way leave it, and whether WhatsApp told you of it outlives what was heard (D-183)`() {
+        val mine = WhatsAppMessage("1@g.us", "m", true, "", noon + 1_000, text = "ok")
+        store.take(MessageBatch(listOf(MessageDay(day, listOf(message("a"), mine))), names = MessageNames(listOf(WhatsAppChat("1@g.us", "The group", true)), mapOf("2@s.whatsapp.net" to "A friend"))))
+        var chat = store.chats(since = 0).single()
+        assertEquals(listOf("1@g.us", "The group", noon, noon + 1_000, 0L, 0L), listOf(chat.chat, chat.now.name, chat.now.theirs, chat.now.mine, chat.now.notified, chat.now.shown))
+        assertTrue("1@g.us" !in chat.now.key && chat.now.key.startsWith("whatsapp:"))
+        store.hear(listOf(heard("later", at = noon + 600_000), heard("seen", at = noon + 700_000).copy(by = HeardBy.Screen)))
+        // A backup stands for both: they go, and when they were heard stays.
+        store.take(MessageBatch(through = BackupThrough(noon + 86_400_000, noon + 86_400_000)))
+        assertEquals(0, count("heard"))
+        chat = store.chats(since = 0).single()
+        assertEquals(noon to (noon + 600_000 to noon + 700_000), chat.now.theirs to (chat.now.notified to chat.now.shown))
+        assertEquals(emptyList(), store.chats(since = noon + 2_000))
+        store.clear()
+        assertEquals(0, count("live"))
+    }
+
+    @Test
+    fun `what was heard before chats were read for what needs you counts as told of`() {
+        store.hear(listOf(heard("theirs"), heard("seen", at = noon + 60_000).copy(by = HeardBy.Screen), heard("mine", at = noon + 120_000).copy(mine = true)))
+        DriverManager.getConnection("jdbc:sqlite:${file.path}").use { c -> c.createStatement().use { it.execute("DROP TABLE live") } }
+        store.closeForATest()
+        val again = MessageStore(file)
+        try {
+            assertEquals(noon to noon + 60_000, again.chats(since = 0).single().now.let { it.notified to it.shown })
+        } finally {
+            again.closeForATest()
+        }
+    }
+
+    @Test
+    fun `a chat's read by its name, newest last, and messages are found by every word, a wildcard taken as itself`() {
+        val names = MessageNames(listOf(WhatsAppChat("1@g.us", "The netball group", true), WhatsAppChat("3@g.us", "Netball committee", true)), mapOf("2@s.whatsapp.net" to "A friend"))
+        store.take(MessageBatch(listOf(MessageDay(day, listOf(message("a", text = "Bring 50% of it"), message("b", at = noon + 60_000, text = "bring the rest"), message("c", at = noon + 120_000, text = "fine").copy(chat = "3@g.us"))), MessageDay(day - 1, listOf(message("old", at = noon - 86_400_000, text = "yesterday")))), names = names))
+        store.hear(listOf(heard("bring it now", at = noon + 180_000)))
+        assertEquals(listOf("bring it now" to true, "bring the rest" to false, "Bring 50% of it" to false), store.search(listOf("bring"), 10).map { it.text to it.live })
+        assertEquals(listOf("Bring 50% of it"), store.search(listOf("IT", "50%"), 10).map { it.text })
+        assertEquals(emptyList(), store.search(listOf("5_%"), 10))
+        assertEquals(emptyList(), store.search(emptyList(), 10))
+        assertEquals(1, store.search(listOf("bring"), 1).size)
+        assertEquals(FoundMessage("The netball group", true, "A friend", false, noon + 60_000, WhatsAppKind.Text, "bring the rest"), store.search(listOf("rest"), 1).single())
+        assertEquals(listOf("The netball group"), store.named("the netball GROUP").map { it.second })
+        assertEquals(listOf("The netball group", "Netball committee"), store.named("netball").map { it.second }, "the one spoken in last first")
+        assertEquals(emptyList(), store.named("hockey") + store.named("🏐"))
+        assertEquals(listOf("bring the rest", "bring it now"), store.last("1@g.us", 2).map { it.text })
+        assertEquals(listOf("yesterday"), store.last("1@g.us", 9, before = noon - 1, from = noon - 2 * 86_400_000).map { it.text })
+    }
 
     @Test
     fun `a day's taken whole in place of what was held of it, and an empty one is a day gone`() {

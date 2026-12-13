@@ -331,6 +331,25 @@ test("what's waiting on you is put away, and brought back", async ({ page }) => 
   await expect(need).toBeVisible();
 });
 
+test("a chat with something to do has no draft to ask for, and is done with by its own button", async ({ page }) => {
+  await page.goto("/work");
+  const need = page.getByTestId("need").filter({ hasText: "Bring the bibs on Saturday" });
+  await expect(need.getByRole("button", { name: "Draft a reply" })).toHaveCount(0);
+  await expect(need.getByRole("button", { name: "Not waiting on me" })).toHaveCount(0);
+  await need.getByRole("button", { name: "Done with it" }).click();
+  await expect(need).toBeHidden();
+});
+
+test("who Felix doesn't message you about is kept, a name a line", async ({ page }) => {
+  await settingsPage(page, /^Felix/);
+  const box = page.getByLabel(/^Who he doesn't message you about unasked/);
+  await box.fill("A newsletter\nThe library");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByText("Saved.")).toBeVisible();
+  await settingsPage(page, /^Felix/);
+  await expect(page.getByLabel(/^Who he doesn't message you about unasked/)).toHaveValue("A newsletter\nThe library");
+});
+
 test("the school's mail is asked for, and waits for the PC", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "Read school mail now" }).click();

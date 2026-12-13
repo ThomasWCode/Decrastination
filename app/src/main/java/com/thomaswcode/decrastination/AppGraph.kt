@@ -20,6 +20,7 @@ import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.ReplayClock
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.AndroidBackupFolder
@@ -28,6 +29,7 @@ import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.DeviceClock
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.KeystoreCipher
+import com.thomaswcode.decrastination.data.PaceWord
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.Stores
@@ -68,8 +70,8 @@ import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sources.powerplanner.PowerPlannerApi
 import com.thomaswcode.decrastination.sources.powerplanner.PowerPlannerSource
 import com.thomaswcode.decrastination.sources.teams.TeamsSource
-import com.thomaswcode.decrastination.sync.AndroidSyncPorts
 import com.thomaswcode.decrastination.sync.AndroidGmailPorts
+import com.thomaswcode.decrastination.sync.AndroidSyncPorts
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.sync.GmailWriteWorker
 import com.thomaswcode.decrastination.sync.Replica
@@ -86,8 +88,6 @@ import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.ConfirmGmail
 import com.thomaswcode.decrastination.sync.protocol.DismissNeed
 import com.thomaswcode.decrastination.sync.protocol.FinishGmail
-import com.thomaswcode.decrastination.sync.protocol.SortGmail
-import com.thomaswcode.decrastination.sync.protocol.UnfinishGmail
 import com.thomaswcode.decrastination.sync.protocol.NoteSource
 import com.thomaswcode.decrastination.sync.protocol.ObserveCalendar
 import com.thomaswcode.decrastination.sync.protocol.ObserveSources
@@ -96,7 +96,9 @@ import com.thomaswcode.decrastination.sync.protocol.ReadSchoolMail
 import com.thomaswcode.decrastination.sync.protocol.ReopenNeed
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SettleEvent
+import com.thomaswcode.decrastination.sync.protocol.SortGmail
 import com.thomaswcode.decrastination.sync.protocol.TimerOver
+import com.thomaswcode.decrastination.sync.protocol.UnfinishGmail
 import com.thomaswcode.decrastination.tasks.ChangeWatcher
 import com.thomaswcode.decrastination.tasks.Instructions
 import com.thomaswcode.decrastination.tasks.Listed
@@ -364,6 +366,8 @@ class AppGraph private constructor(context: Context) : Owners {
         applyProposal = { messageId, proposalId -> conversation.applyProposal(messageId, proposalId) },
         byServer = sendsCommands,
         calibration = { stores.learning.value.calibration },
+        needs = { stores.needs.value },
+        schoolDay = { school.value.isSchoolDay(it) },
     )
 
     /**
@@ -392,6 +396,8 @@ class AppGraph private constructor(context: Context) : Owners {
             override suspend fun finishGmail(taskId: String): GmailFinishes.Finish = gmailFinishes.finish(taskId, explicit = true)
             override suspend fun unfinishGmail(taskId: String, writeId: String?): Boolean = gmailFinishes.unfinish(taskId, writeId)
             override fun gmailWriteOf(taskId: String): String? = gmailFinishes.latestFinish(taskId)
+            override suspend fun sayPace(task: TaskItem, times: Double): PaceWord = learning.sayPace(task, times)
+            override suspend fun takeBackPace(id: String): Boolean = learning.takeBackPace(id)
         },
         calendarTime = { sync.calendarTime },
         answered = { record, words -> looks.answered(record, words) },
@@ -522,6 +528,8 @@ class AppGraph private constructor(context: Context) : Owners {
             settleCompletions()
             sync.refreshCalendar()
         }
+        // A deadline a source has moved: what Felix may speak up about (D-184).
+        syncer.addListener { report -> looks.deadlinesMoved(report.moved, conversation::watches) }
         // Completions a stop left unsaid; and a timer whose task was done while the app was down, ended.
         scope.launch {
             settleCompletions()

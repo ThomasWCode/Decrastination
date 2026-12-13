@@ -10,6 +10,9 @@ enum class Place(val label: String) {
 
     /** The school's mail, which only the PC reads, through the browser it's signed in to (D-177). */
     School("School mail"),
+
+    /** WhatsApp's chats, as the phone reads them (D-180): one's listed only for more than a reply's own sake (D-183). */
+    WhatsApp("WhatsApp"),
 }
 
 /**
@@ -34,6 +37,12 @@ data class Need(
     val closed: Closed? = null,
     val closedAt: Long? = null,
     val draft: NeedDraft? = null,
+    /** The sender's address, where it's known: one Felix is to leave alone can be named by it (D-184). */
+    val address: String = "",
+    /** A chat's (D-183): it asks for more than a reply, so your reply doesn't close it. */
+    val task: Boolean = false,
+    /** A chat's: what the app holds that's worth knowing as you answer (what the calendar has that day). */
+    val know: String = "",
 ) {
     val open: Boolean get() = closed == null
 
@@ -47,10 +56,11 @@ data class Need(
 
 /**
  * A reply drafted for a [Need] at your asking (D-179): asked for, then saved where its mail is, as a draft, with its [text]; or
- * not, and [why]. Never sent.
+ * not, and [why]. Never sent. [say] is what you told Felix it's to say, where you asked for it through him (D-182, empty where you
+ * left that to it): what came of it is then said in the chat.
  */
 @Serializable
-data class NeedDraft(val state: State, val at: Long, val text: String = "", val why: String = "") {
+data class NeedDraft(val state: State, val at: Long, val text: String = "", val why: String = "", val say: String? = null) {
     @Serializable
     enum class State { Asked, Saved, Failed }
 }
@@ -88,8 +98,11 @@ data class MailThread(
     val ownDraft: Boolean? = null,
 )
 
-/** What a reading made of a conversation: whether they're waiting on you, and for what. */
-data class Judged(val key: String, val version: String, val waiting: Boolean, val what: String = "", val by: String = "", val quote: String = "")
+/**
+ * What a reading made of a conversation: whether they're waiting on you, and for what; of a chat, whether for more than a reply
+ * ([task]), and what's worth knowing as you answer ([know]).
+ */
+data class Judged(val key: String, val version: String, val waiting: Boolean, val what: String = "", val by: String = "", val quote: String = "", val task: Boolean = false, val know: String = "")
 
 /** The rules of what's waiting on you (D-178). Pure, for the tests. */
 object NeedRules {
@@ -100,6 +113,7 @@ object NeedRules {
     const val MAX_OPEN = 100
     const val MAX_WHAT = 160
     const val MAX_QUOTE = 300
+    const val MAX_KNOW = 200
     const val MAX_NAME = 120
     const val MAX_DRAFT = 6_000
 
@@ -175,7 +189,7 @@ object NeedRules {
                     key = one.key, place = thread.place, who = thread.who.take(MAX_NAME), subject = thread.subject.take(MAX_NAME),
                     what = one.what.trim().take(MAX_WHAT), by = one.by.takeIf(::isDay).orEmpty(), quote = one.quote.trim().take(MAX_QUOTE),
                     receivedAt = thread.receivedAt, version = one.version, madeAt = before?.madeAt ?: now,
-                    draft = before?.draft?.takeIf { before.version == one.version },
+                    draft = before?.draft?.takeIf { before.version == one.version }, address = thread.address.orEmpty().take(MAX_NAME), task = one.task, know = one.know.trim().take(MAX_KNOW),
                 )
             } else if (before != null) {
                 out = out + if (before.open) before.copy(closed = Need.Closed.Settled, closedAt = now) else before
@@ -194,6 +208,30 @@ object NeedRules {
     /** The open ones as they're listed: those with a day to be done by first, the soonest first; then the newest. */
     fun listed(needs: List<Need>): List<Need> =
         needs.filter { it.open }.sortedWith(compareBy<Need> { it.by.isEmpty() }.thenBy { it.by }.thenByDescending { it.receivedAt })
+
+    /**
+     * Whether [need]'s sender, or its chat, is one Felix is to leave alone ([leaves], D-184): named whole by one of them, by its
+     * address, or by words all in its name ("Miss Hart" of "Miss J Hart").
+     */
+    fun left(need: Need, leaves: List<String>): Boolean {
+        fun words(s: String) = s.lowercase().split(WORDS).filter { it.isNotEmpty() }
+        val who = words(need.who)
+        return leaves.any { leave ->
+            val named = words(leave)
+            leave.isNotBlank() && (leave.trim().equals(need.address, ignoreCase = true) || leave.trim().equals(need.who.trim(), ignoreCase = true) || (named.isNotEmpty() && who.containsAll(named)))
+        }
+    }
+
+    private val WORDS = Regex("""[^\p{L}\p{N}]+""")
+
+    /**
+     * The items that came open from [before] to [after]: new, or open again for a message of theirs since. Not one brought back by
+     * hand, nor one open already.
+     */
+    fun opened(before: List<Need>, after: List<Need>): List<Need> {
+        val were = before.associateBy { it.key }
+        return after.filter { need -> need.open && were[need.key].let { it == null || (!it.open && it.version != need.version) } }
+    }
 
     private val DAY = Regex("""\d{4}-\d{2}-\d{2}""")
 

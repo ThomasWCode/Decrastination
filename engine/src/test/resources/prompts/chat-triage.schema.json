@@ -1,0 +1,48 @@
+{
+    "type": "object",
+    "properties": {
+        "chats": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "n": {
+                        "type": "integer"
+                    },
+                    "item": {
+                        "type": "boolean"
+                    },
+                    "task": {
+                        "type": "boolean"
+                    },
+                    "what": {
+                        "type": "string"
+                    },
+                    "know": {
+                        "type": "string"
+                    },
+                    "by": {
+                        "type": "string"
+                    },
+                    "quote": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "n",
+                    "item",
+                    "task",
+                    "what",
+                    "know",
+                    "by",
+                    "quote"
+                ],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": [
+        "chats"
+    ],
+    "additionalProperties": false
+}

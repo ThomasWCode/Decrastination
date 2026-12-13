@@ -1,5 +1,9 @@
 package com.thomaswcode.decrastination.felix
 
+import com.thomaswcode.decrastination.core.Place
+import com.thomaswcode.decrastination.learn.Stats
+import java.util.Locale
+
 /**
  * The lines the app says in Felix's name with no call made (docs/spec/felix-inputs.md §In his name, but not his words: a message
  * of his `byApp`), in one place, in his register (docs/spec/felix.md §Who he is, D-57), so the app's
@@ -69,6 +73,41 @@ object FelixWords {
 
     /** [source]'s read of [title], as it changed (G2): "Teams says “Forces worksheet” is handed in." */
     fun read(source: String, title: String, what: String): String = "$source says “$title” $what."
+
+    /** *Help me start* on a task's sheet (D-185), and the message about it that it sends him. */
+    const val HELP = "Help me start"
+    const val HELP_ASK = "Help me start this"
+
+    /** A focus session's card (D-185): its heading, and its step, where it's on one. */
+    const val SESSION = "Focus session"
+
+    fun sessionStep(title: String): String = "Step: $title"
+
+    /** His line under an answer that had the PC asked to search the school's mail for [words] (D-182), with it [there] or not. */
+    fun searchingSchool(words: String, there: Boolean): String =
+        if (there) "Asked the PC to search your school email for “$words”: he answers when it's back" else "Your school email is searched for “$words” as soon as the PC is on: he answers then"
+
+    /** The PC's search of the school's mail for [words] not made, [why]. */
+    fun schoolNotSearched(words: String, why: String): String = "couldn't search your school email for “$words”: $why."
+
+    /** His line under an answer that has an email drafted (D-182). */
+    fun drafting(ask: DraftAsk, who: String?): String = when {
+        ask.replyTo != null -> "Writing a draft of your reply" + who?.let { " to $it" }.orEmpty()
+        else -> "Writing a draft of an email to ${ask.to}"
+    } + ": it's said here when it's saved"
+
+    /** A draft saved (D-182), its words under it: yours to send. */
+    fun drafted(place: Place, to: String?, reply: Boolean, text: String): String =
+        "draft's saved in ${if (place == Place.School) "outlook" else "gmail"}${if (reply) ", in the conversation" else ""}${to?.let { " ($it)" }.orEmpty()}. yours to check and send:\n\n$text"
+
+    /** A draft not made, [why]. */
+    fun notDrafted(to: String?, why: String): String = "that draft${to?.let { " to $it" }.orEmpty()} didn't get made: $why."
+
+    /** What you said of your pace kept (D-186): the kind and class's, and what it comes to, with the [times] you said where it had been moved already. */
+    fun pace(kind: String, className: String?, times: Double, multiplier: Double): String {
+        val before = if (Stats.times(times) == Stats.times(multiplier)) "" else "${Stats.times(times)} what it was, "
+        return "Your pace for ${kind.lowercase()}${className?.let { " in $it" }.orEmpty()}: $before${Stats.times(multiplier)} the app's own estimates now"
+    }
 
     /** A reminder's replies (D-100): it's done, or it comes again in 15 minutes or an hour, each with no call; taken whatever their case. */
     const val REMINDER_DONE = "done"

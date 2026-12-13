@@ -19,12 +19,14 @@ import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.left
 import com.thomaswcode.decrastination.data.TaskTimer
+import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
 import com.thomaswcode.decrastination.sync.protocol.DeleteNote
 import com.thomaswcode.decrastination.sync.protocol.DeleteOwnTask
 import com.thomaswcode.decrastination.sync.protocol.FinishOwnTask
 import com.thomaswcode.decrastination.sync.protocol.ReopenOwnTask
+import com.thomaswcode.decrastination.sync.protocol.SendMessage
 import com.thomaswcode.decrastination.sync.protocol.StopTimer
 import com.thomaswcode.decrastination.sync.protocol.TakeBackQuick
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
@@ -35,8 +37,8 @@ import com.thomaswcode.decrastination.ui.ownChange
 import com.thomaswcode.decrastination.ui.stepLine
 import com.thomaswcode.decrastination.ui.timerText
 import java.time.Instant
-import kotlin.math.roundToInt
 import java.time.ZoneId
+import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 
 /**
@@ -99,6 +101,8 @@ data class TaskAction(
     val confirm: String? = null,
     val detail: String? = null,
     val undo: Action? = null,
+    /** The page it goes to once it's gone through: the chat, for what's asked of him there. */
+    val then: String? = null,
 )
 
 /** One of your own as the form opens it: saved under the same id, so it stays the one task. */
@@ -117,6 +121,8 @@ object TaskViews {
             if (!writable) return@buildList
             // A task with no steps: a timer on the task (D-112); with steps, each has its own.
             if (task.isOpen && !task.hidden && task.subSteps.isEmpty()) add(timerAction(timer?.takeIf { it.running && it.taskId == task.id && it.stepIndex == null }, null, now))
+            // Help starting it (D-185): asked of him in the chat, about it.
+            if (writable && task.isOpen && !task.hidden && task.kind != Kind.Event) add(TaskAction(FelixWords.HELP, SendMessage(FelixWords.HELP_ASK, about, Ids.next()), then = "/"))
             if (own && task.isOpen) add(TaskAction("All of it done", FinishOwnTask(task.id)))
             if (own && task.status == Status.Done) add(TaskAction("Not done", ReopenOwnTask(task.id)))
             if (changeable && task.mine.notATask == null) {

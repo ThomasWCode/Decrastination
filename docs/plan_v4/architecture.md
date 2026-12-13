@@ -123,6 +123,7 @@ Small interfaces for what Android does, so services are tested without it:
 | `GmailWriter` | the writes a finished email needs | `ImapGmailWriter`, over `ImapWriter`'s commands on the socket | a fake writer, with the commands it was sent |
 | `MailReader`, `MailDrafts` (`sources/gmail/`) | all of Gmail read for what's waiting on you, a conversation's text for a draft; a draft put where its mail is | `GmailInbox`, `GmailDrafts`, over IMAP, on the server | a fake mailbox, with the drafts it was given |
 | `Messages.Ports`, `SqlFile` | WhatsApp's backup folder, its key, your contacts' names, a SQLite file read; a send set for within the minute | `PhoneWhatsApp`, with Android's SQLite | files in memory, over `sqlite-jdbc` (`MadeUpBackup`) |
+| `Reach` | his looks in your mail and messages, the PC's search of the school's and an email's draft (D-182) | the server's (`MailWork.reach`); none on the phone (`Reach.None`) | a map of what each look brings |
 | `Needs.Ports` | what a draft asked for and a read of the school's mail asked for set going | the server's queue (`MailWork.ports`); nothing on the phone | counters |
 
 ## The data model

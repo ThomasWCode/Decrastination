@@ -265,7 +265,8 @@ def read_result(code: int, stdout: str) -> tuple[bool, str, str]:
 
 IDLE, WORKING, OFFLINE, UNPAIRED, PAUSED = "idle", "working", "offline", "unpaired", "paused"
 
-KINDS = {"mail-triage": "reading what's waiting on you", "mail-draft": "writing a reply's draft", "school-mail": "reading school mail", "school-draft": "writing a draft in school mail"}
+KINDS = {"mail-triage": "reading what's waiting on you", "mail-draft": "writing a reply's draft", "school-mail": "reading school mail", "school-draft": "writing a draft in school mail",
+         "school-search": "searching school mail", "chat-triage": "reading chats for what needs you"}
 
 
 class Worker:

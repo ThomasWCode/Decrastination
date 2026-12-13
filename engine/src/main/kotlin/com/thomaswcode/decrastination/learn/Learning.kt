@@ -1,12 +1,15 @@
 package com.thomaswcode.decrastination.learn
 
+import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.Settings
+import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
 import com.thomaswcode.decrastination.data.MemoryTidyRecord
+import com.thomaswcode.decrastination.data.PaceWord
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.enrich.Called
 import com.thomaswcode.decrastination.enrich.MemoryTidier
@@ -132,6 +135,30 @@ class Learning(
     suspend fun forgetCalibration(key: String) {
         val now = clock.now()
         learning.update { s -> s.calibration.let { c -> s.copy(calibration = c.copy(multipliers = c.multipliers - key, timed = c.timed - key, forgotten = c.forgotten + (key to now))) } }
+    }
+
+    /**
+     * What you said of how long [task]'s work takes you (D-186): the pace of its kind and class moved [times], and learned at once, so
+     * the app's estimates of work like it go by it from now. Its record, by whose id it's taken back ([takeBackPace]).
+     */
+    suspend fun sayPace(task: TaskItem, times: Double): PaceWord {
+        val now = clock.now()
+        val word = PaceWord(Ids.next(), task.id, task.title, task.kind, task.className, now, times.coerceIn(Calibrator.MIN_MULTIPLIER, Calibrator.MAX_MULTIPLIER))
+        log.update { it.copy(paces = it.paces + word).trimmed(now) }
+        relearn()
+        return word
+    }
+
+    /** What you said of your pace, the record [id], taken back, and the pace as it'd be without it. Whether it was there. */
+    suspend fun takeBackPace(id: String): Boolean {
+        if (log.value.paces.none { it.id == id }) return false
+        log.update { s -> s.copy(paces = s.paces.filterNot { it.id == id }) }
+        relearn()
+        return true
+    }
+
+    private suspend fun relearn() {
+        learning.update { it.copy(calibration = Calibrator.learn(log.value, it.calibration).calibration) }
     }
 
     /** The tidy of what's remembered by the week's record made at [reviewAt] undone (LR-01): its facts as they were, while they're still as it left them. What happened, in words. */

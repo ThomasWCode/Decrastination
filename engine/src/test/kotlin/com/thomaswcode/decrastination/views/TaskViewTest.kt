@@ -45,7 +45,7 @@ class TaskViewTest {
     @Test
     fun `a source's open task can be timed and called not a task, which asks first`() {
         val sheet = view(task())
-        assertEquals(listOf("Start", "Not a task"), sheet.labels())
+        assertEquals(listOf("Start", "Help me start", "Not a task"), sheet.labels())
         assertEquals(TaskAsk.TIMER, sheet.actions[0].ask?.kind)
         assertEquals("Not a task?", sheet.actions.last().confirm)
         assertNull(sheet.edit, "only yours goes to the form")
@@ -54,7 +54,7 @@ class TaskViewTest {
     @Test
     fun `one of your own can be finished, placed and deleted, and goes to the form`() {
         val sheet = view(task(source = Source.Own))
-        assertEquals(listOf("Start", "All of it done", "Not a task", "Home only", "Delete"), sheet.labels())
+        assertEquals(listOf("Start", "Help me start", "All of it done", "Not a task", "Home only", "Delete"), sheet.labels())
         assertEquals("Delete “The a”?", sheet.actions.last().confirm)
         assertEquals("a", sheet.edit?.sourceId)
         assertEquals("Done anywhere, a free period at school too", sheet.where)

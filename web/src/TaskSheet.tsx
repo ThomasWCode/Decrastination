@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, asking, saying } from "./api";
+import type { Go } from "./App";
 import { useLive } from "./live";
 import { moment, NewTask } from "./NewTask";
 import type { Action, OwnTaskFormView, TaskAction, TaskAsk, TaskField } from "./types";
@@ -85,7 +86,7 @@ function Field({ field, ask, press, busy }: { field: TaskField; ask: (ask: TaskA
 }
 
 /** A task, over the list: what it is, what's planned of it, and what can be done with it, each as the server says (D-137). */
-export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormView | null; close: () => void }) {
+export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFormView | null; go: Go; close: () => void }) {
   const load = useCallback(() => api.task(id), [id]);
   const { value: task, failed } = useLive(load);
   const [said, setSaid] = useState<Said | null>(null);
@@ -126,12 +127,17 @@ export function TaskSheet({ id, form, close }: { id: string; form: OwnTaskFormVi
   const ask = (made: TaskAsk, undo: Action | null = null) => {
     going(asking(id, made).then(({ done, said: words }) => ({ text: words ?? null, bad: !done, undo: done ? undo : null })));
   };
-  const act = (action: Action, undo: Action | null = null) => {
-    going(saying(action).then((why) => ({ text: why, bad: why !== null, undo: why === null ? undo : null })));
+  const act = (action: Action, undo: Action | null = null, then: string | null = null) => {
+    going(
+      saying(action).then((why) => {
+        if (why === null && then) go(then);
+        return { text: why, bad: why !== null, undo: why === null ? undo : null };
+      }),
+    );
   };
   const press = (button: TaskAction) => {
     if (button.ask) ask(button.ask, button.undo ?? null);
-    else if (button.action) act(button.action, button.undo ?? null);
+    else if (button.action) act(button.action, button.undo ?? null, button.then ?? null);
   };
   const ifSure = (button: TaskAction) => (button.confirm ? setAsked(button) : press(button));
   const keepNote = () => {

@@ -18,8 +18,10 @@ data class NeedsState(
     val gmail: PlaceRead = PlaceRead(),
     val school: PlaceRead = PlaceRead(),
     val pc: PcSeen = PcSeen(),
+    /** How WhatsApp's chats were last read for what needs you (D-183). */
+    val chats: PlaceRead = PlaceRead(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 1,
+    val version: Int = 2,
 )
 
 /**

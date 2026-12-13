@@ -1,6 +1,6 @@
 # Learning
 
-What the app learns from how the work goes: your pace for each kind of work, from your answers to "How was it?" (D-68), and AnkiDroid's seconds a card.
+What the app learns from how the work goes: your pace for each kind of work, from your answers to "How was it?" (D-68) and what you tell Felix of it (D-186), and AnkiDroid's seconds a card.
 Every figure is bounded; the pace is shown in Stats and worked out afresh from the record, so the same record always teaches the same values.
 `learn/Learning.kt` does what's done with the record: the week's record, a figure forgotten, a tidy put back, and the check-in and a completion's answer kept (the chat's and the form's go through it). It's built like `Focus`, its pure parts `Review`'s, `Calibrator`'s and `Stats`'; `LearningTest` drives it on temporary stores.
 
@@ -8,6 +8,7 @@ Every figure is bounded; the pace is shown in Stats and worked out afresh from t
 
 `ActivityLog` (`log.json`, kept 120 days) is what everything here reads:
 - `CompletionRecord`: each task confirmed done;
+- `PaceWord`: what you've told Felix of your pace (`paces`, D-186): the task you said it of, its kind and class, when, and how many times as long;
 - the check-ins, the weeks' records (`WeeklyReview`), and each recorded week's totals (`WeekRollup`, two years). Felix's messages are the chat's ([felix.md](felix.md)).
 
 A completion's record is made as it's confirmed (`Focus.onCompleted`):
@@ -17,7 +18,7 @@ A completion's record is made as it's confirmed (`Focus.onCompleted`):
 
 ## Calibration
 
-`Calibration` (`core/Calibration.kt`, kept in `learning.json`, `LearningState.calibration`) is learned by `Calibrator.learn` at each week's record, and used at once:
+`Calibration` (`core/Calibration.kt`, kept in `learning.json`, `LearningState.calibration`) is learned by `Calibrator.learn` at each week's record, and at once when you tell Felix something of your pace; it's used as soon as it's learned:
 - `multipliers`, with `timed`: the pace, per kind (`Kind|`), and per kind and class (`Kind|class`) where a class has its own;
 - `ankiSecondsPerCard`, with `ankiStretches`: learned as AnkiDroid is used, not at the week's record;
 - `forgotten` and `learnFrom`: what *Forget* and *Reset* leave out (LR-06, LR-08).
@@ -26,9 +27,10 @@ A calibration without its counts (`Calibration.counted` false) has its multiplie
 
 ## The pace
 
-Each multiplier starts at 1 and moves only by your answers, worked out afresh from the record at each week's record (`Calibrator.multipliers`): *harder* multiplies it by 1.1, *easier* by 0.9, and *as expected* changes nothing. It's kept within 0.5 and 3.0.
+Each multiplier starts at 1 and moves only by what you say, worked out afresh from the record (`Calibrator.multipliers`), your answers and your words in the order you gave them: *harder* multiplies it by 1.1, *easier* by 0.9, and *as expected* changes nothing. It's kept within 0.5 and 3.0.
 - An answer teaches its kind's figure.
-- A class's own figure would count once it rests on three timed pieces (`Calibrator.MIN_CLASS_TIMED`, IMP-P2-016), and no piece is timed: the timer's minutes are your word you're on it, not a measure (D-112). So its kind's figure stands for every class.
+- A class's own figure would count once it rests on three timed pieces (`Calibrator.MIN_CLASS_TIMED`, IMP-P2-016), and no piece is timed: the timer's minutes are your word you're on it, not a measure (D-112). So its kind's figure stands for every class you've said nothing of.
+- **What you tell Felix** (D-186, `Learning.sayPace`): "longer" or "shorter" of a task's work, with a figure or none (1.1 or 0.9 then), moves its kind and class's figure by it at once. A class's own starts from where its kind's stands, and from then each answer to "How was it?" about that class moves it as well as its kind's. Of a task with no class, the kind's figure moves. Undo under his answer takes the word off the record and works the pace out without it (`takeBackPace`).
 - The pace stretches only the app's own estimates (`Calibration.multiplierFor`): a timer's minutes, the widget's, the task's sheet ("About 1 h at your pace") and what Felix is told ([felix.md](felix.md) §Minutes he sets, and your pace).
 
 ## What a completion teaches
@@ -57,7 +59,7 @@ While AnkiDroid is in front, the decks' counts are read as it comes and goes (`b
 
 ## Forget and Reset
 
-**Forget** (LR-06): Stats lists what's been learned, in words (`Stats.calibrationRows`). A class's own figure, where one's kept, has *Forget*: asked first, it goes at once (`Learning.forgetCalibration`) and its kind's stands in. That class's work from before then teaches nothing at the weeks' records after, its kind's figure included (`Calibration.forgotten`, `Calibrator.remembered`). A kind's figure has no *Forget*.
+**Forget** (LR-06): Stats lists what's been learned, in words (`Stats.calibrationRows`). A class's own figure, where one's kept, has *Forget*: asked first, it goes at once (`Learning.forgetCalibration`), what you'd told Felix of it with it, and its kind's stands in. That class's work from before then teaches nothing at the weeks' records after, its kind's figure included (`Calibration.forgotten`, `Calibrator.remembered`). A kind's figure has no *Forget*.
 
 **Reset** (LR-08, Settings → Reset): Stats (the record, and what's learned from it), what the app has learned (learned afresh from now: `Calibration.learnFrom`), what Felix remembers, the chat and Felix's history, your changes, or everything learned.
 Each is asked first, and a copy of all the app keeps is saved first (`reset-<date>-<time>.json`); a week's record still being made when the record is reset isn't kept.
@@ -91,7 +93,7 @@ The Reviews page (LR-01) lists each week's record, newest first: its lines, its 
 - focus sessions by subject (D-175, `Stats.sessionsBySubject`): each subject's minutes and how many sessions, from the sessions' record (`ActivityLog.sessions`, kept as a session's minutes are counted, `Focus.count`);
 - Felix's messages by why he wrote (`Stats.felixByReason`, A-11): those with words, the chat's with the archive's newest 3,000;
 - each recorded week's totals (PL-10), read for what's older than the record's 120 days;
-- what's been learned, in words, each figure with the answers it came from as the record still holds them ("from your answers: 2 harder, 1 easier"), a class's own with *Forget* (`Stats.calibrationRows`);
+- what's been learned, in words, each figure with the answers it came from as the record still holds them ("from your answers: 2 harder, 1 easier", "from what you told Felix: 1.5×", each word as you said it, the figure being those on what it stood at), to two places ("takes 1.35× the estimate"), a class's own with *Forget* (`Stats.calibrationRows`);
 - *Export the record as CSV* (PL-11, `learn/Export.kt`): completions, Felix's messages (the archive's with the chat's) and the calibration, zipped to share.
 
 `Stats.weekLines` gives this week so far and last in figures (work finished and deadlines met), by subject, as Felix is told them when he asks (G6, [felix.md](felix.md)).

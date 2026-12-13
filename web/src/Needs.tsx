@@ -8,10 +8,11 @@ function Need({ need, act }: { need: NeedLine; act: (action: Action) => void }) 
   return (
     <li className="need" data-testid="need">
       <span className="title">{need.what}</span>
-      <span className="subject">{need.subject}</span>
+      {need.subject ? <span className="subject">{need.subject}</span> : null}
       <span className="line">{need.line}</span>
       {need.by ? <span className="by">{need.by}</span> : null}
       {need.quote ? <q className="quote">{need.quote}</q> : null}
+      {need.know ? <span className="know">{need.know}</span> : null}
       {need.draft ? (
         <span className="draft" role="status">
           {need.draft}
@@ -39,7 +40,7 @@ function Need({ need, act }: { need: NeedLine; act: (action: Action) => void }) 
   );
 }
 
-/** What's waiting on you in your mail, over the tasks: the server's list, in its words, each button sending what the server gave it. */
+/** What's waiting on you in your mail and messages, over the tasks: the server's list, in its words, each button sending what the server gave it. */
 export function Needs({ needs }: { needs: NeedsView }) {
   const [said, setSaid] = useState<string | null>(null);
   const act = (action: Action) => {
@@ -58,7 +59,7 @@ export function Needs({ needs }: { needs: NeedsView }) {
           ))}
         </ul>
       ) : (
-        <p className="fresh">Nothing in your mail is waiting on you.</p>
+        <p className="fresh">Nothing in your mail or messages is waiting on you.</p>
       )}
       {said ? (
         <p className="problem" role="status">
@@ -85,7 +86,7 @@ export function Needs({ needs }: { needs: NeedsView }) {
         </details>
       ) : null}
       <p className="fresh" data-testid="needs-status">
-        {needs.gmail} · {needs.school} · {needs.pc}
+        {[needs.gmail, needs.chats, needs.school, needs.pc].filter(Boolean).join(" · ")}
         {needs.readSchool ? (
           <>
             {" "}

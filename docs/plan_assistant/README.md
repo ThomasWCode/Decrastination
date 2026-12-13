@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 4 are built (7.0.0 to 7.3.0, 11 and 12 Dec 2026): what they built is D-170 to D-181, with the questions building them asked (Q187 to Q204); stages 5 and 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5 are built (7.0.0 to 7.4.0, 11 to 13 Dec 2026): what they built is D-170 to D-188, with the questions building them asked (Q187 to Q209); the switches that turn it all off (7.5.0) and stage 6 are still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-13, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -154,7 +154,7 @@ What makes him speak changes from slots to events: a deadline's start-by day rea
 
 ## The stages
 
-Stages 1 to 5 are each a release, in the order that's simplest to build: what goes first, then each new part on what's left. Stage 0 is tests with nothing kept, and stage 6 the handover: a change to the PC's skill, and a PR of docs with no version raised. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
+Stages 1 to 5a are each a release, in the order that's simplest to build: what goes first, then each new part on what's left. Stage 0 is tests with nothing kept, and stage 6 the handover: a change to the PC's skill, and a PR of docs with no version raised. The app isn't used until the last is in, beyond what testing needs, and a stage needn't leave it tidy or fit for use (Q186). So between the stages:
 
 - what's deleted is gone at once, and a screen that has lost what it showed is bare until its own stage: Stats, and no note of the week, from stage 1 to stage 2;
 - nothing is blocked from stage 1 to stage 2;
@@ -171,7 +171,8 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 2 | Start-by days, the all-day events, focus sessions; the week's note and Stats | installed before the merge; checked: a task's three events in the calendar and gone when it's done, a session blocking and ending |
 | 3 | The queue, the PC's worker and its icon; all of Gmail; "Needs you"; drafts (built, 7.2.0: [below](#what-stage-3-built)) | installed before the merge; checked: an item appearing and closing, a draft in Gmail |
 | 4 | WhatsApp's three readers and the messages' own storage (built, 7.3.0: [below](#what-stage-4-built)) | installed before the merge; checked: a message from each reader, a backup taking their place, and the server's messages cleared and filled again from the phone |
-| 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
+| 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him (built, 7.4.0: [below](#what-stage-5-built)) | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
+| 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
 | 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
 
 ## What stage 0 found
@@ -258,11 +259,37 @@ Checked on 12 Dec 2026, the phone on 7.3.0 and the box on the branch's image bef
 - **The server cleared and filled again**: the reset left nothing on either side, and the next 15-minute sync sent all of it back in about five seconds.
 - Not checked: a photo's notification, and how its words sit beside the screen's row of it.
 
+## What stage 5 built
+
+7.4.0, 13 Dec 2026: D-182 to D-188. How each works is in [spec/felix.md](../spec/felix.md) §What he can look in and §His messages, [spec/needs.md](../spec/needs.md) §WhatsApp's chats and [spec/learning.md](../spec/learning.md) §The pace. Built otherwise than planned above:
+
+- **His tools are words in an answer he already gives, not calls of their own.** `details` named tasks' texts, the numbers and the calendar; it now names a look as well ("mail:trip form"). So the schema gained no field: a `Pace` and a `Draft` are two more names for a change. The API compiled it (live, 13 Dec).
+- **Four rounds and six looks a message**, where there were two rounds: an email's found, then read, then a chat beside it.
+- **A look at the newest in every chat** wasn't planned. Tried on real messages, "has anyone asked me to do something" spent all six looks on searches for "can you" and "please", and had no answer. With one look at every chat it had one.
+- **An item from a chat is for more than a reply** (Q206), so most chats make none.
+- **The school's mail answers later** (Q207): the search is a job of the PC's, and he's asked again with what it found.
+- **An event you tell him of goes into your calendar** (Q208), which the plan had only as something he'd propose.
+- **No cap, an alert** (Q205), where the plan had a cap set before this stage.
+
+Tried on 13 Dec 2026, on a private copy of the server's stores and messages, through the app's own calls and parsers:
+
+- **Eleven messages to Felix**: what needs you, a search of the mail, a chat read, the newest in them all, help starting, a pace, a school search, a new email's draft, a reply's, an event, a sender to leave alone. Two showed faults, put right and tried again (the looks above, and a pace's line that said 1.8× where twice had been asked for, as the figure stood at 0.9 already). A chat's answer cost 6 to 15 cents, one with a look about twice that.
+- **What he says unasked**, three runs each of a start, a deadline moved, something that needs you and a morning: 2 to 4 cents each.
+- **Chats read for what needs you**: 41 of the 82 times in a fortnight that a chat was left three hours with theirs the newest. Nine made an item, each something to do beyond a reply. About 5 cents for six chats.
+
+Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image before the merge (D-138):
+
+- **A look-up**: asked of an email not in "Needs you", he read its conversation and searched Gmail, and answered from it, said under his answer.
+- **A start**: *Help me start* gave the first steps of a task and a session's card; its Start ran the timer on the task's first step.
+- **A day's count**: Stats' messages by why he wrote.
+- **An estimate lengthened by your word**: 1.5× of one class, on the task's sheet and in Stats, then taken back with its Undo on both sides.
+- Not checked: TalkBack; a Start, Moved or Needs message coming by itself; an item from a real chat; the school's mail searched by the PC for a question.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
 - **More noise, not less.** With no ceiling (Q179), every email and message is a chance to speak. The gate, the count and the ratings are how it's seen early; a ceiling is one line to add if they show it.
-- **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91): one is set before stage 5, and a job the server runs because the PC is away is counted like any other. The PC's jobs cost nothing a call and aren't under the cap, so they're recorded apart (above), not left unseen.
+- **Cost.** A tool makes several calls where one was made. No monthly cap is set by default (D-91), nor was one for stage 5 (Q205): an unusual day's spend is said instead (D-188), and a job the server runs because the PC is away is counted like any other. The PC's jobs cost nothing a call and aren't under the cap, so they're recorded apart (above), not left unseen.
 - **Other people's words.** WhatsApp messages and mail are other people's. They're held on the phone and the server, never in a log, a test or this repository (D-79). The server keeps every message, with none aged out (Q184): the whole history on the phone on 10 Dec 2026 was 22 MB as WhatsApp keeps it, against the box's 200 GB, so it costs nothing. They're kept out of the server's copies all the same, for their size there: the nightly file in B2 is never deleted by the server ([hosting.md](../spec/hosting.md) §The copies), so each night's would hold the whole history again, against B2's free 10 GB. The messages are a copy of what the phone's backup holds, sent again whenever the server holds fewer than it should (above), so they need none. A "Needs you" item does hold a line of someone's words, as a task from a starred email does today, and is copied as the stores are. [privacy.md](../spec/privacy.md) is rewritten in the stage that first stores them.
 - **The screen reader.** It reads another app's layout, which changes. It fails without a word, and it must never take the accessibility service down: Android drops a service that crashes as it connects.
 - **The messages don't fit a JSON store.** The app's stores are written whole; tens of thousands of messages aren't. Stage 4 gives them a database of their own on the server, outside Litestream and the nightly file (above), and a small store on the phone for the provisional rows and the last backup read, in no backup (Q203); the resets clear both.
@@ -303,7 +330,13 @@ Checked on 12 Dec 2026, the phone on 7.3.0 and the box on the branch's image bef
 - **Q203, what's heard live in the app's own backups** (stage 4): *left out*, where the plan had them taken in (D-181).
 - **Q204, the permissions** (stage 4): *all three*: notifications, all files, and contacts, which the plan hadn't seen was needed (D-180).
 
+- **Q205, the monthly cap** (stage 5): "No cap, but build it to alert me if the spend is unusually high, indicating that something may be wrong/looping." (D-188).
+- **Q206, which chats are in "Needs you"** (stage 5): "Add it after a few hours, but do not just add a task that says "reply to this WhatsApp message", as WhatsApp has notifications and unread messages for that. It should only be added as a task if either Claude has some information to add to it that may be useful when I'm replying, or it contains a task to do more than just replying to the message itself." (D-183).
+- **Q207, the school's mail searched for an answer** (stage 5): "Yes, and he answers when it's back. If the PC is not on, he should be told and then be able to choose whether he still wants to wait for it. If the task requires reading Outlook, then waiting until the computer is on is fine. However, if it's not totally necessary, he may choose to skip that." (D-182).
+- **Q208, an event told to Felix** (stage 5): *Google Calendar too*, in the calendar the deadlines go in, at its time; one he finds himself waits for your yes (D-187).
+- **Q209, when the day to start something is said** (stage 5): *18:15* on a school day and 11:00 on others, one message for all of it (D-184).
+- **Q210, everything turned off** (your word while stage 5 was being built, 13 Dec): "build a new feature that allows me to shut down everything. It should shut down calls to Claude as well as to the box and R2 so that nothing can be spent (should be able to choose which of those to shut down, or all of them). If a claude task is running, ask if to cut that off or let it finish first." Its own release, 7.5.0 (5a above).
+
 ## Still open
 
-- The monthly cap's figure, set before stage 5 from what stages 3 and 4 are recorded as spending: one chosen now would be a guess.
 - The plan's own defaults, each said where it stands and yours to change: a due time in an event's title, a finished task's events removed from days gone by too (both built in 7.1.0), and "longer" with no figure counted as a *harder*.

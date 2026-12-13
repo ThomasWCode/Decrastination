@@ -36,6 +36,8 @@ class ChatReader(
     private val profile: Profile.Block = Profile.Block.NONE,
     /** Felix's name and line, as the chat's him (AI-24). */
     private val settings: Settings = Settings(),
+    /** Whether he can look in your mail and messages here (D-182). */
+    private val reach: Boolean = false,
 ) {
 
     /** Its answer, with the ids of the messages that went in its turns ([sent], [ChatPrompts.sent]): only those are answered by it. */
@@ -56,7 +58,7 @@ class ChatReader(
         val builder = MessageCreateParams.builder()
             .model(model)
             .maxTokens(ClaudeEnricher.MAX_TOKENS)
-            .systemOfTextBlockParams(ModelCalls.systemBlocks(ChatPrompts.system(settings), profile.felix))
+            .systemOfTextBlockParams(ModelCalls.systemBlocks(ChatPrompts.system(settings, reach), profile.felix))
             .outputConfig(OutputConfig.builder().effort(ModelEffort.of(ModelEffort.Job.Chat)).format(JsonOutputFormat.builder().schema(schema).build()).build())
             .putAdditionalHeader("anthropic-beta", ClaudeEnricher.FALLBACK_BETA)
             .putAdditionalBodyProperty("fallbacks", JsonValue.from("default"))

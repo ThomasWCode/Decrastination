@@ -48,6 +48,7 @@ import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Enrichments
+import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.Invite
 import com.thomaswcode.decrastination.core.Kind
@@ -58,8 +59,8 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRules
 import com.thomaswcode.decrastination.core.invite
 import com.thomaswcode.decrastination.enrich.RuleEnricher
+import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
-import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import com.thomaswcode.decrastination.sync.protocol.AddNote
 import com.thomaswcode.decrastination.sync.protocol.DeleteNote
@@ -353,6 +354,10 @@ fun TaskSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (changeable && task.mine.notATask == null) OutlinedButton(onClick = { confirming = "not-a-task" }) { Text("Not a task") }
                 if (task.isOpen) AskFelixButton(activity, About(taskId = task.id, taskTitle = task.title))
+                // Help starting it (D-185): asked of him in the chat at once, about it.
+                if (task.isOpen && !task.hidden && task.kind != Kind.Event) {
+                    OutlinedButton(onClick = { activity.startActivity(AskActivity.intent(activity, About(taskId = task.id, taskTitle = task.title), FelixWords.HELP_ASK)) }) { Text(FelixWords.HELP) }
+                }
                 // Claude's reading made again, as the task is now (AC-06).
                 if (task.isOpen && Enrichments.jobFor(task, GmailThreads::textRead) != null && graph.claudeAskable()) {
                     OutlinedButton(onClick = { scope.launch { said = graph.readAgain(task.id) } }) { Text("Read again with Claude") }

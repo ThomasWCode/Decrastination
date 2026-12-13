@@ -1,14 +1,14 @@
 package com.thomaswcode.decrastination.server
 
+import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.GmailWrites
-import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.Ids
+import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.ReplayClock
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Uptime
 import com.thomaswcode.decrastination.core.WallClock
-import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.data.BackupNames
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CalendarRead
@@ -22,7 +22,10 @@ import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.KeyProblem
 import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.PhotoTasks
+import com.thomaswcode.decrastination.felix.DraftAsk
+import com.thomaswcode.decrastination.felix.LookUp
 import com.thomaswcode.decrastination.felix.Outbox
+import com.thomaswcode.decrastination.felix.Reach
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
@@ -94,13 +97,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -211,7 +214,7 @@ class ServerGraph(
     /** The phones told at once of a change they didn't make, once the server applies commands. */
     val phones = PhonePushes(db, scope, phoneSender, telling = { mode == COMMANDS })
 
-    private val gateway = ModelGateway(stores.settings, { claudeKey }, stores.model, stores.tasks, clock, NoAlerts, scope, keyInUse = { true }) {}.apply { endpoint = claudeEndpoint }
+    private val gateway = ModelGateway(stores.settings, { claudeKey }, stores.model, stores.tasks, clock, Alerts(), scope, keyInUse = { true }) {}.apply { endpoint = claudeEndpoint }
 
     /** What follows a change of the tasks, as the phone's, less what's its own (its alarms, its widget): the timer on a task done, ended. */
     val changes: ChangeWatcher = ChangeWatcher(
@@ -256,6 +259,15 @@ class ServerGraph(
 
             override fun readSchool() = mail.ports.readSchool()
         },
+        reach = object : Reach {
+            override val there = true
+
+            override suspend fun look(look: LookUp): String = mail.reach.look(look)
+
+            override suspend fun askSchool(words: String, messageId: String, question: String): Boolean = mail.reach.askSchool(words, messageId, question)
+
+            override suspend fun draft(ask: DraftAsk): String? = mail.reach.draft(ask)
+        },
     )
 
     /** The queue of jobs the PC's worker runs while it's there, and this server otherwise (D-177). */
@@ -267,6 +279,17 @@ class ServerGraph(
         profile = { owners.conversation.profile().text },
         hasWorker = { devices.hasWorker() },
         workerSeen = { devices.workerSeen() },
+        messages = { messages },
+        calendar = { calendarTime().events },
+        felix = object : MailWork.Felix {
+            override suspend fun found(messageId: String, words: String, question: String, found: String) = owners.conversation.schoolFound(messageId, words, question, found)
+
+            override suspend fun notFound(words: String, why: String) = owners.conversation.schoolNotFound(words, why)
+
+            override suspend fun say(line: String) = owners.conversation.note(line)
+
+            override suspend fun answer() = owners.conversation.answerFound()
+        },
     )
 
     /** Whether a nightly file has somewhere to go. */
@@ -458,11 +481,14 @@ class ServerGraph(
             ServerJob.every("sources", SOURCES_EVERY_MS) { owners.syncer.sync(setOf(Source.PowerPlanner, Source.Gmail)) },
             // All of Gmail read for what's waiting on you (D-178), after the sources' read, so a conversation starred since is a task first.
             ServerJob.every("mail", SOURCES_EVERY_MS) { mail.readGmail() },
+            // WhatsApp's chats looked over for what needs you beyond a reply (D-183): by what's held here, so no one's asked for it.
+            ServerJob.every("chats", SOURCES_EVERY_MS) { mail.readChats() },
             // The queue (D-177): whether the PC's there, the school's mail queued for it, and what the server runs itself while it's away.
             ServerJob.every("work", MINUTE_MS) {
                 mail.presence()
                 mail.schoolDue()
                 mail.runHere()
+                owners.conversation.answerFound()
             },
             ServerJob("morning", due = { last, now -> morningDue(last, now) }) {
                 morning({ owners.conversation.forgetExpired() }, { owners.ownTasks.rollWeeks() }, { owners.briefing.run() }, { owners.conversation.pruneFelix() })
@@ -852,8 +878,11 @@ class ServerGraph(
         val keyProblem = stores.model.value.aiUsage.keyProblem != null && settings.aiEnabled && settings.aiKeyActive
         // Gmail's writes given up are this server's to say once it makes them.
         val gmailGivenUp = mode == COMMANDS && GmailWrites.givenUp(stores.gmailWrites.value.writes).isNotEmpty()
-        return NoticesView(Outbox.unreadOf(stores.chat.value).size, SetupPage.attention(stores.tasks.value, gmailGivenUp = gmailGivenUp, keyProblem = keyProblem, unreadable = unreadable().isNotEmpty()), StorageRules.notice(storage.record()))
+        return NoticesView(Outbox.unreadOf(stores.chat.value).size, SetupPage.attention(stores.tasks.value, gmailGivenUp = gmailGivenUp, keyProblem = keyProblem, unreadable = unreadable().isNotEmpty()), StorageRules.notice(storage.record()), spendNotice())
     }
+
+    /** Today's spend on Claude looking wrong, as it was said (D-188), while it's still today. */
+    private fun spendNotice(): String? = stores.model.value.unusual?.takeIf { it.day == Instant.ofEpochMilli(clock.now()).atZone(clock.zone()).toLocalDate().toString() }?.says
 
     /** Task [id]'s sheet, if there's such a task. */
     fun task(id: String): TaskView? {
@@ -936,7 +965,10 @@ class ServerGraph(
         private const val PHOTO_GRACE_MS = 24 * 3_600_000L
     }
 
-    private object NoAlerts : ModelGateway.Alerts {
+    /** What the gateway warns of, as the server says it: an unusual day's spend (D-188), to the phone; the rest is on the website's Setup. */
+    private inner class Alerts : ModelGateway.Alerts {
+        override fun unusualSpend(says: String) = phones.tellSpend(says)
+
         override fun keyProblem(problem: KeyProblem): Boolean = false
 
         override fun keyFixed() = Unit

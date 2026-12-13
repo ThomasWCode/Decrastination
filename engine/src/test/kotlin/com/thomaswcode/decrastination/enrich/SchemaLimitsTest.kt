@@ -64,6 +64,9 @@ class SchemaLimitsTest {
             "mail draft" to NeedsPrompts.DRAFT_SCHEMA,
             "school mail" to NeedsPrompts.SCHOOL_READ_SCHEMA,
             "school draft" to NeedsPrompts.SCHOOL_DRAFT_SCHEMA,
+            "school search" to NeedsPrompts.SCHOOL_SEARCH_SCHEMA,
+            "mail fresh" to NeedsPrompts.FRESH_SCHEMA,
+            "chat triage" to NeedsPrompts.CHATS_SCHEMA,
         ) + Enrichments.Job.entries.associate { "enrichment ${it.name}" to ReadingPrompts.schema(it) }
     }
 }

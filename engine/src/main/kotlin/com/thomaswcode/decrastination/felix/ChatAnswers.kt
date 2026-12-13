@@ -15,15 +15,19 @@ import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Lessons
+import com.thomaswcode.decrastination.core.Need
+import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Note
 import com.thomaswcode.decrastination.core.NoteScope
 import com.thomaswcode.decrastination.core.Notes
 import com.thomaswcode.decrastination.core.OwnStep
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
+import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.Reminder
 import com.thomaswcode.decrastination.core.Reminders
+import com.thomaswcode.decrastination.core.SessionOffer
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
@@ -34,6 +38,7 @@ import com.thomaswcode.decrastination.enrich.InstructionAnswers
 import com.thomaswcode.decrastination.enrich.ResearchPrompts
 import com.thomaswcode.decrastination.enrich.filled
 import com.thomaswcode.decrastination.learn.CalendarEvent
+import com.thomaswcode.decrastination.learn.Calibrator
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import java.time.Instant
@@ -76,11 +81,17 @@ object ChatAnswers {
         val photoNotes: List<String> = emptyList(),
         /** The photos still kept it asks to see again first (6.8.0), by id: its answer is then only that it's looking. */
         val see: List<String> = emptyList(),
+        /** What it asks to look at in your mail and messages first (D-182), by its words ([LookUp.word]): its answer is then only that it's looking. */
+        val looks: List<String> = emptyList(),
+        /** The words it asks the PC to search the school's mail for (D-182): answered later, so its answer stands meanwhile. */
+        val school: String? = null,
+        /** Emails to draft (D-182), each checked. */
+        val drafts: List<DraftAsk> = emptyList(),
     )
 
     /**
      * [reading]'s cards, each made as it comes, with its Undo (D-60, AI-24): its changes on one card, first;
-     * then its new tasks, a card each; then a card for each task to show (AI-14), with its Open;
+     * then its new tasks, a card each; then a card for each task to show (AI-14), with its Open, or a focus session's Start (D-185);
      * one opened where it lives (G3) has none.
      */
     fun cards(reading: Reading, tasks: Map<String, TaskItem>, zone: ZoneId, id: () -> String = { Ids.next() }): List<Proposal> {
@@ -88,7 +99,9 @@ object ChatAnswers {
             Proposal(id(), changes = it, lines = it.map { c -> InstructionRules.describe(c, tasks, zone) }, instant = true)
         }
         val added = reading.tasks.map { Proposal(id(), task = it, instant = true) }
-        val opens = reading.actions.filter { it.type == ChatAction.Type.Open && it.value != OPEN_SOURCE }.map { Proposal(id(), open = it.taskId) }
+        val opens = reading.actions.filter { it.type == ChatAction.Type.Open && it.value != OPEN_SOURCE }.map { a ->
+            Proposal(id(), open = a.taskId, session = if (a.value == OPEN_SESSION) SessionOffer(a.stepId.orEmpty(), a.stepTitle.orEmpty()) else null)
+        }
         return listOfNotNull(changes) + added + opens
     }
 
@@ -136,6 +149,68 @@ object ChatAnswers {
         return GivenNote(c.taskId.orEmpty(), c.title, parts["subject"].orEmpty(), parts["class"].orEmpty(), parts["source"].orEmpty(), parts["title"].orEmpty())
     }
 
+    /**
+     * [given], the chat's Pace changes (D-186), as actions: each on a listed task, longer or shorter, or so many times as long within
+     * what a pace can be; one for each kind and class.
+     */
+    private fun paces(given: List<InstructionAnswers.Given>, byId: Map<String, TaskItem>, leftOut: MutableList<String>): List<ChatAction> = given.mapNotNull { g ->
+        fun no(why: String) = null.also { leftOut += "their pace ($why)" }
+        val task = byId[g.taskId.orEmpty().trim()] ?: return@mapNotNull no("of a task that isn't listed")
+        val said = g.eventKey.orEmpty().trim().lowercase().removePrefix("×").removeSuffix("x")
+        val times = when (said) {
+            ChatPrompts.PACE_LONGER -> Calibrator.LONGER
+            ChatPrompts.PACE_SHORTER -> Calibrator.SHORTER
+            else -> said.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 && it != 1.0 } ?: return@mapNotNull no("by a figure that doesn't read")
+        }
+        task to ChatAction(ChatAction.Type.Pace, task.id, value = times.coerceIn(Calibrator.MIN_MULTIPLIER, Calibrator.MAX_MULTIPLIER).toString())
+    }.distinctBy { (task, _) -> task.kind to task.className }.map { it.second }
+
+    /** The longest of what a draft's to say, as it's passed on. */
+    private const val MAX_SAY = 1_000
+
+    /** The most emails one answer drafts. */
+    private const val MAX_DRAFTS = 3
+    private val ADDRESS = Regex("""[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+""")
+    private val THREAD = Regex("""\d{1,24}""")
+
+    /**
+     * [given], the chat's Draft changes (D-182), as emails to draft: a reply in one of Gmail's conversations by its id, or in one listed
+     * as waiting on you ([needs]), or a new one to an address, or from the school's mail to someone by name, with something to say.
+     */
+    private fun drafts(given: List<InstructionAnswers.Given>, needs: Map<String, Need>, leftOut: MutableList<String>): List<DraftAsk> {
+        if (given.size > MAX_DRAFTS) leftOut += "${given.size - MAX_DRAFTS} more emails to draft than the app takes at once"
+        return given.take(MAX_DRAFTS).mapNotNull { g ->
+            fun no(why: String) = null.also { leftOut += "an email to draft ($why)" }
+            val how = g.eventKey.orEmpty().trim()
+            val say = g.title.trim().take(MAX_SAY)
+            val rest = how.substringAfter(':', "").trim()
+            val place = Place.entries.firstOrNull { it.name.equals(rest.substringBefore(':').trim(), ignoreCase = true) }
+            val which = rest.substringAfter(':', "").trim()
+            when (how.substringBefore(':').trim().lowercase()) {
+                ChatPrompts.DRAFT_REPLY -> {
+                    val key = place?.let { NeedRules.key(it, which) }
+                    when {
+                        place == Place.WhatsApp -> no("WhatsApp keeps none")
+                        place == Place.Gmail && which.matches(THREAD) -> DraftAsk(Place.Gmail, replyTo = key, say = say)
+                        place == Place.School && key in needs -> DraftAsk(Place.School, replyTo = key, say = say)
+                        else -> no("an answer in a conversation that isn't one of theirs he was shown")
+                    }
+                }
+                ChatPrompts.DRAFT_NEW -> when {
+                    say.isEmpty() -> no("with nothing to say")
+                    place == Place.Gmail && which.matches(ADDRESS) -> DraftAsk(Place.Gmail, to = which, say = say)
+                    place == Place.Gmail -> no("to “${which.take(40)}”, which isn't an address")
+                    place == Place.School && which.isNotEmpty() -> DraftAsk(Place.School, to = which.take(MAX_TO), say = say)
+                    else -> no("from no account of theirs")
+                }
+                else -> no("neither a reply nor a new one")
+            }
+        }.distinctBy { it.place to (it.replyTo ?: it.to) }
+    }
+
+    /** Who a new school email's to, as Outlook's own search of people is given it. */
+    private const val MAX_TO = 120
+
     /** The most reminders, and the most notes, one answer gives: a few at most is what's meant. */
     private const val MAX_REMINDERS = 10
     private const val MAX_NOTES = 10
@@ -164,8 +239,9 @@ object ChatAnswers {
         return (0..(lines.keys.maxOrNull() ?: -1)).map { lines[it].orEmpty() }
     }
 
-    /** An open's value that opens the task where it lives (G3), not its page here. */
+    /** An open's value that opens the task where it lives (G3), not its page here; and one that offers a focus session on it (D-185). */
     const val OPEN_SOURCE = "source"
+    const val OPEN_SESSION = "session"
 
     /** The most actions one answer takes: a few at most is what's meant (ten: there are several kinds). */
     private const val MAX_ACTIONS = 10
@@ -219,8 +295,8 @@ object ChatAnswers {
         if (answer.newTasks.size > MAX_TASKS) leftOut += "${answer.newTasks.size - MAX_TASKS} more tasks than the app takes at once"
         val byId = tasks.associateBy { it.id }
         val titles = events.associate { EventJudge.key(it) to it.title } + listOfNotNull(about.eventKey?.let { it to (about.eventTitle ?: it) })
-        // His reminders and notes come as changes of their own types (Q13: B): taken out first, made their own way.
-        val (kept, given) = answer.changes.take(MAX_CHANGES).map(InstructionAnswers.Given::normalised).partition { it.type == ChatPrompts.REMIND_TYPE || it.type == ChatPrompts.NOTE_TYPE }
+        // His reminders and notes, emails to draft and your pace come as changes of their own types (Q13: B): taken out first, made their own way.
+        val (kept, given) = answer.changes.take(MAX_CHANGES).map(InstructionAnswers.Given::normalised).partition { it.type in ChatPrompts.OWN_TYPES }
         val lessoned = given.map { lessonOf(it, context, now, zone) ?: it }
         // Its new weekly rules counted as they come, so one answer can't go past the most there can be.
         val rulesSoFar = context?.weekly.orEmpty().toMutableList()
@@ -249,7 +325,8 @@ object ChatAnswers {
         val replies = answer.suggestedReplies.map { it.trim().take(FelixAnswers.MAX_REPLY) }.filter { it.isNotEmpty() }.distinct().take(FelixAnswers.MAX_REPLIES)
         // A step ticked or unticked, a listed task shown (AI-14); a task of yours done, open again or
         // deleted, a setting set: each only as the task, or the setting, can be.
-        val actions = answer.actions.take(MAX_ACTIONS).mapNotNull { a -> action(a, byId, settings, felix, context, leftOut) }.distinct()
+        val actions = answer.actions.take(MAX_ACTIONS).mapNotNull { a -> action(a, byId, settings, felix, context, leftOut) }.distinct() +
+            paces(kept.filter { it.type == ChatPrompts.PACE_TYPE }, byId, leftOut)
         // Tasks to read in full (D-93): listed and open, not the one the message is about (it came whole); and beside
         // them what else it asks for, each once: the week's numbers, and the calendar past the fortnight or a
         // month of it, the first asked for. Any other word is dropped.
@@ -257,6 +334,10 @@ object ChatAnswers {
         val details = asked.filter { id -> id != about.taskId && byId[id]?.let { it.isOpen && !it.hidden } == true }.distinct().take(ChatPrompts.MAX_READ)
         val stats = asked.any { it.equals(ChatPrompts.ASK_STATS, ignoreCase = true) }
         val calendar = asked.firstNotNullOfOrNull(ChatPrompts::calendarAsk)
+        // His looks in your mail and messages (D-182), each once; and the school's mail for the PC to search, the first asked for.
+        val looks = asked.mapNotNull(LookUp::of).map { it.word }.distinct()
+        val school = asked.firstNotNullOfOrNull(LookUp::schoolAsk)
+        val drafts = drafts(kept.filter { it.type == ChatPrompts.DRAFT_TYPE }, context?.needs.orEmpty(), leftOut)
         // Photos still here to see again (6.8.0), as photo:id, each once.
         val see = asked.mapNotNull(ChatPrompts::photoAsk).filter { it in context?.photos.orEmpty() }.distinct().take(ChatPrompts.MAX_PICTURES)
         // Reminders and notes: each as the app can keep it, the rest said.
@@ -272,7 +353,7 @@ object ChatAnswers {
         // His messages the words answered: only those the context listed as waiting, each once; any other id dropped.
         val waiting = context?.waiting.orEmpty()
         val answered = answer.answered.map(String::trim).filter { it in waiting }.distinct()
-        return Reading(reply.take(ChatPrompts.MAX_TEXT), made, changes, leftOut, answer.memories.take(MAX_MEMORIES), replies, actions, answer.research.trim().take(ResearchPrompts.MAX_QUESTION).takeIf { it.isNotEmpty() }, details, reminders, notes, stats, calendar, answered, photoNotes = photoLines(answer.photos), see = see)
+        return Reading(reply.take(ChatPrompts.MAX_TEXT), made, changes, leftOut, answer.memories.take(MAX_MEMORIES), replies, actions, answer.research.trim().take(ResearchPrompts.MAX_QUESTION).takeIf { it.isNotEmpty() }, details, reminders, notes, stats, calendar, answered, photoNotes = photoLines(answer.photos), see = see, looks = looks, school = school, drafts = drafts)
     }
 
     /**
@@ -454,8 +535,16 @@ object ChatAnswers {
         val own = task.source == Source.Own
         val step = task.subSteps.getOrNull(a.stepIndex)
         return when (a.type) {
-            // Shown here, on a card; or where it lives (G3), at once: your own live here only.
-            "open" -> if (a.value.trim() == OPEN_SOURCE && !own) ChatAction(ChatAction.Type.Open, task.id, value = OPEN_SOURCE) else act(ChatAction.Type.Open, task.id)
+            // Shown here, on a card; a focus session offered on it, on the step he named (D-185); or where it lives (G3), at once: your own live here only.
+            "open" -> when {
+                a.value.trim() == OPEN_SESSION -> when {
+                    !task.isOpen || task.kind == Kind.Event -> no("a focus session on $name, which isn't work still to do")
+                    step?.done == false -> act(ChatAction.Type.Open, task.id, a.stepIndex).copy(value = OPEN_SESSION, stepTitle = step.title, stepId = step.id.ifEmpty { null })
+                    else -> act(ChatAction.Type.Open, task.id).copy(value = OPEN_SESSION)
+                }
+                a.value.trim() == OPEN_SOURCE && !own -> ChatAction(ChatAction.Type.Open, task.id, value = OPEN_SOURCE)
+                else -> act(ChatAction.Type.Open, task.id)
+            }
             // The step named as he was shown it, so it's that one that's ticked, wherever it is by then (F-01).
             "tickStep" -> if (task.isOpen && step?.done == false) act(ChatAction.Type.TickStep, task.id, a.stepIndex).copy(stepTitle = step.title, stepId = step.id.ifEmpty { null }) else no("a step to tick that isn't one of $name's still to do")
             "untickStep" -> if (task.isOpen && step?.done == true) act(ChatAction.Type.UntickStep, task.id, a.stepIndex).copy(stepTitle = step.title, stepId = step.id.ifEmpty { null }) else no("a step to untick that isn't one of $name's done")
