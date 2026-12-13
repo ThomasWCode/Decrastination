@@ -6,12 +6,12 @@
 #   scripts/phone-check.sh
 #
 # The version and when it was installed; the accessibility services enabled and bound, the focus
-# service among them; the calendar written to (the app's events ahead, none since 7.0.0 (D-170), and
+# service among them; the calendar written to (the app's events ahead, the deadlines' and your events, and
 # stray copies in its words); crashes since the install; what's in front; the stores' sizes beside
 # the last run's (kept in the git-ignored private/phone-check-last.txt). adb's one device, or
 # ANDROID_SERIAL's. Exits 1 if the focus service isn't enabled, a service enabled isn't bound or one
 # has gone from the list since the last run (kept in private/phone-check-services.txt), the app crashed
-# since its install (in the crash log or its own records), the calendar holds the app's events or stray copies, a store has
+# since its install (in the crash log or its own records), the calendar holds stray copies of the app's events, a store has
 # gone since the last run, or the crash log, the bound services, the calendar or the stores couldn't be
 # read: a check that didn't happen isn't a clean one. Exits 2 if adb sees no phone.
 export MSYS_NO_PATHCONV=1
@@ -84,9 +84,8 @@ else
       else others++
     }
     END {
-      printf "  the app'"'"'s events ahead %d (none since 7.0.0, D-170)\n", ours
+      printf "  the app'"'"'s events ahead %d (the deadlines'"'"', D-174, and your events, D-187)\n", ours
       printf "  copies in its words without its package %d; other events %d\n", copies, others
-      if (ours > 0) { print "  EVENTS OF THE APP STILL IN THE CALENDAR"; exit 1 }
       if (copies > 0) { print "  STRAY COPIES IN THE CALENDAR: events in its words without its package"; exit 1 }
     }' || FAILED=1
 fi
