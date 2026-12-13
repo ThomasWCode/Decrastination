@@ -60,7 +60,7 @@ class FelixTest {
         // The app's lines in his name are sentences as his are: a capital to start each.
         val said = FelixWords.CHECK_IN + FelixWords.REMINDER_REPLIES + FelixWords.HOW_IT_WENT_REPLIES + listOf(
             FelixWords.CHECK_IN_AGAIN, FelixWords.CHECK_IN_THANKS, FelixWords.howItWent("Essay"), FelixWords.reminder("Bus pass"), FelixWords.PC_CUT, FelixWords.PC_DONE,
-            FelixWords.pcFailed("it stopped"), FelixWords.pcDropped("Tidy the folder"), FelixWords.notDrafted(null, "it couldn't be read"), FelixWords.schoolNotSearched("form", "the PC is off"),
+            FelixWords.pcFailed("it stopped"), FelixWords.pcDropped("Tidy the folder"), FelixWords.notDrafted(null, "it couldn't be read"), FelixWords.schoolNotSearched("form", "the PC is off"), FelixWords.schoolNotAnswered("form", "nothing came back"),
         )
         for (line in said) assertTrue(line.first().isUpperCase() && old.find(line) == null, line)
     }
