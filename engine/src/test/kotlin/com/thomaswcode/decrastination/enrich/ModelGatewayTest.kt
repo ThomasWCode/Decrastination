@@ -133,9 +133,10 @@ class ModelGatewayTest {
     @Test
     fun `a burst of calls within the hour is said however little they cost, the PC's own not among them`() = runTest {
         model.update { it.copy(calls = (1..10).map { i -> CallRecord(clock.time - i, CallRecord.PC_JOB, "the PC's", "", 0, 0, 0, 0, "", "used", 0.0) }) }
-        repeat(SpendWatch.CALLS_AN_HOUR - 1) { ask(interactive = true) { "an answer" } }
+        val cheap = suspend { gateway.call(interactive = true, record = chat, cost = { 0.01 to false }) { "an answer" } }
+        repeat(SpendWatch.CALLS_AN_HOUR - 1) { cheap() }
         assertEquals(emptyList(), alerts.spends)
-        ask(interactive = true)
+        cheap()
         assertTrue("${SpendWatch.CALLS_AN_HOUR} calls to Claude in the last hour" in alerts.spends.single(), alerts.spends.toString())
     }
 
