@@ -102,7 +102,10 @@ class CalibratorTest {
         val again = log.copy(paces = log.paces + word(1.5, at = "2026-10-13T19:00"))
         assertEquals(1.5, Calibrator.learn(again, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).calibration.multipliers[key])
         val rows = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 3.0)), paces = again.paces)
-        assertEquals("Homework, 12.1 Physics: takes 3.0× the estimate (from what you told Felix, 2 times)", rows.single().line)
+        assertEquals("Homework, 12.1 Physics: takes 3× the estimate (from what you told Felix: 2×, 1.5×)", rows.single().line)
+        // Said on a figure that stood elsewhere: what you said beside what it comes to.
+        val onKind = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 1.35, "Homework|" to 0.9)), paces = listOf(word(1.5)))
+        assertEquals("Homework, 12.1 Physics: takes 1.35× the estimate (from what you told Felix: 1.5×)", onKind.single { it.forget == key }.line)
     }
 
     @Test

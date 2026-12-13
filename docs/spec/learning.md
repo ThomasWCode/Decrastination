@@ -93,7 +93,7 @@ The Reviews page (LR-01) lists each week's record, newest first: its lines, its 
 - focus sessions by subject (D-175, `Stats.sessionsBySubject`): each subject's minutes and how many sessions, from the sessions' record (`ActivityLog.sessions`, kept as a session's minutes are counted, `Focus.count`);
 - Felix's messages by why he wrote (`Stats.felixByReason`, A-11): those with words, the chat's with the archive's newest 3,000;
 - each recorded week's totals (PL-10), read for what's older than the record's 120 days;
-- what's been learned, in words, each figure with the answers it came from as the record still holds them ("from your answers: 2 harder, 1 easier", "from what you told Felix, 2 times"), a class's own with *Forget* (`Stats.calibrationRows`);
+- what's been learned, in words, each figure with the answers it came from as the record still holds them ("from your answers: 2 harder, 1 easier", "from what you told Felix: 1.5×", each word as you said it, the figure being those on what it stood at), to two places ("takes 1.35× the estimate"), a class's own with *Forget* (`Stats.calibrationRows`);
 - *Export the record as CSV* (PL-11, `learn/Export.kt`): completions, Felix's messages (the archive's with the chat's) and the calibration, zipped to share.
 
 `Stats.weekLines` gives this week so far and last in figures (work finished and deadlines met), by subject, as Felix is told them when he asks (G6, [felix.md](felix.md)).

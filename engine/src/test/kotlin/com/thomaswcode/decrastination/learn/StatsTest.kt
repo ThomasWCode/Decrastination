@@ -104,7 +104,7 @@ class StatsTest {
         assertEquals(
             listOf(
                 "Homework: takes 1.1× the estimate (from 6 timed pieces)",
-                "Homework, Physics: takes 1.3× the estimate (from 4 timed pieces)",
+                "Homework, Physics: takes 1.34× the estimate (from 4 timed pieces)",
                 "Revision: takes 0.9× the estimate (from your answers)",
                 "Homework, German: 2 timed pieces so far; its own figure counts from 3",
             ),

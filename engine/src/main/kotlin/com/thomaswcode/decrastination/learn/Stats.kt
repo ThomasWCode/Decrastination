@@ -206,6 +206,9 @@ object Stats {
      * as [completions] still hold them, and how many times you told Felix of it ([paces], D-186): the pace with what you said that
      * made it (D-176).
      */
+    /** A figure as Stats and Felix say it: to two places, with none it doesn't need ("1.35×", "1.1×", "2×"). */
+    fun times(value: Double): String = "%.2f".format(Locale.UK, value).trimEnd('0').trimEnd('.') + "×"
+
     fun calibrationRows(calibration: Calibration, completions: List<CompletionRecord> = emptyList(), paces: List<PaceWord> = emptyList()): List<CalibrationRow> {
         fun what(key: String): String {
             val kind = key.substringBefore('|')
@@ -221,15 +224,16 @@ object Stats {
         fun answers(key: String): String {
             val of = answered.filter { Calibration.key(it.kind, if (key.substringAfter('|').isEmpty()) null else it.className) == key }
             val said = listOf(Calibrator.HARDER, Calibrator.EASIER).mapNotNull { a -> of.count { it.assessment == a }.takeIf { it > 0 }?.let { "$it $a" } }
-            val told = Calibrator.rememberedPaces(paces, calibration).count { Calibration.key(it.kind, it.className) == key }
+            // What you told Felix, each as you said it: the figure is those on what it stood at, so 1.5× of 0.9× is 1.35×.
+            val told = Calibrator.rememberedPaces(paces, calibration).filter { Calibration.key(it.kind, it.className) == key }
             return listOfNotNull(
-                if (said.isEmpty()) "your answers".takeIf { told == 0 } else "your answers: " + said.joinToString(", "),
-                "what you told Felix".takeIf { told == 1 } ?: "what you told Felix, $told times".takeIf { told > 1 },
+                if (said.isEmpty()) "your answers".takeIf { told.isEmpty() } else "your answers: " + said.joinToString(", "),
+                told.takeIf { it.isNotEmpty() }?.let { words -> "what you told Felix: " + words.joinToString(", ") { times(it.times) } },
             ).joinToString("; ")
         }
         val multipliers = calibration.multipliers.entries.sortedBy { it.key }.map { (key, value) ->
             val n = calibration.timed[key] ?: 0
-            CalibrationRow("${what(key)}: takes %.1f× the estimate".format(Locale.UK, value) + if (n > 0) " (from ${pieces(n)})" else " (from ${answers(key)})", forgettable(key))
+            CalibrationRow("${what(key)}: takes ${times(value)} the estimate" + if (n > 0) " (from ${pieces(n)})" else " (from ${answers(key)})", forgettable(key))
         }
         // A class with some timed pieces, not yet enough for its own figure.
         val coming = calibration.timed.entries.filter { (key, n) -> key.substringAfter('|').isNotEmpty() && key !in calibration.multipliers && n > 0 }

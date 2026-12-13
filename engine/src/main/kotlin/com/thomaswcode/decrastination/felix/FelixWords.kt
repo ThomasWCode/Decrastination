@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.core.Place
+import com.thomaswcode.decrastination.learn.Stats
 import java.util.Locale
 
 /**
@@ -104,9 +105,8 @@ object FelixWords {
 
     /** What you said of your pace kept (D-186): the kind and class's, and what it comes to, with the [times] you said where it had been moved already. */
     fun pace(kind: String, className: String?, times: Double, multiplier: Double): String {
-        fun said(value: Double) = "%.2f".format(Locale.UK, value).trimEnd('0').trimEnd('.') + "×"
-        val before = if (said(times) == said(multiplier)) "" else "${said(times)} what it was, "
-        return "Your pace for ${kind.lowercase()}${className?.let { " in $it" }.orEmpty()}: $before${said(multiplier)} the app's own estimates now"
+        val before = if (Stats.times(times) == Stats.times(multiplier)) "" else "${Stats.times(times)} what it was, "
+        return "Your pace for ${kind.lowercase()}${className?.let { " in $it" }.orEmpty()}: $before${Stats.times(multiplier)} the app's own estimates now"
     }
 
     /** A reminder's replies (D-100): it's done, or it comes again in 15 minutes or an hour, each with no call; taken whatever their case. */
