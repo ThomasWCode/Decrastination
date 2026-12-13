@@ -277,6 +277,14 @@ Tried on 13 Dec 2026, on a private copy of the server's stores and messages, thr
 - **What he says unasked**, three runs each of a start, a deadline moved, something that needs you and a morning: 2 to 4 cents each.
 - **Chats read for what needs you**: 41 of the 82 times in a fortnight that a chat was left three hours with theirs the newest. Nine made an item, each something to do beyond a reply. About 5 cents for six chats.
 
+Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image before the merge (D-138):
+
+- **A look-up**: asked of an email not in "Needs you", he read its conversation and searched Gmail, and answered from it, said under his answer.
+- **A start**: *Help me start* gave the first steps of a task and a session's card; its Start ran the timer on the task's first step.
+- **A day's count**: Stats' messages by why he wrote.
+- **An estimate lengthened by your word**: 1.5× of one class, on the task's sheet and in Stats, then taken back with its Undo on both sides.
+- Not checked: TalkBack; a Start, Moved or Needs message coming by itself; an item from a real chat; the school's mail searched by the PC for a question.
+
 ## What could go wrong
 
 - **No way back by a setting.** Stage 1 deletes and migrates at once, so going back from it is a restore, not a switch: the phone's copy kept before its install, and the server's nightly files from before its merge. What the migrations drop (the slots' record, the yields) is in those and nowhere else.
