@@ -916,12 +916,16 @@ class Conversation(
                     val sent = upTo(chat.value.messages)
                     // What a message of yours quotes from the archive, past the window: told to him all the same.
                     val quoted = sent.mapNotNull { m -> m.replyTo?.takeIf { r -> sent.none { it.id == r } }?.let { outbox.find(it) } }
+                    // The files he read that are PDFs or pictures (D-191), sent as Claude reads them itself, [MAX_ATTACHED] in all at most, as a
+                    // request has a size: one past it is said to him as not sent, for him to ask for on its own.
+                    var room = MAX_ATTACHED
+                    val readable = looked.keys.mapNotNull { (LookUp.of(it) as? LookUp.File)?.id }.mapNotNull { reach.attached(it) }
+                    val attached = readable.filter { f -> (f.bytes.size <= room).also { fits -> if (fits) room -= f.bytes.size } }
+                    val unsent = readable.filter { f -> attached.none { it === f } }.map { ReachText.fileNot(it.id, it.name, "it didn't fit with the other files sent this round: ask for it on its own") }
                     val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
-                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
+                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + unsent + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
                     // The photos that can go with it (6.8.0): those whose messages need them still, their files here, read as it's sent.
                     val context = chatContext(at, state, time, instructions.value.applied, noted, sent)
-                    // The files he read that are PDFs or pictures (D-191), sent as Claude reads them itself.
-                    val attached = looked.keys.mapNotNull { (LookUp.of(it) as? LookUp.File)?.id }.mapNotNull { reach.attached(it) }
                     ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto, attached = attached)
                 } finally {
                     sentAt.value = null
@@ -1831,6 +1835,9 @@ class Conversation(
 
         /** Files a message of yours carries at most (D-191), and the longest name kept of one. */
         const val MAX_FILES = 8
+
+        /** The most a round's PDFs and pictures come to (D-191): base64 makes it about 27 MB, under the API's 32 MB for a request. */
+        private const val MAX_ATTACHED = 20 * 1024 * 1024
         private const val MAX_FILE_NAME = 200
 
         /** Completions kept for his evening question, at most: the newest. */

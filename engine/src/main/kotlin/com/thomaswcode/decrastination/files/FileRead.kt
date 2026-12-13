@@ -48,7 +48,11 @@ object FileRead {
         val ext = name.substringAfterLast('.', "").lowercase(Locale.UK)
         val mime = type.lowercase(Locale.UK)
         return when {
-            ext == "pdf" || mime == "application/pdf" -> if (bytes.size > MAX_PDF) Read.Not("it's a PDF of more than 20 MB") else Read.Pdf(bytes)
+            ext == "pdf" || mime == "application/pdf" -> when {
+                bytes.size > MAX_PDF -> Read.Not("it's a PDF of more than 20 MB")
+                pages(bytes) > MAX_PAGES -> Read.Not("it's a PDF of more than $MAX_PAGES pages")
+                else -> Read.Pdf(bytes)
+            }
             ext in IMAGES || mime in IMAGES.values -> if (bytes.size > MAX_IMAGE) Read.Not("it's a picture of more than 5 MB") else Read.Image(bytes, IMAGES[ext] ?: mime)
             ext == "docx" -> office(bytes) { docx(it) }
             ext == "xlsx" || ext == "xlsm" -> office(bytes) { xlsx(it) }
@@ -57,6 +61,14 @@ object FileRead {
             else -> Read.Not("it isn't text, a PDF, a picture, a Word document or a workbook")
         }
     }
+
+    /** A PDF's pages, as far as its page objects can be counted where they're written plainly; none counted where they're packed away. */
+    private fun pages(bytes: ByteArray): Int = PAGE.findAll(String(bytes, Charsets.ISO_8859_1)).count()
+
+    private val PAGE = Regex("""/Type\s*/Page(?![A-Za-z])""")
+
+    /** The most pages a PDF Claude reads can have. */
+    const val MAX_PAGES = 100
 
     private fun text(words: String): Read.Text = if (words.length > MAX_TEXT) Read.Text(words.take(MAX_TEXT), cut = true) else Read.Text(words)
 

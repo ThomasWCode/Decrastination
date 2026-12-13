@@ -1173,7 +1173,10 @@ class ApiTest {
         val got = plain().get("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }
         assertEquals("hello", got.bodyAsText())
         assertTrue("filename*=UTF-8''notes%20one.txt" in got.headers[HttpHeaders.ContentDisposition].orEmpty(), got.headers[HttpHeaders.ContentDisposition])
+        // Downloading never deletes it: Delete after downloading is the client's DELETE once its copy is whole.
         assertEquals("hello", plain().get("/api/files/${file.id}?then=delete") { header(HttpHeaders.Cookie, cookie) }.bodyAsText())
+        assertEquals("hello", plain().get("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.bodyAsText())
+        assertEquals(HttpStatusCode.NoContent, plain().delete("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
         assertEquals(HttpStatusCode.NotFound, plain().get("/api/files/${file.id}") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
         // From the website, and deleted.
         val other = json.decodeFromString<ChatFile>(putFile("marks.csv", "a,b", cookie = cookie).bodyAsText())

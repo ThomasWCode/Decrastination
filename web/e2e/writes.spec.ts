@@ -770,7 +770,6 @@ test("a file downloaded with Delete after downloading ticked goes once it's all 
   const row = await putInFiles(page, "made-up sheet.txt", "A made-up sheet");
   await expect(row.getByLabel("Delete after downloading")).not.toBeChecked();
   await row.getByLabel("Delete after downloading").check();
-  await expect(row.getByRole("link", { name: "Download made-up sheet.txt" })).toHaveAttribute("href", /\?then=delete$/);
   const download = page.waitForEvent("download");
   await row.getByRole("link", { name: "Download made-up sheet.txt" }).click();
   expect(readFileSync(await (await download).path(), "utf-8")).toBe("A made-up sheet");

@@ -90,14 +90,14 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
         }
     }
 
-    /** File [id], named [name], saved to the phone's Downloads; let go from Files once it's all here where [thenDelete]. */
+    /** File [id], named [name], saved to the phone's Downloads; deleted from Files where [thenDelete], once it's all saved here and not before. */
     suspend fun download(id: String, name: String, thenDelete: Boolean): Saved = withContext(Dispatchers.IO) {
         val connection = try {
-            open("/api/files/$id" + if (thenDelete) "?then=delete" else "", "GET")
+            open("/api/files/$id", "GET")
         } catch (failed: IOException) {
             return@withContext Saved(null, UNREACHED)
         } ?: return@withContext Saved(null, UNPAIRED)
-        try {
+        val saved = try {
             connection.use { c ->
                 if (c.responseCode != 200) return@withContext Saved(null, problem(c))
                 val type = c.contentType?.substringBefore(';')?.trim() ?: "application/octet-stream"
@@ -105,8 +105,10 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
             }
         } catch (failed: IOException) {
             Log.w(AppGraph.TAG, "A file couldn't be saved from Files: ${failed::class.simpleName}")
-            Saved(null, "It couldn't be saved: try again.")
+            return@withContext Saved(null, "It couldn't be saved: try again.")
         }
+        if (!thenDelete || saved.uri == null) return@withContext saved
+        delete(id)?.let { why -> saved.copy(said = "${saved.said} It's still in Files: ${why.replaceFirstChar { it.lowercase() }}") } ?: saved.copy(said = "${saved.said} Deleted from Files.")
     }
 
     /** File [id] deleted from Files: null where it went (or was gone already), else why not. */

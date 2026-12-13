@@ -4,14 +4,42 @@ import { Asking } from "./AskFirst";
 import { useLive } from "./live";
 import type { FileRow } from "./types";
 
-/** How long after a download that deletes its file the list is read again: the server lets it go once it's all been sent. */
-const AFTER_DOWNLOAD_MS = 3_000;
+/**
+ * [file] downloaded and then deleted from Files (D-191): fetched whole here first, so it's deleted only once its copy is whole, then
+ * handed to the browser to save. Why not, where it wasn't; null where it went.
+ */
+async function downloadThenDelete(file: FileRow): Promise<string | null> {
+  let blob: Blob;
+  try {
+    const answer = await fetch(file.url, { credentials: "same-origin" });
+    if (!answer.ok) return answer.status === 404 ? "It isn't in Files any more" : "It couldn't be downloaded, so it's kept";
+    blob = await answer.blob();
+  } catch {
+    return "It couldn't be downloaded, so it's kept";
+  }
+  if (blob.size !== file.bytes) return "It didn't all come down, so it's kept";
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = file.name;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  try {
+    await api.deleteFile(file.id);
+    return null;
+  } catch (failed) {
+    return failed instanceof ApiError && failed.status === 404 ? null : "It downloaded, but it couldn't be deleted from Files";
+  }
+}
 
 /** One file: what it is and where it's from, to download, deleted after where that's ticked, or deleted at once, asking first. */
 function FileLine({ file, deleted, downloaded }: { file: FileRow; deleted: (id: string) => void; downloaded: () => void }) {
   // Unticked each time the page is opened: a download deletes only where it's asked to.
   const [then, setThen] = useState(false);
   const [going, setGoing] = useState(false);
+  const [why, setWhy] = useState<string | null>(null);
   return (
     <li data-testid="file">
       <span className="title">{file.name}</span>
@@ -21,13 +49,20 @@ function FileLine({ file, deleted, downloaded }: { file: FileRow; deleted: (id: 
       <div className="doing">
         <a
           className="button"
-          href={then ? `${file.url}?then=delete` : file.url}
+          href={file.url}
           download
           aria-label={`Download ${file.name}`}
-          onClick={() => {
+          onClick={(event) => {
             if (!then) return;
+            event.preventDefault();
+            if (going) return;
             setGoing(true);
-            downloaded();
+            setWhy(null);
+            void downloadThenDelete(file).then((problem) => {
+              setGoing(false);
+              setWhy(problem);
+              downloaded();
+            });
           }}
         >
           Download
@@ -36,7 +71,8 @@ function FileLine({ file, deleted, downloaded }: { file: FileRow; deleted: (id: 
           <input type="checkbox" checked={then} onChange={(event) => setThen(event.target.checked)} /> Delete after downloading
         </label>
         <Asking label="Delete" title={`Delete ${file.name}?`} detail="It goes from the box at once. A message that sent it keeps only its name." yes="Delete" no="Keep it" go={() => deleted(file.id)} />
-        {going ? <span className="going">It goes once it's all downloaded.</span> : null}
+        {going ? <span className="going">Downloading, then deleting it from Files…</span> : null}
+        {why ? <span className="going">{why}</span> : null}
       </div>
     </li>
   );
@@ -97,7 +133,7 @@ export function FilesPage() {
       {view.files.length > 0 ? (
         <ul className="files">
           {view.files.map((file) => (
-            <FileLine key={file.id} file={file} deleted={deleted} downloaded={() => setTimeout(again, AFTER_DOWNLOAD_MS)} />
+            <FileLine key={file.id} file={file} deleted={deleted} downloaded={again} />
           ))}
         </ul>
       ) : (

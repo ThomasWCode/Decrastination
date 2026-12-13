@@ -10,6 +10,8 @@ import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.felix.PcJob
 import com.thomaswcode.decrastination.needs.PcPrompts
 import com.thomaswcode.decrastination.ports.Log
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -57,6 +59,9 @@ class PcWork(
 
     private val json = Json { ignoreUnknownKeys = true }
 
+    /** One gate at a time: the poll's and the minute's could meet, and a job would be asked about twice. */
+    private val gating = Mutex()
+
     /** [job] queued for the PC (Felix's `Pc`): null where it was, else why not. Its files must still be in Files. */
     suspend fun queue(job: PcJob): String? {
         val given = job.files.map { id -> files.kept(id) ?: return "a file it needs isn't in Files any more" }
@@ -79,7 +84,7 @@ class PcWork(
      * said yes to, and each minute. Today's wait to be taken; one from before today is held and you're asked once the PC's there, given
      * out at your yes and let go at your no; one two days old is let go, and you're told.
      */
-    suspend fun gate() {
+    suspend fun gate() = gating.withLock {
         val now = clock.now()
         val zone = clock.zone()
         val runs = chat().messages.mapNotNull { m -> m.ask?.takeIf { it.kind == PcAsk.Kind.Run }?.let { m.id to it } }

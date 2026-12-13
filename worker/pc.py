@@ -388,7 +388,8 @@ def run_pc_job(job: dict, config: dict, cut: threading.Event | None, server, hom
                 "--setting-sources", "",
                 "--model", config.get("model", "opus"),
             ]
-            job_env = dict(env, CLAUDE_CODE_USE_POWERSHELL_TOOL="0")
+            # An ask waits five minutes and a half for an answer: the tool's call is given seven before Claude Code gives up on it.
+            job_env = dict(env, CLAUDE_CODE_USE_POWERSHELL_TOOL="0", MCP_TOOL_TIMEOUT=str(7 * 60 * 1000))
             try:
                 process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=work, env=job_env, creationflags=flags)
             except OSError:

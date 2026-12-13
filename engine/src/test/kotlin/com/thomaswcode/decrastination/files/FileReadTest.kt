@@ -37,6 +37,10 @@ class FileReadTest {
         assertEquals("image/jpeg", picture.mediaType)
         assertEquals("image/png", (FileRead.read("unnamed", "image/png", ByteArray(4)) as FileRead.Read.Image).mediaType)
         assertIs<FileRead.Read.Not>(FileRead.read("huge.png", "", ByteArray((FileRead.MAX_IMAGE + 1).toInt())))
+        // A PDF past Claude's pages, its pages counted where they're written plainly (the tree's /Pages isn't one).
+        val long = "%PDF-1.4 /Type /Pages " + "<< /Type /Page >> ".repeat(FileRead.MAX_PAGES + 1)
+        assertIs<FileRead.Read.Not>(FileRead.read("long.pdf", "", long.toByteArray()))
+        assertIs<FileRead.Read.Pdf>(FileRead.read("short.pdf", "", ("%PDF-1.4 /Type /Pages " + "<< /Type/Page >> ".repeat(FileRead.MAX_PAGES)).toByteArray()))
     }
 
     @Test

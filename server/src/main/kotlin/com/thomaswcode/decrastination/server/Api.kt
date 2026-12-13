@@ -233,17 +233,16 @@ private suspend fun ApplicationCall.putFile(graph: ServerGraph, from: String): C
 }
 
 /**
- * File [id] sent whole as a download, under its own name, never kept by a cache on the way; let go once it's all been sent where [then]
- * says `delete` (D-191, *Delete after downloading*).
+ * File [id] sent whole as a download, under its own name, never kept by a cache on the way. *Delete after downloading* (D-191) is the
+ * client's `DELETE` once its copy is whole, as only it knows that.
  */
-private suspend fun ApplicationCall.sendFile(graph: ServerGraph, id: String, then: String?) {
+private suspend fun ApplicationCall.sendFile(graph: ServerGraph, id: String) {
     val kept = graph.files.kept(id)
     val file = graph.files.file(id)
     if (kept == null || file == null) return respond(HttpStatusCode.NotFound, Problem("That file's gone"))
     response.header(HttpHeaders.CacheControl, "no-store")
     response.header(HttpHeaders.ContentDisposition, attachment(kept.name))
     respond(LocalFileContent(file, runCatching { ContentType.parse(kept.type) }.getOrDefault(ContentType.Application.OctetStream)))
-    if (then == "delete") graph.files.delete(id)
 }
 
 /** A download's Content-Disposition for [name]: plain where it's plain, and in full by RFC 6266's `filename*`. */
@@ -421,7 +420,7 @@ private fun Route.signedInRoutes(web: Web) {
     get("/worker/files/{id}") {
         val worker = call.client as? Client.Worker ?: return@get call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker fetches its files here"))
         if (graph.queue.taken(call.request.queryParameters["job"].orEmpty(), worker.id)?.kind != PcWork.PC) return@get call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
-        call.sendFile(graph, call.parameters["id"].orEmpty(), then = null)
+        call.sendFile(graph, call.parameters["id"].orEmpty())
     }
 
     get("/state") {
@@ -621,7 +620,7 @@ private fun Route.signedInRoutes(web: Web) {
     }
     get("/files/{id}") {
         if (call.client is Client.Worker) return@get call.respond(HttpStatusCode.Forbidden, Problem("Files are yours"))
-        call.sendFile(graph, call.parameters["id"].orEmpty(), then = call.request.queryParameters["then"])
+        call.sendFile(graph, call.parameters["id"].orEmpty())
     }
     delete("/files/{id}") {
         if (call.client is Client.Worker) return@delete call.respond(HttpStatusCode.Forbidden, Problem("Files are yours"))

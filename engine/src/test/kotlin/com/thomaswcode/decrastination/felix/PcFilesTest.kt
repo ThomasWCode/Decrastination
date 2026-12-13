@@ -85,6 +85,25 @@ class PcFilesTest {
     }
 
     @Test
+    fun `PDFs past what one round can carry are said to him as not sent, not sent`() = runBlocking {
+        val big = ByteArray(15 * 1024 * 1024) { 'a'.code.toByte() }
+        val first = "aaaaaaaaaaaaaaaaaaa1"
+        val second = "aaaaaaaaaaaaaaaaaaa2"
+        for (id in listOf(first, second)) {
+            felix.reach.brings["file:$id"] = ReachText.fileAttached("$id.pdf", pdf = true)
+            felix.reach.attachedFiles[id] = Attached(id, "$id.pdf", pdf = true, big)
+        }
+        felix.answers(felix.chatAnswer("reading them", details = """["file:$first","file:$second"]"""))
+        felix.answers(felix.chatAnswer("read the first"))
+        assertTrue(felix.conversation.ask("read both pdfs"))
+        felix.settle()
+        felix.server.takeRequest()
+        val second2 = felix.server.takeRequest().body.readUtf8()
+        assertEquals(1, Regex("\"document\"").findAll(second2).count())
+        assertTrue("$second.pdf” couldn't be read here: it didn't fit" in second2)
+    }
+
+    @Test
     fun `an email's attachments put in Files come with his answer, to download`() = runBlocking {
         val form = ChatFile("abcdefabcdefabcdef12", "trip-form.pdf", 2_048, "application/pdf")
         felix.reach.puts["1789"] = Put(ReachText.attachments("1789", listOf(form), emptyList()), listOf(form))

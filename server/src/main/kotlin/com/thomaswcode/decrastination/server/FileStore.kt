@@ -92,6 +92,7 @@ class FileStore(private val dir: File, private val clock: WallClock) {
     }
 
     /** What's been kept past [KEPT_MS] let go, and what a stop left half-written; what's past [MAX_TOTAL] too. Daily and at each start. */
+    @Synchronized
     fun sweep() {
         val now = clock.now()
         dir.listFiles().orEmpty().forEach { f ->
