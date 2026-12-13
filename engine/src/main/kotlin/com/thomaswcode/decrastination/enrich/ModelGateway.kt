@@ -367,7 +367,7 @@ class ModelGateway(
 
     /** Why a call waits, in words, by what [hold]s it: an instruction's or a chat message's note. */
     fun because(hold: ModelHold): String = when (hold) {
-        ModelHold.Off -> "Waiting for Claude, which is off (Settings)"
+        ModelHold.Off -> "Waiting for Claude, which is off (Settings, Switches)"
         ModelHold.Resting -> "Waiting for Claude, resting ${ModelHold.restLeftMin(model.value.aiUsage, clock.now())} min more after a failed call"
         ModelHold.Capped -> "Waiting for Claude: this month's cap is reached"
     }
