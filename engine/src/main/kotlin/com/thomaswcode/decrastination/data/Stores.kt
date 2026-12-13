@@ -108,7 +108,7 @@ class Stores(
     val gmailWrites = store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore)
 
     /** What's waiting on you, from every place it can wait: the server's to make, as it reads the mail (D-178). */
-    val needs = store("needs.json", NeedsState.serializer(), ::NeedsState, migrations = listOf(SpeaksMigration.NEEDS))
+    val needs = store("needs.json", NeedsState.serializer(), ::NeedsState, migrations = listOf(SpeaksMigration.NEEDS, MailDatesMigration.NEEDS))
 
     /** What this phone keeps of WhatsApp: what's been heard that no backup has yet, and the last backup read (D-180). The messages are the server's. */
     val messages = store("messages.json", MessagesState.serializer(), ::MessagesState)

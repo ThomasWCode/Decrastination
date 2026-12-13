@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NeedsState
 import com.thomaswcode.decrastination.data.PlaceRead
+import java.time.Instant
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -95,19 +96,26 @@ class Needs(
                 if (thread.automated == true && thread.key !in listed) judged = judged + (thread.key to thread.version) else if (thread.text != null) toJudge += thread
             }
             val read = state.read(place)
-            if (settled == state.needs && judged == state.judged && read.note == null && (read.readAt ?: 0) > now - READ_AT_EVERY_MS) return@update state
-            state.with(place, read.copy(readAt = now, note = null)).copy(needs = NeedRules.pruned(settled, now), judged = judged)
+            // A date found in a conversation that's a task now, that you've answered or that's left the inbox is let go (D-198).
+            val dates = if (place == Place.Gmail) NeedRules.datesStanding(state.dates, threads, taskKeys) else state.dates
+            if (settled == state.needs && judged == state.judged && dates === state.dates && read.note == null && (read.readAt ?: 0) > now - READ_AT_EVERY_MS) return@update state
+            state.with(place, read.copy(readAt = now, note = null)).copy(needs = NeedRules.pruned(settled, now), judged = judged, dates = dates)
         }
         return toJudge
     }
 
-    /** What a reading [judged] of [threads], kept: an item for each that's waiting on you, and each one judged as it now is. */
+    /** What a reading [judged] of [threads], kept: an item for each that's waiting on you, the dates it found (D-198), and each one judged as it now is. */
     suspend fun judged(threads: List<MailThread>, judged: List<Judged>) {
         val now = clock.now()
         val versions = threads.associate { it.key to it.version }
         val good = judged.filter { versions[it.key] == it.version }
         if (good.isEmpty()) return
-        telling { needs.update { state -> state.copy(needs = NeedRules.judged(state.needs, threads, good, now), judged = state.judged + good.map { it.key to it.version }) } }
+        val today = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
+        telling {
+            needs.update { state ->
+                state.copy(needs = NeedRules.judged(state.needs, threads, good, now), judged = state.judged + good.map { it.key to it.version }, dates = NeedRules.dated(state.dates, threads, good, today, now))
+            }
+        }
     }
 
     /** [change] made, and the items it opened said ([opened]). */

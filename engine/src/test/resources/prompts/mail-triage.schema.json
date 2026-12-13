@@ -23,6 +23,12 @@
                     },
                     "quote": {
                         "type": "string"
+                    },
+                    "dated": {
+                        "type": "string"
+                    },
+                    "on": {
+                        "type": "string"
                     }
                 },
                 "required": [
@@ -31,7 +37,9 @@
                     "what",
                     "know",
                     "by",
-                    "quote"
+                    "quote",
+                    "dated",
+                    "on"
                 ],
                 "additionalProperties": false
             }

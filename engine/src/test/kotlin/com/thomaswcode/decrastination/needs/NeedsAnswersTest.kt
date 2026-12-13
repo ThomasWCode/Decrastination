@@ -43,6 +43,23 @@ class NeedsAnswersTest {
     }
 
     @Test
+    fun `a reading's date is taken whether anyone's waiting or not, with its day, and neither without the other (D-198)`() {
+        val asked = listOf(thread("1"), thread("2"), thread("3"), thread("4"))
+        val text = """{"conversations":[{"n":1,"waiting":false,"what":"","know":"","by":"","quote":"","dated":" Entries for the essay prize close at noon ","on":"2026-12-18"},
+            {"n":2,"waiting":true,"what":"Confirm Saturday","know":"","by":"","quote":"Can you make it?","dated":"The session is at 10:00","on":" 2026-12-19 "},
+            {"n":3,"waiting":false,"what":"","know":"","by":"","quote":"","dated":"Some day soon","on":"next week"},{"n":4,"waiting":false,"what":"","know":"","by":"","quote":"","dated":" ","on":"2026-12-20"}]}"""
+        assertEquals(
+            listOf(
+                Judged("gmail:1", "m1", false, dated = "Entries for the essay prize close at noon", on = "2026-12-18"),
+                Judged("gmail:2", "m1", true, "Confirm Saturday", "", "Can you make it?", dated = "The session is at 10:00", on = "2026-12-19"),
+                Judged("gmail:3", "m1", false), Judged("gmail:4", "m1", false),
+            ),
+            NeedsAnswers.triage(text, asked),
+        )
+        assertTrue("`dated`: what it is, 20 words at most" in NeedsPrompts.TRIAGE && "Read to the end for it" in NeedsPrompts.TRIAGE)
+    }
+
+    @Test
     fun `a draft's words, or none`() {
         assertEquals("Hi,\n\nYes.", NeedsAnswers.draft("""{"body":"  Hi,\n\nYes.  "}"""))
         assertNull(NeedsAnswers.draft("""{"body":" "}"""))

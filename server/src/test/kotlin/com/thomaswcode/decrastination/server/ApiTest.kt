@@ -171,7 +171,7 @@ class ApiTest {
 
     /** Every store of the shape now, as a phone would send them. */
     private fun shape(): List<StoreText> {
-        val dir = Fixtures.file("stores").listFiles { f -> f.isDirectory }!!.maxByOrNull { it.name }!!
+        val dir = Fixtures.storeShapes().last()
         return dir.listFiles()!!.filter { it.name in setOf("tasks.json", "settings.json", "session.json", "log.json", "instructions.json", "school.json", "model.json", "learning.json") }
             .map { file -> StoreText(file.name, JsonStore.json.parseToJsonElement(file.readText()).let { 1 }, file.readText()) }
     }

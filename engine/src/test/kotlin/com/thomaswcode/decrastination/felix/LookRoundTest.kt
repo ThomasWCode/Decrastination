@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.felix
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.MailDate
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
@@ -72,6 +73,9 @@ class LookRoundTest {
             Listed as waiting on them already:
             - an email from Ms Hart
 
+            Dates found in their mail, which nobody's waiting on them for:
+            (none)
+
             What Felix's last mornings told them:
             - Morning. The essay's in tomorrow.
 
@@ -83,6 +87,9 @@ class LookRoundTest {
         )
         val bare = LookRoundPrompts.describe(emptyList(), emptyList(), emptyList(), emptyList(), "MAIL", "CHATS", now, LONDON)
         assertTrue("(none)" in bare && "(nothing in it)" in bare && "(nothing)" in bare && "(nothing yet)" in bare && "leave these" !in bare)
+        // The dates the mail's reading found (D-198), a line each.
+        val dated = LookRoundPrompts.describe(emptyList(), emptyList(), emptyList(), emptyList(), "MAIL", "CHATS", now, LONDON, dates = listOf(LookRoundPrompts.date(MailDate("gmail:1", "A museum", "This term's workshops", "Booking for the workshop closes at noon", "2026-10-23", now))))
+        assertTrue("Dates found in their mail, which nobody's waiting on them for:\n- Booking for the workshop closes at noon, on Fri 23 Oct (an email from A museum, “This term's workshops”)\n" in dated, dated)
         // Who he's told to leave (D-184) is said, so nothing of theirs is told.
         assertTrue("They've said to leave these senders and chats alone, so tell nothing from them: Mr Cole; The group\n\nMAIL" in LookRoundPrompts.describe(emptyList(), emptyList(), emptyList(), emptyList(), "MAIL", "CHATS", now, LONDON, listOf("Mr Cole", "The group")))
         // Never past its room, however long the mail's lines are.
@@ -149,6 +156,28 @@ class LookRoundTest {
         assertEquals(before to listOf(line), felix.server.requestCount to felix.lookRound.found())
         // Tomorrow it's yesterday's, and told to no morning.
         assertTrue(felix.lookRound.found(now + 24 * 3_600_000L).isEmpty())
+    }
+
+    @Test
+    fun `it's shown the dates found in the mail from today on, but those of who he's to leave (D-198)`() = runBlocking {
+        felix.reach.there = true
+        stores.settings.update { it.copy(felixLeaves = listOf("Mr Cole", "news@example.org")) }
+        stores.needs.update {
+            it.copy(
+                dates = listOf(
+                    MailDate("gmail:0", "A club", "Last week", "It's gone", "2026-10-18", now), MailDate("gmail:1", "A museum", "This term's workshops", "Booking for the workshop closes at noon", "2026-10-19", now),
+                    MailDate("gmail:2", "Mr Cole", "The trip", "The trip leaves at 8", "2026-10-21", now),
+                    MailDate("gmail:3", "The Club", "This month", "The quiz night is at 7", "2026-10-22", now, address = "news@example.org"),
+                ),
+            )
+        }
+        felix.answers(answer())
+        felix.lookRound.run()
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Booking for the workshop closes at noon, on Mon 19 Oct (an email from A museum" in asked, asked)
+        // One left by name, one by their address, as an item's sender is.
+        assertFalse("It's gone" in asked || "The trip leaves" in asked || "quiz night" in asked, asked)
+        assertTrue("A date found in their mail (listed below) that's close" in LookRoundPrompts.SYSTEM)
     }
 
     @Test

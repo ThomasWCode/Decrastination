@@ -3,16 +3,20 @@ package com.thomaswcode.decrastination.needs
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Judged
+import com.thomaswcode.decrastination.core.MailDate
 import com.thomaswcode.decrastination.core.MailThread
 import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.NeedDraft
 import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.MailDatesMigration
+import com.thomaswcode.decrastination.data.Migration
 import com.thomaswcode.decrastination.data.NeedsState
 import com.thomaswcode.decrastination.data.SpeaksMigration
 import java.io.File
 import java.nio.file.Files
+import java.time.LocalDate
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,12 +24,14 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** What's waiting on you through [Needs] (docs/spec/needs.md, D-178, D-179), on a temporary store: reads, readings, your word and drafts. */
 class NeedsTest {
     private val dir: File = Files.createTempDirectory("needs").toFile()
     private val clock = FixedClock(Fixtures.at("2026-12-11T17:00"))
-    private val store = JsonStore(File(dir, "needs.json"), NeedsState.serializer(), ::NeedsState, migrations = listOf(SpeaksMigration.NEEDS))
+    private val store = JsonStore(File(dir, "needs.json"), NeedsState.serializer(), ::NeedsState, migrations = listOf(SpeaksMigration.NEEDS, MailDatesMigration.NEEDS))
     private val drafts = mutableListOf<String>()
     private var schoolReads = 0
     private val needs = Needs(
@@ -51,6 +57,50 @@ class NeedsTest {
         val threads = ids.map { thread(it) }
         needs.observed(Place.Gmail, threads, emptySet())
         needs.judged(threads, ids.map { waiting(it) })
+    }
+
+    @Test
+    fun `the dates a reading finds are kept a conversation each, the soonest first, till their day's gone by (D-198)`() = runBlocking {
+        val threads = listOf(thread("1"), thread("2"), thread("3"))
+        needs.observed(Place.Gmail, threads, emptySet())
+        needs.judged(
+            threads,
+            listOf(
+                Judged("gmail:1", "m1", false, dated = "Applications close at 6pm", on = "2026-12-18"),
+                waiting("2").copy(dated = "The session is at 10:00", on = "2026-12-13"),
+                Judged("gmail:3", "m1", false, dated = "It was last week", on = "2026-12-04"),
+            ),
+        )
+        // One nobody's waiting on you for makes no item, but its date is kept; a day gone by isn't.
+        assertEquals(listOf("gmail:2"), store.value.needs.map { it.key })
+        assertEquals(listOf("gmail:2" to "2026-12-13", "gmail:1" to "2026-12-18"), store.value.dates.map { it.key to it.on })
+        assertEquals(MailDate("gmail:1", "A club organiser", "Saturday's session", "Applications close at 6pm", "2026-12-18", clock.time, "organiser@example.org"), store.value.dates.last())
+        // Read again with a new message: its newest reading's date stands, or none; another's is left as it was.
+        clock.time += 24 * 3_600_000L
+        val again = listOf(thread("1", "m2"), thread("2", "m2"))
+        needs.observed(Place.Gmail, again + thread("3"), emptySet())
+        needs.judged(again, listOf(Judged("gmail:1", "m2", false, dated = "Applications now close at noon", on = "2026-12-17"), Judged("gmail:2", "m2", false)))
+        assertEquals(listOf(Triple("gmail:1", "2026-12-17", "Applications now close at noon")), store.value.dates.map { Triple(it.key, it.on, it.what) })
+        // A reading of messages since replaced is nothing's.
+        needs.judged(again, listOf(Judged("gmail:2", "m1", false, dated = "Old", on = "2026-12-30")))
+        assertEquals(1, store.value.dates.size)
+        // Starred, a task of its own, answered by you or out of the inbox: it's no news, and its date goes at the next read.
+        needs.judged(listOf(thread("5"), thread("6"), thread("7"), thread("8")), listOf("5", "6", "7", "8").map { Judged("gmail:$it", "m1", false, dated = "It closes", on = "2026-12-2$it") })
+        assertEquals(listOf("gmail:1", "gmail:5", "gmail:6", "gmail:7", "gmail:8"), store.value.dates.map { it.key })
+        needs.observed(Place.Gmail, listOf(thread("1", "m2"), thread("5").copy(starred = true), thread("6", mine = true), thread("8", inbox = false)), taskKeys = setOf("gmail:7"))
+        assertEquals(listOf("gmail:1"), store.value.dates.map { it.key })
+        // One the read no longer reaches stays till its day, and a read that changes nothing gives the same list back.
+        val standing = store.value.dates
+        assertTrue(NeedRules.datesStanding(standing, listOf(thread("9")), emptySet()) === standing)
+        assertTrue(NeedRules.datesStanding(standing, listOf(thread("1", "m2", inbox = false)), emptySet()).isEmpty())
+        // Pure: the day itself is kept, the day after it's gone; thirty at most.
+        val one = MailDate("gmail:9", "A", "B", "C", "2026-12-12", 0)
+        assertEquals(listOf(one), NeedRules.dated(listOf(one), emptyList(), emptyList(), LocalDate.parse("2026-12-12"), 0))
+        assertTrue(NeedRules.dated(listOf(one), emptyList(), emptyList(), LocalDate.parse("2026-12-13"), 0).isEmpty())
+        val many = (1..40).map { MailDate("gmail:$it", "A", "B", "C", "2027-01-%02d".format(it % 28 + 1), it.toLong()) }
+        assertEquals(NeedRules.MAX_DATES, NeedRules.dated(many, emptyList(), emptyList(), LocalDate.parse("2026-12-13"), 0).size)
+        // A file from before reads with none, at the version now.
+        assertEquals(3, Migration.versionOf(MailDatesMigration.NEEDS.apply(JsonObject(mapOf("version" to JsonPrimitive(2))))))
     }
 
     @Test

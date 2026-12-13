@@ -31,7 +31,7 @@ class SpeaksMigrationTest {
             assertEquals(3, stores.model.value.version)
             assertTrue(stores.model.value.days.isEmpty() && stores.model.value.unusual == null && stores.model.value.calls.isNotEmpty())
             val needs = stores.needs.value
-            assertEquals(2 to PlaceRead(), needs.version to needs.chats)
+            assertEquals(3 to PlaceRead(), needs.version to needs.chats)
             assertTrue(needs.needs.size == 2 && needs.needs.none { it.task || it.know.isNotEmpty() || it.address.isNotEmpty() || it.draft?.say != null })
             assertTrue(stores.problems.isEmpty())
         } finally {
