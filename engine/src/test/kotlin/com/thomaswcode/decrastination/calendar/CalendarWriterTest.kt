@@ -22,6 +22,7 @@ import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.MemoryMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
+import com.thomaswcode.decrastination.data.NoQuietMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.PhotoDoorsMigration
 import com.thomaswcode.decrastination.data.RuntimeSplit
@@ -64,14 +65,12 @@ import kotlinx.coroutines.withTimeout
 class CalendarWriterTest {
     private val dir: File = Files.createTempDirectory("calendar").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T16:00"), LONDON)
-    private val versions = JsonStore(File(dir, "calendar.json"), CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR, DeadlinesMigration.CALENDAR))
+    private val versions = JsonStore(File(dir, "calendar.json"), CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR, DeadlinesMigration.CALENDAR, NoQuietMigration.CALENDAR))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val calendar = Calendar()
-    private val settled: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    private val rereads = AtomicInteger()
     private val tasks = MutableStateFlow(TaskState())
     private val settings = MutableStateFlow(Settings())
-    private val writer = CalendarWriter(versions, clock, scope, calendar, tasks, settings, settleEvent = { settled += it }, reread = { rereads.incrementAndGet() }, quietMs = 20)
+    private val writer = CalendarWriter(versions, clock, scope, calendar, tasks, settings, quietMs = 20)
 
     private fun task(id: String, due: String?, status: Status = Status.Open, title: String = "Essay", kind: Kind = Kind.Homework) = TaskItem(
         id = "teams:$id", source = Source.Teams, sourceId = id, title = title, kind = kind, dueAt = due?.let(Fixtures::at), firstSeenAt = 0, lastSeenAt = 0,
@@ -271,18 +270,6 @@ class CalendarWriterTest {
         val announced = async(start = CoroutineStart.UNDISPATCHED) { writer.calendarChanged.first() }
         calendar.changed()
         withTimeout(5_000) { announced.await() }
-    }
-
-    @Test
-    fun `your answer about an event is kept for every event of its name, his question settled and the calendar read again`() = runBlocking {
-        writer.answer("open day", "busy")
-        assertEquals(mapOf("open day" to "busy"), versions.value.eventAnswers)
-        assertEquals(listOf("open day"), settled)
-        assertEquals(1, rereads.get())
-        // Forgotten: for the rules to judge again.
-        writer.answer("open day", null)
-        assertEquals(emptyMap<String, String>(), versions.value.eventAnswers)
-        assertEquals(2, rereads.get())
     }
 
     private fun until(what: String, done: () -> Boolean) {

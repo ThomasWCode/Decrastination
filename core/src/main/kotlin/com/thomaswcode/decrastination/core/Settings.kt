@@ -30,7 +30,7 @@ data class Settings(
 
     /** The calendar the app's events are written to (NF-07), by its id on the phone: none till you pick one. */
     val calendarWriteId: Long? = null,
-    /** Calendars not read for busy time (DX-13), by id: the one written to never is. */
+    /** Calendars not read (DX-13), by id: the one written to never is. */
     val calendarsExcluded: List<Long> = emptyList(),
 
     /** Apps covered by the block screen while a focus session blocks (Q8). */
@@ -41,9 +41,6 @@ data class Settings(
     val checkedBrowsers: List<String> = Blocklist.CHECKED_BROWSERS,
     /** Browsers covered outright while a focus session blocks (Firefox, Tor). */
     val blockedBrowsers: List<String> = Blocklist.BLOCKED_BROWSERS,
-    /** Sleep: Felix keeps quiet, and nothing is blocked (Q6). Crosses midnight. */
-    val quietHours: Window = Window(22 * 60 + 30, 7 * 60),
-
     /**
      * Finishing a starred email's work here unstars and archives it in Gmail (D-7 as amended, D-106): on by
      * default, the very first finish waiting for your OK. Not one of Felix's settings: it writes to your mailbox.
@@ -83,14 +80,5 @@ data class Settings(
     val checkInMin: Int = 19 * 60 + 30,
 
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 8,
+    val version: Int = 9,
 )
-
-/** A stretch of a day, in minutes after midnight; one that ends before it starts crosses midnight. */
-@Serializable
-data class Window(val startMin: Int, val endMin: Int) {
-    val minutes: Int get() = if (endMin >= startMin) endMin - startMin else 24 * 60 - startMin + endMin
-
-    operator fun contains(minuteOfDay: Int): Boolean =
-        if (endMin >= startMin) minuteOfDay in startMin until endMin else minuteOfDay >= startMin || minuteOfDay < endMin
-}

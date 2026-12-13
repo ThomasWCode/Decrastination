@@ -24,10 +24,6 @@ object SettingsLimits {
 
     private val MINUTE_OF_DAY = 0 until 24 * 60
 
-    /** A window that ends the day it starts, or one that may cross midnight ([overnight]), as quiet hours do. */
-    fun window(window: Window, overnight: Boolean): Boolean =
-        window.startMin in MINUTE_OF_DAY && window.endMin in MINUTE_OF_DAY && window.startMin != window.endMin && (overnight || window.endMin > window.startMin)
-
     /** What's out of range in [settings], in words; empty if nothing is. */
     fun problems(settings: Settings): List<String> = buildList {
         fun check(name: String, ok: Boolean) {
@@ -44,7 +40,6 @@ object SettingsLimits {
             check("how you write", mailVoice.length <= MAX_VOICE)
             check("the hints seen", hintsSeen.size <= MAX_HINTS && hintsSeen.all { it.length <= MAX_NAME })
             check("the calendars", (calendarWriteId == null || calendarWriteId > 0) && calendarsExcluded.size <= MAX_CALENDARS_EXCLUDED && calendarsExcluded.all { it > 0 })
-            check("the quiet hours", window(quietHours, overnight = true))
             check("the first-unlock Teams sync time", teamsFirstUnlockMin in MINUTE_OF_DAY)
             check("how often Teams syncs", teamsSyncEveryMin in TEAMS_EVERY_MIN)
             check("the monthly cap", aiMonthlyCapUsd == null || aiMonthlyCapUsd in CAP_USD)

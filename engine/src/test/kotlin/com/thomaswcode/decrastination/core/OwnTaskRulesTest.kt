@@ -261,7 +261,7 @@ class OwnTaskRulesTest {
         val essay = teams("essay", "2026-10-16T09:00")
         fun parse(minutes: Int) = InstructionAnswers.parse(
             """{"understood":true,"question":null,"changes":[{"type":"Minutes","taskId":"teams:essay","afterTaskId":null,"eventKey":null,"eventTime":null,"minutes":$minutes,"date":null,"weekday":null,"time":null,"endTime":null}]}""",
-            listOf(essay), emptyList(), About(), now, LONDON,
+            listOf(essay), now, LONDON,
         )
         assertEquals(Change(ChangeType.Minutes, taskId = "teams:essay", minutes = 45), assertIs<InstructionAnswers.Reading.Changes>(parse(45)).changes.single())
         assertIs<InstructionAnswers.Reading.Unclear>(parse(0))

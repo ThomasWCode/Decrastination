@@ -54,28 +54,26 @@ class TeamsAutoSyncTest {
     private fun due(at: String, state: TeamsAutoSync.State = TeamsAutoSync.State(), syncedAt: String? = "2026-10-09T07:00", unlocked: Boolean = false) =
         TeamsAutoSync.due(Fixtures.at(at), LONDON, settings, state, syncedAt?.let(Fixtures::at), unlocked)
 
-    /** Whether an offer made at [offered] still stands at [at]. */
-    private fun stillWanted(at: String, offered: String = at, syncedAt: String? = null, noticedAt: String? = null, settings: Settings = this.settings) =
-        TeamsAutoSync.stillWanted(Fixtures.at(at), LONDON, settings, Fixtures.at(offered), syncedAt?.let(Fixtures::at), noticedAt?.let(Fixtures::at))
+    /** Whether an offer made at [offered] still stands when its banner runs out. */
+    private fun stillWanted(offered: String, syncedAt: String? = null, noticedAt: String? = null, settings: Settings = this.settings) =
+        TeamsAutoSync.stillWanted(settings, Fixtures.at(offered), syncedAt?.let(Fixtures::at), noticedAt?.let(Fixtures::at))
 
     @Test
-    fun `an offer's banner running into quiet hours, or syncs switched off meanwhile, starts nothing`() {
-        assertTrue(stillWanted("2026-10-09T22:29"))
-        assertTrue(!stillWanted("2026-10-09T22:30"))
+    fun `an offer's banner starts it at any hour, but not with syncs switched off meanwhile (D-194)`() {
+        assertTrue(stillWanted("2026-10-09T22:30"))
+        assertTrue(stillWanted("2026-10-10T03:00"))
         assertTrue(!stillWanted("2026-10-09T18:00", settings = settings.copy(teamsAutoSync = false)))
-        // A morning one, before blocking's hours, still goes.
-        assertTrue(stillWanted("2026-10-09T07:30"))
     }
 
     @Test
     fun `Teams read while an offer's banner counts down, it starts nothing`() {
-        assertTrue(!stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05"))
+        assertTrue(!stillWanted("2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05"))
         // Read before the offer (a notice's comes soon after a sync), or never: it goes.
-        assertTrue(stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T17:59:50"))
-        assertTrue(stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = null))
+        assertTrue(stillWanted("2026-10-09T18:00:00", syncedAt = "2026-10-09T17:59:50"))
+        assertTrue(stillWanted("2026-10-09T18:00:00", syncedAt = null))
         // A notice newer than that read: it goes; one the read covered: not.
-        assertTrue(stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05", noticedAt = "2026-10-09T18:00:08"))
-        assertTrue(!stillWanted("2026-10-09T18:00:10", offered = "2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05", noticedAt = "2026-10-09T17:59:55"))
+        assertTrue(stillWanted("2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05", noticedAt = "2026-10-09T18:00:08"))
+        assertTrue(!stillWanted("2026-10-09T18:00:00", syncedAt = "2026-10-09T18:00:05", noticedAt = "2026-10-09T17:59:55"))
     }
 
     @Test
@@ -127,10 +125,9 @@ class TeamsAutoSyncTest {
     }
 
     @Test
-    fun `a notice waits for the hours automatic syncs keep, for a delay, and for a skipped day`() {
-        // At night: then not, but at seven. A school day's hours are any other day's (D-105): at once.
-        assertNull(noticed("2026-10-09T23:00", noticedAt = "2026-10-09T22:50", syncedAt = "2026-10-09T12:00"))
-        assertEquals(TeamsAutoSync.Trigger.Noticed, noticed("2026-10-10T07:00", noticedAt = "2026-10-09T22:50", syncedAt = "2026-10-09T12:00"))
+    fun `a notice is offered at any hour, but waits for a delay and for a skipped day`() {
+        // At night too (D-194). A school day's hours are any other day's (D-105): at once.
+        assertEquals(TeamsAutoSync.Trigger.Noticed, noticed("2026-10-09T23:00", noticedAt = "2026-10-09T22:50", syncedAt = "2026-10-09T12:00"))
         assertEquals(TeamsAutoSync.Trigger.Noticed, noticed("2026-10-09T12:15", noticedAt = "2026-10-09T12:10", syncedAt = "2026-10-09T07:00"))
         // Delay 5 tapped: then, as a delayed one.
         val delayed = TeamsAutoSync.delayed(TeamsAutoSync.State(), Fixtures.at("2026-10-10T12:11"), offeredAt = Fixtures.at("2026-10-10T12:11"))
@@ -142,16 +139,16 @@ class TeamsAutoSyncTest {
     }
 
     @Test
-    fun `every three hours, within the allowed hours`() {
+    fun `every three hours`() {
         assertEquals(TeamsAutoSync.Trigger.Every3Hours, due("2026-10-10T10:00", syncedAt = "2026-10-10T07:00"))
         assertNull(due("2026-10-10T09:59", syncedAt = "2026-10-10T07:00"))
         assertNull(due("2026-10-10T10:00", TeamsAutoSync.State(lastOfferedAt = Fixtures.at("2026-10-10T09:00")), syncedAt = "2026-10-10T07:00"))
     }
 
     @Test
-    fun `never at night`() {
-        assertNull(due("2026-10-09T23:30", syncedAt = "2026-10-09T12:00", unlocked = true))
-        assertNull(due("2026-10-10T06:30", syncedAt = "2026-10-09T12:00", unlocked = true))
+    fun `at night too (D-194)`() {
+        assertEquals(TeamsAutoSync.Trigger.FirstUnlock, due("2026-10-09T23:30", syncedAt = "2026-10-09T12:00", unlocked = true))
+        assertEquals(TeamsAutoSync.Trigger.Every3Hours, due("2026-10-10T03:00", TeamsAutoSync.State(firstUnlockDay = "2026-10-09"), syncedAt = "2026-10-09T23:30"))
     }
 
     @Test
@@ -159,11 +156,9 @@ class TeamsAutoSyncTest {
         // A Friday at school: every three hours from the morning, not waiting for the school day's blocking time (D-105).
         assertEquals(TeamsAutoSync.Trigger.Every3Hours, due("2026-10-09T12:00", syncedAt = "2026-10-09T07:00"))
         assertEquals(TeamsAutoSync.Trigger.Every3Hours, due("2026-10-09T12:00", syncedAt = "2026-10-09T07:00", unlocked = true))
-        // Still never in quiet hours, nor before a first unlock's time as its first-unlock sync.
-        assertNull(due("2026-10-09T06:30", syncedAt = "2026-10-08T12:00", unlocked = true))
+        // Before a first unlock's time, the three-hourly one, not its first-unlock sync.
+        assertEquals(TeamsAutoSync.Trigger.Every3Hours, due("2026-10-09T06:30", syncedAt = "2026-10-08T12:00", unlocked = true))
         assertEquals(TeamsAutoSync.Trigger.FirstUnlock, due("2026-10-09T16:50", syncedAt = "2026-10-09T13:00", unlocked = true))
-        assertTrue(TeamsAutoSync.allowed(Fixtures.at("2026-10-09T12:00"), LONDON, settings))
-        assertTrue(!TeamsAutoSync.allowed(Fixtures.at("2026-10-09T23:30"), LONDON, settings))
     }
 
     @Test

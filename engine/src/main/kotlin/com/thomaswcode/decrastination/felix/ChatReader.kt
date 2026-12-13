@@ -84,7 +84,7 @@ class ChatReader(
         }
         val text = message.content().mapNotNull { it.text().orElse(null)?.text() }.joinToString("")
         val about = messages.lastOrNull { it.from == Speaker.You }?.about ?: About()
-        return Result(ChatAnswers.parse(text, tasks, events, about, now, zone, settings, felix, context), cost, usage = usage, sent = sent.ids, pictures = sent.pictures)
+        return Result(ChatAnswers.parse(text, tasks, about, now, zone, settings, felix, context), cost, usage = usage, sent = sent.ids, pictures = sent.pictures)
     }
 
     /** [attached], files he read (D-191), each named before it: a PDF as a document, a picture as an image. */

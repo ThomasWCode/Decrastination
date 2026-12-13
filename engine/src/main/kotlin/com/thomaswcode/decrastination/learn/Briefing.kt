@@ -16,8 +16,8 @@ import java.time.ZoneId
 
 /**
  * The morning briefing, at 07:00 on a school day by the school calendar and 08:30 on any other (D-74): Felix's message on
- * what's due (LR-04), or what's due in his name in the app's words, in the chat and his notification, made again with what
- * waited overnight; and a Teams sync offered at the next unlock.
+ * what's due (LR-04), or what's due in his name in the app's words, in the chat and his notification; and a Teams sync
+ * offered at the next unlock.
  */
 class Briefing(
     private val tasks: JsonStore<TaskState>,
@@ -34,7 +34,7 @@ class Briefing(
     private val calibration: () -> Calibration = { Calibration() },
 ) {
     suspend fun run() {
-        // What the night held back (LR-07), first thing.
+        // What the day's ceiling held back (LR-07), first thing.
         runCatching { notices.postHeld() }.onFailure { Log.w(Log.TAG, "Posting what was held back failed", it) }
         // The calendar read first: woken by its alarm, the app has had no time to read it yet.
         readCalendar()
@@ -46,8 +46,7 @@ class Briefing(
         // Felix's sentence or two on what's due in place of the list (LR-04); without it, the list
         // in his name, in the app's words: every morning is in the chat.
         val his = runCatching { looks.morning(now) }.onFailure { Log.w(Log.TAG, "Felix's morning message failed", it) }.getOrDefault(false)
-        // Either way his notification's made again with it, and with what waited overnight for the
-        // morning (LR-07), quiet hours that outlast the briefing or not ([Outbox.notice]).
+        // Either way his notification's made again with it ([Outbox.notice]).
         if (!his) conversation.morningList(title, lines)
     }
 

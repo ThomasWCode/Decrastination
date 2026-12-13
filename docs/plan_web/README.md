@@ -103,7 +103,7 @@ Said without being asked, 31 Oct: "The phone should still be able to work offlin
 - **The server's memory.** Measured on the box: 175 MB in use, `-Xmx1g` and a 1.5 GB limit.
 - **How the phone records its owners' calls.** Every change a screen makes is an action handed to `graph.act`, recorded in the outbox before it's applied ([sync.md](../spec/sync.md) §Commands).
 - **The IMAP client on a server's JVM.** It ran but for the host name check, mended in 6.0.1.
-- **The calendar's learnt answers.** Still the phone's; one given on the website is kept as an instruction (D-153).
+- **The calendar's learnt answers.** Still the phone's; one given on the website is kept as an instruction (D-153). (Gone since 7.7.0: nothing is asked of an event, D-193.)
 - **Voice input on the website.** Not built.
 - **The history's size.** Thinned (D-151), and the snapshots cut to 14 days (D-154). Litestream's requests to R2 were the cost nobody foresaw ([hosting.md](../spec/hosting.md) §Litestream).
 

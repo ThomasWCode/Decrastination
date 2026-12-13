@@ -15,6 +15,9 @@ import java.time.ZonedDateTime
  * other, D-74), the Sunday check-in's reminder, and the weekly review after it.
  */
 object Daily {
+    /** [now]'s minute of the day where you are. */
+    fun minuteOfDay(now: Long, zone: ZoneId): Int = Instant.ofEpochMilli(now).atZone(zone).let { it.hour * 60 + it.minute }
+
     const val ACTION_BRIEFING = "com.thomaswcode.decrastination.action.BRIEFING"
     const val ACTION_CHECK_IN = "com.thomaswcode.decrastination.action.CHECK_IN"
     const val ACTION_REVIEW = "com.thomaswcode.decrastination.action.REVIEW"

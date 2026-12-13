@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.block
 
 import com.thomaswcode.decrastination.core.Settings
+import com.thomaswcode.decrastination.learn.Daily
 import kotlinx.serialization.Serializable
 import java.time.Instant
 import java.time.ZoneId
@@ -63,23 +64,22 @@ object TeamsAutoSync {
         val every = settings.teamsSyncEveryMin * 60_000L
         // Any sync this recent, yours included, puts off the timed ones (D-169).
         val recent = teamsSyncedAt != null && now - teamsSyncedAt < every
-        // Put off with "Delay 5": not before then, and then at once, though never at night. Teams read since it was
+        // Put off with "Delay 5": not before then, and then at once. Teams read since it was
         // offered, it isn't needed: the usual rules from then (D-169).
         val delayed = state.delayedUntil
         if (delayed != null) {
             if (now < delayed) return null
-            if (!readSince(state.delayedOfferAt, teamsSyncedAt)) return if (!QuietHours.isQuiet(now, zone, settings)) Trigger.Delayed else null
+            if (!readSince(state.delayedOfferAt, teamsSyncedAt)) return Trigger.Delayed
         }
         // The morning briefing's sync: at the next unlock in its hour and a half, school day or not.
         val morning = state.morningUntil
-        if (unlocked && morning != null && now < morning && !recent && !QuietHours.isQuiet(now, zone, settings)) return Trigger.Morning
-        if (!allowed(now, zone, settings)) return null
+        if (unlocked && morning != null && now < morning && !recent) return Trigger.Morning
         // Teams notified you of assignments since it was last read, and nothing's been offered since: once a notice, so
         // a sync that fails isn't offered again and again (D-169).
         if (noticedAt != null && (teamsSyncedAt == null || noticedAt > teamsSyncedAt) && (state.lastOfferedAt == null || noticedAt > state.lastOfferedAt)) {
             return Trigger.Noticed
         }
-        val minute = QuietHours.minuteOfDay(now, zone)
+        val minute = Daily.minuteOfDay(now, zone)
         if (unlocked && state.firstUnlockDay != today && minute >= settings.teamsFirstUnlockMin && !recent) return Trigger.FirstUnlock
         val notLately = state.lastOfferedAt == null || now - state.lastOfferedAt >= every
         return if (!recent && notLately) Trigger.Every3Hours else null
@@ -87,19 +87,15 @@ object TeamsAutoSync {
 
     /**
      * Whether an offer made a moment ago, at [offeredAt], still stands when its banner runs out:
-     * automatic syncs still on, not into quiet hours since, and Teams not read since, but for a
-     * notice newer than that read.
+     * automatic syncs still on, and Teams not read since, but for a notice newer than that read.
      */
-    fun stillWanted(now: Long, zone: ZoneId, settings: Settings, offeredAt: Long, teamsSyncedAt: Long?, noticedAt: Long?): Boolean {
-        if (!settings.teamsAutoSync || QuietHours.isQuiet(now, zone, settings)) return false
+    fun stillWanted(settings: Settings, offeredAt: Long, teamsSyncedAt: Long?, noticedAt: Long?): Boolean {
+        if (!settings.teamsAutoSync) return false
         return !readSince(offeredAt, teamsSyncedAt) || (noticedAt != null && teamsSyncedAt != null && noticedAt > teamsSyncedAt)
     }
 
     /** Whether Teams was read after the offer made at [offeredAt]. */
     private fun readSince(offeredAt: Long?, teamsSyncedAt: Long?): Boolean = offeredAt != null && teamsSyncedAt != null && teamsSyncedAt > offeredAt
-
-    /** Within the hours automatic syncs may happen: outside quiet hours, a school day's as any other's (D-105). */
-    fun allowed(now: Long, zone: ZoneId, settings: Settings): Boolean = !QuietHours.isQuiet(now, zone, settings)
 
     /**
      * What offering one at [now] does to the state, whatever the answer. One offered after the
@@ -107,7 +103,7 @@ object TeamsAutoSync {
      */
     fun offered(state: State, now: Long, zone: ZoneId, settings: Settings): State {
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().toString()
-        val afterFirstUnlockTime = QuietHours.minuteOfDay(now, zone) >= settings.teamsFirstUnlockMin
+        val afterFirstUnlockTime = Daily.minuteOfDay(now, zone) >= settings.teamsFirstUnlockMin
         return state.copy(
             lastOfferedAt = now,
             delayedUntil = null,

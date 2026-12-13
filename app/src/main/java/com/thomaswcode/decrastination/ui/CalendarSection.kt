@@ -41,7 +41,7 @@ private const val HOW =
 /**
  * The calendars (NF-07, DX-13; Settings → Calendar since UI-11): the permission, and the one the
  * app's events are written to, picked from those events can be added to
- * ([choosing]); which are read for busy time, each with a tick ([reading]), the one written to
+ * ([choosing]); which are read for Felix, each with a tick ([reading]), the one written to
  * never; and how far each goes. Saved at once, as they're picked.
  */
 @Composable
@@ -80,7 +80,7 @@ fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = tru
             }
         }
         if (reading) {
-            Text("Read for busy time", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+            Text("Read for Felix", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
             calendars.forEach { calendar ->
                 if (calendar.id == settings.calendarWriteId) {
                     Note("${calendar.name}: written to, never read")

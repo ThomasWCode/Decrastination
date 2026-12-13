@@ -13,7 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,7 +58,6 @@ import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TeamsAutoSync
 import com.thomaswcode.decrastination.core.SettingsLimits
-import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.BackupFolder
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.Crashes
@@ -79,7 +77,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Everything you can change: quiet hours, Teams, Anki, what's blocked, Felix and Claude. Saved at once. */
+/** Everything you can change: Teams, Anki, what's blocked, Felix and Claude. Saved at once. */
 class SettingsActivity : ComponentActivity() {
     companion object {
         /** The page to open at, by its key (6.10.0). */
@@ -196,11 +194,6 @@ class SettingsActivity : ComponentActivity() {
                             maxLines = 16,
                         )
                         Note(NeedsPage.VOICE_NOTE)
-                    }
-
-                    HOURS -> item {
-                        WindowField("Quiet hours", draft.quietHours, "quietHours", form, overnight = true) { draft = draft.copy(quietHours = it) }
-                        Note("Felix keeps quiet in them, and the app's notifications wait till they're over.")
                     }
 
                     // Days with no school and half-days (PL-16): saved as they're added or deleted.
@@ -341,7 +334,7 @@ class SettingsActivity : ComponentActivity() {
                         TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin", form) { draft = draft.copy(briefingWeekdayMin = it) }
                         TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin", form) { draft = draft.copy(briefingWeekendMin = it) }
                         TimeField("Sunday check-in", draft.checkInMin, "checkInMin", form) { draft = draft.copy(checkInMin = it) }
-                        Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by quiet hours or the day's four go with the next briefing.")
+                        Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by the day's four go with the next briefing.")
                     }
 
                     // This phone's pairing, as Setup has it.
@@ -379,7 +372,6 @@ private fun Section(title: String) = SectionHeading(title)
 private data class Page(val key: String, val title: String, val says: String)
 
 private const val ABOUT = "about"
-private const val HOURS = "hours"
 private const val SCHOOL = "school"
 private const val BLOCKING = "blocking"
 private const val FELIX = "felix"
@@ -396,7 +388,6 @@ private const val SWITCHES = "switches"
 /** Its pages, every control of the old Setup and Settings pages on one of them (UI-18). */
 private val PAGES = listOf(
     Page(ABOUT, "About you", "Your year, your subjects, and what Claude should know"),
-    Page(HOURS, "Quiet hours", "When Felix and the app keep quiet"),
     Page(SCHOOL, "School", "Days with no school, and half-days"),
     Page(BLOCKING, "Blocking", "The apps, sites and browsers that are blocked"),
     Page(FELIX, "Felix", "His name, when he asks, and what he remembers"),
@@ -503,41 +494,6 @@ private fun TimeField(label: String, minuteOfDay: Int, key: String, @Suppress("U
     var picking by rememberSaveable(key) { mutableStateOf(false) }
     PickedField(label, Format.clock(minuteOfDay)) { picking = true }
     if (picking) TimeDialog(label, minuteOfDay, onClose = { picking = false }) { onChange(it); picking = false }
-}
-
-/**
- * A stretch of the day (UI-01): its start and its end, each picked on a clock, and how long it is.
- * Working hours end the day they start (the planner plans each day's own); quiet hours ([overnight])
- * may run past midnight. A pick that wouldn't make one says why, and changes nothing.
- */
-@Composable
-private fun WindowField(label: String, window: Window, key: String, @Suppress("UNUSED_PARAMETER") form: Form, overnight: Boolean = false, onChange: (Window) -> Unit) {
-    var picking by rememberSaveable(key) { mutableStateOf<Boolean?>(null) }
-    var problem by rememberSaveable(key) { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            PickedField("From", Format.clock(window.startMin), Modifier.weight(1f)) { picking = true }
-            PickedField("To", Format.clock(window.endMin), Modifier.weight(1f)) { picking = false }
-        }
-        Text(
-            problem ?: Format.minutes(window.minutes),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (problem != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-    picking?.let { start ->
-        TimeDialog(if (start) "$label: from" else "$label: to", if (start) window.startMin else window.endMin, onClose = { picking = null }) { picked ->
-            val next = if (start) window.copy(startMin = picked) else window.copy(endMin = picked)
-            if (SettingsLimits.window(next, overnight)) {
-                onChange(next)
-                problem = null
-            } else {
-                problem = if (overnight) "It can't start and end at the same time" else "It has to end after it starts, the same day"
-            }
-            picking = null
-        }
-    }
 }
 
 /** "16:45" or "1645" as minutes after midnight. */

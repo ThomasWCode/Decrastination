@@ -11,6 +11,7 @@ import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.PhotoTasks
+import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.net.Http
 import com.thomaswcode.decrastination.net.HttpResponse
 import com.thomaswcode.decrastination.ui.SwitchesPage
@@ -343,7 +344,7 @@ class ReplicaTest {
     fun `the calendar as last read goes with the rest`() = runBlocking {
         paired()
         replica.upload()
-        read = CalendarRead(answers = mapOf("an event" to "busy"))
+        read = CalendarRead(events = listOf(CalendarEvent(1, "An event", 0, 3_600_000L, allDay = false)))
         replica.upload()
         assertEquals(listOf(CalendarRead.NAME), server.seeds[1].stores.map { it.name })
     }

@@ -1,6 +1,6 @@
 # The calendar
 
-How your calendar is read and judged (`sync/Sync.kt`'s `refreshCalendar`, `learn/CalendarReader.kt`, `learn/CalendarTime.kt`, `learn/EventJudge.kt`), the calendars picked in Settings → Calendar, the deadlines' all-day events (`calendar/DeadlineEvents.kt`), and how the events earlier releases wrote are taken out (`calendar/CalendarWriter.kt`, `calendar/AppEvents.kt`, through `CalendarProvider`: `calendar/PhoneCalendar.kt` on the phone).
+How your calendar is read (`sync/Sync.kt`'s `refreshCalendar`, `learn/CalendarReader.kt`, `learn/CalendarTime.kt`, `learn/EventJudge.kt`), the calendars picked in Settings → Calendar, the deadlines' all-day events (`calendar/DeadlineEvents.kt`), and how the events earlier releases wrote are taken out (`calendar/CalendarWriter.kt`, `calendar/AppEvents.kt`, through `CalendarProvider`: `calendar/PhoneCalendar.kt` on the phone).
 The app writes only each dated task's deadline to the calendar, as three all-day events (D-174), and your own events at their times (D-187); none of the plan's (D-170).
 
 ## Reading your calendar
@@ -8,42 +8,18 @@ The app writes only each dated task's deadline to the calendar, as three all-day
 `Sync.refreshCalendar` reads the phone's calendar (`READ_CALENDAR`) from a day back to the end of the 90th day on (`CalendarTime.readUntil`, DX-14).
 - Only the calendars ticked in Settings → Calendar (`Settings.calendarsExcluded`, DX-13), never the one picked for the app's events; events you've declined are left out.
 - Each event's location and description (its first 500 characters) are read too (DX-12), and its colour.
-- It's read at the app's start, when the calendar changes (once quiet 5 seconds) or the calendars picked do, after a sync that changed anything, when an answer about an event is given or your changes are laid again (a backup restored among them), when your instructions' answers about events change (one the server laid and the phone pulled too, as nothing else reads the calendar for it here; `Sync.start`), and at the morning briefing, among others (a time-zone or clock change, the calendar permission granted in Setup or Settings' Calendar page). A failed read judges the last events read again, keeping from when to when that read ran.
+- It's read at the app's start, when the calendar changes (once quiet 5 seconds) or the calendars picked do, after a sync that changed anything, and at the morning briefing, among others (a time-zone or clock change, the calendar permission granted in Setup or Settings' Calendar page). A failed read keeps the events last read, and from when to when that read ran.
 
-What's made of it:
-- **Felix and the chat** are told its events: the chat the fortnight's, and further out where he asks ([felix.md](felix.md)); the instruction reader the events as read, so an instruction can be about one.
-- **Busy time** (D-44, below): Felix doesn't speak unasked while it runs ([felix.md](felix.md), D-58).
-- **Its questions**: an event the rules can't judge is asked about in Felix's name (below).
+What's made of it: **Felix and the chat** are told its events, the chat the fortnight's and further out where he asks ([felix.md](felix.md)), and the instruction reader the events as read, so an instruction can be about one. Nothing else: an event takes none of your time, nothing is asked of it, and Felix isn't kept quiet by one (D-193).
 
-Once the phone sends commands, the server is told what it read (`ObserveCalendar`, `CalendarRead`), as the calendar is the phone's alone to read, and judges it as the phone does ([sync.md](sync.md)).
-
-## Each event judged (D-44)
-
-`EventJudge.judge` judges each event:
-- your answer for events of that name comes first (an instruction's over one given to Felix's question);
-- marked free, in a holidays, birthdays, observances or week numbers calendar, or travel (a train, bus, coach, flight, plane, ferry, tube or metro): free;
-- a timed event whose description says it's optional or tentative: asked about;
-- all day, or four hours or more: asked about;
-- anything else: busy, taking its time.
-
-`EventJudge.time` gives what each takes:
-- busy: a timed event's own hours as busy time; an all-day one, all of each of its days (`dayLoads`);
-- minutes (*A few hours*, 180; *Half of it*, half a timed event under four hours, kept as its minutes; or an instruction's): a timed event's from within it, as busy time, half at its start (rounded down) and the rest at its end, the middle left free; minutes as long as it or longer take all of it and what's over straight after it (`EventJudge.within`, D-152). One across midnight takes its end's part from the next day. An all-day event's are of each of its days at no set time (`dayLoads`);
-- to ask, starting within the week: asked once, as Felix's message in the chat, its chips *All of it*, *A few hours* and *None*, *Half of it* in place of *A few hours* on a timed event under four hours (`CalendarTime.answers`); in quiet hours it waits for the morning to be in his notification. It takes all its time till you answer (D-44);
-- to ask, further off: its middle answer meanwhile (`EventJudge.middle`): a few hours, of each of its days all day, inside it timed; half of a timed one under four hours.
-
-Of what's judged, only busy time is used, for when Felix keeps quiet. An all-day event's minutes (`dayLoads`) are worked out, but nothing reads them, so an answer about an all-day event changes nothing.
-
-An event to ask about is asked once the calendar's let go, as it goes as a command once the phone sends them. It's on record as asked once its message is (`Sync.eventAsked`: then as its command's applied, which for one made inside another's is once that's closed). So one a stop cut off is asked the next time, and one being asked isn't asked again meanwhile.
-
-Your answer holds for every event of that name (`CalendarState.eventAnswers`, kept by `CalendarWriter.answer`), *Half of it* as the minutes of the event it was given on, so another of that name and a different length takes the same minutes. His question on it is settled, and the calendar's judged again with it.
+Once the phone sends commands, the server is told what it read (`ObserveCalendar`, `CalendarRead`), as the calendar is the phone's alone to read, and tells Felix of it there ([sync.md](sync.md)).
 
 ## The calendars picked
 
 Settings → Calendar (NF-07, DX-13), saved as they're picked:
 - **The permission**: reading and writing, asked together.
-- **Deadlines in Google Calendar**: the calendar the deadlines' events go in (`Settings.calendarWriteId`), picked from those events can be added to, or *None*. Pick one you made at calendar.google.com: a calendar an app makes stays on the phone (D-42). It's never read for busy time. Another picked, or *None*, has the events in the one before taken out.
-- **Read for busy time**: a tick for each other calendar (`Settings.calendarsExcluded`).
+- **Deadlines in Google Calendar**: the calendar the deadlines' events go in (`Settings.calendarWriteId`), picked from those events can be added to, or *None*. Pick one you made at calendar.google.com: a calendar an app makes stays on the phone (D-42). It's never read. Another picked, or *None*, has the events in the one before taken out.
+- **Read for Felix**: a tick for each other calendar (`Settings.calendarsExcluded`).
 
 Setup's *This phone* asks the permission and offers the same pick.
 A backup restored keeps this phone's calendar choices, as their ids are this phone's (`Backups.importedSettings`).
@@ -61,7 +37,7 @@ A backup restored keeps this phone's calendar choices, as their ids are this pho
 
 ## Taking out what earlier releases wrote (D-43)
 
-`CalendarWriter` is `calendar.json`'s owner, built like `Focus`: its store, the clock, the scope, and `CalendarProvider` for the calendar's events (`PhoneCalendar` on the phone). `CalendarWriterTest` drives it on temporary stores, against a calendar in memory. Beside it only `Sync` writes the store, putting the events asked about on record. It's the phone's own store, never sent to the server ([sync.md](sync.md)).
+`CalendarWriter` is `calendar.json`'s owner, built like `Focus`: its store, the clock, the scope, and `CalendarProvider` for the calendar's events (`PhoneCalendar` on the phone). `CalendarWriterTest` drives it on temporary stores, against a calendar in memory. Nothing else writes the store. It's the phone's own store, never sent to the server ([sync.md](sync.md)).
 
 `CalendarState.calendarsToClear` lists the calendars whose events of the app's are still to be taken out. The calendar the plan was last written to is put on it by the store's migration (`NoPlanMigration.CALENDAR`), and the one the deadlines were in when another's picked. `CalendarState.deadlinesIn` names the calendar the deadlines were last written to (`DeadlinesMigration.CALENDAR`: none, at first).
 - `CalendarWriter.clearOldCalendars` takes out of each every event with the app's package (`CUSTOM_APP_PACKAGE`, `PhoneCalendar.deleteOwn`), and the copies of them a calendar's sync brought back (below). Then the calendar leaves the list.

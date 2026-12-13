@@ -27,7 +27,6 @@
                             "After",
                             "DueBy",
                             "Minutes",
-                            "EventTime",
                             "NoSchool",
                             "HalfDay",
                             "Steps",
@@ -45,15 +44,6 @@
                     },
                     "eventKey": {
                         "type": "string"
-                    },
-                    "eventTime": {
-                        "type": "string",
-                        "enum": [
-                            "free",
-                            "busy",
-                            "hours",
-                            ""
-                        ]
                     },
                     "minutes": {
                         "type": "integer",
@@ -123,7 +113,6 @@
                     "taskId",
                     "afterTaskId",
                     "eventKey",
-                    "eventTime",
                     "minutes",
                     "date",
                     "endDate",

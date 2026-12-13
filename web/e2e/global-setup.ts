@@ -17,11 +17,11 @@ function chatFrom(fixture: string, now: number) {
   const his = (id: string, hoursAgo: number, text: string, more: object = {}) => ({ id, from: "Claude", text, at: now - hoursAgo * HOUR, ...more });
   const yours = (id: string, hoursAgo: number, text: string, more: object = {}) => ({ id, from: "You", text, at: now - hoursAgo * HOUR, answeredAt: now - hoursAgo * HOUR, ...more });
   const question = (id: string, hoursAgo: number, which: string) =>
-    his(id, hoursAgo, `Can you work through the ${which} made-up event?`, {
-      kind: "EventQuestion",
+    his(id, hoursAgo, `How did the ${which} made-up worksheet go?`, {
+      kind: "Completions",
       byApp: true,
-      about: { eventKey: `made-up-${which}`, eventTitle: `The ${which} made-up event`, eventStart: now + 72 * HOUR },
-      suggestedReplies: ["All of it", "A few hours", "None"],
+      asks: [{ taskId: `own:made-up-${which}`, title: `The ${which} made-up worksheet`, doneAt: now - (hoursAgo + 1) * HOUR }],
+      suggestedReplies: ["harder", "about right", "easier"],
     });
   const chat = {
     ...JSON.parse(fixture),

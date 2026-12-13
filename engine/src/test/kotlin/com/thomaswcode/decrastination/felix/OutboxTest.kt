@@ -18,6 +18,7 @@ import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NoMoodMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
+import com.thomaswcode.decrastination.data.NoQuietMigration
 import com.thomaswcode.decrastination.data.OnlyMigration
 import com.thomaswcode.decrastination.data.MoodMigration
 import com.thomaswcode.decrastination.data.PcMigration
@@ -50,15 +51,15 @@ import kotlinx.coroutines.sync.Mutex
 /**
  * Felix's outbox (docs/spec/felix.md §Notifications and replies): every message in the chat before his notification
  * is made from it; his one notification rebuilt from the chat's unread, not added to; nothing while the
- * chat's on screen or his channel's off; the kinds that wait for the morning left out in quiet hours;
+ * chat's on screen or his channel's off;
  * the live window moved to the archive, never an unread message, nothing doubled or lost.
  */
 class OutboxTest {
     private val dir: File = Files.createTempDirectory("outbox").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T18:00"), Fixtures.LONDON)
-    private val chat = JsonStore(File(dir, "chat.json"), ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT, NoMoodMigration.CHAT, DeadlinesMigration.CHAT, SpeaksMigration.CHAT, PcMigration.CHAT))
+    private val chat = JsonStore(File(dir, "chat.json"), ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT, NoMoodMigration.CHAT, DeadlinesMigration.CHAT, SpeaksMigration.CHAT, PcMigration.CHAT, NoQuietMigration.CHAT))
     private val archive = ChatArchiveStore(dir)
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS))
     private var onScreen = false
     private var seen = true
     private var shown = true
@@ -217,38 +218,10 @@ class OutboxTest {
     }
 
     @Test
-    fun `a calendar question waits for the morning in quiet hours, in the chat at once`() = runBlocking {
+    fun `his messages show at any hour, the night's too (D-194)`() = runBlocking {
         clock.time = Fixtures.at("2026-10-18T23:30")
-        outbox.send(his("review", kind = MessageKind.EventQuestion))
-        outbox.send(his("event", kind = MessageKind.EventQuestion))
-        assertEquals(listOf("review", "event"), chat.value.messages.map { it.id })
-        assertNull(ports.showing)
-        // His looks don't come in quiet hours, but a note of the app's does, and shows.
-        outbox.send(his("note", kind = MessageKind.Note))
-        assertEquals(listOf("note"), ports.showing!!.lines.map { it.id })
-        // The morning's briefing makes it again: they're in it.
-        clock.time = Fixtures.at("2026-10-19T07:30")
-        outbox.notify(clock.now())
-        assertEquals(listOf("review", "event", "note"), ports.showing!!.lines.map { it.id })
-    }
-
-    @Test
-    fun `what waited for the morning shows from the morning's message on, quiet hours that outlast it or not`() = runBlocking {
-        clock.time = Fixtures.at("2026-10-18T23:30")
-        outbox.send(his("review", kind = MessageKind.EventQuestion))
-        assertNull(ports.showing)
-        // Quiet hours to 08:00 here, the briefing at 07:00: its message is the morning all the same.
-        settings.update { it.copy(quietHours = it.quietHours.copy(endMin = 8 * 60)) }
-        clock.time = Fixtures.at("2026-10-19T07:00")
-        outbox.notify(clock.now())
-        assertNull(ports.showing)
-        outbox.send(his("morning", kind = MessageKind.Morning))
-        assertEquals(listOf("review", "morning"), ports.showing!!.lines.map { it.id })
-        // Made again before quiet hours end: what waited stays in it, and one of a kind that waits,
-        // written after the morning's message, waits for the next.
-        clock.time = Fixtures.at("2026-10-19T07:20")
-        outbox.send(his("event", kind = MessageKind.EventQuestion))
-        assertEquals(listOf("review", "morning"), ports.showing!!.lines.map { it.id })
+        outbox.send(his("night", kind = MessageKind.Question))
+        assertEquals(listOf("night"), ports.showing!!.lines.map { it.id })
     }
 
     @Test

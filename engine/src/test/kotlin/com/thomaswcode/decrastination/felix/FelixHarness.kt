@@ -48,9 +48,9 @@ import okhttp3.mockwebserver.QueueDispatcher
  * Felix's service on temporary stores (docs/plan_v4/architecture.md §The rules), for the flows' tests: the real stores,
  * gateway, focus and outbox, and his calls through the real readers, answered by a stand-in for
  * Claude's API ([server]). Android is a list of what it was asked ([ports]); the other owners
- * ([owners]: your own tasks, your instructions and the calendar's answers) do, simply, what AppGraph's
+ * ([owners]: your own tasks and your instructions) do, simply, what AppGraph's
  * functions do. For the chat's eval ([com.thomaswcode.decrastination.enrich.EvalRunTest]): the stores
- * [seed]ed with a copy of the phone's before they're read, the calendar as [calendar] judges it, and with
+ * [seed]ed with a copy of the phone's before they're read, the calendar as [calendar] gives it, and with
  * a [key] his calls go to Claude's API itself, paid for.
  */
 class FelixHarness(
@@ -122,7 +122,6 @@ class FelixHarness(
     val synced: MutableList<Set<Source>> = Collections.synchronizedList(mutableListOf())
     val looks: Looks = Looks(
         stores.tasks, stores.settings, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, ports, outbox,
-        calendarTime = { calendar(stores) },
         profile = { conversation.profile(it) },
         remember = { conversation.remember(it) },
         addInstruction = { text, about, answer, question -> if (readInstructions) instructions.addInstruction(text, about, answer, question) else owners.instruction(text, about, answer) },
@@ -189,7 +188,6 @@ class FelixHarness(
         stores.instructions, stores.tasks, stores.school, stores.chat, clock, scope, gateway,
         calendarTime = { calendar(stores) },
         profile = { conversation.profile() },
-        reread = {},
         redraw = {},
         answerRead = { instruction, answers, changed -> looks.answerRead(instruction, answers, changed) },
         question = { looks.questionFor(it) },
@@ -359,14 +357,6 @@ class FelixHarness(
             stores.settings.update(change)
         }
 
-        /** The calendar's answers kept (the event, the answer as it's kept), as `CalendarWriter.answer` would keep them. */
-        val events: MutableList<Pair<String, String>> = Collections.synchronizedList(mutableListOf())
-
-        override suspend fun answerEvent(key: String, title: String?, answer: String) {
-            events += key to answer
-            conversation.settleEvent(key)
-        }
-
         /** The week's check-in on record once a week, by the rule `Learning.recordCheckIn` keeps it by. */
         override suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean {
             var added = false
@@ -431,7 +421,7 @@ class FelixHarness(
     }
 
     private companion object {
-        /** No calendar: nothing busy, no day's load, no event. */
-        val NO_CALENDAR = EventJudge.Time(emptyList(), emptyMap(), emptyList())
+        /** No calendar: no event. */
+        val NO_CALENDAR = EventJudge.Time()
     }
 }

@@ -82,7 +82,6 @@ import com.thomaswcode.decrastination.sync.SyncWorker
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.Answers
-import com.thomaswcode.decrastination.sync.protocol.AskAboutEvent
 import com.thomaswcode.decrastination.sync.protocol.AskDraft
 import com.thomaswcode.decrastination.sync.protocol.AttachPhoto
 import com.thomaswcode.decrastination.sync.protocol.Commands
@@ -96,7 +95,6 @@ import com.thomaswcode.decrastination.sync.protocol.Owners
 import com.thomaswcode.decrastination.sync.protocol.ReadSchoolMail
 import com.thomaswcode.decrastination.sync.protocol.ReopenNeed
 import com.thomaswcode.decrastination.sync.protocol.ResetData
-import com.thomaswcode.decrastination.sync.protocol.SettleEvent
 import com.thomaswcode.decrastination.sync.protocol.SortGmail
 import com.thomaswcode.decrastination.sync.protocol.TimerOver
 import com.thomaswcode.decrastination.sync.protocol.UnfinishGmail
@@ -155,7 +153,7 @@ class AppGraph private constructor(context: Context) : Owners {
     val sendsCommands: () -> Boolean = { stores.sync.value.mode == SyncState.COMMANDS }
 
     /** Every notification the app posts, held and counted by the rules (LR-07): the one place they're posted ([NoticeId] names them). */
-    val notifier = Notifier(AndroidTray(app), runtime, settings, clock, scope)
+    val notifier = Notifier(AndroidTray(app), runtime, clock, scope)
 
     /**
      * Every call to Claude, its holds and its record, and its alerts ([ModelGateway]). None from here once the phone sends commands,
@@ -239,15 +237,11 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /**
      * What the app reads ([Sync]): the sources through the syncer, the Teams widget asked and watched,
-     * and the calendar as busy time.
+     * and the calendar's events.
      */
     val sync: Sync = Sync(
-        settings, stores.calendar, stores.instructions, clock, scope, syncer, AndroidSyncPorts(app),
+        settings, clock, scope, syncer, AndroidSyncPorts(app),
         watchCalendar = { calendarWriter.watchCalendar() },
-        // What this phone's calendar and what it's asked decide, as a command (W-24), mirroring or not, so the switch waits for one
-        // under way. On record as asked once asked, as its command's applied here ([eventAsked]).
-        askAboutEvent = { key, title, day, start, answers -> commands.send(AskAboutEvent(key, title, day, start, answers)) },
-        settleEvent = { key -> settleEvent(key) },
         noteSource = { source, note -> commands.send(NoteSource(source, note)) },
     )
 
@@ -328,14 +322,9 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /**
      * The calendar ([CalendarWriter]): the slots written before 7.0.0 taken out of the calendar they were written to (D-43), the
-     * calendar watched for changes, and your answers about its events.
+     * calendar watched for changes, and each dated task's deadlines written to it.
      */
-    val calendarWriter = CalendarWriter(
-        stores.calendar, clock, scope, PhoneCalendar(app), stores.tasks.state, stores.settings.state,
-        // An answer here (an event's chips in the chat): his questions on it settled on the server too.
-        settleEvent = { key -> settleEvent(key) },
-        reread = { sync.refreshCalendar() },
-    )
+    val calendarWriter = CalendarWriter(stores.calendar, clock, scope, PhoneCalendar(app), stores.tasks.state, stores.settings.state)
 
     /** Time in AnkiDroid as work (NF-03, DX-11). */
     val anki = AnkiWatch(
@@ -359,7 +348,6 @@ class AppGraph private constructor(context: Context) : Owners {
     /** The voice of the app's messages (LR-03). */
     override val looks: Looks = Looks(
         tasks, settings, log, chat, stores.felix, clock, scope, gateway, focus, felixPorts, outbox,
-        calendarTime = { sync.calendarTime },
         profile = { conversation.profile(it) },
         remember = { conversation.remember(it) },
         addInstruction = { text, about, answer, question -> instructions.addInstruction(text, about, answer, question) },
@@ -390,9 +378,6 @@ class AppGraph private constructor(context: Context) : Owners {
             override suspend fun deleteInstruction(id: String) { instructions.deleteInstruction(id) }
             override suspend fun layTaskOverrides() { instructions.layTaskOverrides() }
             override suspend fun changeSettings(change: (Settings) -> Settings) { preferences.change(change) }
-            override suspend fun answerEvent(key: String, title: String?, answer: String) {
-                calendarWriter.answer(key, answer)
-            }
             override suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean = learning.recordCheckIn(checkIn, now)
             override suspend fun finishGmail(taskId: String): GmailFinishes.Finish = gmailFinishes.finish(taskId, explicit = true)
             override suspend fun unfinishGmail(taskId: String, writeId: String?): Boolean = gmailFinishes.unfinish(taskId, writeId)
@@ -419,7 +404,6 @@ class AppGraph private constructor(context: Context) : Owners {
         stores.instructions, tasks, school, chat, clock, scope, gateway,
         calendarTime = { sync.calendarTime },
         profile = { conversation.profile() },
-        reread = { sync.refreshCalendar() },
         redraw = { WidgetUpdater.update(app) },
         answerRead = { instruction, answers, changed -> looks.answerRead(instruction, answers, changed) },
         question = { looks.questionFor(it) },
@@ -496,16 +480,6 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /** The calendar's this phone's, read here: nothing to keep of what it sent. */
     override suspend fun calendarSeen(read: CalendarRead) = Unit
-
-    /** An event asked about, on record as asked here, where the calendar's read ([Sync.eventAsked]). */
-    override suspend fun eventAsked(key: String) = sync.eventAsked(key)
-
-    /**
-     * His questions about the events named [key] settled, an answer or an instruction of yours having answered them: as a command,
-     * mirroring or not, so the switch waits for one under way, and once the phone sends them the server's copies of them settle too
-     * and a pull doesn't bring them back unanswered.
-     */
-    private suspend fun settleEvent(key: String) = commands.send(SettleEvent(key))
 
     /** The settings ([Preferences]): every change applied at once. */
     override val preferences: Preferences = Preferences(settings)
@@ -699,17 +673,13 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /**
      * [text], a backup, restored (Import, a reset's copy): here while mirroring; on the server once the phone sends commands, as an
-     * Import here alone would go at the next pull, then pulled whole, its calendar answers kept here, as only this phone reads the
-     * calendar. What came of it, in words. Here, with no switch under way, as it holds the sources' lock while it reads the stores
+     * Import here alone would go at the next pull, then pulled whole. What came of it, in words. Here, with no switch under way, as it holds the sources' lock while it reads the stores
      * ([switchOver]), and this writes them all.
      */
     suspend fun importBackup(text: String): String {
         syncer.quiet { if (sendsCommands()) null else backups.importBackup(text) }?.let { return it }
         val asked = replica.importOnServer(text)
-        if (asked.said?.startsWith(BackupService.RESTORED) == true) {
-            backups.answersOf(text)
-            ReplicaWorker.now(app)
-        }
+        if (asked.said?.startsWith(BackupService.RESTORED) == true) ReplicaWorker.now(app)
         return asked.said ?: BackupService.RESTORED
     }
 
@@ -799,13 +769,12 @@ class AppGraph private constructor(context: Context) : Owners {
     /** Backups and resets ([BackupService]): made when first asked for, as it takes the instructions' lock. */
     override val backups: BackupService by lazy {
         BackupService(
-            stores, clock, scope, AndroidBackupFolder(app.contentResolver), File(app.filesDir, RESET_COPIES), BuildConfig.VERSION_NAME,
+            stores, clock, AndroidBackupFolder(app.contentResolver), File(app.filesDir, RESET_COPIES), BuildConfig.VERSION_NAME,
             changeSettings = { change -> preferences.change(change) },
             applying = instructions.applying,
             layInstructions = { instructions.layInstructions() },
             layTaskOverrides = { instructions.layTaskOverrides() },
             schedule = { DailyAlarms.schedule(app) },
-            reread = { sync.refreshCalendar() },
             cancelFelix = { FelixNotifications.cancel(app) },
             clearMessages = { messages.clear() },
         )

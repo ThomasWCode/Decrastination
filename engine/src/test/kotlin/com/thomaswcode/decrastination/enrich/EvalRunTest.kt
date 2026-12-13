@@ -141,7 +141,7 @@ class EvalRunTest {
         val events = Json.parseToJsonElement(File(dir, "state/events.json").readText()).jsonArray.map { e ->
             val o = e.jsonObject
             fun text(name: String) = o[name]?.jsonPrimitive?.contentOrNull.orEmpty()
-            CalendarEvent(o.getValue("id").jsonPrimitive.long, text("title"), o.getValue("start").jsonPrimitive.long, o.getValue("end").jsonPrimitive.long, o.getValue("allDay").jsonPrimitive.boolean, o["busy"]?.jsonPrimitive?.booleanOrNull ?: true, text("calendar"), text("location"), text("description"))
+            CalendarEvent(o.getValue("id").jsonPrimitive.long, text("title"), o.getValue("start").jsonPrimitive.long, o.getValue("end").jsonPrimitive.long, o.getValue("allDay").jsonPrimitive.boolean, text("location"), text("description"))
         }
         val state = File(dir, "state/files")
         val budget = System.getenv("EVAL_BUDGET_USD")?.let { text -> text.toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0 } ?: fail("EVAL_BUDGET_USD should be a number of dollars, not $text") } ?: 3.0
@@ -167,9 +167,8 @@ class EvalRunTest {
                     }
                     // A copy of the phone's stores, but the chat and the record of calls: a chat of its own, its calls alone on record.
                     val seed = { into: File -> state.listFiles().orEmpty().filter { f -> f.isFile && f.name.endsWith(".json") && !f.name.startsWith("chat") && f.name != "model.json" }.forEach { it.copyTo(File(into, it.name)) } }
-                    FelixHarness(start = now, seed = seed, key = key, calendar = { stores ->
-                        val answers = stores.calendar.value.eventAnswers + InstructionRules.eventAnswers(stores.instructions.value.applied)
-                        EventJudge.time(events, answers, zone, askUntil = Fixtures.at(now) + CalendarTime.ASK_AHEAD_MS).copy(read = (Fixtures.at(now) - CalendarTime.DAY_MS) to CalendarTime.readUntil(Fixtures.at(now), zone))
+                    FelixHarness(start = now, seed = seed, key = key, calendar = {
+                        EventJudge.Time(events, read = (Fixtures.at(now) - CalendarTime.DAY_MS) to CalendarTime.readUntil(Fixtures.at(now), zone))
                     }).use { h ->
                         val about = case["about"]?.jsonPrimitive?.contentOrNull?.let { taskId -> About(taskId = taskId, taskTitle = h.stores.tasks.value.tasks.firstOrNull { it.id == taskId }?.title) } ?: About()
                         val began = System.nanoTime()

@@ -28,7 +28,7 @@ class ChatWeeklyTest {
         """{"type":"Weekly","title":"$title","minutes":$minutes,"eventKey":"$key","afterTaskId":"$id"}"""
 
     private fun read(json: String, rules: List<WeeklyRule> = emptyList()) =
-        assertNotNull(ChatAnswers.parse(json, emptyList(), emptyList(), About(), now, LONDON, context = ChatPrompts.Context("", "", weekly = rules)))
+        assertNotNull(ChatAnswers.parse(json, emptyList(), About(), now, LONDON, context = ChatPrompts.Context("", "", weekly = rules)))
 
     private fun rule(json: String, rules: List<WeeklyRule> = emptyList()) = assertNotNull(read(json, rules).changes.single().weekly)
 
@@ -73,7 +73,7 @@ class ChatWeeklyTest {
         assertEquals(listOf("One", "Guitar practice"), reading.changes.map { it.weekly?.title })
         assertEquals(1, reading.leftOut.size)
         val json = """{"understood":true,"question":null,"changes":[${weekly("One")},${weekly("Two")}]}"""
-        assertIs<InstructionAnswers.Reading.Unclear>(InstructionAnswers.parse(json, emptyList(), emptyList(), About(), now, LONDON, rules = nearly))
+        assertIs<InstructionAnswers.Reading.Unclear>(InstructionAnswers.parse(json, emptyList(), now, LONDON, rules = nearly))
     }
 
     @Test
@@ -88,7 +88,7 @@ class ChatWeeklyTest {
     @Test
     fun `the instructions' reader makes one too`() {
         val json = """{"understood":true,"question":null,"changes":[${weekly(minutes = 60)}]}"""
-        val reading = assertIs<InstructionAnswers.Reading.Changes>(InstructionAnswers.parse(json, emptyList(), emptyList(), About(), now, LONDON, rules = listOf(guitar)))
+        val reading = assertIs<InstructionAnswers.Reading.Changes>(InstructionAnswers.parse(json, emptyList(), now, LONDON, rules = listOf(guitar)))
         assertEquals(ChangeType.Weekly, reading.changes.single().type)
     }
 

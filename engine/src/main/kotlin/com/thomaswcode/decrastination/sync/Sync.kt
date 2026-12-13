@@ -1,24 +1,18 @@
 package com.thomaswcode.decrastination.sync
 
-import com.thomaswcode.decrastination.core.InstructionRules
-import com.thomaswcode.decrastination.core.InstructionState
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.CalendarRead
-import com.thomaswcode.decrastination.data.CalendarState
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CalendarTime
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.ports.Log
-import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -84,30 +78,20 @@ data class TeamsWidget(val lastSuccessAt: Long? = null, val listsSeenAt: Long? =
 /**
  * What the app reads (docs/spec/sources.md): the sources, through the syncer ([sync],
  * [refreshAll]); the Teams widget asked to
- * sync ([requestTeamsSync]) and watched ([start]); and the phone's calendar as busy time
- * ([refreshCalendar], [calendarTime]), what it can't judge asked about in Felix's name. Built like
+ * sync ([requestTeamsSync]) and watched ([start]); and the phone's calendar's events
+ * ([refreshCalendar], [calendarTime]), for Felix to be told of. Built like
  * [com.thomaswcode.decrastination.block.Focus]: its stores, the clock, the syncer, [SyncPorts] for
  * what Android does, and small callbacks.
  */
 @OptIn(FlowPreview::class)
 class Sync(
     private val settings: JsonStore<Settings>,
-    private val calendar: JsonStore<CalendarState>,
-    /** Your instructions, read for what they say about events. */
-    private val instructions: JsonStore<InstructionState>,
     private val clock: WallClock,
     private val scope: CoroutineScope,
     private val syncer: Syncer,
     private val ports: SyncPorts,
     /** The calendar watched for changes, once it may be read ([com.thomaswcode.decrastination.calendar.CalendarWriter.watchCalendar]). */
     private val watchCalendar: () -> Unit,
-    /**
-     * An event the rules can't judge asked about in Felix's name ([com.thomaswcode.decrastination.felix.Conversation.askAboutEvent]),
-     * and put on record as asked once its question is ([eventAsked]).
-     */
-    private val askAboutEvent: suspend (key: String, title: String, day: String, start: Long, answers: List<String>) -> Unit,
-    /** His questions about the events named a key settled ([com.thomaswcode.decrastination.felix.Conversation.settleEvent]). */
-    private val settleEvent: suspend (String) -> Unit,
     /** A source's note where its status shows it ([Syncer.note]), or, once the two keep in step by commands, sent as one. */
     private val noteSource: suspend (Source, String) -> Unit = { source, note -> syncer.note(source, note) },
 ) {
@@ -118,10 +102,10 @@ class Sync(
     fun syncNow(sources: Set<Source>? = null) = ports.syncNow(sources)
 
     /**
-     * The calendar's busy time and per-day loads, as last read and judged: what Felix is told of it, from its last read.
+     * The calendar's events, as last read: what Felix is told of it.
      */
     @Volatile
-    var calendarTime: EventJudge.Time = EventJudge.Time(emptyList(), emptyMap(), emptyList())
+    var calendarTime: EventJudge.Time = EventJudge.Time()
         private set(value) {
             field = value
             calendarState.value = value
@@ -192,91 +176,30 @@ class Sync(
      */
     val teamsWidget: StateFlow<TeamsWidget?> get() = widget
 
-    /** The calendar as last read, for the server, which can't read it: your answers about its events with it. */
-    fun calendarRead(): CalendarRead = calendarTime.let { CalendarRead(it.events, calendar.value.eventAnswers, it.read?.first ?: 0, it.read?.second ?: 0) }
+    /** The calendar as last read, for the server, which can't read it. */
+    fun calendarRead(): CalendarRead = calendarTime.let { CalendarRead(it.events, from = it.read?.first ?: 0, to = it.read?.second ?: 0) }
 
-    /** Held while the calendar's read and judged: refreshes at once (a start, a sync, the calendar changing) can't ask an event twice. */
+    /** Held while the calendar's read: refreshes at once (a start, a sync, the calendar changing) read it one at a time. */
     private val refreshing = Mutex()
 
-    /** Your instructions' answers about events as the last read judged with them; null before the first ([start] reads again as they change). */
-    @Volatile
-    private var judgedWith: Map<String, String>? = null
-
-    /** The events being asked about, by key, from their read till they're on record as asked ([eventAsked]): under [refreshing]. */
-    private val asking = HashSet<String>()
-
-    /**
-     * Reads the calendar, judges it, and asks about what it can't judge. What's said in Felix's name of it is said
-     * once the calendar's let go, as it goes as a command once the phone sends them, and a command being applied can be waiting to
-     * read the calendar again meanwhile (a source read's after-work does): asked for under the lock, it would wait on that command.
-     * An event's on record as asked once its question is ([eventAsked]), so one not asked, stopped first, is asked the next time.
-     */
-    suspend fun refreshCalendar() {
-        val (settled, toAsk) = refreshing.withLock { reading() }
-        var asked = 0
-        try {
-            settled.forEach { settleEvent(it) }
-            toAsk.forEach { event ->
-                ask(event, clock.zone())
-                asked++
-            }
-        } finally {
-            // Those not asked, failed or stopped first, are asked the next time; those asked stay marked till they're on record.
-            val left = toAsk.drop(asked).map(EventJudge::key)
-            if (left.isNotEmpty()) withContext(NonCancellable) { refreshing.withLock { asking -= left.toSet() } }
-        }
-    }
-
-    /**
-     * [key], an event asked about, on record as asked once its question is: by its asking, at once while mirroring, and once the
-     * phone sends commands as its command's applied here ([com.thomaswcode.decrastination.sync.protocol.AskAboutEvent]), which,
-     * made inside another's, is once that's closed: so a stop before leaves it to be asked again, never marked and not asked.
-     */
-    suspend fun eventAsked(key: String) = refreshing.withLock {
-        calendar.update { it.copy(eventsAsked = it.eventsAsked + key) }
-        asking -= key
-    }
-
-    /** The calendar read and judged: what of your instructions settles his questions, and what's to be asked, then being asked. */
-    private suspend fun reading(): Pair<Collection<String>, List<CalendarEvent>> {
+    /** Reads the calendar again (NF-07): its events, for Felix to be told of. Not read this time, the events last read stand. */
+    suspend fun refreshCalendar(): Unit = refreshing.withLock {
         if (!ports.calendarAllowed()) {
-            calendarTime = EventJudge.Time(emptyList(), emptyMap(), emptyList())
+            calendarTime = EventJudge.Time()
             known.value = true
-            return NOTHING_SAID
+            return@withLock
         }
         watchCalendar()
         val now = clock.now()
-        // Your instructions about events over your answers to its questions; a question one of them
-        // has answered since it was asked is withdrawn.
-        val yours = InstructionRules.eventAnswers(instructions.value.applied)
-        judgedWith = yours
         val picked = settings.value
         val excluded = (picked.calendarsExcluded + listOfNotNull(picked.calendarWriteId)).toSet()
         val events = runCatching { withContext(Dispatchers.IO) { ports.readCalendar(now - CalendarTime.DAY_MS, CalendarTime.readUntil(now, clock.zone()), excluded) } }
             .onFailure { Log.w(Log.TAG, "Can't read the calendar", it) }
-            .getOrNull() ?: run {
-            // Not read this time: the events last read, judged again with the answers as they are
-            // now, so an instruction applied or taken back counts all the same.
-            calendarTime = EventJudge.time(calendarTime.events, calendar.value.eventAnswers + yours, clock.zone(), askUntil = now + CalendarTime.ASK_AHEAD_MS).copy(read = calendarTime.read)
-            return NOTHING_SAID
-        }
-        // Not counted as asked: taken back, the instruction leaves it to be asked again.
-        if (calendar.value.eventsAsked.any { it in yours }) calendar.update { it.copy(eventsAsked = it.eventsAsked - yours.keys) }
-        val answers = calendar.value.eventAnswers + yours
-        val time = EventJudge.time(events, answers, clock.zone(), askUntil = now + CalendarTime.ASK_AHEAD_MS).copy(read = (now - CalendarTime.DAY_MS) to CalendarTime.readUntil(now, clock.zone()))
-        calendarTime = time
+            .getOrNull() ?: return@withLock
+        calendarTime = EventJudge.Time(events, read = (now - CalendarTime.DAY_MS) to CalendarTime.readUntil(now, clock.zone()))
         known.value = true
-        // In the chat at once, whatever the hour: his notification leaves them out in quiet hours, till
-        // the morning (NotifyRules.waitsForMorning). Those being asked already aren't asked again.
-        val toAsk = CalendarTime.questions(time.toAsk, calendar.value.eventsAsked + asking, now)
-        asking += toAsk.map(EventJudge::key)
         runCatching { ports.redraw() }
-        return yours.keys to toAsk
     }
-
-    /** [event] asked about as Felix's message, one a name: its three answers his chips, one of them kept for every event of its name. */
-    private suspend fun ask(event: CalendarEvent, zone: ZoneId) =
-        askAboutEvent(EventJudge.key(event), event.title, CalendarTime.questionDay(event, zone), event.start, FelixWords.eventReplies(CalendarTime.answers(event).map { it.first }))
 
     /**
      * What's read again as it changes, from the app's start: the calendar (its [calendarChanges]), the
@@ -286,16 +209,6 @@ class Sync(
         // A change in the calendar: read again (NF-07).
         scope.launch {
             calendarChanges.debounce(CALENDAR_QUIET_MS).collect { refreshCalendar() }
-        }
-        // Your instructions' answers about events changed (one laid or taken back here, or pulled from the server, which lays
-        // them once the phone sends commands): the calendar's judged again with them, as nothing
-        // else here reads the calendar for an instruction the server laid, and the event's sheet already shows its answer.
-        // Against what the last read judged with, not the store's first value nor the last seen here, so a change made before this
-        // watch began counts too, and one taken back while a read judged with it isn't missed.
-        scope.launch {
-            instructions.state.map { InstructionRules.eventAnswers(it.applied) }.collect { answers ->
-                if (judgedWith != null && answers != judgedWith) refreshCalendar()
-            }
         }
         // The calendar written to, or those not read, changed (NF-07, DX-13): the calendar's read again.
         scope.launch {
@@ -326,9 +239,6 @@ class Sync(
     companion object {
         /** [requestTeamsSync]'s answer when the widget is syncing already: as good as one started. */
         const val TEAMS_BUSY = "The Teams widget is already syncing"
-
-        /** A read with nothing to say of it in his name. */
-        private val NOTHING_SAID: Pair<Collection<String>, List<CalendarEvent>> = emptyList<String>() to emptyList()
 
         /**
          * A change to the widget's list comes alone, or with another within a moment (a hand-in seen, then the list

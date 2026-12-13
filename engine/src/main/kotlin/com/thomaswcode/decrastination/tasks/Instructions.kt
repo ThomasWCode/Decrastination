@@ -61,12 +61,10 @@ class Instructions(
     private val clock: WallClock,
     private val scope: CoroutineScope,
     private val gateway: ModelGateway,
-    /** The calendar's busy time and events, as last read and judged. */
+    /** The calendar's events, as last read. */
     private val calendarTime: () -> EventJudge.Time,
     /** Who the student is, as each call sends it (AI-05). */
     private val profile: () -> Profile.Block,
-    /** The calendar read again with its answers, and today's record made again with it. */
-    private val reread: suspend () -> Unit,
     /** The widget drawn again. */
     private val redraw: suspend () -> Unit,
     /**
@@ -131,10 +129,7 @@ class Instructions(
     }
 
     /** Whether [change], a quick change of yours, takes [instruction]'s place: of its kind to its task. */
-    private fun replaces(instruction: Instruction, change: Change): Boolean =
-        isQuick(instruction, change.taskId, change.type) &&
-            // An event's, which has no task either, is the same event's (every event of its name).
-            (change.type != ChangeType.EventTime || instruction.changes.single().eventKey == change.eventKey)
+    private fun replaces(instruction: Instruction, change: Change): Boolean = isQuick(instruction, change.taskId, change.type)
 
     /** Whether [instruction] is a quick change of [type] to [taskId] alone. */
     private fun isQuick(instruction: Instruction, taskId: String?, type: ChangeType): Boolean =
@@ -411,12 +406,10 @@ class Instructions(
 
     /**
      * The applied instructions laid over everything they change: each task's overrides (on the
-     * task, so syncs keep them), and the calendar's answers, read again as an answer about an event does.
+     * task, so syncs keep them); and the widget drawn again with them.
      */
     suspend fun layInstructions() {
         layTaskOverrides()
-        reread()
-        // The calendar's read (which redraws the widget) is skipped without its permission: so it's redrawn here.
         runCatching { redraw() }.onFailure { Log.w(Log.TAG, "Widget update failed", it) }
     }
 

@@ -91,7 +91,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
         }
     }
     val ankiAllowed = remember(refresh) { AnkiProvider.hasPermission(activity) }
-    // Read and written: busy time, and the plan's slots written back (NF-07).
+    // Read and written: its events for Felix, and the deadlines written to it (NF-07).
     val requestCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
         refresh++
         if (granted[CalendarReader.PERMISSION] == true) {

@@ -24,10 +24,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -42,7 +40,6 @@ import kotlinx.coroutines.withContext
 class BackupService(
     private val stores: Stores,
     private val clock: WallClock,
-    private val scope: CoroutineScope,
     /** Where backups go. */
     private val folder: Folder,
     /** Where a reset's copy goes when [folder] can't take it: the app's own files. */
@@ -59,16 +56,10 @@ class BackupService(
     private val layTaskOverrides: suspend () -> Unit,
     /** The reminders' alarms set again at their times, as a save in Settings sets them. */
     private val schedule: () -> Unit,
-    /** After a restore: the calendar read again with its answers, and today's record made again. */
-    private val reread: suspend () -> Unit,
     /** Felix's notification taken away: nothing's left of the chat to answer it. */
     private val cancelFelix: () -> Unit,
     /** What a backup holds at most, as Import reads it ([Backups.MAX_BYTES]; smaller in a test). */
     private val backupCap: Int = Backups.MAX_BYTES,
-    /** Your answers about events, from where they're kept here. */
-    private val eventAnswers: () -> Map<String, String> = { stores.calendar.value.eventAnswers },
-    /** A backup's answers about events taken in where they're kept here, those here winning over its. */
-    private val answersBack: suspend (Map<String, String>) -> Unit = { backed -> stores.replace(stores.calendar) { it.copy(eventAnswers = backed + it.eventAnswers) } },
     /** How the stores are read as one: on the server, with no command half done in memory. */
     private val settled: suspend (suspend () -> String) -> String = { it() },
     /** Where a reset's copy in [copies] can be restored from, to say so. */
@@ -127,7 +118,6 @@ class BackupService(
             settings = stores.settings.value,
             log = stores.log.value,
             calibration = stores.learning.value.calibration,
-            eventAnswers = eventAnswers(),
             aiUsage = stores.model.value.aiUsage,
             // Those in use; for a reset's copy ([every]) all of them, one still being read or left unclear too,
             // as the reset takes them all.
@@ -272,25 +262,10 @@ class BackupService(
         // The reminders' alarms at the restored times, as a save in Settings sets them.
         schedule()
         stores.replace(stores.log) { Backups.mergeLog(it, backup.log, clock.now()) }
-        // Your answers on this phone win over the backup's.
         // One from before 1.8.0 under its rule now, as at a start, from the log as merged.
         val calibration = Calibrator.upgraded(backup.calibration, stores.log.value.completions) ?: backup.calibration
         stores.replace(stores.learning) { it.copy(calibration = calibration) }
-        answersBack(backup.eventAnswers)
-        // Read with the restored answers, as an answer given here does.
-        scope.launch { reread() }
-        return "$RESTORED the settings, ${backup.log.completions.size} completions, what the app had learned, and your calendar answers.$told"
-    }
-
-    /**
-     * The calendar answers of [text], a backup the server has imported once the phone sends commands: this phone's to keep, as only
-     * it reads the calendar, so no pull brings them. Your answers here win over the backup's, as in [importBackup].
-     */
-    suspend fun answersOf(text: String) {
-        val backup = Backups.decode(text, stores.shapes) ?: return
-        if (Backups.problem(backup) != null) return
-        answersBack(backup.eventAnswers)
-        scope.launch { reread() }
+        return "$RESTORED the settings, ${backup.log.completions.size} completions and what the app had learned.$told"
     }
 
     /** A reset's copy, [name], one of [resetCopies], as Import reads it, or, where it isn't there or is too big, why not. */

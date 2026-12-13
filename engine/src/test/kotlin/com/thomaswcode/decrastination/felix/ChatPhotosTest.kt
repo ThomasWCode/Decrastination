@@ -106,7 +106,7 @@ class ChatPhotosTest {
         val context = ChatPrompts.Context("", "", photos = setOf(a))
         val keep = """{"type":"keepPhoto","taskId":"teams:b","stepIndex":-1,"setting":"","value":"${a.uppercase()}"},{"type":"keepPhoto","taskId":"teams:b","stepIndex":-1,"setting":"","value":"$b"}"""
         val json = """{"reply":"Kept.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[$keep],"research":"","details":["photo:$a","photo:$b","photo:nonsense"],"answered":[],"photos":"Photo 1, id $a: a worksheet \n\nthe second\nPhoto 4: the fourth"}"""
-        val reading = assertNotNull(ChatAnswers.parse(json, listOf(bridge), emptyList(), About(), now, LONDON, context = context))
+        val reading = assertNotNull(ChatAnswers.parse(json, listOf(bridge), About(), now, LONDON, context = context))
         // A blank line isn't a photo's; one naming its photo is that one's.
         assertEquals(listOf("a worksheet", "the second", "", "the fourth"), reading.photoNotes)
         assertEquals(listOf(a), reading.see, "only one still here")
@@ -114,7 +114,7 @@ class ChatPhotosTest {
         assertTrue(reading.leftOut.any { "a photo to keep that isn't one of theirs still here" in it }, reading.leftOut.toString())
         // Not with a finished task, nor one Claude doesn't read.
         val done = bridge.copy(status = Status.Done)
-        assertTrue(assertNotNull(ChatAnswers.parse(json, listOf(done), emptyList(), About(), now, LONDON, context = context)).actions.isEmpty())
+        assertTrue(assertNotNull(ChatAnswers.parse(json, listOf(done), About(), now, LONDON, context = context)).actions.isEmpty())
         assertEquals(a, ChatPrompts.photoAsk(" Photo: ${a.uppercase()} "))
         assertNull(ChatPrompts.photoAsk("photo:12"))
         assertNull(ChatPrompts.photoAsk("calendar"))

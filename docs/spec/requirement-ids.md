@@ -55,7 +55,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - BUG-P2-002: A backup is checked whole before anything is restored, and one holding what the app never writes (negative minutes, a setting or multiplier out of its bounds) is refused whole.
 - BUG-P2-004: A reading that gives blocks of work makes its task something to do whatever else it says, so dropping those blocks never hides both the task and its warning.
 - BUG-P2-007: A source read that comes back incomplete (a deck's counts unreadable, the agenda's list missing, a row without its key) fails the read, never being taken as work finished.
-- BUG-P2-010: An automatic Teams sync checks again when its countdown ends that it may still take the screen: in a call or locked, it's offered again in five minutes; in quiet hours or with automatic syncs switched off, not at all.
+- BUG-P2-010: An automatic Teams sync checks again when its countdown ends that it may still take the screen: in a call or locked, it's offered again in five minutes; with automatic syncs switched off, not at all.
 - BUG-P2-013: Settings being edited and an instruction being written survive the screen being made again.
 - BUG-P2-014: Saving Settings writes only the fields changed, over what is set then, so a change made elsewhere meanwhile stands.
 - BUG-P2-015: Every job's input is held to one maximum size, so the dearest possible call bounds them all and a monthly cap is never passed by a call it let through.
@@ -80,7 +80,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - DX-10: Anki deck descriptions are read, so homework named by topic finds its deck (one whole-phrase match), and the model is given the decks by topic.
 - DX-11: Seconds per card are learned per deck from the counts read around time in AnkiDroid (a median over recent stretches) and used for the decks' minutes in place of the usual figure.
 - DX-12: A calendar event's location and description (cut short) are read: one saying it's optional or tentative is asked about, and its sheet says where it is and what it says.
-- DX-13: The calendars read for busy time are chosen in Settings; the one written to is never read.
+- DX-13: The calendars read are chosen in Settings; the one written to is never read.
 - DX-14: The calendar is read 90 days ahead, each day whole; questions about events keep to the week ahead, and an unanswered long event beyond it counts meanwhile as three hours of each of its days if it's all day, or three hours inside it if it's timed (half of a timed one under four hours).
 - DX-15: Open tasks from two sources that look like the same work (same subject, due within a day of each other or both undated, titles sharing most words) are offered as a pair; linked (a SameAs change), one is hidden and kept as the other's, and a pair said to differ isn't asked about again.
 
@@ -109,11 +109,11 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 - LR-01: A Reviews page shows each week's record, its check-in, and the memory tidy with its Undo.
 - LR-02: Felix asks the Sunday check-in in the chat, a question a message, each reply its answer (1 to 5 first, then what was put off, offered from the week's record); the form stays for answering all at once.
-- LR-03: Felix writes unasked only for a reason of his rules (a reading's question, the evening's completions, the morning, the day to start something, a deadline moved, something new that needs the student: D-184), never in quiet hours or a busy event, at the pace he sets himself, with no daily ceiling; the Sunday check-in at the time it's set for, out of quiet hours; and a reminder the student set at its moment, whatever the hour (D-100).
+- LR-03: Felix writes unasked only for a reason of his rules (a reading's question, the evening's completions, the morning, the day to start something, a deadline moved, something new that needs the student: D-184), at any hour (D-194), at the pace he sets himself, with no daily ceiling; the Sunday check-in at the time it's set for; and a reminder the student set at its moment, whatever the hour (D-100).
 - LR-04: The morning briefing is Felix's message on what's due by the end of tomorrow or overdue, whole (up to 480 characters), with no list under it; without his words, that list as his message in the app's words.
 - LR-05: "How did it go?" is Felix's question, once an evening from 19:00, about homework and revision a source says is done, his replies the three answers; with Claude off, a message of his in the app's words for each homework or revision completion.
 - LR-06: Stats says what the calibration has learned and what each figure rests on, and a class's figure (or one still coming) can be forgotten, its kind's standing in while it starts afresh.
-- LR-07: The app's routine notifications (the check-in's reminder, Claude's) go at most four a day and never in quiet hours, those held back going in the morning; Felix's sit outside that ceiling. Of Felix's messages, a calendar event's question is in the chat at once and in his notification after quiet hours, the morning's briefing (at its own time, D-74) making it again.
+- LR-07: The app's routine notifications (the check-in's reminder, Claude's) go at most four a day, those held back going in the morning; Felix's sit outside that ceiling.
 - LR-08: Settings → Reset clears, one at a time or all together (*Everything learned*): the record and what was learned from it, what was learned only, what Felix remembers with the profile lines, the chat and Felix's history, and the changes in use; it saves a full copy to Documents/Decrastination first, and never touches the key or the sources.
 - LR-09: Your answers to "How was it?" are the learning signal: each *harder* or *easier* on work the app estimated moves its kind's multiplier by 10 %, within 0.5 and 3.0; what you tell Felix of your pace moves its kind and class's at once, by your figure or as *harder* does (D-186); minutes worked teach nothing.
 
@@ -122,7 +122,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - NF-01: A photo of homework (a sheet, or the board) is read into tasks of the student's own, each to check before it's kept; the reading is held by the app, so leaving the screen loses nothing.
 - NF-03: Time in AnkiDroid counts as work without touching this app: the decks' counts, read as AnkiDroid comes to the front and leaves it, mark the decks studied as worked on, as Felix sees it, and teach what a card takes (DX-11); Anki is read again at once, so Work shows what's left.
 - NF-06: Work handed back with feedback becomes a short Admin task to read it, Open going to the assignment, done by its tick, as no source can say it's read, or once the widget no longer lists it; it waits on the Teams widget listing returned work.
-- NF-07: The calendar picked in Settings for the app's events is never read as busy time, and holds none of them now (D-170): what earlier releases wrote there is removed, with the copies a sync brought back (D-43).
+- NF-07: The calendar picked in Settings for the app's events is never read, and holds none of them now (D-170): what earlier releases wrote there is removed, with the copies a sync brought back (D-43).
 
 ## PL: the planner and its analysis
 
@@ -140,15 +140,15 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 below. An id written with its answer's letter, as "(Q31: A)" or "(Q13: B)", is the 4.x plan's own question, not one of these, and so is any from Q32 on, with its letter or without (these stop at Q31): Q1 to Q31, and Q32 on, asked while the plan was built, are in [plan_v4/answers.md](../plan_v4/answers.md). The cleanup's questions, C-Q1 to C-Q12 in the same file, are cited by number alone, as "(C-Q3)".
 
-- Q6: Sleep is the quiet hours (Settings): Felix keeps quiet, and Teams isn't synced by itself. There are no working hours, as nothing is planned into time (D-170).
-- Q7: The phone's calendar is read as busy time, judged event by event, and Felix keeps quiet in a busy event; an event the rules can't judge is asked about, taking all its time until it's answered, and the answer holds for every event of that name; the app writes no events now (NF-07).
+- Q6: There are no quiet hours (D-194) and no working hours, as nothing is planned into time (D-170).
+- Q7: The phone's calendar is read for Felix, who's told its events; nothing is judged or asked of them (D-193); the app writes only the deadlines' events and yours to it (NF-07).
 - Q8: The blocklists: video and social apps; in browsers whose address bar is read, the same services' sites; the browsers listed as blocked outright; calls, messages, school and study apps, maps, banking, authenticators and health apps never on the default list, though any installed app can be added. They're kept for focus sessions: nothing blocks by itself now (D-171).
 - Q12: Claude may split any task (an email, a planner item, an assignment) into blocks of work, each with its own dates where it has them.
 - Q13: The morning briefing comes at set times (Settings), earlier on a school day, by the school calendar, than on any other day, a weekday off included (D-74).
 - Q17: Gone with protection (D-171): the override was a one-time code from an authenticator app (TOTP), its secret scanned at arming.
 - Q18: A current-textbook setting says which textbook's deck a section number means: homework's sections, and a topic a deck's description names (DX-10), are found in the current textbook's decks only; the daily quota walks the current textbook first.
 - Q19: Gone with the watchdog (D-171): WRITE_SECURE_SETTINGS, granted once over adb, let the armed watchdog switch the focus service back on itself.
-- Q21: Teams syncs come on a tap; at the first unlock after a set evening time and every three hours after, a school day's hours as any other's (D-105); and at the first unlock in the hour and a half after the morning briefing; only while the phone is in use and never in quiet hours; each automatic one first shows a 10-second banner with *Delay 5* and *Skip today*, the second offering none till the next day, a tap on its message starting the sync at once (D-11); and soon after Teams notifies you of assignments, any read of Teams putting off the timed ones for their interval, and dropping one offered before it and put off (D-169).
+- Q21: Teams syncs come on a tap; at the first unlock after a set evening time and every three hours after, a school day's hours as any other's (D-105); and at the first unlock in the hour and a half after the morning briefing; only while the phone is in use, at any hour (D-194); each automatic one first shows a 10-second banner with *Delay 5* and *Skip today*, the second offering none till the next day, a tap on its message starting the sync at once (D-11); and soon after Teams notifies you of assignments, any read of Teams putting off the timed ones for their interval, and dropping one offered before it and put off (D-169).
 - Q28: Tasks of the student's own are made in the app, with the form or through Felix; only they have *All of it done*.
 - Q29: One chat, Felix, for everything about the work (adding and changing tasks, days off, questions answered from the work as it stands), in place of an Instructions page.
 - Q30: The task list (the Work view) is grouped by due date (Overdue, Today, Tomorrow, This week, Later, No due date), each task's source a tag; a tap opens its sheet.

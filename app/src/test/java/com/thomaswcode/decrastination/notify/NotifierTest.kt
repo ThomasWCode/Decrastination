@@ -11,6 +11,7 @@ import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NeedsMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
+import com.thomaswcode.decrastination.data.NoQuietMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.RuntimeSplit
@@ -32,15 +33,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
 
-/** The routine notifications' ceiling, quiet hours and held list (LR-07), through the notifier, on a tray that keeps a list. */
+/** The routine notifications' ceiling and held list (LR-07), through the notifier, on a tray that keeps a list. */
 class NotifierTest {
     private val dir: File = Files.createTempDirectory("notifier").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-14T18:00"), Fixtures.LONDON)
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS))
     private val job = SupervisorJob()
     private val tray = FakeTray()
-    private val notifier = Notifier(tray, runtime, settings, clock, CoroutineScope(job + Dispatchers.Default))
+    private val notifier = Notifier(tray, runtime, clock, CoroutineScope(job + Dispatchers.Default))
 
     /** A notification on [channel], saying [title] and opening the app's screen [screen]. */
     private fun notice(channel: String, title: String = "A title", screen: String = "intent:#Intent;end"): Notification =
@@ -49,9 +50,12 @@ class NotifierTest {
     /** The count and the held list are written after the decision: waited for. */
     private fun settle() = runBlocking { job.children.toList().joinAll() }
 
+    /** Today's four routine ones gone already, so the next is held. */
+    private fun full() = runBlocking { runtime.update { it.copy(notifiedToday = mapOf("2026-10-14" to 4)) } }
+
     @Test
-    fun `a routine one in quiet hours is held with its words and tap, not posted, while Felix's goes`() {
-        clock.time = Fixtures.at("2026-10-14T23:30")
+    fun `a routine one past the day's four is held with its words and tap, not posted, while Felix's goes`() {
+        full()
         notifier.post(NoticeId.Review, notice(Channels.WEEKLY, "This week's review"))
         notifier.post(NoticeId.FelixMessage, notice(Channels.FELIX))
         settle()
@@ -70,8 +74,8 @@ class NotifierTest {
     }
 
     @Test
-    fun `the briefing isn't held by quiet hours, as its time is yours`() {
-        clock.time = Fixtures.at("2026-10-14T06:45")
+    fun `the briefing isn't held by the day's four, as its time is yours`() {
+        full()
         notifier.post(NoticeId.Briefing, notice(Channels.BRIEFING))
         settle()
         assertEquals(listOf(4001), tray.posted.map { it.first })
@@ -79,7 +83,7 @@ class NotifierTest {
 
     @Test
     fun `what was held goes at the briefing, made again, and is let go, but not while notifications aren't allowed`() {
-        clock.time = Fixtures.at("2026-10-14T23:30")
+        full()
         notifier.post(NoticeId.Review, notice(Channels.WEEKLY))
         settle()
         tray.allowed = false
@@ -118,7 +122,7 @@ class NotifierTest {
 
     @Test
     fun `one held back and then cancelled doesn't come back at the briefing, whether its hold was written yet or not, and one held again after does`() {
-        clock.time = Fixtures.at("2026-10-14T23:30")
+        full()
         notifier.post(NoticeId.ModelKey, notice(Channels.MODEL, "Claude has stopped working"))
         settle()
         assertEquals(listOf<String?>(null), notifier.heldTags(NoticeId.ModelKey))

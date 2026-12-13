@@ -68,7 +68,7 @@ class ChatLessonsTest {
         """{"reply":"Due then.","newTasks":[],"changes":[{"type":"DueBy","taskId":"${sheet.id}","afterTaskId":"","eventKey":"","eventTime":"","minutes":-1,"date":"$date","endDate":"","weekday":"","time":"$time","endTime":"","title":"","steps":[],"paced":false,"lesson":"$lesson"}],"memories":[],"suggestedReplies":[],"actions":[],"research":"","details":[]}"""
 
     private fun parse(json: String, lessons: Lessons.Timetabled?) =
-        ChatAnswers.parse(json, tasks, emptyList(), About(), now, LONDON, context = ChatPrompts.Context("", "", lessons = lessons))!!
+        ChatAnswers.parse(json, tasks, About(), now, LONDON, context = ChatPrompts.Context("", "", lessons = lessons))!!
 
     @Test
     fun `a due date at a class's next lesson is set to its start, its own date and time not read`() {

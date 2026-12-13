@@ -23,7 +23,7 @@ class ObservationsTest {
     @Test
     fun `a command made while another's applied is made once that closes, as one of its own, with no wait on itself`() = runBlocking {
         sendingCommands()
-        // What follows a read sends another, as an event's question found by the calendar read a sync sets off does.
+        // What follows a read sends another, as an owner's change a sync sets off can.
         h.sources.addAfterEverySync { h.commands.send(NoteSource(Source.Teams, "after the read")) }
         withTimeout(5_000) { h.commands.act(ObserveSources(listOf(SourceObserved(Source.Teams, h.clock.now(), SourceRead(emptyList()))))) }
         assertEquals(listOf("ObserveSources", "NoteSource"), h.stores.outbox.value.commands.map { it.action::class.simpleName })
@@ -35,11 +35,11 @@ class ObservationsTest {
         sendingCommands()
         h.sources.addAfterEverySync {
             // No conversation here: it throws as it's applied.
-            h.commands.send(AskAboutEvent("an event", "An event", "Monday", h.clock.now(), listOf("Busy", "Free")))
+            h.commands.send(WithdrawQuestion("a question"))
             h.commands.send(NoteSource(Source.Teams, "after the read"))
         }
         withTimeout(5_000) { h.commands.act(ObserveSources(listOf(SourceObserved(Source.Teams, h.clock.now(), SourceRead(emptyList()))))) }
-        assertEquals(listOf("ObserveSources", "AskAboutEvent", "NoteSource"), h.stores.outbox.value.commands.map { it.action::class.simpleName })
+        assertEquals(listOf("ObserveSources", "WithdrawQuestion", "NoteSource"), h.stores.outbox.value.commands.map { it.action::class.simpleName })
         assertEquals("after the read", h.stores.tasks.value.status(Source.Teams).note)
     }
 

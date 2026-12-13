@@ -369,16 +369,6 @@ test("Save has nothing to send till something's changed", async ({ page }) => {
   await expect(save).toBeDisabled();
 });
 
-test("a window's hours are saved", async ({ page }) => {
-  await settingsPage(page, /^Quiet hours/);
-  const hours = page.getByRole("group", { name: /^Quiet hours/ });
-  await hours.getByLabel("From").fill("22:15");
-  await page.getByRole("button", { name: "Save", exact: true }).click();
-  await expect(page.getByText("Saved.")).toBeVisible();
-  await settingsPage(page, /^Quiet hours/);
-  await expect(page.getByRole("group", { name: /^Quiet hours/ }).getByLabel("From")).toHaveValue("22:15");
-});
-
 test("days off are added and taken away, at once", async ({ page }) => {
   await settingsPage(page, /^School/);
   const form = page.getByRole("form", { name: "Days off" });

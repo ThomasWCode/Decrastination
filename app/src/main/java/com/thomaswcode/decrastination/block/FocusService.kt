@@ -430,13 +430,13 @@ class FocusService : AccessibilityService() {
                 scope.launch {
                     // Ten seconds on, or its message tapped: is it still a moment to take the screen?
                     // A call begun, or the phone locked: offered again in five minutes, as Delay does.
-                    // Quiet hours begun, automatic syncs switched off or Teams read meanwhile: not now,
+                    // Automatic syncs switched off or Teams read meanwhile: not now,
                     // counted as offered (BUG-P2-010, D-169), unless a tap asked for it.
                     if (!inUse()) {
                         graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.delayed(it.teamsAuto, graph.clock.now(), offeredAt)) }
                         return@launch
                     }
-                    if (!force && !tapped && !TeamsAutoSync.stillWanted(graph.clock.now(), graph.clock.zone(), graph.settings.value, offeredAt, teamsSyncedAt(), graph.sync.teamsWidget.value?.noticedAt)) {
+                    if (!force && !tapped && !TeamsAutoSync.stillWanted(graph.settings.value, offeredAt, teamsSyncedAt(), graph.sync.teamsWidget.value?.noticedAt)) {
                         recordOffer()
                         return@launch
                     }

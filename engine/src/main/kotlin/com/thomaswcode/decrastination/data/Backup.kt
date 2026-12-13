@@ -62,7 +62,6 @@ data class Backup(
     val settings: Settings,
     val log: ActivityLog,
     val calibration: Calibration = Calibration(),
-    val eventAnswers: Map<String, String> = emptyMap(),
     /** What Claude has cost this month, so a restore onto a fresh install doesn't give the month's cap again. */
     val aiUsage: AiUsage = AiUsage(),
     /** Your instructions in use (applied), in the order they were: none in a backup from before 1.7.0. */
@@ -170,7 +169,7 @@ object Backups {
     /**
      * Where each of a backup's parts comes from: its store's file, and its field there (null: the part is
      * the store whole). A store kept in part (tasks.json's own tasks, instructions.json's, and one field
-     * each of learning.json, calendar.json, model.json and gmail-writes.json) is migrated as an object holding only those fields, so its migrations must
+     * each of learning.json, model.json and gmail-writes.json) is migrated as an object holding only those fields, so its migrations must
      * leave alone what isn't there. `instructions` is the state's applied ones under its `instructions`
      * field: the same type, so a migration of that field is one of these too.
      */
@@ -178,7 +177,7 @@ object Backups {
         "settings" to ("settings.json" to null), "log" to ("log.json" to null), "school" to ("school.json" to null),
         "memory" to ("memory.json" to null), "chat" to ("chat.json" to null), "archive" to ("chat-archive.json" to null), "felixStore" to ("felix.json" to null),
         "instructions" to ("instructions.json" to "instructions"), "ownTasks" to ("tasks.json" to "tasks"),
-        "calibration" to ("learning.json" to "calibration"), "eventAnswers" to ("calendar.json" to "eventAnswers"),
+        "calibration" to ("learning.json" to "calibration"),
         "aiUsage" to ("model.json" to "aiUsage"),
         "gmailWrites" to ("gmail-writes.json" to "writes"),
     )
@@ -278,7 +277,6 @@ object Backups {
             if (calibration.ankiSecondsPerCard.values.any { !it.isFinite() || it !in AnkiProgress.MIN_SECONDS..AnkiProgress.MAX_SECONDS } ||
                 calibration.ankiSecondsPerCard.keys != calibration.ankiStretches.keys || calibration.ankiStretches.values.any { it !in 1..AnkiProgress.STRETCHES }
             ) add("what the app learned about Anki")
-            if (backup.eventAnswers.values.any { !answer(it) }) add("a calendar answer")
             if (!backup.aiUsage.spentUsd.isFinite() || backup.aiUsage.spentUsd < 0 || backup.aiUsage.calls < 0) add("Claude's spending")
             if (backup.instructions.any { !wellFormed(it, backup.exportedAt) }) add("an instruction")
             if (backup.ownTasks.any { !wellFormed(it) } || backup.ownTasks.map { it.id }.toSet().size != backup.ownTasks.size) add("a task of your own")
@@ -372,7 +370,6 @@ object Backups {
                 ChangeType.StartFrom, ChangeType.DueBy -> named(change.taskId) && time(change.time)
                 ChangeType.Minutes -> named(change.taskId) && change.minutes in OwnTaskRules.MINUTES
                 ChangeType.After -> named(change.taskId) && named(change.afterTaskId) && change.afterTaskId != change.taskId
-                ChangeType.EventTime -> named(change.eventKey) && change.eventAnswer?.let(::answer) == true
                 // Kept in the school calendar once applied, never in an instruction in use; well formed all the same.
                 ChangeType.NoSchool -> isDate(change.date) && change.endDate.let { end -> end == null || isDate(end) && end >= change.date!! }
                 ChangeType.HalfDay -> isDate(change.date) && change.endMin in 0..DAY_MIN
@@ -447,10 +444,6 @@ object Backups {
     /** Whether [school] is one this app could have kept: dates that read, stretches in order, an end within the day. */
     fun wellFormed(school: SchoolCalendar): Boolean =
         school.noSchool.all { isDate(it.from) && isDate(it.to) && it.from <= it.to } && school.halfDays.all { isDate(it.date) && it.endsAtMin in 0..DAY_MIN }
-
-    /** A calendar answer as they're kept: "free", "busy", or "load:<minutes>" within a day. */
-    private fun answer(value: String): Boolean =
-        value == "free" || value == "busy" || value.removePrefix("load:").takeIf { it != value }?.toIntOrNull()?.let { it in 0..DAY_MIN } == true
 
     /**
      * The instructions to add from a backup's ([backed]), beside those [here]: those in use each as

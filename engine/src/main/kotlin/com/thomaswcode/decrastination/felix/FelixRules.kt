@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.felix
 
-import com.thomaswcode.decrastination.block.QuietHours
 import com.thomaswcode.decrastination.core.AssessLater
 import com.thomaswcode.decrastination.core.ChatHistory
 import com.thomaswcode.decrastination.core.ChatMessage
@@ -9,13 +8,14 @@ import com.thomaswcode.decrastination.core.FelixQuestion
 import com.thomaswcode.decrastination.core.FelixState
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.felix.FelixPrompts.Reason
+import com.thomaswcode.decrastination.learn.Daily
 import java.time.Instant
 import java.time.ZoneId
 
 /**
  * When Felix writes unasked (LR-03), beside the morning, your reminders and the week's check-in: work whose day to start it has
  * come, a reading's question, a deadline its source moved, something new that needs you (D-184), and in the evening how the day's
- * completions went; never in quiet hours or a busy event, and otherwise at the pace he
+ * completions went; at any hour, whatever's in the calendar (D-193, D-194), at the pace he
  * sets himself (Q-31). Pure: his state and what's waiting in; the reason to write, if there's one, out.
  */
 object FelixRules {
@@ -53,17 +53,16 @@ object FelixRules {
     const val COMPLETIONS_FROM_MIN = 19 * 60
 
     /**
-     * The reason to write now, if any: nothing in quiet hours or a busy event. The work whose day to start it is today first, all of
+     * The reason to write now, if any. The work whose day to start it is today first, all of
      * it in one message, once a day, from the time you gave it, whatever check he set. Then nothing before that check; else a
      * reading's question waiting (AI-10), the oldest first; else the deadlines moved, then what's new that needs you, each kind all in
      * one message ([come], D-184); else, from [COMPLETIONS_FROM_MIN], the completions waiting
      * to be asked about ([toAsk], LR-05), once an evening ([sent]: his messages today, the silent ones too).
      */
-    fun due(state: FelixState, sent: List<Sent>, now: Long, quiet: Boolean, busyNow: Boolean, toAsk: List<AssessLater> = emptyList(), zone: ZoneId = ZoneId.systemDefault(), come: Come = Come()): Trigger? {
-        if (quiet || busyNow) return null
+    fun due(state: FelixState, sent: List<Sent>, now: Long, toAsk: List<AssessLater> = emptyList(), zone: ZoneId = ZoneId.systemDefault(), come: Come = Come()): Trigger? {
         // One whose call didn't come back waits to be tried again.
         fun waiting(reason: Reason) = state.retry?.let { it.reason == reason.name && now < it.notBefore } == true
-        if (come.starts.isNotEmpty() && !come.working && QuietHours.minuteOfDay(now, zone) >= come.startFrom && sent.none { it.reason == Reason.Start.name } && !waiting(Reason.Start)) {
+        if (come.starts.isNotEmpty() && !come.working && Daily.minuteOfDay(now, zone) >= come.startFrom && sent.none { it.reason == Reason.Start.name } && !waiting(Reason.Start)) {
             return Trigger(Reason.Start, starts = come.starts)
         }
         if (state.nextCheckAt?.let { now < it } == true) return null
@@ -71,7 +70,7 @@ object FelixRules {
         if (!come.working) for ((kind, reason) in listOf(FelixEvent.Kind.Moved to Reason.Moved, FelixEvent.Kind.Needs to Reason.Needs)) {
             come.events.filter { it.kind == kind }.takeIf { it.isNotEmpty() && !waiting(reason) }?.let { return Trigger(reason, events = it) }
         }
-        if (toAsk.isNotEmpty() && QuietHours.minuteOfDay(now, zone) >= COMPLETIONS_FROM_MIN && sent.none { it.reason == Reason.Completions.name } && !waiting(Reason.Completions)) {
+        if (toAsk.isNotEmpty() && Daily.minuteOfDay(now, zone) >= COMPLETIONS_FROM_MIN && sent.none { it.reason == Reason.Completions.name } && !waiting(Reason.Completions)) {
             return Trigger(Reason.Completions, asks = toAsk)
         }
         return null
@@ -88,19 +87,16 @@ object FelixRules {
 
     /**
      * When to look again (LR-03): the check he set, while there's a question, something that's come or completions waiting; the evening's
-     * question's next minute, with completions waiting; when today's work to start is said, with any ([come]); when a message whose call didn't come back is tried again; and
-     * [heldUntil], when what holds him back now (quiet hours, a busy event) lifts, with something he'd say now but for it:
-     * a question, something that's come, or the evening's completions not yet asked about today ([sent]). Null with nothing ahead.
+     * question's next minute, with completions waiting; when today's work to start is said, with any ([come], not once it's
+     * been said today, [sent]); and when a message whose call didn't come back is tried again. Null with nothing ahead.
      */
-    fun next(state: FelixState, now: Long, zone: ZoneId, toAsk: List<AssessLater> = state.assessLater, sent: List<Sent> = emptyList(), heldUntil: Long? = null, come: Come = Come()): Long? {
+    fun next(state: FelixState, now: Long, zone: ZoneId, toAsk: List<AssessLater> = state.assessLater, sent: List<Sent> = emptyList(), come: Come = Come()): Long? {
         val starting = come.starts.isNotEmpty() && sent.none { it.reason == Reason.Start.name }
         val waiting = state.questions.isNotEmpty() || toAsk.isNotEmpty() || come.events.isNotEmpty()
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val evening = listOf(today, today.plusDays(1)).map { it.atStartOfDay(zone).plusMinutes(COMPLETIONS_FROM_MIN.toLong()).toInstant().toEpochMilli() }
             .first { it > now }.takeIf { toAsk.isNotEmpty() }
         val start = today.atStartOfDay(zone).plusMinutes(come.startFrom.toLong()).toInstant().toEpochMilli().takeIf { starting }
-        val sayable = state.questions.isNotEmpty() || come.events.isNotEmpty() || starting ||
-            (toAsk.isNotEmpty() && QuietHours.minuteOfDay(now, zone) >= COMPLETIONS_FROM_MIN && sent.none { it.reason == Reason.Completions.name })
-        return listOfNotNull(state.nextCheckAt?.takeIf { waiting }, evening, start, state.retry?.notBefore, heldUntil?.takeIf { sayable }).filter { it > now }.minOrNull()
+        return listOfNotNull(state.nextCheckAt?.takeIf { waiting }, evening, start, state.retry?.notBefore).filter { it > now }.minOrNull()
     }
 }

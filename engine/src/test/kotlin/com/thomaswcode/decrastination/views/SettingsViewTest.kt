@@ -60,7 +60,7 @@ class SettingsViewTest {
 
     @Test
     fun `the pages are the phone's that are shared state, and leave out what's the phone's own`() {
-        assertEquals(listOf("about", "hours", "school", "felix", "claude", "sources", "storage", "switches", "notifications"), view().pages.map { it.key })
+        assertEquals(listOf("about", "school", "felix", "claude", "sources", "storage", "switches", "notifications"), view().pages.map { it.key })
         val names = view().pages.flatMap { it.fields }.map { it.name }
         for (phones in listOf("blockedApps", "blockedSites", "calendarWriteId", "aiKeyActive", "version")) assertFalse(phones in names, phones)
     }
@@ -78,11 +78,6 @@ class SettingsViewTest {
         assertEquals(SettingsLimits.FELIX_CHECK_MIN.first, check.min)
         assertEquals(SettingsLimits.FELIX_CHECK_MIN.last, check.max)
         assertEquals(JsonPrimitive(Settings().felixDefaultCheckMin), check.value)
-    }
-
-    @Test
-    fun `quiet hours may cross midnight`() {
-        assertTrue(view().field("quietHours").overnight)
     }
 
     @Test

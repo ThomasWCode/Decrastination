@@ -8,7 +8,6 @@ import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Speaker
-import com.thomaswcode.decrastination.core.Window
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.felix.Outbox
@@ -78,11 +77,6 @@ class PushesTest {
     private val graph = ServerGraph(db, dir, Plain, "test", pushSender = service, pushKey = "made-up-key")
     private val sessions = Sessions(db, 1L)
     private val session = Tokens.hash(sessions.start())
-
-    init {
-        // No quiet hours, as its clock is the real one: in them, what waits for the morning isn't told, whenever the tests run.
-        runBlocking { graph.stores.settings.update { it.copy(quietHours = Window(0, 0)) } }
-    }
 
     @AfterTest
     fun cleanUp() {
@@ -275,7 +269,7 @@ class PushesTest {
     /** [messages] in the chat, and his notification made from it as the phone's is, cut to its room, sounding for [alertFor]. */
     private suspend fun said(alertFor: String?, vararg messages: ChatMessage) {
         graph.stores.chat.update { it.copy(messages = it.messages + messages) }
-        graph.owners.ports.show(assertNotNull(Outbox.notice(graph.stores.chat.value, "Felix", quiet = false, alertFor = alertFor)))
+        graph.owners.ports.show(assertNotNull(Outbox.notice(graph.stores.chat.value, "Felix", alertFor = alertFor)))
     }
 
     @Test
@@ -299,7 +293,7 @@ class PushesTest {
         asks(laptop, Pushes.FELIX)
         val end = "A made-up sentence. ".repeat(20).trim()
         said("m", his("m", "A made-up opening.\n$end", MessageKind.Morning))
-        assertTrue(assertNotNull(Outbox.notice(graph.stores.chat.value, "Felix", quiet = false)).lines.none { it.text.startsWith("A made-up opening") })
+        assertTrue(assertNotNull(Outbox.notice(graph.stores.chat.value, "Felix")).lines.none { it.text.startsWith("A made-up opening") })
         waitFor(1)
         val body = message(service.taken.single().second).body
         assertTrue(body.startsWith("A made-up opening.\nA made-up sentence."), body)

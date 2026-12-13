@@ -17,11 +17,6 @@ function minuteOf(time: string): number {
   return (hours ?? 0) * 60 + (minutes ?? 0);
 }
 
-interface Window {
-  startMin: number;
-  endMin: number;
-}
-
 /** One field's input, by the kind the server says it is: what's typed goes back as the value it sent. */
 function Input({ field, value, change, off }: { field: SettingField; value: Value; change: (value: Value) => void; off: boolean }) {
   const label = field.label;
@@ -40,22 +35,6 @@ function Input({ field, value, change, off }: { field: SettingField; value: Valu
           <input type="time" disabled={off} value={clock(value as number)} onChange={(event) => change(minuteOf(event.target.value))} />
         </label>
       );
-    case "window": {
-      const window = value as Window;
-      return (
-        <fieldset disabled={off}>
-          <legend>{label}</legend>
-          <label>
-            From
-            <input type="time" value={clock(window.startMin)} onChange={(event) => change({ ...window, startMin: minuteOf(event.target.value) })} />
-          </label>
-          <label>
-            To
-            <input type="time" value={clock(window.endMin)} onChange={(event) => change({ ...window, endMin: minuteOf(event.target.value) })} />
-          </label>
-        </fieldset>
-      );
-    }
     case "number":
     case "optionalNumber":
       return (

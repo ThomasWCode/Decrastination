@@ -27,7 +27,7 @@
     <!-- Asking One UI not to put the app to sleep. -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- The calendar as busy time (Q7): read only, never written. -->
+    <!-- The calendar's events, for Felix (Q7): read only, never written. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- The app's events in the calendar you pick (NF-07): the slots it wrote there before 7.0.0 taken out (D-43). -->
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />

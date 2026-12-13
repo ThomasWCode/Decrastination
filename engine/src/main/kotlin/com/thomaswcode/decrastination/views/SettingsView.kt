@@ -88,8 +88,6 @@ data class SettingField(
     val value: JsonElement,
     val min: Int? = null,
     val max: Int? = null,
-    /** A window that can cross midnight. */
-    val overnight: Boolean = false,
     /** The class codes a [CLASSES] field asks about. */
     val codes: List<String> = emptyList(),
 ) {
@@ -97,7 +95,6 @@ data class SettingField(
         const val NUMBER = "number"
         const val OPTIONAL_NUMBER = "optionalNumber"
         const val TIME = "time"
-        const val WINDOW = "window"
         const val SWITCH = "switch"
         const val TEXT = "text"
         const val OPTIONAL_TEXT = "optionalText"
@@ -142,8 +139,8 @@ object SettingsViews {
         pushKey: String? = null,
     ): SettingsView {
         val values = SettingsChanges.values(asked)
-        fun field(name: String, label: String, kind: String, min: Int? = null, max: Int? = null, overnight: Boolean = false, codes: List<String> = emptyList()) =
-            SettingField(name, label, kind, values.getValue(name), min, max, overnight, codes = codes)
+        fun field(name: String, label: String, kind: String, min: Int? = null, max: Int? = null, codes: List<String> = emptyList()) =
+            SettingField(name, label, kind, values.getValue(name), min, max, codes = codes)
         fun number(name: String, label: String, range: IntRange) = field(name, label, SettingField.NUMBER, range.first, range.last)
         val pages = listOf(
             SettingsPage(
@@ -156,10 +153,6 @@ object SettingsViews {
                     field("mailVoice", "${NeedsPage.VOICE}. ${NeedsPage.VOICE_NOTE}", SettingField.LONG_TEXT, max = SettingsLimits.MAX_VOICE),
                 ),
                 "Sent to Claude with every call, with your school days and what's remembered.",
-            ),
-            SettingsPage(
-                "hours", "Quiet hours", "When Felix keeps quiet",
-                listOf(field("quietHours", "Quiet hours (Felix quiet)", SettingField.WINDOW, overnight = true)),
             ),
             SettingsPage("school", "School", "Days with no school, and half-days", emptyList()),
             SettingsPage(

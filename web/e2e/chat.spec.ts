@@ -54,10 +54,10 @@ test("Enter that confirms what an input method's composing sends nothing", async
 test("his question's offered to the box, and turned down it stays so, its chips still there", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByText("Replying to Fe")).toBeVisible();
-  await expect(page.getByRole("form", { name: "Write to Fe" }).getByText("Can you work through the second made-up event?")).toBeVisible();
+  await expect(page.getByRole("form", { name: "Write to Fe" }).getByText("How did the second made-up worksheet go?")).toBeVisible();
   await page.getByRole("button", { name: "Not replying to this" }).click();
   await expect(page.getByText("Replying to Fe")).toBeHidden();
-  await expect(page.getByRole("group", { name: "His replies" }).getByRole("button", { name: "None" })).toBeVisible();
+  await expect(page.getByRole("group", { name: "His replies" }).getByRole("button", { name: "easier" })).toBeVisible();
 });
 
 test("a message is answered, and the box is ready for the next", async ({ page }) => {
@@ -205,12 +205,12 @@ test("once you've talked to him, a question from before says it waits, with noth
   await page.goto("/");
   await expect(page.getByRole("textbox", { name: /^Tell / })).toBeVisible();
   await expect(page.getByText("Replying to Fe")).toBeHidden();
-  await expect(message(page, "Can you work through the second made-up event?").getByText("waiting for your answer")).toBeVisible();
+  await expect(message(page, "How did the second made-up worksheet go?").getByText("waiting for your answer")).toBeVisible();
 });
 
 test("Mark answered takes it off, and its Undo puts it back", async ({ page }) => {
   await page.goto("/");
-  const question = message(page, "Can you work through the first made-up event?");
+  const question = message(page, "How did the first made-up worksheet go?");
   await question.hover();
   await question.getByRole("button", { name: "Mark answered" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Marked answered" })).toBeVisible();
@@ -221,7 +221,7 @@ test("Mark answered takes it off, and its Undo puts it back", async ({ page }) =
 
 test("a Mark answered that doesn't go through says why", async ({ page }) => {
   await page.goto("/");
-  const question = message(page, "Can you work through the first made-up event?");
+  const question = message(page, "How did the first made-up worksheet go?");
   await page.route("**/api/commands", (route) => route.fulfill({ json: [{ id: "x", state: "dropped", why: "That couldn't go through", revision: 0 }] }));
   await question.hover();
   await question.getByRole("button", { name: "Mark answered" }).click();
@@ -230,15 +230,15 @@ test("a Mark answered that doesn't go through says why", async ({ page }) => {
 
 test("one of his chosen shows its own replies, and a chip pressed answers it, with no call", async ({ page }) => {
   await page.goto("/");
-  const question = message(page, "Can you work through the second made-up event?");
+  const question = message(page, "How did the second made-up worksheet go?");
   await question.hover();
   await question.getByRole("button", { name: "Reply" }).click();
   await expect(page.getByText("Replying to Fe")).toBeVisible();
-  await page.getByRole("group", { name: "His replies" }).getByRole("button", { name: "None" }).click();
+  await page.getByRole("group", { name: "His replies" }).getByRole("button", { name: "easier" }).click();
   await expect(question.getByText("waiting for your answer")).toBeHidden();
-  await expect(page.getByTestId("message").filter({ has: page.locator(".words", { hasText: /^None$/ }) })).toHaveCount(1);
+  await expect(page.getByTestId("message").filter({ has: page.locator(".words", { hasText: /^easier$/ }) })).toHaveCount(1);
   await expect(page.getByText("Replying to Fe")).toBeHidden();
-  await expect(page.getByRole("button", { name: "None" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "easier" })).toBeHidden();
 });
 
 test("a rating's kept, with the text he didn't send you'd rather have had, and comes off", async ({ page }) => {

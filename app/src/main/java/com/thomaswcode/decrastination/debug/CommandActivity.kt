@@ -317,19 +317,11 @@ class CommandActivity : Activity() {
                 Log.i(TAG, "Review: ${graph.log.value.reviews.lastOrNull()?.lines}; calibration ${graph.stores.learning.value.calibration}")
             }
             "calendar" -> {
-                // --ez again true: the questions still unanswered are asked again (their notifications
-                // gone): what's to ask about is read first, then no longer counted as asked.
-                if (intent.getBooleanExtra("again", false)) {
-                    graph.sync.refreshCalendar()
-                    val keys = graph.sync.calendarTime.toAsk.map(EventJudge::key).toSet()
-                    graph.stores.calendar.update { it.copy(eventsAsked = it.eventsAsked - keys) }
-                    Log.i(TAG, "Asking again about ${keys.size}: ${keys.joinToString()}")
-                }
                 graph.sync.refreshCalendar()
                 val time = graph.sync.calendarTime
-                // How far it was read (DX-14: as far as the plan reaches).
+                // How far it was read (DX-14).
                 val last = time.events.maxOfOrNull { it.start }?.let { Instant.ofEpochMilli(it).atZone(graph.clock.zone()).toLocalDate() }
-                Log.i(TAG, "Calendar: ${time.events.size} events, the last on $last; ${time.busy.size} busy, loads ${time.dayLoads}, ${time.toAsk.size} to ask about; allowed ${CalendarReader.allowed(this)}")
+                Log.i(TAG, "Calendar: ${time.events.size} events, the last on $last; allowed ${CalendarReader.allowed(this)}")
             }
             "assess" -> {
                 val task = graph.tasks.value.tasks.firstOrNull { it.id == intent.getStringExtra("task") }

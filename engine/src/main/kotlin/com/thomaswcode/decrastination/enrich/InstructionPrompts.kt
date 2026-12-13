@@ -6,7 +6,6 @@ import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.learn.CalendarEvent
-import com.thomaswcode.decrastination.learn.EventJudge
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -43,7 +42,6 @@ object InstructionPrompts {
         - After: the task can't be started until another listed task is done. Needs taskId and afterTaskId.
         - DueBy: the task's deadline is a different date. Needs taskId, date, and time if it gives one (else empty: the end of that day).
         - Minutes: how long the whole task takes, as the student reckons it. Needs taskId and minutes (the whole task's: where they say how much more it needs, add the minutes already worked on it).
-        - EventTime: how much of the student's time a calendar event takes, for every event of that name. Needs eventKey and eventTime: "free" (they can work through it), "busy" (it takes all its time; for an all-day event, the whole day), or "hours" with minutes (it takes that many minutes of its time: a timed event's from within it, at its start and end, and what's more than it straight after it; an all-day event's, of its day, at no set time).
         - NoSchool: days with no school (a holiday, half term, an INSET day). Needs date and endDate (the same date for one day).
         - HalfDay: a school day that ends early. Needs date and endTime (HH:MM).
         - SameAs: the task is the same work as another listed task, from another source, which is the one kept (this one is hidden). Needs taskId and afterTaskId (the one kept).
@@ -52,7 +50,7 @@ object InstructionPrompts {
         - Weekly: work that comes round every week or every day, not a one-off ("3 hours of guitar a week", "20 minutes of reading every day"): a rule, from which the app makes each week's task itself. Needs title (what it is, in their words) and minutes (the whole week's: 20 minutes every day is 140). eventKey is what else they said, as kind:value joined by ;, empty where they said nothing more: where:home for what can only be done at home (an instrument, say), subject:Music where it's for one. To change a listed rule, the same type with afterTaskId its id and only what changes.
         - WeeklyEnd: a listed weekly rule stops. Needs afterTaskId (its id).
 
-        Use the ids and event keys exactly as listed. Work out relative dates ("next Friday", "the weekend") from today; a weekday named alone ("on Saturday") means the next one, and only "every Saturday" or "on Saturdays" means each week. A stretch of days ("20 to 25 October", "this weekend") is one change per day, but for NoSchool, which takes the stretch whole. Leave every field a change type doesn't use empty: an empty string, minutes -1, and steps an empty list.
+        Use the ids exactly as listed. Work out relative dates ("next Friday", "the weekend") from today; a weekday named alone ("on Saturday") means the next one, and only "every Saturday" or "on Saturdays" means each week. A stretch of days ("20 to 25 October", "this weekend") is one change per day, but for NoSchool, which takes the stretch whole. Leave every field a change type doesn't use empty: an empty string, minutes -1, and steps an empty list.
     """.trimIndent()
 
     /** The instructions' reader's, for a student in Year [year] (AI-06). */
@@ -88,7 +86,6 @@ object InstructionPrompts {
         "taskId" to STRING,
         "afterTaskId" to STRING,
         "eventKey" to STRING,
-        "eventTime" to mapOf("type" to "string", "enum" to listOf("free", "busy", "hours", "")),
         "minutes" to mapOf("type" to "integer", "description" to "-1 for none"),
         "date" to DATE,
         "endDate" to DATE,
@@ -147,7 +144,7 @@ object InstructionPrompts {
                 task.detail.trim().takeIf { it.isNotEmpty() }?.let { appendLine("  Details: " + it.take(MAX_DETAIL).replace("\n", "\n    ")) }
             }
             about.eventKey != null -> appendLine(
-                "About the calendar event \"${(about.eventTitle ?: about.eventKey!!).take(MAX_TITLE)}\" (eventKey: ${about.eventKey})" +
+                "About the calendar event \"${(about.eventTitle ?: about.eventKey!!).take(MAX_TITLE)}\"" +
                     (about.eventStart?.let { ", on ${at(it)}" } ?: ""),
             )
             about.day != null -> appendLine("About the day: " + (runCatching { LocalDate.parse(about.day).format(DAY) }.getOrNull() ?: about.day))
@@ -167,12 +164,13 @@ object InstructionPrompts {
             rules.forEach { appendLine("- ${it.id} | ${InstructionRules.weeklyLine(it)}") }
         }
         appendLine()
-        appendLine("Calendar events in the next fortnight (eventKey | title | when):")
+        // Named and timed alone: no change is to an event (D-193), so a key would only be read as one to use.
+        appendLine("Calendar events in the next fortnight (title | when):")
         val fortnight = events.filter { it.start < now + EVENTS_AHEAD_MS }
         if (fortnight.isEmpty()) appendLine("(none)")
         fortnight.sortedBy { it.start }.take(MAX_EVENTS).forEach { e ->
             val time = if (e.allDay) "all day " + Instant.ofEpochMilli(e.start).atZone(ZoneId.of("UTC")).toLocalDate().format(DAY) else "${at(e.start)} to ${at(e.end)}"
-            appendLine("- ${EventJudge.key(e)} | ${e.title.take(MAX_TITLE)} | $time")
+            appendLine("- ${e.title.take(MAX_TITLE)} | $time")
         }
     }.trimEnd()
 

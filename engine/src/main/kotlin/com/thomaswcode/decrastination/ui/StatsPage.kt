@@ -54,7 +54,6 @@ object StatsPage {
         MessageKind.Question -> "Questions on a task"
         MessageKind.Completions -> "How work went"
         MessageKind.CheckIn -> "The check-in"
-        MessageKind.EventQuestion -> "Questions on an event"
         MessageKind.Reminder -> "Your reminders"
         MessageKind.Note -> "Notes"
         MessageKind.Week -> "Notes on the week"

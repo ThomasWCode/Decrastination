@@ -38,9 +38,7 @@ import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.enrich.InstructionAnswers
 import com.thomaswcode.decrastination.enrich.ResearchPrompts
 import com.thomaswcode.decrastination.enrich.filled
-import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.Calibrator
-import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import java.time.Instant
 import java.time.LocalDate
@@ -306,7 +304,7 @@ object ChatAnswers {
      * ([OwnTaskRules.problem]) with plausible dates, each change as an instruction's is; what can't be
      * used is left out and said ([Reading.leftOut]), the rest kept. Null if it can't be read at all.
      */
-    fun parse(text: String, tasks: List<TaskItem>, events: List<CalendarEvent>, about: About, now: Long, zone: ZoneId, settings: Settings? = null, felix: FelixStore = FelixStore(), context: ChatPrompts.Context? = null): Reading? {
+    fun parse(text: String, tasks: List<TaskItem>, about: About, now: Long, zone: ZoneId, settings: Settings? = null, felix: FelixStore = FelixStore(), context: ChatPrompts.Context? = null): Reading? {
         val answer = runCatching { json.decodeFromString(Answer.serializer(), text) }.getOrNull() ?: return null
         val reply = answer.reply.trim().takeIf { it.isNotEmpty() } ?: return null
         val leftOut = mutableListOf<String>()
@@ -318,7 +316,6 @@ object ChatAnswers {
         }
         if (answer.newTasks.size > MAX_TASKS) leftOut += "${answer.newTasks.size - MAX_TASKS} more tasks than the app takes at once"
         val byId = tasks.associateBy { it.id }
-        val titles = events.associate { EventJudge.key(it) to it.title } + listOfNotNull(about.eventKey?.let { it to (about.eventTitle ?: it) })
         // His reminders and notes, emails to draft and your pace come as changes of their own types (Q13: B): taken out first, made their own way.
         val (kept, given) = answer.changes.take(MAX_CHANGES).map(InstructionAnswers.Given::normalised).partition { it.type in ChatPrompts.OWN_TYPES }
         val lessoned = given.map { lessonOf(it, context, now, zone) ?: it }
@@ -330,8 +327,8 @@ object ChatAnswers {
             // A due date at a class's next lesson it can't be set from (G8): refused, saying why, so he asks.
             if (g.type == ChangeType.DueBy.name && g.lesson.isNotBlank()) return@mapNotNull null.also { leftOut += "a change (${lessonProblem(g.lesson, context, zone)})" }
             val against = if (g.type == ChangeType.Steps.name) due else byId
-            InstructionAnswers.change(g, against, titles, now, zone, rulesSoFar).also {
-                if (it == null) leftOut += "a change (${InstructionAnswers.problem(g, against, titles)})" else InstructionAnswers.counted(rulesSoFar, it)
+            InstructionAnswers.change(g, against, now, zone, rulesSoFar).also {
+                if (it == null) leftOut += "a change (${InstructionAnswers.problem(g, against)})" else InstructionAnswers.counted(rulesSoFar, it)
             }
         }
         if (answer.changes.size > MAX_CHANGES) leftOut += "${answer.changes.size - MAX_CHANGES} more changes than the app takes at once"
