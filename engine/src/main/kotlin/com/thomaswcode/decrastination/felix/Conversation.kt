@@ -813,8 +813,11 @@ class Conversation(
         val result = when (called) {
             is Called.Held -> return false
             is Called.Failed -> {
+                // Let go and said, as a chat's failed answer waits for your Try again: asked each minute, it would be a loop of calls.
                 Log.w(Log.TAG, "Felix's answer with what the PC found failed", called.error)
-                return false
+                done()
+                schoolNotFound(find.words, "it was searched, but I couldn't answer from it just now. ask me again")
+                return true
             }
             is Called.Answered -> called.value
         }
