@@ -24,7 +24,7 @@ object StartBy {
     fun day(task: TaskItem, calibration: Calibration, now: Long, zone: ZoneId): LocalDate? {
         if (!task.isOpen || task.kind == Kind.Event || dailyCards(task) || task.inLesson) return null
         val due = task.deadlineAt(now) ?: task.dueAt ?: return null
-        val left = homework(task).left(calibration.multiplierFor(task), calibration.stepMultiplierFor(task)).roundToInt()
+        val left = (task.left(calibration.multiplierFor(task), calibration.stepMultiplierFor(task)) - lessonLeft(task, calibration.stepMultiplierFor(task))).roundToInt()
         val dueDay = Instant.ofEpochMilli(due).atZone(zone).toLocalDate()
         val day = dueDay.minusDays(days(left).toLong())
         val from = canStartFrom(task)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: return day
@@ -34,9 +34,14 @@ object StartBy {
     /** When [task] can first be started, where something says: the latest of its source's or reading's date, yours, and its own. */
     fun canStartFrom(task: TaskItem): Long? = listOfNotNull(task.availableFrom, task.mine.from?.value, task.notBefore).maxOrNull()
 
-    /** [task] with its homework alone: without the steps read as done in a lesson, unless you've said it's all homework. */
-    private fun homework(task: TaskItem): TaskItem =
-        if (task.mine.inLesson != null || task.subSteps.none { it.inLesson && !it.done }) task else task.copy(subSteps = task.subSteps.filterNot { it.inLesson && !it.done })
+    /**
+     * The minutes left of [task]'s steps read as done in a lesson, as they're counted in what's left of it ([left]): each its
+     * share of the task as it stands ([TaskItem.plannedStepMinutes]), so minutes you gave the whole task aren't shared out
+     * again over its homework alone. None where you've said it's all homework.
+     */
+    private fun lessonLeft(task: TaskItem, stepMultiplier: Double): Int =
+        if (task.mine.inLesson != null) 0
+        else task.plannedStepMinutes(stepMultiplier).withIndex().filter { (i, _) -> task.subSteps[i].let { it.inLesson && !it.done } }.sumOf { (i, m) -> (m - task.subSteps[i].timedMin).coerceAtLeast(0) }
 
     /** The days [minutesLeft] take at [MIN_PER_DAY] a day, rounded up: one at least. */
     fun days(minutesLeft: Int): Int = ceil(minutesLeft.coerceAtLeast(0) / MIN_PER_DAY.toDouble()).toInt().coerceAtLeast(1)
