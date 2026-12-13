@@ -222,13 +222,16 @@ object FelixPrompts {
     /**
      * The open tasks of [tasks] due by the end of tomorrow, or overdue, the soonest first, at most [DUE_SOON]: "Essay, due
      * Fri 23 Oct, 09:00", "Worksheet, overdue since Tue 20 Oct, 23:59". Not one you said isn't a task or is the same as
-     * another.
+     * another; and work done in its lesson (D-196) only on its day, as what it is: "Cover work, done in today's lesson, not
+     * homework".
      */
     fun dueSoon(tasks: List<TaskItem>, now: Long, zone: ZoneId): List<String> {
         val end = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(2).atStartOfDay(zone).toInstant().toEpochMilli()
+        val tomorrow = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
         return tasks.filter { it.isOpen && !it.hidden }.mapNotNull { t -> t.deadlineAt(now)?.takeIf { it < end }?.let { t to it } }
+            .filter { (t, due) -> !t.lessonAhead(now) || due < tomorrow }
             .sortedBy { it.second }.take(DUE_SOON)
-            .map { (t, due) -> t.title + if (due < now && t.hardAt(now)) ", overdue since ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}" else ", due ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}" }
+            .map { (t, due) -> t.title + if (t.lessonAhead(now)) ", done in today's lesson, not homework" else if (due < now && t.hardAt(now)) ", overdue since ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}" else ", due ${Instant.ofEpochMilli(due).atZone(zone).format(DUE)}" }
     }
 
     /**

@@ -4,6 +4,7 @@ import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.InstructionRules
+import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnStep
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Source
@@ -164,6 +165,8 @@ object InstructionAnswers {
             // Work every week (D-124), a new rule or a listed one changed; and a listed one ended.
             ChangeType.Weekly -> weeklyRule(g, rules, now)?.let { Change(type, weekly = it) }
             ChangeType.WeeklyEnd -> rules.firstOrNull { it.id == g.afterTaskId }?.let { Change(type, weekly = it) }
+            // Done in its lesson, or homework after all (D-196): a dated task's, not an event's or one made from Anki's counts.
+            ChangeType.InLesson, ChangeType.Homework -> task?.takeIf { id -> tasks.getValue(id).let { !it.derived && it.kind != Kind.Event } }?.let { Change(type, taskId = it) }
         }
     }
 

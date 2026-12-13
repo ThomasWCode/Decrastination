@@ -47,6 +47,8 @@ object DeadlineEvents {
             if (task.kind == Kind.Event) return@flatMap if (task.source == Source.Own) listOfNotNull(happening(task, zone)) else emptyList()
             if (!task.isOpen) return@flatMap emptyList()
             val due = (task.deadlineAt(now) ?: task.dueAt)?.let { Instant.ofEpochMilli(it).atZone(zone) } ?: return@flatMap emptyList()
+            // Work done in its lesson (D-196): nothing in the days before, and on its day what it is.
+            if (task.lessonAhead(now)) return@flatMap listOf(event(task, due, 0, lesson = true))
             (2 downTo 0).map { before -> event(task, due, before) }
         }
         .sortedBy { it.desired.uri }
@@ -63,16 +65,20 @@ object DeadlineEvents {
     /** Whether [uri] is an event of yours at its time, not a deadline's. */
     private fun isEvent(uri: String): Boolean = uri.startsWith(URI_PREFIX) && uri.endsWith("/$EVENT")
 
-    private fun event(task: TaskItem, due: ZonedDateTime, before: Int): Event {
+    private fun event(task: TaskItem, due: ZonedDateTime, before: Int, lesson: Boolean = false): Event {
         val day = due.toLocalDate().minusDays(before.toLong())
         val start = day.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val end = day.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val time = due.toLocalTime().takeIf { it.hour * 60 + it.minute < DAY_END_MIN }
+        if (lesson) return Event(day, AppEvents.Desired(uri(task.id, day), lessonTitle(task.title), "${task.source.label}. Done in the lesson on ${due.format(DAY)}.", start, end, allDay = true))
         return Event(day, AppEvents.Desired(uri(task.id, day), title(task.title, before, time?.format(TIME)), description(task, due, time != null), start, end, allDay = true))
     }
 
     /** An event's URI: the task's and its day's. */
     fun uri(taskId: String, day: LocalDate): String = "$URI_PREFIX$taskId/$day"
+
+    /** The one event of work done in its lesson (D-196), on its day: "IN LESSON TODAY: Cover work". */
+    fun lessonTitle(title: String): String = "IN LESSON TODAY: $title"
 
     /** "DUE 2 DAYS: ", "DUE TOMORROW: " or "DUE TODAY: " and the task's title, with the deadline's [time] where it isn't the day's end ("DUE TODAY 08:30: "). */
     fun title(title: String, before: Int, time: String?): String {

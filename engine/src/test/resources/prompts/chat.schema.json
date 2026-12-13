@@ -110,6 +110,8 @@
                             "Rename",
                             "Weekly",
                             "WeeklyEnd",
+                            "InLesson",
+                            "Homework",
                             "Remind",
                             "Note",
                             "Draft",

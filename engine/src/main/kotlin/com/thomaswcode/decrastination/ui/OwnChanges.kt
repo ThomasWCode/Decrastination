@@ -48,6 +48,9 @@ fun dueChange(task: TaskItem, at: LocalDateTime, zone: ZoneId): Pair<Change, Str
     return Change(ChangeType.DueBy, taskId = task.id, time = due.toInstant().toEpochMilli()) to "Due ${due.format(DAY_TIME)} (set in Tasks)"
 }
 
+/** [task] homework after all, whatever its reading found (D-196), as the change it makes and its words. */
+fun homeworkChange(task: TaskItem): Pair<Change, String> = Change(ChangeType.Homework, taskId = task.id) to "Homework, not done in its lesson (set in Tasks)"
+
 /** The whole of [task] taking [minutes], as the change it makes and its words. */
 fun minutesChange(task: TaskItem, minutes: Int): Pair<Change, String> =
     Change(ChangeType.Minutes, taskId = task.id, minutes = minutes) to "Takes ${Format.minutes(minutes)} in all (set in Tasks)"

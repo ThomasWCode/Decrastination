@@ -110,6 +110,12 @@ enum class ChangeType {
 
     /** [Change.weekly]'s rule ended (D-124). */
     WeeklyEnd,
+
+    /** The task's work is done in its lesson, not before it (D-196): no start-by day, and nothing said of it before its day. */
+    InLesson,
+
+    /** The task is homework after all, to do before its date, whatever its reading found (D-196). */
+    Homework,
 }
 
 /** One change an instruction makes. Which fields mean anything depends on [type]. */
@@ -150,7 +156,7 @@ data class Change(
 data class InstructionState(
     val instructions: List<Instruction> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 8,
+    val version: Int = 9,
 ) {
     /** Every step a change holds with an id ([withIds]): given as it's first stored, so the task steps it's laid as keep it. */
     fun withStepIds(): InstructionState {
@@ -233,6 +239,8 @@ object InstructionRules {
                 ChangeType.SameAs -> o.copy(sameAs = set(change.afterTaskId))
                 ChangeType.Steps -> o.copy(steps = change.steps?.let { SetSteps(it, by) })
                 ChangeType.Rename -> o.copy(title = set(change.title))
+                ChangeType.InLesson -> o.copy(inLesson = set(true))
+                ChangeType.Homework -> o.copy(inLesson = set(false))
                 else -> o
             }
         }
@@ -309,6 +317,8 @@ object InstructionRules {
             }
             ChangeType.Weekly -> change.weekly?.let(::weeklyLine) ?: "Work every week"
             ChangeType.WeeklyEnd -> "“${change.weekly?.title ?: "A weekly rule"}” no longer comes round every week"
+            ChangeType.InLesson -> "${title(change.taskId)}: done in its lesson, so nothing to start before it"
+            ChangeType.Homework -> "${title(change.taskId)}: homework, to do before its date"
         }
     }
 

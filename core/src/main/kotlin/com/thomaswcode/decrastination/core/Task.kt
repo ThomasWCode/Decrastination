@@ -90,6 +90,8 @@ data class SubStep(
      * separate questions, say, not a draft after its plan. A day's slots may lay it ahead of them.
      */
     val anyOrder: Boolean = false,
+    /** Done in a lesson, as the reading found its text plainly says (D-196): not homework, so nothing to start before that lesson. */
+    val inLesson: Boolean = false,
 )
 
 /**
@@ -209,6 +211,15 @@ data class TaskItem(
      * reading asks (AI-10).
      */
     val hidden: Boolean get() = mine.notATask != null || mine.sameAs != null
+
+    /**
+     * Whether what's left of it is done in its lesson (D-196): as you've said ([Mine.inLesson]), else where every step still to
+     * do was read so ([SubStep.inLesson]). One with homework left among its steps isn't: that part follows the usual rules.
+     */
+    val inLesson: Boolean get() = mine.inLesson?.value ?: subSteps.filter { !it.done }.let { left -> left.isNotEmpty() && left.all { it.inLesson } }
+
+    /** Whether it's lesson work still ahead at [now] ([inLesson]): open, dated, and its date not gone by, after which it's overdue like any other. */
+    fun lessonAhead(now: Long): Boolean = isOpen && inLesson && (deadlineAt(now) ?: dueAt)?.let { it >= now } == true
 
     /**
      * Its real deadline, where it has one (PL-14): yours; an email's own words as Claude quoted them

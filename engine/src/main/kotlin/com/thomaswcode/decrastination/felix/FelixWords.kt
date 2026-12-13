@@ -72,6 +72,15 @@ object FelixWords {
     /** [source]'s read of [title], as it changed (G2): "Teams says “Forces worksheet” is handed in." */
     fun read(source: String, title: String, what: String): String = "$source says “$title” $what."
 
+    /**
+     * A task read as done in its lesson (D-196), [day] as a near day is said ("tomorrow", "Thu", "Mon 4 Jan"): said once, so a
+     * reading that's wrong can be put right, its reply your word that it's homework.
+     */
+    fun lessonWork(title: String, day: String): String =
+        "I've read “$title” as work for the lesson ${if (day == "today" || day == "tomorrow") day else "on $day"}, so it isn't listed as homework before then."
+
+    const val LESSON_HOMEWORK = "It's homework"
+
     /** *Help me start* on a task's sheet (D-185), and the message about it that it sends him. */
     const val HELP = "Help me start"
     const val HELP_ASK = "Help me start this"

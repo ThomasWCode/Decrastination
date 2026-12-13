@@ -62,7 +62,7 @@ object Examples {
             1. Learn vocabulary 2.1 and 2.2 for the unit test on Thursday 15 October.
             2. Read the article on page 34 and answer questions 1-5 in full sentences.
             """.trimIndent(),
-            """{"subSteps":[{"title":"Learn vocabulary 2.1 and 2.2","minutes":30,"ankiSections":["2.1","2.2"],"where":"anywhere","from":null,"due":null,"anyOrder":false},{"title":"Read the article on page 34 and answer questions 1-5 in full sentences","minutes":45,"ankiSections":[],"where":"home","from":null,"due":null,"anyOrder":true}],"effortMin":75,"ankiSections":["2.1","2.2"],"testDate":"2026-10-15","question":null,"reason":"for the unit test on Thursday 15 October","summary":""}""",
+            """{"subSteps":[{"title":"Learn vocabulary 2.1 and 2.2","minutes":30,"ankiSections":["2.1","2.2"],"where":"anywhere","from":null,"due":null,"anyOrder":false,"inLesson":false},{"title":"Read the article on page 34 and answer questions 1-5 in full sentences","minutes":45,"ankiSections":[],"where":"home","from":null,"due":null,"anyOrder":true,"inLesson":false}],"effortMin":75,"ankiSections":["2.1","2.2"],"testDate":"2026-10-15","question":null,"reason":"for the unit test on Thursday 15 October","summary":""}""",
             due = "2026-10-13T08:30",
         ),
         Example(
@@ -75,7 +75,7 @@ object Examples {
             Details:
             Print the attached past paper and answer questions 1-6 on pages 2-5. Mark your answers with the mark scheme on Teams, then upload a photo of your marked work.
             """.trimIndent(),
-            """{"subSteps":[{"title":"Past paper 1, questions 1-6 (print it first), then mark it and upload a photo","minutes":55,"ankiSections":[],"where":"home","from":null,"due":null,"anyOrder":false}],"effortMin":55,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}""",
+            """{"subSteps":[{"title":"Past paper 1, questions 1-6 (print it first), then mark it and upload a photo","minutes":55,"ankiSections":[],"where":"home","from":null,"due":null,"anyOrder":false,"inLesson":false}],"effortMin":55,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}""",
             due = "2026-10-14T08:30",
         ),
         Example(
@@ -88,7 +88,7 @@ object Examples {
             Details:
             Complete all of exercise 6B (questions 1-20) and check your answers in the back of the book.
             """.trimIndent(),
-            """{"subSteps":[{"title":"Exercise 6B, questions 1-20, then check the answers in the back","minutes":100,"ankiSections":[],"where":"anywhere","from":null,"due":null,"anyOrder":false}],"effortMin":100,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}""",
+            """{"subSteps":[{"title":"Exercise 6B, questions 1-20, then check the answers in the back","minutes":100,"ankiSections":[],"where":"anywhere","from":null,"due":null,"anyOrder":false,"inLesson":false}],"effortMin":100,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}""",
             due = "2026-10-16T08:30",
         ),
         Example(
@@ -101,8 +101,21 @@ object Examples {
             Details:
             Complete worksheet 4 on momentum, questions 1-8.
             """.trimIndent(),
-            """{"subSteps":[{"title":"Complete worksheet 4, questions 1-8","minutes":40,"ankiSections":[],"where":"anywhere","from":null,"due":null,"anyOrder":false}],"effortMin":40,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}""",
+            """{"subSteps":[{"title":"Complete worksheet 4, questions 1-8","minutes":40,"ankiSections":[],"where":"anywhere","from":null,"due":null,"anyOrder":false,"inLesson":false}],"effortMin":40,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}""",
             due = "2026-10-12T08:30",
+        ),
+        Example(
+            """
+            Today: Friday 9 October 2026, 17:00
+            Title: Cover work
+            Class: Chemistry
+            Due: Tuesday 13 October 2026 14:10
+
+            Details:
+            I'm away on Tuesday. In the lesson, work through the bonding questions on the sheet I gave out and mark them from the answers at the back. Before the lesson, finish the summary table on page 52, as we'll need it.
+            """.trimIndent(),
+            """{"subSteps":[{"title":"Finish the summary table on page 52","minutes":25,"ankiSections":[],"where":"home","from":null,"due":null,"anyOrder":false,"inLesson":false},{"title":"Bonding questions on the sheet, then mark them from the answers at the back","minutes":50,"ankiSections":[],"where":"anywhere","from":null,"due":null,"anyOrder":true,"inLesson":true}],"effortMin":75,"ankiSections":[],"testDate":null,"question":null,"reason":"In the lesson, work through the bonding questions on the sheet I gave out","summary":""}""",
+            due = "2026-10-13T14:10",
         ),
     )
 

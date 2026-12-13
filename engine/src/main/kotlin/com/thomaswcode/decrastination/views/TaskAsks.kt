@@ -41,6 +41,9 @@ data class TaskAsk(val kind: String, val at: Long? = null, val minutes: Int? = n
 
         /** A task's start-by day (D-173): shown, never given. */
         const val START_BY = "startBy"
+
+        /** Whether it's done in its lesson (D-196): shown, with your word against it or that word's Undo. */
+        const val LESSON = "lesson"
     }
 }
 

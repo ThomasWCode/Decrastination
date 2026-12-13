@@ -310,6 +310,7 @@ class ServerOwners(
         stores.tasks, stores.model, clock, scope, gateway,
         profile = { conversation.profile() },
         queueQuestion = { taskId, question, now -> looks.queueQuestion(taskId, question, now) },
+        lessonRead = { looks.lessonRead(it) },
         readDecks = {},
         settled = afterCommands,
         photoFile = photoFile,

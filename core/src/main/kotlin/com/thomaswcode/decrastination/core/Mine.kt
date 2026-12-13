@@ -33,7 +33,7 @@ data class SetSteps(val steps: List<OwnStep>, val by: By)
 /**
  * Your instructions' say about a task, each value with who set it (D-4: the app's limits and its pace
  * never apply to these): not a task; not before then; not until another task is done; due by then;
- * its minutes; the same work as another, which is kept (DX-15); its steps; its name. Laid on the task from the instructions in use
+ * its minutes; the same work as another, which is kept (DX-15); its steps; its name; whether it's done in its lesson (D-196). Laid on the task from the instructions in use
  * ([InstructionRules.taskOverrides], [withMine]) and kept there, so a sync keeps it and every screen
  * sees it.
  */
@@ -47,6 +47,8 @@ data class Mine(
     val sameAs: SetBy<String>? = null,
     val steps: SetSteps? = null,
     val title: SetBy<String>? = null,
+    /** Done in its lesson (true), or homework after all (false), over what its reading found (D-196). */
+    val inLesson: SetBy<Boolean>? = null,
 ) {
     companion object {
         /** Nothing of yours. */

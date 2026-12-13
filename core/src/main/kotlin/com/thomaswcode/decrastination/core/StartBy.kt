@@ -17,14 +17,26 @@ object StartBy {
 
     /**
      * [task]'s start-by day at [now], its minutes left at your pace by [calibration]; null for one that's done, has no due
-     * day, is an event (it happens at a time), or is AnkiDroid's daily cards (each day's own, due by its end).
+     * day, is an event (it happens at a time), is AnkiDroid's daily cards (each day's own, due by its end), or is done in its
+     * lesson (D-196: nothing of it to start before then). Steps done in the lesson among homework aren't counted in its
+     * minutes; and never before the day it can first be started ([canStartFrom]), nor after its due day.
      */
     fun day(task: TaskItem, calibration: Calibration, now: Long, zone: ZoneId): LocalDate? {
-        if (!task.isOpen || task.kind == Kind.Event || dailyCards(task)) return null
+        if (!task.isOpen || task.kind == Kind.Event || dailyCards(task) || task.inLesson) return null
         val due = task.deadlineAt(now) ?: task.dueAt ?: return null
-        val left = task.left(calibration.multiplierFor(task), calibration.stepMultiplierFor(task)).roundToInt()
-        return Instant.ofEpochMilli(due).atZone(zone).toLocalDate().minusDays(days(left).toLong())
+        val left = homework(task).left(calibration.multiplierFor(task), calibration.stepMultiplierFor(task)).roundToInt()
+        val dueDay = Instant.ofEpochMilli(due).atZone(zone).toLocalDate()
+        val day = dueDay.minusDays(days(left).toLong())
+        val from = canStartFrom(task)?.let { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() } ?: return day
+        return maxOf(day, minOf(from, dueDay))
     }
+
+    /** When [task] can first be started, where something says: the latest of its source's or reading's date, yours, and its own. */
+    fun canStartFrom(task: TaskItem): Long? = listOfNotNull(task.availableFrom, task.mine.from?.value, task.notBefore).maxOrNull()
+
+    /** [task] with its homework alone: without the steps read as done in a lesson, unless you've said it's all homework. */
+    private fun homework(task: TaskItem): TaskItem =
+        if (task.mine.inLesson != null || task.subSteps.none { it.inLesson && !it.done }) task else task.copy(subSteps = task.subSteps.filterNot { it.inLesson && !it.done })
 
     /** The days [minutesLeft] take at [MIN_PER_DAY] a day, rounded up: one at least. */
     fun days(minutesLeft: Int): Int = ceil(minutesLeft.coerceAtLeast(0) / MIN_PER_DAY.toDouble()).toInt().coerceAtLeast(1)

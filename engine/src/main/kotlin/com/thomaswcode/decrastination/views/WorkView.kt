@@ -145,7 +145,7 @@ object WorkViews {
             id = task.id,
             title = task.title,
             minutes = Format.minutes(task.effortMin),
-            due = if (task.isOpen) Format.due(due, hard, now, zone) else task.status.name,
+            due = if (!task.isOpen) task.status.name else if (due != null && task.lessonAhead(now)) Format.inClass(due, now, zone) else Format.due(due, hard, now, zone),
             overdue = overdue,
             source = task.source.label,
             line = listOfNotNull(task.source.label, task.kind.label, task.className, task.extra[GmailThreads.EXTRA_FROM]).joinToString(" · "),

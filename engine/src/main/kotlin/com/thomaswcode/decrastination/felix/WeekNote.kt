@@ -61,7 +61,11 @@ object WeekNote {
         return tasks.filter { it.isOpen && !it.hidden }.mapNotNull { t -> (t.deadlineAt(now) ?: t.dueAt)?.let { t to it } }
             .filter { (_, due) -> Instant.ofEpochMilli(due).atZone(zone).toLocalDate().let { !it.isBefore(next) && it.isBefore(next.plusWeeks(1)) } }
             .sortedBy { it.second }.take(MOST)
-            .map { (t, due) -> t.title + ", due " + Instant.ofEpochMilli(due).atZone(zone).format(DUE) + StartBy.day(t, calibration, now, zone)?.let { ", start by ${it.format(DAY)}" }.orEmpty() }
+            .map { (t, due) ->
+                // Work done in its lesson (D-196): its day, and nothing to start.
+                if (t.lessonAhead(now)) return@map t.title + ", done in its lesson on " + Instant.ofEpochMilli(due).atZone(zone).format(DAY) + ", not homework"
+                t.title + ", due " + Instant.ofEpochMilli(due).atZone(zone).format(DUE) + StartBy.day(t, calibration, now, zone)?.let { ", start by ${it.format(DAY)}" }.orEmpty()
+            }
     }
 
     /**

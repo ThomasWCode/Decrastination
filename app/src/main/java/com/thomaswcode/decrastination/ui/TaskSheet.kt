@@ -261,6 +261,8 @@ fun TaskSheet(
                         null -> "No due date"
                         // Only a real deadline is overdue (PL-14); a date the app or Claude set moves on.
                         else -> when {
+                            // Done in its lesson (D-196): a day, not a deadline to work towards.
+                            task.lessonAhead(now) -> Format.inClass(due, now, zone)
                             due >= now || task.hardAt(now) -> (if (due < now) "Overdue: " else "") + Format.at(due, now, zone).replaceFirstChar(Char::uppercase)
                             else -> "Moved on: its date was " + Format.at(due, now, zone)
                         }
@@ -278,6 +280,17 @@ fun TaskSheet(
                         else -> null
                     },
                 )
+                // Done in its lesson (D-196), as the website's sheet has it: your word against it, or that word's Undo.
+                TaskViews.lesson(task, instructions.applied, changeable)?.let { field ->
+                    Field(
+                        field.label, field.says, note = field.note,
+                        undo = when (field.undo?.label) {
+                            TaskViews.HOMEWORK -> TaskViews.HOMEWORK to { homeworkChange(task).let { (change, text) -> make(change, text) } }
+                            null -> null
+                            else -> "Undo" to { scope.launch { sheet.undo(task, ChangeType.Homework) } }
+                        },
+                    )
+                }
                 // Its start-by day (D-173), as the website's sheet has it.
                 TaskViews.startBy(task, learning.calibration, now, zone)?.let { Field(it.label, it.says, note = it.note) }
                 Field(
