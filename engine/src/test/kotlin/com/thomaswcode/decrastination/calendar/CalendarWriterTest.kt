@@ -6,6 +6,8 @@ import com.thomaswcode.decrastination.calendar.AppEvents.Desired
 import com.thomaswcode.decrastination.calendar.AppEvents.Existing
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.OwnTask
+import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.SourceValues
@@ -15,8 +17,8 @@ import com.thomaswcode.decrastination.data.CalendarState
 import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.CheckNotesMigration
 import com.thomaswcode.decrastination.data.CreditMigration
-import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.DeadlinesMigration
+import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.MemoryMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
@@ -118,6 +120,19 @@ class CalendarWriterTest {
         tasks.value = TaskState()
         writer.writeDeadlines()
         assertEquals(1, calendar.events.size)
+        // Made as yours are, by the form or Felix (D-187): its length kept, an event counting no minutes of work.
+        val made90 = OwnTaskRules.create(OwnTask("Dentist", kind = Kind.Event, dueAt = Fixtures.at("2026-10-25T10:00"), minutes = 90), "dentist", 0)
+        assertEquals(0, made90.effortMin)
+        assertEquals(90, OwnTaskRules.draftOf(made90).minutes)
+        tasks.value = TaskState(listOf(made90))
+        writer.writeDeadlines()
+        assertEquals(Fixtures.at("2026-10-25T11:30"), calendar.events.single { it.title == "Dentist" }.end)
+        // Changed to no length, it's an hour.
+        tasks.value = TaskState(listOf(OwnTaskRules.edited(made90, OwnTaskRules.draftOf(made90).copy(minutes = 0))))
+        writer.writeDeadlines()
+        assertEquals(Fixtures.at("2026-10-25T11:00"), calendar.events.single { it.title == "Dentist" }.end)
+        tasks.value = TaskState()
+        writer.writeDeadlines()
         // One still to come and taken back is taken out.
         tasks.value = TaskState(listOf(event("2026-10-24T18:00").copy(id = "own:trip", sourceId = "trip")))
         writer.writeDeadlines()

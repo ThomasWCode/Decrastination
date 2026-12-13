@@ -67,6 +67,9 @@ object OwnTaskRules {
     /** The task's [OwnTask.where], kept in its extras as a source's own value would be (PL-15). */
     const val EXTRA_WHERE = "where"
 
+    /** An event's length in minutes, as you or Felix gave it (D-187): its calendar event's, kept apart, as an event isn't work to count. */
+    const val EXTRA_LENGTH = "length"
+
     /** A minute to sixty hours: a term's project, not a year's. */
     val MINUTES = 1..60 * 60
 
@@ -121,7 +124,7 @@ object OwnTaskRules {
         className = task.className,
         dueAt = task.sourceValues?.dueAt ?: task.dueAt,
         startFrom = task.notBefore,
-        minutes = task.sourceEffortMin ?: task.kind.defaultEffortMin,
+        minutes = if (task.kind == Kind.Event) task.extra[EXTRA_LENGTH]?.toIntOrNull() ?: 0 else task.sourceEffortMin ?: task.kind.defaultEffortMin,
         steps = task.subSteps.mapIndexed { i, s -> OwnStep(s.title, s.minutes, s.from, s.dueAt, s.where, id = s.id, wasIndex = i, anyOrder = s.anyOrder) },
         where = task.extra[EXTRA_WHERE] ?: "anywhere",
     )
@@ -301,7 +304,10 @@ object OwnTaskRules {
             sourceEffortMin = minutes,
             subSteps = steps,
             // Anywhere unless you said home: only "home" is kept (PL-15).
-            extra = if (Where.of(task.where) == Where.Home) old.extra + (EXTRA_WHERE to "home") else old.extra - EXTRA_WHERE,
+            extra = (if (Where.of(task.where) == Where.Home) old.extra + (EXTRA_WHERE to "home") else old.extra - EXTRA_WHERE).let { extra ->
+                // An event's own length, kept for its calendar event; none for work, whose minutes are its estimate.
+                if (event && task.minutes in MINUTES) extra + (EXTRA_LENGTH to task.minutes.toString()) else extra - EXTRA_LENGTH
+            },
             // As a source's: what an instruction is laid over, and taking one back comes back to.
             sourceValues = SourceValues(task.kind, task.dueAt, null, task.title.trim().take(MAX_TITLE)),
         ).enriched()
