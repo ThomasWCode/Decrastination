@@ -334,6 +334,7 @@ class ModelGateway(
             ModelEffort.Job.Research -> "A web search"
             ModelEffort.Job.Mail -> "Your mail read"
             ModelEffort.Job.Draft -> "A draft"
+            ModelEffort.Job.LookRound -> "A look round your mail and messages"
             null -> "A call to Claude"
         }
         val about = title?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }?.let { if (it.length > MAX_WORDS_TITLE) it.take(MAX_WORDS_TITLE - 1).trimEnd() + "…" else it }

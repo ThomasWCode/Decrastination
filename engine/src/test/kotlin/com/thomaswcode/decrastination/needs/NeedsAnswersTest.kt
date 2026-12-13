@@ -21,10 +21,10 @@ class NeedsAnswersTest {
     @Test
     fun `a reading's answer is laid on what it was asked of, by number`() {
         val asked = listOf(thread("1"), thread("2", "m7"), thread("3"))
-        val text = """{"conversations":[{"n":2,"waiting":true,"what":" Confirm Saturday ","by":"2026-12-18","quote":"Can you make it?"},{"n":1,"waiting":false,"what":"ignored","by":"","quote":"x"},
+        val text = """{"conversations":[{"n":2,"waiting":true,"what":" Confirm Saturday ","know":" You have a match Sat 19 Dec, 10:00 to 12:00 ","by":"2026-12-18","quote":"Can you make it?"},{"n":1,"waiting":false,"what":"ignored","know":"nor this","by":"","quote":"x"},
             {"n":2,"waiting":false,"what":"","by":"","quote":""},{"n":9,"waiting":true,"what":"x","by":"","quote":""},{"n":3,"waiting":true,"what":"","by":"soon","quote":""}]}"""
         assertEquals(
-            listOf(Judged("gmail:2", "m7", true, "Confirm Saturday", "2026-12-18", "Can you make it?"), Judged("gmail:1", "m1", false), Judged("gmail:3", "m1", false)),
+            listOf(Judged("gmail:2", "m7", true, "Confirm Saturday", "2026-12-18", "Can you make it?", know = "You have a match Sat 19 Dec, 10:00 to 12:00"), Judged("gmail:1", "m1", false), Judged("gmail:3", "m1", false)),
             NeedsAnswers.triage(text, asked),
         )
         assertNull(NeedsAnswers.triage("not json", asked))
@@ -32,9 +32,12 @@ class NeedsAnswersTest {
     }
 
     @Test
-    fun `a reading is asked with each conversation under its number, and today`() {
-        val prompt = NeedsPrompts.triage(listOf(thread("1"), thread("2")), now, zone)
-        assertTrue(prompt.startsWith("Today is Fri 11 Dec 2026."))
+    fun `a reading is asked with each conversation under its number, today, and the calendar and tasks what's worth knowing is drawn from`() {
+        val prompt = NeedsPrompts.triage(listOf(thread("1"), thread("2")), listOf("A match, Sat 19 Dec 10:00 to 12:00"), listOf("Essay, due Mon 14 Dec 09:00"), now, zone)
+        assertTrue(prompt.startsWith("Today is Fri 11 Dec 2026.\n\nThe student's calendar, the next fortnight:\n- A match, Sat 19 Dec 10:00 to 12:00\n\nThe student's open tasks:\n- Essay, due Mon 14 Dec 09:00\n"), prompt)
+        val bare = NeedsPrompts.triage(listOf(thread("1")), emptyList(), emptyList(), now, zone)
+        assertTrue("(nothing in it)" in bare && "(none)" in bare)
+        assertTrue("`know`, something worth knowing as they answer" in NeedsPrompts.TRIAGE)
         assertTrue("## 1\nFrom: A club organiser <organiser@example.org>\nSubject: Saturday's session\nLast message: Fri 11 Dec 2026 16:00\n\nCan you make it on Saturday?" in prompt)
         assertTrue("## 2\n" in prompt)
     }

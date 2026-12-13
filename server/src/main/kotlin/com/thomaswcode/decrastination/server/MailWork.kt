@@ -148,11 +148,12 @@ class MailWork(
         }
         lastRead = threads.associate { it.key to it.copy(text = null) }
         // Those in a job already came with no text (they weren't wanted), so they aren't among these.
-        batches(needs.observed(Place.Gmail, threads, taskKeys, since = now), now, zone).forEach { batch ->
+        val (events, tasks) = beside(now, zone)
+        batches(needs.observed(Place.Gmail, threads, taskKeys, since = now), events, tasks, now, zone).forEach { batch ->
             val refs = batch.map { ThreadRef(it.key, it.version, it.who, it.subject, it.receivedAt, it.address) }
             queue.add(
                 TRIAGE,
-                WorkPayload(NeedsPrompts.TRIAGE, profile(), NeedsPrompts.triage(batch, now, zone), schema(NeedsPrompts.TRIAGE_SCHEMA), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
+                WorkPayload(NeedsPrompts.TRIAGE, profile(), NeedsPrompts.triage(batch, events, tasks, now, zone), schema(NeedsPrompts.TRIAGE_SCHEMA), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
                 needsPc = false, keys = batch.map { it.key }, now = now,
             )
         }
@@ -171,9 +172,7 @@ class MailWork(
         val wanted = needs.chatsSeen(held.map { it.now }).mapTo(HashSet()) { it.key }
         if (gateway.claudeKey() == null && !hasWorker()) return
         val pending = queue.pending(CHATS)
-        val events = calendar().filter { it.end > now && it.start < now + InstructionPrompts.EVENTS_AHEAD_MS }.sortedBy { it.start }.take(InstructionPrompts.MAX_EVENTS).map { eventLine(it, zone) }
-        val tasks = stores.tasks.value.tasks.filter { it.isOpen && !it.hidden }.sortedBy { it.dueAt ?: Long.MAX_VALUE }.take(MAX_TASKS)
-            .map { t -> t.title + t.dueAt?.let { ", due " + Instant.ofEpochMilli(it).atZone(zone).format(WHEN) }.orEmpty() }
+        val (events, tasks) = beside(now, zone)
         held.filter { it.now.key in wanted && it.now.key !in pending }.chunked(CHAT_BATCH).forEach { batch ->
             val refs = batch.map { ThreadRef(it.now.key, it.now.newest.toString(), it.now.name.ifBlank { "A chat" }, "", it.now.theirs) }
             val texts = batch.map { one -> messages().last(one.chat, CHAT_MESSAGES).let { said -> NeedsPrompts.ChatText(one.now.name.ifBlank { "a number with no name" }, said.any { it.group }, said) } }
@@ -183,6 +182,14 @@ class MailWork(
                 needsPc = false, keys = batch.map { it.now.key }, now = now,
             )
         }
+    }
+
+    /** What a reading's shown beside what it reads, for what's worth knowing (D-183, D-197): the fortnight's calendar and the open tasks, a line each. */
+    private fun beside(now: Long, zone: ZoneId): Pair<List<String>, List<String>> {
+        val events = calendar().filter { it.end > now && it.start < now + InstructionPrompts.EVENTS_AHEAD_MS }.sortedBy { it.start }.take(InstructionPrompts.MAX_EVENTS).map { eventLine(it, zone) }
+        val tasks = stores.tasks.value.tasks.filter { it.isOpen && !it.hidden }.sortedBy { it.dueAt ?: Long.MAX_VALUE }.take(MAX_TASKS)
+            .map { t -> t.title + t.dueAt?.let { ", due " + Instant.ofEpochMilli(it).atZone(zone).format(WHEN) }.orEmpty() }
+        return events to tasks
     }
 
     /** [e] as a chat's reading is shown it: "Driving lesson, Fri 18 Dec 16:00 to 17:00"; an all-day one by its day, as the calendar keeps it, in UTC. */
@@ -203,11 +210,11 @@ class MailWork(
      * [threads] a few a job, and no more in one than a call's text holds whole ([Pricing.MAX_INPUT_CHARS]): the server's call
      * cuts what's longer, and a conversation cut short would be judged without its newest words.
      */
-    private fun batches(threads: List<MailThread>, now: Long, zone: ZoneId): List<List<MailThread>> {
+    private fun batches(threads: List<MailThread>, events: List<String>, tasks: List<String>, now: Long, zone: ZoneId): List<List<MailThread>> {
         val batches = mutableListOf<List<MailThread>>()
         var batch = emptyList<MailThread>()
         for (thread in threads) {
-            if (batch.isNotEmpty() && (batch.size == BATCH || NeedsPrompts.triage(batch + thread, now, zone).length > Pricing.MAX_INPUT_CHARS)) {
+            if (batch.isNotEmpty() && (batch.size == BATCH || NeedsPrompts.triage(batch + thread, events, tasks, now, zone).length > Pricing.MAX_INPUT_CHARS)) {
                 batches += batch
                 batch = emptyList()
             }

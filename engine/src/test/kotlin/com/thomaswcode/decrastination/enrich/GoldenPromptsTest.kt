@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
+import com.thomaswcode.decrastination.felix.LookRoundPrompts
 import com.thomaswcode.decrastination.needs.NeedsPrompts
 import com.thomaswcode.decrastination.needs.PcPrompts
 import java.io.File
@@ -70,6 +71,8 @@ class GoldenPromptsTest {
         prompt("chat-triage", NeedsPrompts.CHATS, NeedsPrompts.CHATS_SCHEMA)
         // A job on your PC (D-190), run by the PC's Claude Code.
         prompt("pc", PcPrompts.SYSTEM, PcPrompts.SCHEMA)
+        // The day's look round (D-197).
+        prompt("look-round", LookRoundPrompts.SYSTEM, LookRoundPrompts.SCHEMA)
     }
 
     @Test
