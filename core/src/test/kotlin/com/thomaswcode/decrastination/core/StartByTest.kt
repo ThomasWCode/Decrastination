@@ -68,6 +68,12 @@ class StartByTest {
         val said = mixed.copy(mine = Mine(inLesson = SetBy(false, By.You)))
         assertEquals(LocalDate.parse("2026-12-08"), StartBy.day(said, Calibration(), now, LONDON))
         assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(lesson.copy(mine = Mine(inLesson = SetBy(false, By.You))), Calibration(), now, LONDON))
+        // Minutes you gave the whole task keep each step's share: the homework's 60 of 180, a day, not all 180 over it alone.
+        assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(mixed.copy(mine = Mine(minutes = SetMinutes(180, By.You))), Calibration(), now, LONDON))
+        assertEquals(LocalDate.parse("2026-12-09"), StartBy.day(mixed.copy(mine = Mine(minutes = SetMinutes(360, By.You))), Calibration(), now, LONDON))
+        // A lesson's step done already takes nothing off, and one with its timer run part-way only what's left of it.
+        val done = mixed.copy(subSteps = mixed.subSteps.map { if (it.inLesson) it.copy(done = true) else it })
+        assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(done, Calibration(), now, LONDON))
         // Said to be the lesson's, with no step read so: none.
         assertNull(StartBy.day(task(60).copy(mine = Mine(inLesson = SetBy(true, By.Felix))), Calibration(), now, LONDON))
     }
