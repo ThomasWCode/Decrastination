@@ -68,6 +68,9 @@ object Format {
         else -> "Due ${at(dueAt, now, zone)}"
     }
 
+    /** Work done in its lesson and still ahead (D-196), where a deadline would be said: "In class today", "In class Thu". */
+    fun inClass(dueAt: Long, now: Long, zone: ZoneId): String = "In class " + day(Instant.ofEpochMilli(dueAt).atZone(zone).toLocalDate(), now, zone)
+
     /** A day near [now]: "today", "tomorrow", "yesterday", "Thu" within a week either way, else "Mon 4 Jan". */
     fun day(day: LocalDate, now: Long, zone: ZoneId): String = when (ChronoUnit.DAYS.between(Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), day)) {
         0L -> "today"

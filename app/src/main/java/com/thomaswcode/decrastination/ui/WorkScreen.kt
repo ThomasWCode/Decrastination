@@ -301,7 +301,7 @@ private fun TaskTile(task: TaskItem, index: Int, count: Int, now: Long, zone: Zo
         }
         // When it's due, first and coloured when late.
         Text(
-            if (task.isOpen) Format.due(due, hard, now, zone) else task.status.name,
+            if (!task.isOpen) task.status.name else if (due != null && task.lessonAhead(now)) Format.inClass(due, now, zone) else Format.due(due, hard, now, zone),
             style = MaterialTheme.typography.bodyMedium,
             color = if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.padding(top = 2.dp),

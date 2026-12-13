@@ -366,7 +366,7 @@ object Backups {
         fun time(at: Long?) = at != null && at in (instruction.at - 730 * DAY_MS)..(instruction.at + 400 * DAY_MS)
         return instruction.changes.all { change ->
             when (change.type) {
-                ChangeType.NotATask -> named(change.taskId)
+                ChangeType.NotATask, ChangeType.InLesson, ChangeType.Homework -> named(change.taskId)
                 ChangeType.StartFrom, ChangeType.DueBy -> named(change.taskId) && time(change.time)
                 ChangeType.Minutes -> named(change.taskId) && change.minutes in OwnTaskRules.MINUTES
                 ChangeType.After -> named(change.taskId) && named(change.afterTaskId) && change.afterTaskId != change.taskId

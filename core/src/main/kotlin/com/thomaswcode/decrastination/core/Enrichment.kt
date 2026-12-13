@@ -76,8 +76,19 @@ fun TaskItem.enriched(): TaskItem = enrichedOnly().let { t ->
     t.copy(
         dueAt = mine.dueAt?.value ?: t.dueAt,
         title = mine.title?.value ?: sourceValues?.title ?: t.title,
-        subSteps = mine.steps?.let { yours -> carryMarks(yours.steps.map { it.asSubStep(yours.by) }, t.subSteps) } ?: t.subSteps,
+        subSteps = mine.steps?.let { yours -> lessonKept(carryMarks(yours.steps.map { it.asSubStep(yours.by) }, t.subSteps)) } ?: t.subSteps,
     )
+}
+
+/**
+ * [steps], yours or Felix's laid in place of the reading's, still the lesson's where the reading found every step of the
+ * task to be (D-196): work split another way doesn't turn into homework without a word. Where the reading found homework
+ * among them there's no telling which of the new steps are the lesson's, so they're homework, as anything unclear is; yours
+ * to say otherwise either way ([Mine.inLesson]).
+ */
+private fun TaskItem.lessonKept(steps: List<SubStep>): List<SubStep> {
+    val read = enrichment?.subSteps.orEmpty()
+    return if (read.isNotEmpty() && read.all { it.inLesson }) steps.map { it.copy(inLesson = true) } else steps
 }
 
 /**

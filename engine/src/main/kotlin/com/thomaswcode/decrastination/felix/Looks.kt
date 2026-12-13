@@ -39,6 +39,7 @@ import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.ports.Log
+import com.thomaswcode.decrastination.ui.Format
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -526,6 +527,23 @@ class Looks(
 
         /** The cards under his message on work to start, the soonest due. */
         const val MAX_START_CARDS = 3
+    }
+
+    /**
+     * [task] read as done in its lesson (D-196): said once, in the app's words, through his outbox, about the task, so a reading
+     * that's wrong can be put right; its reply, *It's homework*, is a turn of the chat, which he takes as that change.
+     */
+    suspend fun lessonRead(task: TaskItem, now: Long = clock.now()) {
+        val due = task.deadlineAt(now) ?: task.dueAt ?: return
+        val id = "lesson-${task.id}"
+        if (chat.value.messages.any { it.id == id }) return
+        val day = Format.day(Instant.ofEpochMilli(due).atZone(clock.zone()).toLocalDate(), now, clock.zone())
+        outbox.send(
+            ChatMessage(
+                id, Speaker.Felix, FelixWords.lessonWork(task.title, day), now, About(taskId = task.id, taskTitle = task.title),
+                kind = MessageKind.Note, byApp = true, suggestedReplies = listOf(FelixWords.LESSON_HOMEWORK),
+            ),
+        )
     }
 
     /**

@@ -33,6 +33,7 @@ import com.thomaswcode.decrastination.sync.protocol.TickBlock
 import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.OwnChange
 import com.thomaswcode.decrastination.ui.TaskSheetModel
+import com.thomaswcode.decrastination.ui.homeworkChange
 import com.thomaswcode.decrastination.ui.ownChange
 import com.thomaswcode.decrastination.ui.stepLine
 import com.thomaswcode.decrastination.ui.timerText
@@ -166,6 +167,37 @@ object TaskViews {
 
     private fun home(task: TaskItem) = OwnTaskRules.draftOf(task).where == "home"
 
+    /**
+     * Whether [task] is done in its lesson (D-196), as its sheet shows it: read so or said so, with *It's homework* where it can
+     * be changed here; homework with steps of a lesson's among it, which are named, as their minutes aren't in its day to start
+     * by; or homework by a quick change of yours, with its Undo. None for any other task.
+     */
+    fun lesson(task: TaskItem, applied: List<Instruction>, changeable: Boolean): TaskField? {
+        if (!task.isOpen || task.kind == Kind.Event) return null
+        val quick = task.source != Source.Own && changeable
+        if (task.mine.inLesson?.value == false) {
+            if (!quick || !InstructionRules.quickInForce(applied, task.id, ChangeType.Homework)) return null
+            return TaskField(TaskAsk.LESSON, LESSON, "Homework, as you said", undo = TaskAction("Undo", TakeBackQuick(task.id, ChangeType.Homework)))
+        }
+        val (change, text) = homeworkChange(task)
+        val homework = TaskAction(HOMEWORK, AddOwnChange(Ids.next(), text, About(taskId = task.id, taskTitle = task.title), change)).takeIf { quick }
+        if (!task.inLesson) {
+            val steps = task.subSteps.filter { it.inLesson && !it.done }
+            if (steps.isEmpty()) return null
+            val says = if (steps.size == 1) "“${steps.single().title}” is done in its lesson, as its text says" else "${steps.size} steps are done in a lesson, as its text says"
+            return TaskField(TaskAsk.LESSON, LESSON, says, note = "Not counted in the day to start by.", undo = homework)
+        }
+        return TaskField(
+            TaskAsk.LESSON, LESSON, if (task.mine.inLesson != null) "Done in its lesson, as you said" else "Done in its lesson, as its text says",
+            note = "Not homework: nothing to start, and not listed as due before its day.",
+            undo = homework,
+        )
+    }
+
+    /** The lesson field's label, and its button's (D-196). */
+    const val LESSON = "Lesson work"
+    const val HOMEWORK = "It's homework"
+
     /** [task]'s start-by day (D-173) as its sheet shows it, with what it comes from; none where it has none, or it's overdue. */
     fun startBy(task: TaskItem, calibration: Calibration, now: Long, zone: ZoneId): TaskField? {
         val day = StartBy.day(task, calibration, now, zone) ?: return null
@@ -200,6 +232,8 @@ object TaskViews {
                 "Due",
                 when {
                     due == null -> "No due date"
+                    // Done in its lesson (D-196): a day, not a deadline to work towards.
+                    task.lessonAhead(now) -> Format.inClass(due, now, zone)
                     // A date the app or Claude set moves on; only a real deadline is overdue (PL-14).
                     due >= now || task.hardAt(now) -> (if (due < now) "Overdue: " else "") + Format.at(due, now, zone).replaceFirstChar(Char::uppercase)
                     else -> "Its date, a plan, has gone by: it was " + Format.at(due, now, zone)
@@ -215,7 +249,7 @@ object TaskViews {
                     else -> null
                 },
             ),
-        ) + listOfNotNull(startBy(task, calibration, now, zone)) + listOf(
+        ) + listOfNotNull(lesson(task, applied, changeable), startBy(task, calibration, now, zone)) + listOf(
             TaskField(
                 TaskAsk.MINUTES,
                 "Takes",

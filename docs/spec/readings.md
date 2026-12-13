@@ -23,7 +23,7 @@ What a job is sent is `ReadingPrompts.describe`; what it answers is `ReadingProm
 
 **Assignment**: a Teams assignment.
 - Sent: today, its title, class and the source's due time, the Anki decks by topic (DX-10), its reference materials by name and its links (DX-08), your answers, its steps as last planned, and its instructions.
-- Returns: `subSteps` (each with title, minutes, `ankiSections`, `where`, `from`, `due` and `anyOrder`), `effortMin` (their sum), `ankiSections`, `testDate`, `question`, `reason` and `summary`.
+- Returns: `subSteps` (each with title, minutes, `ankiSections`, `where`, `from`, `due`, `anyOrder` and `inLesson`), `effortMin` (their sum), `ankiSections`, `testDate`, `question`, `reason` and `summary`.
 - Revising for a test after the hand-in gets no step: its day goes in `testDate`, read as 08:30 that day, which brings the task's date forward when it's earlier than the source's.
 
 **Effort**: a Power Planner task.
@@ -46,6 +46,7 @@ The Assignment prompt asks for the steps the student will actually do, as few as
 - Learning numbered vocabulary is a step of its own, its sections in `ankiSections`: where your Anki deck tasks hold them, its work is theirs (sources.md). A step asking for anything else too keeps no sections (`AnkiRules.vocabularyOnly`).
 - **Where** (PL-15): each of an assignment's steps is "home" (the laptop, books or quiet) or "anywhere" (a free period at school), kept with the step. A step without one, an email's or planner item's block included, goes by its task's.
 - **In any order**: each step and block says whether it needs the ones before it done first (`anyOrder`): true for a separate piece of work (separate questions or exercises, a reading task beside vocabulary to learn, separate applications), false for one that builds on them, and for the first. Felix is told it with the task's steps ([felix-inputs.md](felix-inputs.md)).
+- **Done in a lesson** (D-196): each step of an assignment says whether its text plainly says it's done in a lesson, not before it (`inLesson`): cover work to do in the lesson itself, a test or a practical sat in class. Anything to do before the lesson or to finish at home is false, and so is anything unclear, as homework taken for lesson work would go undone. The phrase that said so is the reading's `reason`. One of the prompt's examples is cover work with homework beside it. A step read so keeps its own place where a long list is folded (`ReadingAnswers.fold`). What comes of it is below, §Work done in its lesson.
 
 Emails' and planner items' blocks follow the same rule: only separately dated pieces, never one job cut up.
 
@@ -109,9 +110,26 @@ On a phone that makes its own calls, `enrich/EnrichWorker.kt` runs it after a sy
 - Not in it: your steps, minutes, due date or other overrides, the prompts' version, the time. A change to the decks' topics clears the hash of the assignments it touches (`Syncer`), so they're read again.
 - Used for a reading's freshness (`Enrichments.current`), a request the API refused (`enrichFailed`), and whether a total Felix paced still teaches your pace (`TaskItem.pacedTeaches`, learning.md).
 
+## Work done in its lesson (D-196)
+
+A task is lesson work (`TaskItem.inLesson`) where every step still to do was read as done in a lesson (`SubStep.inLesson`), or where you've said so; your word is over the reading's either way (`Mine.inLesson`, D-4). While its date is still ahead (`TaskItem.lessonAhead`):
+- **No start-by day** (`StartBy.day`), so it's never late to start and never today's to start (`WeekNote.lateStarts`, `startsToday`), and Felix writes no Start message for it.
+- **Felix's lists** leave it out until its day: his morning's "due soon" has it on its day alone, as "done in today's lesson, not homework" (`FelixPrompts.dueSoon`); his note on the week says its day and no day to start by (`WeekNote.ahead`); the chat's list marks it "done in its lesson then, not homework", and his prompt says not to raise it before its day.
+- **Work and a task's sheet** say "In class Mon" where a deadline would be (`Format.inClass`); the sheet has a *Lesson work* line with *It's homework*, a quick change of yours with its Undo (`TaskViews.lesson`), on the phone and the website alike.
+- **The widget** lists it on its day alone, "in class" where its time would be, and counts it in no day before (`WidgetModel.from`).
+- **The calendar** has one event for it, on its day ([calendar.md](calendar.md) §The deadlines' events).
+
+A task with homework among its steps isn't lesson work: it follows the usual rules, the lesson's steps left out of the minutes its start-by day is worked from, each at its share of the task as it stands (`StartBy.lessonLeft`). Its sheet names those steps on the *Lesson work* line, with *It's homework*, so a step read wrongly can be seen and put right.
+
+Steps you or Felix give in place of the reading's are still the lesson's where the reading found every step to be (`TaskItem.enriched`), so lesson work split another way stays lesson work. Where the reading found homework among them, the new steps are homework, as there's no telling which are the lesson's; say so to Felix if some are. Once its date has gone by with it still open, it's overdue like any other.
+
+It's applied as it's read, and said once (`Readings` → `Looks.lessonRead`): a note in the chat in the app's words, about the task, "I've read “…” as work for the lesson on Mon, so it isn't listed as homework before then.", with *It's homework* as its reply. That reply is a turn of the chat, which Felix makes a `Homework` change of. Telling him something else is done in class is an `InLesson` change. Both are changes of an instruction's (`ChangeType`), so Ask Claude takes them too.
+
+A start-by day is also never before the day a task can first be started (`StartBy.canStartFrom`: its source's or its reading's date, yours, or its own), nor after its due day.
+
 ## The prompts' version (AC-06)
 
-`ReadingPrompts.VERSION` is 10. Each reading keeps the version of the prompts that made it (`Enrichment.promptVersion`; 1 where none is stored).
+`ReadingPrompts.VERSION` is 11. Each reading keeps the version of the prompts that made it (`Enrichment.promptVersion`; 1 where none is stored).
 - With Claude on, an open task Claude read under an older version is read again once, within the run's 20 calls, the oldest first.
 - **Not a task with a step of its reading done** (`partDone`, `core/Enrichment.kt`): newer prompts could give its work as other steps, and a tick goes only to a step of its name, so work done would be listed as still to do. It's read again only when its content changes or you ask.
 - Read for such a reason, Claude is told which steps are done: each listed "(N min, done)", to be kept exactly as it is (title and minutes, still in `effortMin`), with only the work left given in the others (AI-08, `ReadingPrompts.describe`).

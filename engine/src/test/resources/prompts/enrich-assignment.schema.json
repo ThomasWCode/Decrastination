@@ -54,6 +54,10 @@
                     "anyOrder": {
                         "type": "boolean",
                         "description": "true where it doesn't need the steps before it done first; false where it builds on them, and for the first"
+                    },
+                    "inLesson": {
+                        "type": "boolean",
+                        "description": "true only for a step the text plainly says is done in a lesson; false for one to do before it, and when unclear"
                     }
                 },
                 "required": [
@@ -63,7 +67,8 @@
                     "where",
                     "from",
                     "due",
-                    "anyOrder"
+                    "anyOrder",
+                    "inLesson"
                 ],
                 "additionalProperties": false
             }

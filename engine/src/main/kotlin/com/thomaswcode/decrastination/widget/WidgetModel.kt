@@ -48,13 +48,17 @@ data class WidgetModel(
 
         private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
+        /** Where a row's time would be, for work done in today's lesson (D-196). */
+        const val IN_CLASS = "in class"
+
         /** The widget at [now], of [state]'s open tasks; [timer] the one running, if any; [minutesLeft] each task's minutes to do. */
         fun from(state: TaskState, now: Long, zone: ZoneId, timer: TaskTimer? = null, minutesLeft: (TaskItem) -> Int = { it.effortMin }): WidgetModel {
             val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
             fun dayOf(at: Long): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
             // Shown as the lists show them: not one you said isn't a task or is the same as another, nor an event, which isn't work.
             val open = state.tasks.filter { it.isOpen && !it.hidden && it.kind != Kind.Event }
-            val due = open.map { it to (it.deadlineAt(now) ?: it.dueAt) }
+            // Work done in its lesson (D-196) isn't due before it: listed on its day alone, as what it is.
+            val due = open.map { it to (it.deadlineAt(now) ?: it.dueAt) }.filterNot { (t, at) -> at != null && t.lessonAhead(now) && dayOf(at) > today }
             fun overdue(task: TaskItem, at: Long?) = at != null && at < now && task.hardAt(now)
             // The overdue first, then by their due moment, those with no date last.
             val sorted = due.sortedWith(compareBy<Pair<TaskItem, Long?>> { (t, at) -> !overdue(t, at) }.thenBy(nullsLast()) { it.second }.thenBy { it.first.title.lowercase(Locale.UK) })
@@ -77,7 +81,7 @@ data class WidgetModel(
                 val running = timer?.takeIf { it.running && it.taskId == task.id }
                 rows += Line(
                     text = task.title,
-                    due = at?.let { if (late) Format.at(it, now, zone) else Format.time(it, zone) }.orEmpty(),
+                    due = if (task.lessonAhead(now)) IN_CLASS else at?.let { if (late) Format.at(it, now, zone) else Format.time(it, zone) }.orEmpty(),
                     minutes = Format.minutes(minutesLeft(task).coerceAtLeast(0)),
                     urgent = late,
                     taskId = task.id,

@@ -41,6 +41,8 @@ class Readings(
     private val queueQuestion: suspend (taskId: String, question: String?, now: Long) -> Unit,
     /** Anki read again now, its decks' sections or deadline changed by a reading (`SyncWorker.syncNow`). */
     private val readDecks: () -> Unit,
+    /** A task a reading found is done in its lesson, where it wasn't (D-196), for Felix to say once ([com.thomaswcode.decrastination.felix.Looks.lessonRead]). */
+    private val lessonRead: suspend (TaskItem) -> Unit = {},
     /** Waits till no command's open, on the server, where one can be rolled back: a reading it set off then reads what stands. */
     private val settled: suspend () -> Unit = {},
     /** Whether the server reads the tasks, the phone keeping in step by commands (D-142): neither Claude's reading nor the rules' made here then. */
@@ -182,6 +184,8 @@ class Readings(
             // by droppedAlerts, as the tasks change.
             // Its deck tasks take their sections and due date from it.
             val after = task.withEnrichment(made)
+            // Read as done in its lesson where it wasn't, and you've said nothing of it (D-196): said once.
+            if (after.lessonAhead(now) && !task.inLesson && task.mine.inLesson == null) lessonRead(after)
             val topics = tasks.value.deckTopics
             val sections = AnkiRules.sectionsOf(after, topics)
             if (sections != AnkiRules.sectionsOf(task, topics) || (sections.isNotEmpty() && after.dueAt != task.dueAt)) decksChanged = true

@@ -49,6 +49,8 @@ object InstructionPrompts {
         - Rename: the task's name as the app shows it (its source keeps its own). Needs taskId and title (the new name).
         - Weekly: work that comes round every week or every day, not a one-off ("3 hours of guitar a week", "20 minutes of reading every day"): a rule, from which the app makes each week's task itself. Needs title (what it is, in their words) and minutes (the whole week's: 20 minutes every day is 140). eventKey is what else they said, as kind:value joined by ;, empty where they said nothing more: where:home for what can only be done at home (an instrument, say), subject:Music where it's for one. To change a listed rule, the same type with afterTaskId its id and only what changes.
         - WeeklyEnd: a listed weekly rule stops. Needs afterTaskId (its id).
+        - InLesson: the task's work is done in its lesson, not before it (cover work, a test sat in class), so it isn't homework and has nothing to start. Needs taskId.
+        - Homework: a task the list marks as done in its lesson is homework after all, to do before its date. Needs taskId.
 
         Use the ids exactly as listed. Work out relative dates ("next Friday", "the weekend") from today; a weekday named alone ("on Saturday") means the next one, and only "every Saturday" or "on Saturdays" means each week. A stretch of days ("20 to 25 October", "this weekend") is one change per day, but for NoSchool, which takes the stretch whole. Leave every field a change type doesn't use empty: an empty string, minutes -1, and steps an empty list.
     """.trimIndent()

@@ -56,4 +56,42 @@ class StartByTest {
         assertFalse(StartBy.late(big.copy(workedMin = 10), Calibration(), Fixtures.at("2026-12-07T08:00"), LONDON))
         assertFalse(StartBy.late(big, Calibration(), Fixtures.at("2026-12-12T08:00"), LONDON))
     }
+
+    @Test
+    fun `none for work done in its lesson, whose steps among homework aren't counted, unless you've said it's homework (D-196)`() {
+        val lesson = task(60, steps = listOf(SubStep("The questions on the sheet", 60, inLesson = true)))
+        assertNull(StartBy.day(lesson, Calibration(), now, LONDON))
+        assertFalse(StartBy.late(lesson, Calibration(), Fixtures.at("2026-12-11T08:00"), LONDON))
+        // Homework with it: the homework's minutes alone, a day; the lot, three.
+        val mixed = task(180, steps = listOf(SubStep("Finish the table", 60), SubStep("The questions on the sheet", 120, inLesson = true)))
+        assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(mixed, Calibration(), now, LONDON))
+        val said = mixed.copy(mine = Mine(inLesson = SetBy(false, By.You)))
+        assertEquals(LocalDate.parse("2026-12-08"), StartBy.day(said, Calibration(), now, LONDON))
+        assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(lesson.copy(mine = Mine(inLesson = SetBy(false, By.You))), Calibration(), now, LONDON))
+        // Minutes you gave the whole task keep each step's share: the homework's 60 of 180, a day, not all 180 over it alone.
+        assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(mixed.copy(mine = Mine(minutes = SetMinutes(180, By.You))), Calibration(), now, LONDON))
+        assertEquals(LocalDate.parse("2026-12-09"), StartBy.day(mixed.copy(mine = Mine(minutes = SetMinutes(360, By.You))), Calibration(), now, LONDON))
+        // A lesson's step done already takes nothing off, and one with its timer run part-way only what's left of it.
+        val done = mixed.copy(subSteps = mixed.subSteps.map { if (it.inLesson) it.copy(done = true) else it })
+        assertEquals(LocalDate.parse("2026-12-10"), StartBy.day(done, Calibration(), now, LONDON))
+        // Said to be the lesson's, with no step read so: none.
+        assertNull(StartBy.day(task(60).copy(mine = Mine(inLesson = SetBy(true, By.Felix))), Calibration(), now, LONDON))
+    }
+
+    @Test
+    fun `never before the day it can first be started, nor after its due day`() {
+        // Ten hours' work due Friday 11th: start by Tuesday 1st, but it can't be started before Wednesday 9th.
+        val big = task(600)
+        assertEquals(LocalDate.parse("2026-12-01"), StartBy.day(big, Calibration(), now, LONDON))
+        assertEquals(LocalDate.parse("2026-12-09"), StartBy.day(big.copy(mine = Mine(from = SetBy(Fixtures.at("2026-12-09T00:00"), By.You))), Calibration(), now, LONDON))
+        assertEquals(LocalDate.parse("2026-12-09"), StartBy.day(big.copy(notBefore = Fixtures.at("2026-12-09T08:00")), Calibration(), now, LONDON))
+        // So it isn't late on a day it couldn't have been started.
+        val held = big.copy(availableFrom = Fixtures.at("2026-12-09T00:00"))
+        assertFalse(StartBy.late(held, Calibration(), Fixtures.at("2026-12-08T08:00"), LONDON))
+        assertTrue(StartBy.late(held, Calibration(), Fixtures.at("2026-12-10T08:00"), LONDON))
+        // A start after its due day is no day to start by: its due day at the latest.
+        assertEquals(LocalDate.parse("2026-12-11"), StartBy.day(big.copy(notBefore = Fixtures.at("2026-12-20T08:00")), Calibration(), now, LONDON))
+        // One that can be started already keeps its day.
+        assertEquals(LocalDate.parse("2026-12-01"), StartBy.day(big.copy(notBefore = Fixtures.at("2026-11-20T08:00")), Calibration(), now, LONDON))
+    }
 }

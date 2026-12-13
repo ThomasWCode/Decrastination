@@ -33,7 +33,9 @@
                             "SameAs",
                             "Rename",
                             "Weekly",
-                            "WeeklyEnd"
+                            "WeeklyEnd",
+                            "InLesson",
+                            "Homework"
                         ]
                     },
                     "taskId": {
