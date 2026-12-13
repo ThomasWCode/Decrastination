@@ -216,6 +216,19 @@ test("Work says what's waiting on you in your mail, with nothing to press while 
   await expect(page.getByTestId("needs-status")).toContainText("School mail");
 });
 
+test("a chat that needs you says what's worth knowing, and where it is", async ({ page }) => {
+  await page.goto("/work");
+  const need = page.getByTestId("need").filter({ hasText: "Bring the bibs on Saturday" });
+  await expect(need).toContainText("You have a match Sat 19 Dec, 10:00 to 11:00");
+  await expect(need).toContainText("WhatsApp");
+});
+
+test("a day Claude's spend looks wrong is said over every page, and leads to Settings", async ({ page }) => {
+  await page.goto("/stats");
+  await page.getByRole("link", { name: "Claude has cost a made-up lot today." }).click();
+  await expect(page).toHaveURL(/\/settings/);
+});
+
 test("a task's sheet takes the keyboard as it opens, and gives it back to the task as Escape shuts it", async ({ page }) => {
   await page.goto("/work");
   const title = page.getByTestId("task").first().getByRole("button").first();
