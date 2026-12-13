@@ -49,7 +49,7 @@ internal fun LazyListScope.needsSection(state: NeedsState, now: Long, zone: Zone
             expanded,
             onToggle,
             summary = open.size.takeIf { it > 0 }?.toString(),
-            detail = if (open.isEmpty()) "Nothing in your mail is waiting on you" else "In your mail, waiting on you",
+            detail = if (open.isEmpty()) NeedsPage.NOTHING else "In your mail and messages, waiting on you",
         )
     }
     if (!expanded) return
@@ -62,10 +62,12 @@ private fun NeedTile(need: Need, state: NeedsState, now: Long, zone: ZoneId, act
     var showDraft by rememberSaveable(need.key) { mutableStateOf(false) }
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(need.what, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text(need.subject, style = MaterialTheme.typography.bodyMedium)
+        // A chat has no subject of its own.
+        if (need.subject.isNotBlank()) Text(need.subject, style = MaterialTheme.typography.bodyMedium)
         Text(NeedsPage.line(need, now), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         NeedsPage.by(need, now, zone)?.let { Pill(it) }
         if (need.quote.isNotBlank()) Text("“${need.quote}”", style = MaterialTheme.typography.bodySmall, fontStyle = FontStyle.Italic, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        NeedsPage.know(need)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary) }
         NeedsPage.draft(need, state.pc)?.let {
             Text(it, style = MaterialTheme.typography.bodySmall, color = if (need.draft?.state == NeedDraft.State.Failed) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary)
         }
@@ -74,7 +76,7 @@ private fun NeedTile(need: Need, state: NeedsState, now: Long, zone: ZoneId, act
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (NeedsPage.canDraft(need)) Button(onClick = { act(AskDraft(need.key)) }) { Text(if (need.draft == null) NeedsPage.DRAFT else NeedsPage.DRAFT_AGAIN) }
             if (text.isNotBlank()) OutlinedButton(onClick = { showDraft = !showDraft }) { Text(if (showDraft) "Hide the draft" else "Read the draft") }
-            OutlinedButton(onClick = { act(DismissNeed(need.key)) }) { Text(NeedsPage.NOT_WAITING) }
+            OutlinedButton(onClick = { act(DismissNeed(need.key)) }) { Text(NeedsPage.dismiss(need)) }
         }
     }
 }
@@ -92,6 +94,7 @@ private fun NeedsFoot(state: NeedsState, now: Long, act: (Action) -> Unit) {
         val small = MaterialTheme.typography.bodySmall
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
         Text(NeedsPage.gmail(state.gmail, now), style = small, color = if (state.gmail.note != null) MaterialTheme.colorScheme.error else muted)
+        NeedsPage.chats(state.chats, now)?.let { Text(it, style = small, color = if (state.chats.note != null) MaterialTheme.colorScheme.error else muted) }
         Text(NeedsPage.school(state.school, state.pc, now), style = small, color = if (state.school.note != null && state.school.askedAt == null) MaterialTheme.colorScheme.error else muted)
         Text(NeedsPage.pc(state.pc, now), style = small, color = muted)
         if (state.school.askedAt == null) TextButton(onClick = { act(ReadSchoolMail) }) { Text(NeedsPage.READ_SCHOOL) }

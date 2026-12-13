@@ -6,6 +6,7 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.enrich.ModelAlerts
 import com.thomaswcode.decrastination.notify.StorageNotice
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -36,6 +37,11 @@ class PushService : FirebaseMessagingService() {
         // The storage near a free allowance's end (6.10.0): a notification of its own, opening Settings' Storage.
         message.data["storage"]?.let { words ->
             StorageNotice.show(applicationContext, words)
+            return
+        }
+        // Claude's spend today looking wrong (D-188): the server's calls, said here.
+        message.data["spend"]?.let { words ->
+            ModelAlerts.unusualSpend(applicationContext, words)
             return
         }
         message.data["read"]?.let { names ->

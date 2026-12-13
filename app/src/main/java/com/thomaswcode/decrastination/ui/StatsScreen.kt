@@ -81,7 +81,7 @@ fun StatsScreen(graph: AppGraph) {
     val subjects = remember(log, now, days, settings.classMap) { Stats.bySubject(log, settings.classMap, now, zone, days) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val learned = remember(learning.calibration, log) { Stats.calibrationRows(learning.calibration, log.completions) }
+    val learned = remember(learning.calibration, log) { Stats.calibrationRows(learning.calibration, log.completions, log.paces) }
     val sessions = remember(log, now, days, settings.classMap) { Stats.sessionsBySubject(log, settings.classMap, now, zone, days) }
     // Felix's messages by why he wrote: the chat's with its archive's newest, read off the main thread.
     val chat by graph.chat.state.collectAsStateWithLifecycle()
