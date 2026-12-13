@@ -16,8 +16,8 @@ android {
         applicationId = "com.thomaswcode.decrastination"
         minSdk = 26
         targetSdk = 36
-        versionCode = 161
-        versionName = "7.6.1"
+        versionCode = 162
+        versionName = "7.6.2"
     }
 
     signingConfigs {
