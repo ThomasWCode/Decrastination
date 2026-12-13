@@ -52,7 +52,7 @@ class FileReadTest {
     fun `a workbook's sheets are read row by row, shared strings and numbers alike`() {
         val strings = """<sst><si><t>Name</t></si><si><t>Mark</t></si><si><t>Ada</t></si></sst>"""
         val sheet = """<worksheet><sheetData><row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="s"><v>1</v></c></row>""" +
-            """<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>17</v></c></row></sheetData></worksheet>"""
+            """<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>17</v></c></row><row r="3"><c r="B3"><v>12</v></c></row></sheetData></worksheet>"""
         val workbook = """<workbook><sheets><sheet name="Marks &amp; more" sheetId="1" r:id="rId1"/></sheets></workbook>"""
         val relations = """<Relationships><Relationship Id="rId1" Type="worksheet" Target="worksheets/sheet1.xml"/></Relationships>"""
         val read = FileRead.read(
@@ -60,7 +60,18 @@ class FileReadTest {
             zip("xl/workbook.xml" to workbook, "xl/_rels/workbook.xml.rels" to relations, "xl/sharedStrings.xml" to strings, "xl/worksheets/sheet1.xml" to sheet),
         )
         assertIs<FileRead.Read.Text>(read)
-        assertEquals("Sheet “Marks & more”:\nName\tMark\nAda\t17", read.text)
+        // A cell left out keeps the next in its column: B3 is under Mark, not under Name.
+        assertEquals("Sheet “Marks & more”:\nName\tMark\nAda\t17\n\t12", read.text)
+    }
+
+    @Test
+    fun `an Office file is read from its own parts alone, and one that unpacks too far isn't read`() {
+        val noise = "x".repeat(1_000_000)
+        val parts = (1..90).map { "word/media/part$it.xml" to noise }.toTypedArray()
+        val read = FileRead.read("big.docx", "", zip("word/document.xml" to """<w:document><w:body><w:p><w:r><w:t>kept</w:t></w:r></w:p></w:body></w:document>""", *parts))
+        assertEquals(FileRead.Read.Text("kept"), read)
+        val sheets = (1..90).map { "xl/worksheets/sheet$it.xml" to noise }.toTypedArray()
+        assertIs<FileRead.Read.Not>(FileRead.read("big.xlsx", "", zip("xl/workbook.xml" to "<workbook/>", *sheets)))
     }
 
     @Test

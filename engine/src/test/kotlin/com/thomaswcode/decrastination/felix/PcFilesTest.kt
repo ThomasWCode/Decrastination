@@ -104,6 +104,12 @@ class PcFilesTest {
         val asked = stores.chat.value.messages.single { it.id == id }
         assertEquals(MessageKind.Ask, asked.kind)
         assertTrue(asked.ask!!.waiting(felix.clock.now()))
+        // Past its five minutes your answer isn't taken, as its worker has stopped waiting for it.
+        val late = felix.conversation.askPc(PcAsk("job-1", PcAsk.Kind.Step, "rm late.txt", "Bash", until = felix.clock.now() + PcAsk.STEP_MS))
+        felix.clock.time += PcAsk.STEP_MS
+        assertFalse(felix.conversation.answerPcAsk(late, allow = true))
+        assertEquals(PcAsk.State.Waiting, stores.chat.value.messages.single { it.id == late }.ask!!.state)
+        felix.clock.time -= PcAsk.STEP_MS
         assertTrue(felix.conversation.answerPcAsk(id, allow = true))
         assertFalse(felix.conversation.answerPcAsk(id, allow = false), "answered once")
         assertEquals(PcAsk.State.Allowed, stores.chat.value.messages.single { it.id == id }.ask!!.state)

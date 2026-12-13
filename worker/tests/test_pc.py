@@ -35,6 +35,7 @@ class RulesTest(unittest.TestCase):
         home = Path("C:/Users/someone/AppData/Local/Decrastination/worker")
         self.assertTrue(pc.touches("type C:\\Users\\someone\\AppData\\Local\\Decrastination\\worker\\token.bin", home))
         self.assertTrue(pc.touches("cat ~/AppData/Local/Decrastination/worker/config.json", home))
+        self.assertTrue(pc.touches('type "C:/Users/someone/AppData/Local/Decrastination/./worker//token.bin"', home))
         self.assertFalse(pc.touches("ls C:/Users/someone/Documents", home))
 
 
@@ -62,6 +63,11 @@ class HookTest(unittest.TestCase):
         self.assertEqual("deny", self.how({"tool_name": "Read", "tool_input": {"file_path": str(self.home / "token.bin")}}))
         self.assertEqual("deny", self.how({"tool_name": "Bash", "tool_input": {"command": f"cat {self.home}/token.bin"}}))
         self.assertEqual("deny", self.how({"tool_name": "mcp__pc__upload_file", "tool_input": {"path": str(self.home / "worker.log")}}))
+        # However it's spelt: a "." between folders, a ".." back into it.
+        self.home.mkdir(parents=True, exist_ok=True)
+        self.assertEqual("deny", self.how({"tool_name": "Read", "tool_input": {"file_path": str(self.home) + "/./token.bin"}}))
+        self.assertEqual("deny", self.how({"tool_name": "Read", "tool_input": {"file_path": str(self.play / ".." / "home" / "token.bin")}}))
+        self.assertIsNone(self.how({"tool_name": "Read", "tool_input": {"file_path": str(self.play / "notes.txt")}}))
 
     def test_a_file_overwritten_is_copied_first(self):
         target = self.play / "notes.txt"
@@ -69,9 +75,13 @@ class HookTest(unittest.TestCase):
         self.assertIsNone(self.how({"tool_name": "Write", "tool_input": {"file_path": str(target), "content": "after"}}))
         kept = [p for p in (self.home / "kept").rglob("*") if p.is_file()]
         self.assertEqual(["before"], [p.read_text(encoding="utf-8") for p in kept])
+        # Overwritten again in the same second, both copies are kept.
+        target.write_text("between", encoding="utf-8")
+        self.how({"tool_name": "Edit", "tool_input": {"file_path": str(target)}})
+        self.assertEqual(["before", "between"], sorted(p.read_text(encoding="utf-8") for p in (self.home / "kept").rglob("*") if p.is_file()))
         # A new file has nothing to copy.
         self.how({"tool_name": "Write", "tool_input": {"file_path": str(self.play / "new.txt"), "content": "x"}})
-        self.assertEqual(1, len([p for p in (self.home / "kept").rglob("*") if p.is_file()]))
+        self.assertEqual(2, len([p for p in (self.home / "kept").rglob("*") if p.is_file()]))
 
     def test_copies_a_week_old_are_let_go(self):
         target = self.play / "a.txt"

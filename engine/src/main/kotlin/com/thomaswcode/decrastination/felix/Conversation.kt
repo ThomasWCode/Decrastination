@@ -808,18 +808,21 @@ class Conversation(
         return message.id
     }
 
-    /** Your answer to what a job on your PC asked (D-190), [allow] or not: kept while it still waits. Whether it was. */
-    suspend fun answerPcAsk(id: String, allow: Boolean): Boolean = settlePcAsk(id, if (allow) PcAsk.State.Allowed else PcAsk.State.Denied)
+    /**
+     * Your answer to what a job on your PC asked (D-190), [allow] or not: kept only while it still waits, its five minutes not past, so
+     * an answer that comes late (sent from a phone that was offline) never lets a step its worker has stopped waiting for. Whether it was.
+     */
+    suspend fun answerPcAsk(id: String, allow: Boolean): Boolean = settlePcAsk(id, if (allow) PcAsk.State.Allowed else PcAsk.State.Denied, yours = true)
 
     /** Ask [id] settled as [state] while it still waits (your answer, none in time, its job over): answered, so it leaves the notifications. Whether it was. */
-    suspend fun settlePcAsk(id: String, state: PcAsk.State): Boolean {
+    suspend fun settlePcAsk(id: String, state: PcAsk.State, yours: Boolean = false): Boolean {
         var settled = false
         val now = clock.now()
         chat.update { s ->
             s.copy(
                 messages = s.messages.map { m ->
                     val ask = m.ask
-                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting) m
+                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting || (yours && !ask.waiting(now))) m
                     else m.copy(ask = ask.copy(state = state, answeredAt = now), answeredAt = now).also { settled = true }
                 },
             )

@@ -30,8 +30,12 @@ object FileRead {
     const val MAX_PDF = 20L * 1024 * 1024
     const val MAX_IMAGE = 5L * 1024 * 1024
 
-    /** The most a part of a Word document or workbook is read to, unpacked: a file that unpacks past it is refused. */
+    /** The most a part of a Word document or workbook is read to, unpacked, and all the parts read together: a file that unpacks past either is refused. */
     private const val MAX_PART = 40L * 1024 * 1024
+    private const val MAX_PARTS = 80L * 1024 * 1024
+
+    /** The parts a document's or a workbook's words are in: no other is unpacked. */
+    private val WANTED = Regex("""word/document\.xml|xl/workbook\.xml|xl/_rels/workbook\.xml\.rels|xl/sharedStrings\.xml|xl/worksheets/[^/]+\.xml""")
 
     private val TEXT = setOf(
         "txt", "md", "markdown", "csv", "tsv", "json", "xml", "html", "htm", "log", "py", "kt", "kts", "java", "js", "ts", "tsx", "jsx", "c", "h",
@@ -64,20 +68,22 @@ object FileRead {
         Read.Not("it couldn't be opened")
     }
 
-    /** The XML parts of an Office file (a zip), by name: those a document's or a workbook's words are in. */
+    /** The XML parts of an Office file (a zip), by name: those a document's or a workbook's words are in, and no others. */
     private fun parts(bytes: ByteArray): Map<String, String> {
         val out = HashMap<String, String>()
+        var total = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                if (!entry.name.endsWith(".xml") && !entry.name.endsWith(".rels")) continue
+                if (!WANTED.matches(entry.name)) continue
                 val read = java.io.ByteArrayOutputStream()
                 val buffer = ByteArray(64 * 1024)
                 while (true) {
                     val n = zip.read(buffer)
                     if (n < 0) break
                     read.write(buffer, 0, n)
-                    if (read.size() > MAX_PART) throw IllegalArgumentException("a part unpacks too large")
+                    total += n
+                    if (read.size() > MAX_PART || total > MAX_PARTS) throw IllegalArgumentException("it unpacks too large")
                 }
                 out[entry.name] = read.toString(Charsets.UTF_8)
             }
@@ -109,6 +115,10 @@ object FileRead {
     private val ROW = Regex("""<row[ >].*?</row>|<row[^>]*/>""", RegexOption.DOT_MATCHES_ALL)
     private val CELL = Regex("""<c\s([^>]*?)(?:/>|>(.*?)</c>)""", RegexOption.DOT_MATCHES_ALL)
     private val V = Regex("""<v>([^<]*)</v>""")
+    private val REF = Regex("""\br="([A-Z]{1,3})\d+"""")
+
+    /** The furthest column a gap is filled up to: past it, a cell goes on after the one before. */
+    private const val MAX_COLUMN = 200
 
     /** A workbook's words: each sheet by its name, then its rows, a line each, their cells by tabs. */
     fun xlsx(parts: Map<String, String>): String? {
@@ -124,17 +134,22 @@ object FileRead {
             val xml = parts[path] ?: return@forEach
             out.append("Sheet “").append(unescape(sheet.groupValues[1])).append("”:\n")
             ROW.findAll(xml).forEach { row ->
-                val cells = CELL.findAll(row.value).map { cell ->
+                val cells = mutableListOf<String>()
+                CELL.findAll(row.value).forEach { cell ->
                     val attributes = cell.groupValues[1]
                     val inner = cell.groupValues[2]
                     val kind = Regex("""\bt="([^"]*)"""").find(attributes)?.groupValues?.get(1)
-                    when (kind) {
+                    val value = when (kind) {
                         "s" -> V.find(inner)?.groupValues?.get(1)?.toIntOrNull()?.let(shared::getOrNull).orEmpty()
                         "inlineStr" -> T.findAll(inner).joinToString("") { unescape(it.groupValues[1]) }
                         "b" -> if (V.find(inner)?.groupValues?.get(1) == "1") "TRUE" else "FALSE"
                         else -> V.find(inner)?.groupValues?.get(1)?.let(::unescape).orEmpty()
                     }
-                }.toList()
+                    // Its column by its reference (C2 is the third), so a cell left out between two keeps the next in its place.
+                    val column = REF.find(attributes)?.groupValues?.get(1)?.fold(0) { n, c -> n * 26 + (c - 'A' + 1) }?.minus(1)
+                    if (column != null && column in cells.size..MAX_COLUMN) repeat(column - cells.size) { cells += "" }
+                    cells += value
+                }
                 if (cells.any { it.isNotBlank() }) out.append(cells.joinToString("\t").trimEnd()).append('\n')
             }
             out.append('\n')

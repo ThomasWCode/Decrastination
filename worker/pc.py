@@ -74,13 +74,32 @@ def reads_keys(command: str) -> bool:
 
 
 def _norm(text: str) -> str:
-    return text.replace("\\", "/").lower()
+    """[text] as a path's words are compared: forward slashes, lower case, no quotes, and a "." or doubled slash between folders gone."""
+    said = text.replace("\\", "/").replace('"', "").replace("'", "").lower()
+    while True:
+        tidier = re.sub(r"/(?:\./)+|//+", "/", said)
+        if tidier == said:
+            return said
+        said = tidier
 
 
 def touches(text: str, home: Path) -> bool:
-    """Whether [text], a command or a path, names the worker's own folder: its token and its log are never a job's."""
+    """Whether [text], a command, names the worker's own folder: its token and its log are never a job's. Words alone can't fence a
+    command (a variable, a wildcard, a folder changed to first), so this stops the plain ones; auto mode judges the rest."""
     said = _norm(text)
     return _norm(str(home)) in said or "decrastination/worker" in said
+
+
+def inside(path: str, home: Path) -> bool:
+    """Whether [path], as a file tool gives it, is in the worker's own folder, however it's spelt: made whole, ".." and links resolved."""
+    if not path:
+        return False
+    try:
+        resolved = os.path.normcase(os.path.realpath(os.path.expanduser(path)))
+        folder = os.path.normcase(os.path.realpath(str(home)))
+        return os.path.commonpath([resolved, folder]) == folder
+    except (OSError, ValueError):
+        return touches(path, home)
 
 
 def _paths(tool: str, given: dict) -> list[str]:
@@ -104,8 +123,9 @@ def keep_copy(path: Path, home: Path) -> Path | None:
         return None
     stamp = time.strftime("%Y%m%d-%H%M%S")
     digest = hashlib.sha1(str(path).encode()).hexdigest()[:8]
-    target = kept_dir(home) / f"{stamp}-{digest}" / path.name
-    target.parent.mkdir(parents=True, exist_ok=True)
+    kept_dir(home).mkdir(parents=True, exist_ok=True)
+    # A folder of its own each time, so a file overwritten twice in a second keeps both copies.
+    target = Path(tempfile.mkdtemp(prefix=f"{stamp}-{digest}-", dir=kept_dir(home))) / path.name
     shutil.copy2(path, target)
     return target
 
@@ -134,8 +154,7 @@ def decide(event: dict, home: Path) -> dict | None:
     if not isinstance(given, dict):
         given = {}
     command = str(given.get("command") or "") if tool == "Bash" else ""
-    named = [command] + _paths(tool, given)
-    if any(text and touches(text, home) for text in named):
+    if (command and touches(command, home)) or any(inside(p, home) or touches(p, home) for p in _paths(tool, given) if p):
         return _decision("deny", "The worker's own folder isn't a job's to touch.")
     if tool == "Bash":
         if reads_keys(command):
@@ -228,7 +247,7 @@ class Relay:
         given = args.get("input") if isinstance(args.get("input"), dict) else {}
         use = str(args.get("tool_use_id") or "")
         what = str(given.get("command") or "") if tool == "Bash" else (_paths(tool, given) or [""])[0] or json.dumps(given)[:2000]
-        if touches(what, self.home):
+        if touches(what, self.home) or (tool != "Bash" and inside(what, self.home)):
             return self._answer(use, "denied", given, "The worker's own folder isn't a job's to touch.")
         try:
             asked = self.server.ask(self.job_id, tool, what, reads_keys(what) if tool == "Bash" else False)
@@ -260,7 +279,7 @@ class Relay:
     def upload(self, args: dict) -> str:
         """upload_file: a file of this PC's sent to Files, for them to download."""
         path = Path(str(args.get("path") or ""))
-        if touches(str(path), self.home):
+        if inside(str(path), self.home) or touches(str(path), self.home):
             return "Not sent: the worker's own folder isn't a job's to touch."
         if not path.is_file():
             return f"Not sent: there's no file at {path}."
@@ -278,7 +297,7 @@ class Relay:
             return "Not fetched: that isn't a file's id in Files."
         if not path.is_absolute():
             return "Not fetched: give the full path to save it to."
-        if touches(str(path), self.home):
+        if inside(str(path), self.home) or touches(str(path), self.home):
             return "Not fetched: the worker's own folder isn't a job's to touch."
         path.parent.mkdir(parents=True, exist_ok=True)
         keep_copy(path, self.home)

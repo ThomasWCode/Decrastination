@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.felix.FoundMail
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sources.SourceUnavailable
 import java.io.IOException
+import java.security.MessageDigest
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -221,14 +222,13 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         if (uids.isEmpty()) return null
         val files = mutableListOf<MailFile>()
         val left = mutableListOf<String>()
-        val seen = HashSet<Pair<String, Long?>>()
+        val seen = HashSet<String>()
         var room = MailReader.MAX_ATTACHMENTS
         // The newest first: a file sent again later is that one; an older copy of it, quoted on, is the same file.
         for (uid in uids.reversed()) {
             val structure = imap.uidFetch(listOf(uid), "UID BODYSTRUCTURE").firstOrNull()?.get("BODYSTRUCTURE") ?: continue
             for (part in Mime.attachedParts(structure)) {
                 val named = part.attachment
-                if (!seen.add(named.name to named.size)) continue
                 val size = named.size ?: 0
                 if (size > MailReader.MAX_ATTACHMENT || size > room) {
                     left += named.label
@@ -240,12 +240,16 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
                     continue
                 }
                 val bytes = Mime.fileBytes(body.bytes, part.encoding)
+                // A copy quoted on in a later message is the same file: kept once, by what's in it.
+                if (!seen.add(named.name + "\n" + sha256(bytes))) continue
                 room -= bytes.size
                 files += MailFile(named.name, named.type, bytes)
             }
         }
         return MailFiles(files, left)
     }
+
+    private fun sha256(bytes: ByteArray): String = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
     internal fun whole(imap: ImapClient, threadId: String, zone: ZoneId): Pair<String, String>? {
         imap.examine(StarredConversations.allMail(imap.list()))

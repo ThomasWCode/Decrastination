@@ -268,6 +268,36 @@ class GmailInboxTest {
     }
 
     @Test
+    fun `a conversation's attachments are fetched whole, the newest first, and one is the same file only by what's in it`() {
+        val mixed = "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 5 1 NIL NIL NIL)" +
+            "(\"TEXT\" \"CSV\" (\"NAME\" \"marks.csv\") NIL NIL \"BASE64\" 4 1 NIL (\"ATTACHMENT\" (\"FILENAME\" \"marks.csv\")) NIL)" +
+            "(\"TEXT\" \"CSV\" (\"NAME\" \"marks.csv\") NIL NIL \"BASE64\" 4 1 NIL (\"ATTACHMENT\" (\"FILENAME\" \"marks.csv\")) NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL)"
+        val quoted = "((\"TEXT\" \"PLAIN\" (\"CHARSET\" \"utf-8\") NIL NIL \"7BIT\" 5 1 NIL NIL NIL)" +
+            "(\"TEXT\" \"CSV\" (\"NAME\" \"marks.csv\") NIL NIL \"BASE64\" 4 1 NIL (\"ATTACHMENT\" (\"FILENAME\" \"marks.csv\")) NIL) \"MIXED\" (\"BOUNDARY\" \"b\") NIL NIL)"
+        val script = Script(
+            boxes + "\n" + """
+            * SEARCH 7 8
+            d3 OK SEARCH completed (Success)
+            * 8 FETCH (UID 8 BODYSTRUCTURE $mixed)
+            d4 OK Success
+            * 8 FETCH (UID 8 BODY[2] "YSwx")
+            d5 OK Success
+            * 8 FETCH (UID 8 BODY[3] "YSwy")
+            d6 OK Success
+            * 7 FETCH (UID 7 BODYSTRUCTURE $quoted)
+            d7 OK Success
+            * 7 FETCH (UID 7 BODY[2] "YSwx")
+            d8 OK Success
+            """.trimIndent() + "\n",
+        )
+        val found = assertNotNull(inbox.attachments(script.client, "400"))
+        // Two files of one name and size that differ are both kept; the copy quoted on in the older message isn't kept again.
+        assertEquals(listOf("a,1", "a,2"), found.files.map { it.bytes.decodeToString() })
+        assertTrue(found.left.isEmpty())
+        assertTrue(script.commands.all { "BODY[" !in it || "BODY.PEEK[" in it }, "read-only: never a fetch that marks it read")
+    }
+
+    @Test
     fun `a conversation gone is a failure, and the message isn't sent before the server says to go on`() {
         val gone = Script("* LIST (\\All) \"/\" \"[Gmail]/All Mail\"\nd1 OK Success\n* 0 EXISTS\nd2 OK [READ-ONLY] selected\n* SEARCH\nd3 OK Success\n* SEARCH\nd4 OK Success\n")
         assertFailsWith<IOException> { drafts.reply(gone.client, "me@example.com", "500", "x") }
