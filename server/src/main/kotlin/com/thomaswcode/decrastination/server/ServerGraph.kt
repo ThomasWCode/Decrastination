@@ -482,8 +482,10 @@ class ServerGraph(
     fun switchesView(ask: Boolean = false): SwitchesView {
         val running = (gateway.running() + mail.runningOnPc()).sortedBy { it.since }
         val on = stores.settings.value.aiEnabled && !switches.asleep
-        // What runs while Claude's off was let finish: the PC's job as much as the gateway's tasks.
-        return SwitchesView(claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = switches.r2, running = running, finishing = !on && running.isNotEmpty(), ask = ask)
+        // Let finish: the gateway's tasks so let, and the PC's job still running while Claude's off, as one cut off is given back.
+        // A call cut off that's still out is neither: it's only on its way back.
+        val finishing = gateway.finishingNow() || (!on && mail.runningOnPc().isNotEmpty())
+        return SwitchesView(claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = switches.r2, running = running, finishing = finishing, ask = ask)
     }
 
     /** One change to the switches at a time. */
@@ -496,13 +498,15 @@ class ServerGraph(
      */
     suspend fun switch(change: SwitchesChange): SwitchesView = switching.withLock {
         val on = stores.settings.value.aiEnabled && !switches.asleep
-        val running = switchesView().running.isNotEmpty()
-        // Claude stopped, or asked to while what was let finish still runs: so a let-finish can still be cut off.
-        val stopsClaude = (on || running) && (change.claude == false || change.asleep == true)
+        val now = switchesView()
+        // Claude stopped while something asks it, or asked to again while what was let finish still runs: so a let-finish can
+        // still be cut off.
+        val stopsClaude = (on || now.finishing) && (change.claude == false || change.asleep == true)
         if (stopsClaude) {
-            if (change.running == null && running) return@withLock switchesView(ask = true)
+            if (change.running == null && (now.finishing || now.running.isNotEmpty())) return@withLock switchesView(ask = true)
             val finish = change.running == SwitchesChange.FINISH
-            gateway.stopping(finish)
+            // Let finish again with Claude off already: what was let finish stays so, and nothing that's come since joins it.
+            if (on || !finish) gateway.stopping(finish)
             if (!finish) mail.cutPc().forEach { (worker, job) -> stops[worker] = job }
         }
         change.claude?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
