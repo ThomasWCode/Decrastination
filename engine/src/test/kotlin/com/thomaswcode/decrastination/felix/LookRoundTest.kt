@@ -97,7 +97,7 @@ class LookRoundTest {
     fun `its answer is kept within its bounds, and its asks to what only reads the mail and the messages`() {
         val read = LookRoundAnswers.parse(
             answer(
-                details = """"email:123","file:0123456789abcdef0123","attach:123","school:trip","chat:Sam","mail:trip form","chats:","email:123","chats:friday","mail:more"""",
+                details = """"email:123","file:a1b2c3d4e5f6a7b8c9d0","attach:123","school:trip","chat:Sam","mail:trip form","chats:","email:123","chats:friday","mail:more"""",
                 found = listOf(found("  The form was wanted by Friday.  ", " Ms Hart's email ", " Move it to Friday "), found(" "), found("b"), found("c"), found("d")).joinToString(","),
             ),
         )!!
@@ -124,7 +124,7 @@ class LookRoundTest {
         felix.reach.brings[chats] = "CHATS: nothing"
         felix.reach.brings["email:123"] = "THE EMAIL: wanted by Friday 16th"
         stores.tasks.update { it.copy(tasks = listOf(task("form", "2026-10-30T09:00", "Trip form"))) }
-        felix.answers(answer(details = """"email:123","file:0123456789abcdef0123""""))
+        felix.answers(answer(details = """"email:123","file:a1b2c3d4e5f6a7b8c9d0""""))
         felix.answers(answer(found = found("The trip form was wanted by Friday 16th, and your task says the 30th.", "Ms Hart's email", "Move it to Friday")))
         felix.lookRound.run()
         assertEquals(listOf(mail, chats, "email:123"), felix.reach.looked)
