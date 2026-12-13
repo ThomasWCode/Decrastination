@@ -32,7 +32,7 @@ How the app works in detail is in [spec/](spec/); how the work is done is in [de
 ## Claude's readings
 
 - **D-14. Claude is opt-in; the rules stand in when it's off.** Applies: `RuleEnricher` (`enrich/Enricher.kt`).
-- **D-15. One model for every job**, thinking hard on the readings the lists are made from and less where someone waits (AC-02).
+- **D-15. One model for every job**, thinking hard on every one (AC-02).
 - **D-16. A task is read once, and again only when its content changes** (`Enrichments.inputHash`). A change to the prompts (`ReadingPrompts.VERSION`) reads open tasks again once, except those with a step of their reading done (AC-06).
 - **D-17. A reading that fails a check is put back once, then salvaged, then dropped** (AI-01).
 - **D-18. Only a real deadline can be missed:** a source's, one you gave, or an email's own words as Claude quotes them. Every date the app or Claude sets is a plan, never overdue (PL-14, AI-12).

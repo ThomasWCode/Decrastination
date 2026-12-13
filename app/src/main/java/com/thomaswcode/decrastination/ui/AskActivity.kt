@@ -47,7 +47,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -1588,8 +1591,8 @@ private fun ProposalCard(graph: AppGraph, messageId: String, proposal: Proposal,
     }
 }
 
-/** The box you write in, with the message it replies to and what it's about over it, and Send. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** The box you write in, with the message it replies to and what it's about over it, and Send. With the keyboard open the photo, file and voice buttons are hidden. */
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun InputBar(
     name: String,
@@ -1617,6 +1620,7 @@ private fun InputBar(
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-GB")
     }
+    val keyboardOpen = WindowInsets.isImeVisible
     val canSpeak = remember { speech.resolveActivity(context.packageManager) != null }
     val listen = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }?.let { heard ->
@@ -1656,17 +1660,19 @@ private fun InputBar(
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
                     modifier = Modifier.weight(1f),
                 )
-                // A photo with it (6.8.0), four at most: none once there are.
-                IconButton(enabled = onPhoto != null, onClick = { onPhoto?.invoke() }) {
-                    Icon(painterResource(R.drawable.ic_camera), contentDescription = "Add a photo")
-                }
-                // A file with it (D-191), eight at most.
-                IconButton(enabled = onFile != null, onClick = { onFile?.invoke() }) {
-                    Icon(painterResource(R.drawable.ic_attach), contentDescription = "Add a file")
-                }
-                if (canSpeak) {
-                    IconButton(onClick = { listen.launch(speech) }) {
-                        Icon(painterResource(R.drawable.ic_mic), contentDescription = "Say it")
+                if (!keyboardOpen) {
+                    // A photo with it (6.8.0), four at most: none once there are.
+                    IconButton(enabled = onPhoto != null, onClick = { onPhoto?.invoke() }) {
+                        Icon(painterResource(R.drawable.ic_camera), contentDescription = "Add a photo")
+                    }
+                    // A file with it (D-191), eight at most.
+                    IconButton(enabled = onFile != null, onClick = { onFile?.invoke() }) {
+                        Icon(painterResource(R.drawable.ic_attach), contentDescription = "Add a file")
+                    }
+                    if (canSpeak) {
+                        IconButton(onClick = { listen.launch(speech) }) {
+                            Icon(painterResource(R.drawable.ic_mic), contentDescription = "Say it")
+                        }
                     }
                 }
                 // A photo alone is a message, and a file: each counts as words. Not while a file's still being sent to Files.

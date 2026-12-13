@@ -109,7 +109,7 @@ class ModelGatewayTest {
         assertEquals(0.05, model.value.aiUsage.spentUsd, 1e-9)
         assertEquals(1, model.value.aiUsage.calls)
         val record = model.value.calls.single()
-        assertEquals(listOf("Chat", "A question", "medium", "used"), listOf(record.job, record.title, record.effort, record.outcome))
+        assertEquals(listOf("Chat", "A question", "high", "used"), listOf(record.job, record.title, record.effort, record.outcome))
         assertEquals(listOf(1_200L, 80L, 900L), listOf(record.inTokens, record.outTokens, record.cacheRead))
         assertEquals(0.05, record.costUsd, 1e-9)
     }
