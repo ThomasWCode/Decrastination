@@ -23,6 +23,7 @@ import com.thomaswcode.decrastination.core.Notes
 import com.thomaswcode.decrastination.core.OwnStep
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
+import com.thomaswcode.decrastination.core.PcJobs
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.Reminder
@@ -87,7 +88,12 @@ object ChatAnswers {
         val school: String? = null,
         /** Emails to draft (D-182), each checked. */
         val drafts: List<DraftAsk> = emptyList(),
+        /** A job for the PC (D-190): its brief and the files it's given, one at most. */
+        val pcs: List<PcAsked> = emptyList(),
     )
+
+    /** A job for the PC as his answer gives it (D-190): what it's to do, and the ids of the files in Files it needs. */
+    data class PcAsked(val brief: String, val files: List<String> = emptyList())
 
     /**
      * [reading]'s cards, each made as it comes, with its Undo (D-60, AI-24): its changes on one card, first;
@@ -206,6 +212,24 @@ object ChatAnswers {
                 else -> no("neither a reply nor a new one")
             }
         }.distinctBy { it.place to (it.replyTo ?: it.to) }
+    }
+
+    /**
+     * [given], the chat's Pc changes (D-190), as a job for the PC: one at most, with something to do, its eventKey's files by their ids in
+     * Files (files:id,id), each that reads as one kept.
+     */
+    private fun pcs(given: List<InstructionAnswers.Given>, leftOut: MutableList<String>): List<PcAsked> {
+        if (given.size > 1) leftOut += "${given.size - 1} more jobs for the PC than one at a time"
+        return given.take(1).mapNotNull { g ->
+            val brief = g.title.trim().take(PcJobs.MAX_BRIEF)
+            if (brief.isEmpty()) return@mapNotNull null.also { leftOut += "a job for the PC (with nothing to do)" }
+            val key = g.eventKey.orEmpty().trim()
+            val ids = key.substringAfter(':', "").takeIf { key.substringBefore(':').trim().equals(ChatPrompts.PC_FILES, ignoreCase = true) }.orEmpty()
+                .split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+            val files = ids.filter(LookUp.FILE_ID::matches).distinct()
+            if (files.size < ids.size) leftOut += "a file for the PC's job that isn't one in Files"
+            PcAsked(brief, files)
+        }
     }
 
     /** Who a new school email's to, as Outlook's own search of people is given it. */
@@ -338,6 +362,7 @@ object ChatAnswers {
         val looks = asked.mapNotNull(LookUp::of).map { it.word }.distinct()
         val school = asked.firstNotNullOfOrNull(LookUp::schoolAsk)
         val drafts = drafts(kept.filter { it.type == ChatPrompts.DRAFT_TYPE }, context?.needs.orEmpty(), leftOut)
+        val pcs = pcs(kept.filter { it.type == ChatPrompts.PC_TYPE }, leftOut)
         // Photos still here to see again (6.8.0), as photo:id, each once.
         val see = asked.mapNotNull(ChatPrompts::photoAsk).filter { it in context?.photos.orEmpty() }.distinct().take(ChatPrompts.MAX_PICTURES)
         // Reminders and notes: each as the app can keep it, the rest said.
@@ -353,7 +378,7 @@ object ChatAnswers {
         // His messages the words answered: only those the context listed as waiting, each once; any other id dropped.
         val waiting = context?.waiting.orEmpty()
         val answered = answer.answered.map(String::trim).filter { it in waiting }.distinct()
-        return Reading(reply.take(ChatPrompts.MAX_TEXT), made, changes, leftOut, answer.memories.take(MAX_MEMORIES), replies, actions, answer.research.trim().take(ResearchPrompts.MAX_QUESTION).takeIf { it.isNotEmpty() }, details, reminders, notes, stats, calendar, answered, photoNotes = photoLines(answer.photos), see = see, looks = looks, school = school, drafts = drafts)
+        return Reading(reply.take(ChatPrompts.MAX_TEXT), made, changes, leftOut, answer.memories.take(MAX_MEMORIES), replies, actions, answer.research.trim().take(ResearchPrompts.MAX_QUESTION).takeIf { it.isNotEmpty() }, details, reminders, notes, stats, calendar, answered, photoNotes = photoLines(answer.photos), see = see, looks = looks, school = school, drafts = drafts, pcs = pcs)
     }
 
     /**

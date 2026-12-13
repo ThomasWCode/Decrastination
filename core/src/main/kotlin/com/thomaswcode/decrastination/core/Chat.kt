@@ -18,7 +18,7 @@ data class ChatState(
     /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 18,
+    val version: Int = 19,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
@@ -40,10 +40,11 @@ enum class Speaker {
  * Why a message was written (docs/spec/felix.md §His messages): [Chat] for yours and his answers to you;
  * else why he wrote unasked: the morning, a reading's question, how the day's completions went, the week's
  * check-in, a calendar event's question; a reminder and a note of the app's; his note on the week (D-176); and what he speaks up
- * about (D-184): work whose day to start it has come, a deadline its source moved, something new that needs you.
+ * about (D-184): work whose day to start it has come, a deadline its source moved, something new that needs you; what a job on your PC
+ * did ([Pc]), and a step of one asked of you ([Ask], D-190).
  */
 @Serializable
-enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note, Week, Start, Moved, Needs }
+enum class MessageKind { Chat, Morning, Question, Completions, CheckIn, EventQuestion, Reminder, Note, Week, Start, Moved, Needs, Pc, Ask }
 
 @Serializable
 data class ChatMessage(
@@ -108,6 +109,15 @@ data class ChatMessage(
     val preferred: String = "",
     /** Yours, the photos sent with it (6.8.0), by their hashes alone: a file each, the app's and the server's, let go once it's done with. */
     val photos: List<ChatPhoto> = emptyList(),
+    /**
+     * Files on the box (D-191): yours, sent with it, for him to read or the PC to have; his, a job on your PC's or an email's, to
+     * download. Each kept a week there, its name kept here after.
+     */
+    val files: List<ChatFile> = emptyList(),
+    /** His [MessageKind.Ask]: what a job on your PC asks of you, and your answer (D-190). */
+    val ask: PcAsk? = null,
+    /** His [MessageKind.Pc]: what the job did, a step each, and how each was let (D-190). */
+    val steps: List<PcStep> = emptyList(),
 ) {
     /** Whether it says anything: words, or a photo of yours, which counts as words (6.8.0). */
     val says: Boolean get() = text.isNotBlank() || photos.isNotEmpty()
@@ -116,7 +126,74 @@ data class ChatMessage(
      * What it says where a message is its text alone (a notification's line, a quote, his story of the day, the record): each photo
      * "[photo]", with Felix's note of it where he's seen it, then its words (6.8.0).
      */
-    val said: String get() = (photos.map { if (it.note.isBlank()) "[photo]" else "[photo: ${it.note}]" } + listOfNotNull(text.trim().takeIf { it.isNotEmpty() })).joinToString(" ")
+    val said: String get() = (photos.map { if (it.note.isBlank()) "[photo]" else "[photo: ${it.note}]" } + files.map { "[file: ${it.name}]" } + listOfNotNull(text.trim().takeIf { it.isNotEmpty() })).joinToString(" ")
+}
+
+/**
+ * A file on the box (D-191): its [id] there, its [name], [size] in bytes and [type] (`application/pdf`), as Files lists it. It's kept a
+ * week, or till it's deleted: a message keeps its name after.
+ */
+@Serializable
+data class ChatFile(val id: String, val name: String, val size: Long = 0, val type: String = "")
+
+/**
+ * What a job on your PC asks of you (D-190): a [Kind.Step] it wants to take that its rules don't let by themselves (a delete, a command
+ * that reads your keys), or whether a [Kind.Run] asked for before today still runs now the PC's on. [what] is the command or path in
+ * full, or the job's brief; [keys] marks a command that would read your keys. Unanswered by [until], a step is denied and a run let go.
+ */
+@Serializable
+data class PcAsk(
+    val job: String,
+    val kind: Kind,
+    val what: String,
+    /** The tool the step is of ("Bash", "Write"): empty for a run. */
+    val tool: String = "",
+    val keys: Boolean = false,
+    val state: State = State.Waiting,
+    val until: Long = 0,
+    val answeredAt: Long? = null,
+) {
+    @Serializable
+    enum class Kind { Step, Run }
+
+    @Serializable
+    enum class State { Waiting, Allowed, Denied, Unanswered }
+
+    /** Whether it still waits for your answer at [now]. */
+    fun waiting(now: Long): Boolean = state == State.Waiting && now < until
+
+    companion object {
+        /** How long a step waits for your answer: then it's denied (Q213). */
+        const val STEP_MS = 5 * 60_000L
+    }
+}
+
+/** A step a job on your PC took or tried (D-190): its [tool], the command or path in full ([what]), and how it went ([how]). */
+@Serializable
+data class PcStep(val tool: String, val what: String, val how: How) {
+    /** Its line under what the job said: how it went, its tool, and what it was, in full. */
+    val line: String
+        get() = when (how) {
+            How.Ran -> ""
+            How.Allowed -> "You allowed: "
+            How.Denied -> "You denied: "
+            How.Blocked -> "Not let: "
+        } + (if (tool.isEmpty()) "" else "$tool: ") + what
+
+    @Serializable
+    enum class How {
+        /** Let by its rules (Claude Code's auto mode), and run. */
+        Ran,
+
+        /** Asked of you, and you allowed it. */
+        Allowed,
+
+        /** Asked of you, and you denied it, or didn't answer in time. */
+        Denied,
+
+        /** Refused by its rules: auto mode's check, or the worker's own. */
+        Blocked,
+    }
 }
 
 /**
@@ -152,7 +229,7 @@ data class WebSource(val title: String, val url: String)
 data class ChatArchive(
     val messages: List<ChatMessage> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 17,
+    val version: Int = 18,
 )
 
 /** The conversation read as a thread. Pure. */
@@ -302,7 +379,7 @@ object ChatSummary {
      */
     fun folds(message: ChatMessage): Boolean =
         message.proposals.any { it.open == null } || message.acts.isNotEmpty() || message.memoryEdits.isNotEmpty() ||
-            message.searched.isNotEmpty() || message.sources.isNotEmpty()
+            message.searched.isNotEmpty() || message.sources.isNotEmpty() || message.steps.isNotEmpty()
 
     /**
      * How many things folded under [message] went wrong (Q5: A): a card not made, a search not looked up;
@@ -335,6 +412,8 @@ object ChatSummary {
                 "Changes: $changes".takeIf { changes > 0 },
                 "Remembered".takeIf { message.memoryEdits.any { !it.undone } },
                 "Searched".takeIf { message.searched.isNotEmpty() },
+                // What a job on your PC did (D-190), its steps folded.
+                "Steps: ${message.steps.size}".takeIf { message.steps.isNotEmpty() },
             ).joinToString(" · "),
             listOfNotNull(
                 "$notMade not made".takeIf { notMade > 0 },

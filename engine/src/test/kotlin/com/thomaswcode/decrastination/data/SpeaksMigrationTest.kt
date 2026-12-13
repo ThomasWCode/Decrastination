@@ -21,7 +21,7 @@ class SpeaksMigrationTest {
             Fixtures.file("stores/2026-12-12-7.3.0").listFiles()!!.forEach { it.copyTo(File(dir, it.name)) }
             val stores = Stores(dir, Plain)
             val chat = stores.chat.value
-            assertEquals(18, chat.version)
+            assertEquals(19, chat.version)
             assertTrue(chat.messages.size > 10 && chat.felix.assessLater.isNotEmpty())
             assertTrue(chat.felix.events.isEmpty() && chat.felix.told.isEmpty() && chat.felix.found.isEmpty())
             assertTrue(chat.messages.flatMap { it.proposals }.all { it.session == null })

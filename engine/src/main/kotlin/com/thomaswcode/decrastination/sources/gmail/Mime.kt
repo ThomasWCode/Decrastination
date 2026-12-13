@@ -88,17 +88,30 @@ object Mime {
      * message's envelope, body and lines. Sizes are of the part as sent: base64's are cut by a
      * quarter to the file's.
      */
-    fun attachments(structure: ImapValue): List<Attachment> {
-        val out = mutableListOf<Attachment>()
-        collectAttachments(structure, out)
+    fun attachments(structure: ImapValue): List<Attachment> = attachedParts(structure).map { it.attachment }
+
+    /** An attachment with where it is in its message ([section], as [textPart]'s are numbered) and how it's encoded, to fetch it (D-191). */
+    data class AttachedPart(val section: String, val attachment: Attachment, val encoding: String)
+
+    /** Every file attached to a message, as [attachments] finds them, with where each is and how it's encoded. */
+    fun attachedParts(structure: ImapValue): List<AttachedPart> {
+        val out = mutableListOf<AttachedPart>()
+        collectAttachments(structure, "", out)
         return out
     }
 
-    private fun collectAttachments(node: ImapValue, out: MutableList<Attachment>) {
+    /** A part's [bytes] as fetched, decoded from its transfer [encoding] to the file's own. */
+    fun fileBytes(bytes: ByteArray, encoding: String): ByteArray = when (encoding.lowercase()) {
+        "base64" -> base64(bytes)
+        "quoted-printable" -> quotedPrintable(bytes)
+        else -> bytes
+    }
+
+    private fun collectAttachments(node: ImapValue, prefix: String, out: MutableList<AttachedPart>) {
         val items = node.list
         if (items.isEmpty()) return
         if (items.first() is ImapValue.Items) {
-            items.takeWhile { it is ImapValue.Items }.forEach { collectAttachments(it, out) }
+            items.takeWhile { it is ImapValue.Items }.forEachIndexed { i, child -> collectAttachments(child, if (prefix.isEmpty()) "${i + 1}" else "$prefix.${i + 1}", out) }
             return
         }
         val type = items.getOrNull(0)?.string?.lowercase() ?: return
@@ -120,7 +133,7 @@ object Mime {
         val size = items.getOrNull(6)?.string?.toLongOrNull()?.let { if (items.getOrNull(5)?.string.equals("base64", ignoreCase = true)) it * 3 / 4 else it }
         // An attached email with no file name goes by its own subject, from its envelope.
         val subject = if (type == "message" && subtype == "rfc822") items.getOrNull(7)?.list?.getOrNull(1)?.string?.let(::decodeHeader)?.trim()?.takeIf { it.isNotEmpty() } else null
-        out += Attachment(name ?: subject ?: if (type == "message") "an attached email" else "unnamed $type/$subtype", "$type/$subtype", size)
+        out += AttachedPart(prefix.ifEmpty { "1" }, Attachment(name ?: subject ?: if (type == "message") "an attached email" else "unnamed $type/$subtype", "$type/$subtype", size), items.getOrNull(5)?.string?.lowercase() ?: "7bit")
     }
 
     /**

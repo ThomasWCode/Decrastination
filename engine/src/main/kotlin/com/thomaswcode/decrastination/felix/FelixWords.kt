@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.felix
 
+import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.learn.Stats
 import java.util.Locale
@@ -95,6 +96,36 @@ object FelixWords {
         ask.replyTo != null -> "Writing a draft of your reply" + who?.let { " to $it" }.orEmpty()
         else -> "Writing a draft of an email to ${ask.to}"
     } + ": it's said here when it's saved"
+
+    /** His line under an answer that's asked your PC for a job (D-190), with the PC [there] or not, and asked [today]. */
+    fun pcAsked(brief: String, there: Boolean): String =
+        "Asked your PC: “${brief.trim().lineSequence().first().take(PC_BRIEF)}”" + if (there) "" else ". It's off, so it runs once it's on"
+
+    /** What a job on your PC asks of you (D-190), in the app's words, over its card. */
+    fun pcAsk(ask: PcAsk): String = when {
+        ask.kind == PcAsk.Kind.Run -> "the job you asked your pc for before today hasn't run yet. still want it done?"
+        ask.keys -> "your pc wants to run this, and it'd read your keys. ok?"
+        ask.tool == "Bash" || ask.tool == "PowerShell" -> "your pc wants to run this. ok?"
+        else -> "your pc wants to do this. ok?"
+    }
+
+    /** A job on your PC let go after waiting two days for it (D-190). */
+    fun pcDropped(brief: String): String = "dropped the job for your pc, “${brief.trim().lineSequence().first().take(PC_BRIEF)}”: it wasn't on for two days. ask again if you still want it."
+
+    /** A job on your PC you said not to run after all. */
+    const val PC_NOT_RUN = "ok, dropped it."
+
+    /** A job on your PC that didn't finish, [why]. */
+    fun pcFailed(why: String): String = "the job on your pc didn't finish: ${why.trim().trimEnd('.')}."
+
+    /** A job on your PC cut off as Claude was switched off (D-189). */
+    const val PC_CUT = "stopped the job on your pc, as claude was switched off. ask again once it's back on if you still want it."
+
+    /** What a job on your PC said where it gave no words of its own. */
+    const val PC_DONE = "done on your pc."
+
+    /** The most of a brief said in a line. */
+    private const val PC_BRIEF = 120
 
     /** A draft saved (D-182), its words under it: yours to send. */
     fun drafted(place: Place, to: String?, reply: Boolean, text: String): String =

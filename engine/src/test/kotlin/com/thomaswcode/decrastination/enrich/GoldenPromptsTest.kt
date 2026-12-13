@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
 import com.thomaswcode.decrastination.needs.NeedsPrompts
+import com.thomaswcode.decrastination.needs.PcPrompts
 import java.io.File
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.json.Json
@@ -67,6 +68,8 @@ class GoldenPromptsTest {
         prompt("school-search", NeedsPrompts.SCHOOL_SEARCH, NeedsPrompts.SCHOOL_SEARCH_SCHEMA)
         prompt("mail-fresh", NeedsPrompts.FRESH, NeedsPrompts.FRESH_SCHEMA)
         prompt("chat-triage", NeedsPrompts.CHATS, NeedsPrompts.CHATS_SCHEMA)
+        // A job on your PC (D-190), run by the PC's Claude Code.
+        prompt("pc", PcPrompts.SYSTEM, PcPrompts.SCHEMA)
     }
 
     @Test

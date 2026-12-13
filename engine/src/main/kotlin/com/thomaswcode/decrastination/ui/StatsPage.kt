@@ -61,6 +61,8 @@ object StatsPage {
         MessageKind.Start -> "The day to start something"
         MessageKind.Moved -> "Deadlines moved"
         MessageKind.Needs -> "New things that need you"
+        MessageKind.Pc -> "What your PC did"
+        MessageKind.Ask -> "Your PC asking"
     }
 
     /** A reason's line (A-11 of docs/plan_assistant): "Mornings: 14". */
