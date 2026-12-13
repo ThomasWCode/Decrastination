@@ -7,34 +7,37 @@ import com.anthropic.core.http.Headers
 import com.anthropic.errors.BadRequestException
 import com.anthropic.errors.UnauthorizedException
 import com.thomaswcode.decrastination.Fixtures
+import com.thomaswcode.decrastination.core.DaySpend
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.SpendWatch
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.data.EmptyTimetableMigration
+import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.DeadlinesMigration
+import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.data.NoPlanMigration
-import com.thomaswcode.decrastination.data.NotSameMigration
-import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.ModelState
 import com.thomaswcode.decrastination.data.NeedsMigration
+import com.thomaswcode.decrastination.data.NoPlanMigration
+import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.RuntimeSplit
 import com.thomaswcode.decrastination.data.RuntimeState
-import com.thomaswcode.decrastination.data.StepOrderMigration
-import com.thomaswcode.decrastination.data.TaskState
+import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.SpeaksMigration
 import com.thomaswcode.decrastination.data.SpeechMigration
-import com.thomaswcode.decrastination.data.WeeklyMigration
-import com.thomaswcode.decrastination.data.ZoomMigration
+import com.thomaswcode.decrastination.data.StepOrderMigration
+import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.TasksMigration
 import com.thomaswcode.decrastination.data.TeamsDelayMigration
 import com.thomaswcode.decrastination.data.TeamsSkipMigration
+import com.thomaswcode.decrastination.data.WeeklyMigration
+import com.thomaswcode.decrastination.data.ZoomMigration
 import java.io.File
 import java.net.UnknownHostException
 import java.nio.file.Files
@@ -107,6 +110,33 @@ class ModelGatewayTest {
         assertEquals(listOf("Chat", "A question", "medium", "used"), listOf(record.job, record.title, record.effort, record.outcome))
         assertEquals(listOf(1_200L, 80L, 900L), listOf(record.inTokens, record.outTokens, record.cacheRead))
         assertEquals(0.05, record.costUsd, 1e-9)
+    }
+
+    @Test
+    fun `a day's calls are counted, and one that costs far more than a day does is said once (D-188)`() = runTest {
+        val dear = suspend { gateway.call(interactive = true, record = chat, cost = { 1.6 to false }) { "an answer" } }
+        dear()
+        assertEquals(emptyList(), alerts.spends)
+        dear()
+        assertTrue("\$3.20 today over 2 calls" in alerts.spends.single(), alerts.spends.toString())
+        dear()
+        assertEquals(1, alerts.spends.size, "once a day")
+        assertEquals(listOf(DaySpend("2026-10-14", 4.8, 3)), model.value.days.map { it.copy(usd = Math.round(it.usd * 100) / 100.0) })
+        // Nothing's held for it: there's no cap.
+        assertEquals(Called.Answered("an answer"), dear())
+        clock.time = Fixtures.at("2026-10-15T09:00")
+        dear()
+        assertEquals(1, alerts.spends.size)
+        assertEquals("2026-10-14", model.value.unusual?.day)
+    }
+
+    @Test
+    fun `a burst of calls within the hour is said however little they cost, the PC's own not among them`() = runTest {
+        model.update { it.copy(calls = (1..10).map { i -> CallRecord(clock.time - i, CallRecord.PC_JOB, "the PC's", "", 0, 0, 0, 0, "", "used", 0.0) }) }
+        repeat(SpendWatch.CALLS_AN_HOUR - 1) { ask(interactive = true) { "an answer" } }
+        assertEquals(emptyList(), alerts.spends)
+        ask(interactive = true)
+        assertTrue("${SpendWatch.CALLS_AN_HOUR} calls to Claude in the last hour" in alerts.spends.single(), alerts.spends.toString())
     }
 
     @Test
@@ -242,7 +272,12 @@ class ModelGatewayTest {
         val keyProblems = mutableListOf<KeyProblem>()
         var fixed = 0
         val dropped = mutableListOf<String>()
+        val spends = mutableListOf<String>()
         var standing: Set<String>? = null
+
+        override fun unusualSpend(says: String) {
+            spends += says
+        }
 
         override fun keyProblem(problem: KeyProblem): Boolean = showing.also { if (it) keyProblems += problem }
         override fun keyFixed() {

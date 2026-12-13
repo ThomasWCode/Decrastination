@@ -409,6 +409,16 @@ class PhonePushesTest {
     }
 
     @Test
+    fun `an alert of the spend goes apart from the revision's and the storage's, with its words (D-188)`() {
+        Google(keys).use { google ->
+            assertTrue(sender(google).spend("cPhoneFid0000000000000", "Claude has cost a lot today."))
+            val message = google.sends.single().second.jsonObject.getValue("message").jsonObject
+            assertEquals(Json.parseToJsonElement("""{"spend":"Claude has cost a lot today."}"""), message.getValue("data"))
+            assertEquals("spend", message.getValue("android").jsonObject.getValue("collapse_key").jsonPrimitive.content)
+        }
+    }
+
+    @Test
     fun `an ask to read the phone's sources names them alone, at high priority, apart from the revision's, for a quarter-hour`() {
         Google(keys).use { google ->
             assertTrue(sender(google).read("cPhoneFid0000000000000", listOf("Anki", "Teams")))
