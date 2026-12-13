@@ -756,7 +756,8 @@ class Conversation(
     suspend fun answerChat(retry: Boolean = false) {
         if (byServer()) return
         settled()
-        answeringChat(retry)
+        // One task, its rounds and searches together (D-189): let finish as one where Claude's switched off while it runs.
+        gateway.task(ModelEffort.Job.Chat, chat.value.unanswered?.text) { answeringChat(retry) }
         answerFound()
     }
 

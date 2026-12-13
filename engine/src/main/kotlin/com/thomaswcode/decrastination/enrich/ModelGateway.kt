@@ -15,13 +15,18 @@ import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.plusCall
 import com.thomaswcode.decrastination.ports.Log
 import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 
 /** How a model call went ([ModelGateway.call]): held before it was sent, failed, or answered. */
 sealed interface Called<out T> {
@@ -29,6 +34,18 @@ sealed interface Called<out T> {
     data class Failed(val error: Throwable) : Called<Nothing>
     data class Answered<T>(val value: T) : Called<T>
 }
+
+/**
+ * A piece of work that asks Claude more than once, its calls one (D-189): a chat's answer, over its rounds and its searches. Said as
+ * one while it runs ([ModelGateway.running]), and let finish as one when Claude's switched off ([ModelGateway.stopping]).
+ */
+class ModelTask internal constructor(val running: Running) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ModelTask>
+}
+
+/** What's asking Claude now (D-189), as the switches say it: [words], and [since] when. */
+@Serializable
+data class Running(val words: String, val since: Long)
 
 /**
  * Every call to Claude (docs/plan_v4/architecture.md §`ModelGateway`): whether it can be asked
@@ -47,6 +64,8 @@ class ModelGateway(
     private val scope: CoroutineScope,
     /** Whether the key's in use, as [Settings] holds it: the phone's flag, which a server's own key has nothing to do with. */
     private val keyInUse: (Settings) -> Boolean = Settings::aiKeyActive,
+    /** Whether the box is asleep (D-189): Claude's off while it is, whatever Settings says. The phone's never is. */
+    private val asleep: () -> Boolean = { false },
     /** A failure's rest over after this long: what only the rules have read is asked again then. */
     private val retryAfter: (Long) -> Unit,
 ) {
@@ -96,11 +115,48 @@ class ModelGateway(
         return client.withOptions { it.timeout(ModelEffort.timeout(job)) }
     }
 
-    /** Claude's API key, while Claude is switched on and the key is in use; else null. */
+    /** Claude's API key, while Claude is switched on, the box awake and the key in use; else null. */
     fun claudeKey(): String? {
         val s = settings.value
-        if (!s.aiEnabled || !keyInUse(s)) return null
+        if (!s.aiEnabled || asleep() || !keyInUse(s)) return null
         return savedKey()?.takeIf { it.isNotBlank() }
+    }
+
+    /** What's asking Claude now (D-189): the tasks under way ([task]) and the calls sent outside one, the oldest first. */
+    private val under = ConcurrentHashMap<Any, Running>()
+
+    /** The tasks let finish when Claude was last switched off (D-189): the only calls sent while it's off are theirs. */
+    @Volatile
+    private var finishing: Set<ModelTask> = emptySet()
+
+    /**
+     * [block] as one task (D-189), said by [job] and [title] while it runs: its calls go on to its end where it's let finish as Claude's
+     * switched off. One inside another is the outer's.
+     */
+    suspend fun <T> task(job: ModelEffort.Job, title: String?, block: suspend () -> T): T {
+        if (currentCoroutineContext()[ModelTask] != null) return block()
+        val task = ModelTask(Running(words(job, title), clock.now()))
+        under[task] = task.running
+        try {
+            return withContext(task) { block() }
+        } finally {
+            under.remove(task)
+            finishing = finishing - task
+        }
+    }
+
+    /** What's asking Claude now (D-189), the oldest first: what the switches ask about before they turn it off. */
+    fun running(): List<Running> = under.values.sortedBy { it.since }
+
+    /** Whether anything let finish (D-189) is still running. */
+    fun finishingNow(): Boolean = finishing.isNotEmpty()
+
+    /**
+     * Claude switched off, or the box put to sleep (D-189), with what's running [finish]ed: its tasks' calls go on to their end. Cut
+     * off, nothing more is sent: a call already sent comes back, as it's paid for, and the next is held as Claude's off.
+     */
+    fun stopping(finish: Boolean) {
+        finishing = if (finish) under.keys.filterIsInstance<ModelTask>().toSet() else emptySet()
     }
 
     /**
@@ -225,14 +281,20 @@ class ModelGateway(
      * the API wouldn't take, isn't sent again till it changes).
      */
     suspend fun <T> call(interactive: Boolean, task: TaskItem? = null, record: ModelCalls.OnRecord<T>? = null, cost: (T) -> Pair<Double, Boolean>, send: suspend (at: Long) -> T): Called<T> {
+        // A task let finish as Claude was switched off (D-189) goes on as if it were on: its rests and the cap still hold it.
+        val mine = currentCoroutineContext()[ModelTask]
         val held = calling.withLock {
-            val hold = hold(interactive) ?: ModelHold.Capped.takeIf {
-                !model.value.aiUsage.forMonth(AiUsage.monthOf(clock.now(), clock.zone())).allows(settings.value.aiMonthlyCapUsd, inFlight.get())
-            }
+            val finishes = mine != null && mine in finishing && savedKey()?.isNotBlank() == true
+            val hold = (if (finishes) ModelHold.of(true, model.value.aiUsage, clock.now(), clock.zone(), settings.value.aiMonthlyCapUsd, interactive) else hold(interactive))
+                ?: ModelHold.Capped.takeIf {
+                    !model.value.aiUsage.forMonth(AiUsage.monthOf(clock.now(), clock.zone())).allows(settings.value.aiMonthlyCapUsd, inFlight.get())
+                }
             if (hold == null) inFlight.incrementAndGet()
             hold
         }
         if (held != null) return Called.Held(held)
+        // Said as running while it's out, where it's no task's (D-189).
+        val alone = Any().takeIf { mine == null }?.also { under[it] = Running(words(record?.job, record?.title), clock.now()) }
         // In flight from here: whatever follows, the count is let go.
         return try {
             // Counted in the month it's made in, as the cap was checked for (or a newer one counted since).
@@ -255,7 +317,27 @@ class ModelGateway(
             }
         } finally {
             inFlight.decrementAndGet()
+            alone?.let(under::remove)
         }
+    }
+
+    /** What [job]'s call about [title] is, in words (D-189): "Felix's answer: “Can I move the essay?”". */
+    private fun words(job: ModelEffort.Job?, title: String?): String {
+        val what = when (job) {
+            ModelEffort.Job.Email, ModelEffort.Job.Assignment, ModelEffort.Job.Effort -> "A task read"
+            ModelEffort.Job.Instruction -> "Something you told him, read"
+            ModelEffort.Job.PhotoToTask -> "A photo read"
+            ModelEffort.Job.Chat -> "Felix's answer"
+            ModelEffort.Job.Reply -> "Felix's reply"
+            ModelEffort.Job.Felix -> "A message from Felix"
+            ModelEffort.Job.Tidy -> "The tidy"
+            ModelEffort.Job.Research -> "A web search"
+            ModelEffort.Job.Mail -> "Your mail read"
+            ModelEffort.Job.Draft -> "A draft"
+            null -> "A call to Claude"
+        }
+        val about = title?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() }?.let { if (it.length > MAX_WORDS_TITLE) it.take(MAX_WORDS_TITLE - 1).trimEnd() + "…" else it }
+        return if (about == null) what else "$what: “$about”"
     }
 
     /** [r]'s call, made at [at], put on record (AC-07): what it used, how it went, what it cost. */
@@ -310,6 +392,9 @@ class ModelGateway(
 
         /** The most of what a call was about that its record keeps (AC-07). */
         private const val MAX_CALL_TITLE = 80
+
+        /** The most of what a call's about that the switches say of it (D-189). */
+        private const val MAX_WORDS_TITLE = 60
 
         /** The most tasks remembered as refused as asked (AC-04): far more than there are. */
         private const val MAX_ENRICH_FAILED = 200
