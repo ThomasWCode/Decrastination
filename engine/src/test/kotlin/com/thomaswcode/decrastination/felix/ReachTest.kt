@@ -21,6 +21,7 @@ import com.thomaswcode.decrastination.learn.Calibrator
 import java.time.LocalDate
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import okhttp3.mockwebserver.MockResponse
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -177,6 +178,17 @@ class ReachTest {
         assertTrue(stores.chat.value.felix.found.isEmpty())
         assertTrue(last().byApp && last().text.startsWith("couldn't search your school email for “form”"), last().text)
         assertEquals(0, felix.server.requestCount)
+    }
+
+    @Test
+    fun `an answer from the school's mail that fails is let go and said, never asked again each minute`() = runBlocking {
+        felix.conversation.schoolFound("m1", "form", "when's it due?", "Friday")
+        felix.server.enqueue(MockResponse().setResponseCode(400).setBody("""{"type":"error","error":{"type":"invalid_request_error","message":"made up"}}"""))
+        felix.conversation.answerFound()
+        felix.conversation.answerFound()
+        assertEquals(1, felix.server.requestCount)
+        assertTrue(stores.chat.value.felix.found.isEmpty())
+        assertTrue("couldn't answer from it just now" in last().text, last().text)
     }
 
     @Test

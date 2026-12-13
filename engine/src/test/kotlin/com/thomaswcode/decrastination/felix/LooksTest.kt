@@ -228,6 +228,17 @@ class LooksTest {
     }
 
     @Test
+    fun `the morning leaves out what's wanted soon of someone he's told to leave (D-183)`() = runBlocking {
+        stores.settings.update { it.copy(felixLeaves = listOf("Mr Cole")) }
+        stores.needs.update { it.copy(needs = listOf(need("soon", who = "Mr Cole", by = "2026-10-20"), need("also", who = "Ms Reed", by = "2026-10-20"))) }
+        felix.answers(says("morning. the form for ms reed"))
+        assertTrue(felix.looks.morning())
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Ms Reed" in asked, asked)
+        assertFalse("Mr Cole" in asked, asked)
+    }
+
+    @Test
     fun `his note on the week is a message of its own, told what was finished against its due day and what's due next week (D-176)`() = runBlocking {
         val at = Fixtures.at("2026-10-19T15:00")
         stores.log.update { it.copy(completions = it.completions + CompletionRecord("teams:essay", "Essay", Source.Teams, Kind.Homework, null, 30, 0, Fixtures.at("2026-10-19T09:00"), 0, at)) }

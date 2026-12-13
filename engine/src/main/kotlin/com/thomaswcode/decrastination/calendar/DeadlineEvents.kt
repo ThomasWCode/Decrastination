@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.calendar
 
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import java.time.Instant
@@ -54,7 +55,7 @@ object DeadlineEvents {
     private fun happening(task: TaskItem, zone: ZoneId): Event? {
         val start = task.dueAt ?: return null
         val at = Instant.ofEpochMilli(start).atZone(zone)
-        val minutes = task.effortMin.takeIf { it > 0 } ?: EVENT_MIN
+        val minutes = task.extra[OwnTaskRules.EXTRA_LENGTH]?.toIntOrNull()?.takeIf { it > 0 } ?: task.effortMin.takeIf { it > 0 } ?: EVENT_MIN
         val words = "${task.source.label}. ${at.format(DAY)} ${at.format(TIME)}, told to Felix or added in Decrastination."
         return Event(at.toLocalDate(), AppEvents.Desired("$URI_PREFIX${task.id}/$EVENT", task.title, words, start, start + minutes * 60_000L, busy = true))
     }
