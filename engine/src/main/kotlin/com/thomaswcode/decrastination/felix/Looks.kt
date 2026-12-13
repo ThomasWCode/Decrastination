@@ -361,7 +361,10 @@ class Looks(
         val come = come(now).events
         val (moved, new) = lines(come, now)
         val tomorrow = today(now).plusDays(1).toString()
-        val soon = NeedRules.listed(needs().needs).filter { n -> NeedRules.isDay(n.by) && n.by <= tomorrow && come.none { it.ref == n.key } }.map(WeekNote::need)
+        // Not who you told him to leave (D-183): they're no more his to bring up in the morning than at any other time.
+        val soon = NeedRules.listed(needs().needs)
+            .filter { n -> NeedRules.isDay(n.by) && n.by <= tomorrow && come.none { it.ref == n.key } && !NeedRules.left(n, settings.value.felixLeaves) }
+            .map(WeekNote::need)
         val waiting = new + soon
         if (FelixPrompts.dueSoon(open, now, clock.zone()).isEmpty() && late.isEmpty() && moved.isEmpty() && waiting.isEmpty()) return@withLock false
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock false
