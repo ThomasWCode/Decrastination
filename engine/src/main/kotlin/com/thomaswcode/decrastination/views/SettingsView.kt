@@ -120,6 +120,9 @@ data class CredentialGroup(val title: String, val fields: List<CredentialField>)
 @Serializable
 data class CredentialField(val name: String, val label: String, val secret: Boolean, val held: Boolean)
 
+/** Who Felix never speaks up about unasked (D-184), as Settings asks it. */
+const val LEAVES = "Who he doesn't message you about unasked, a name or address a line: they stay on your list"
+
 object SettingsViews {
     private val SCHOOL_DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
@@ -165,6 +168,7 @@ object SettingsViews {
                     field("felixLine", "Who he is", SettingField.TEXT, max = SettingsLimits.MAX_FELIX_LINE),
                     number("felixDefaultCheckMin", "He checks again after, if he doesn't say (minutes)", SettingsLimits.FELIX_CHECK_MIN),
                     field("felixSearches", "He searches the web when a message needs it (about 5¢ a search)", SettingField.SWITCH),
+                    field("felixLeaves", LEAVES, SettingField.LINES, max = SettingsLimits.MAX_LEAVES * SettingsLimits.MAX_LEAVE),
                 ),
             ),
             SettingsPage(

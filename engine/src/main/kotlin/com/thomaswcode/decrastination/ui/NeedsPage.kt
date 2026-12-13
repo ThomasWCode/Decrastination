@@ -13,9 +13,13 @@ import java.time.ZoneId
 /** What's waiting on you (D-178), in words: Work's on the phone, and the website's, which the server sends it. */
 object NeedsPage {
     const val TITLE = "Needs you"
+    const val NOTHING = "Nothing in your mail or messages is waiting on you"
     const val DRAFT = "Draft a reply"
     const val DRAFT_AGAIN = "Try the draft again"
     const val NOT_WAITING = "Not waiting on me"
+
+    /** The same on a chat's item that asks for more than a reply (D-183). */
+    const val DONE_WITH = "Done with it"
     const val BRING_BACK = "Bring back"
     const val PUT_AWAY = "Put away"
     const val READ_SCHOOL = "Read school mail now"
@@ -26,6 +30,12 @@ object NeedsPage {
 
     /** How long one put away by hand is offered back. */
     const val BRING_BACK_MS = 7 * 24 * 3_600_000L
+
+    /** What its put-away button says. */
+    fun dismiss(need: Need): String = if (need.task) DONE_WITH else NOT_WAITING
+
+    /** What the app knows that's worth knowing as you answer, or null. */
+    fun know(need: Need): String? = need.know.takeIf { it.isNotBlank() }?.let { "Worth knowing: $it" }
 
     /** Where it is, who it's from and when their last message came. */
     fun line(need: Need, now: Long): String = "${need.place.label} · ${need.who} · ${Format.ago(need.receivedAt, now)}"
@@ -46,8 +56,8 @@ object NeedsPage {
         NeedDraft.State.Failed -> "The draft wasn't made: ${need.draft?.why.orEmpty().ifEmpty { "it can be tried again" }}"
     }
 
-    /** Whether a draft can be asked for now: of an open one with none on its way or saved. */
-    fun canDraft(need: Need): Boolean = need.open && need.draft?.state != NeedDraft.State.Asked && need.draft?.state != NeedDraft.State.Saved
+    /** Whether a draft can be asked for now: of an open one with none on its way or saved, in the mail (WhatsApp keeps none). */
+    fun canDraft(need: Need): Boolean = need.open && need.place != Place.WhatsApp && need.draft?.state != NeedDraft.State.Asked && need.draft?.state != NeedDraft.State.Saved
 
     /** Those put away by hand lately, the newest first: each can be brought back. */
     fun putAway(state: NeedsState, now: Long): List<Need> =
@@ -62,6 +72,9 @@ object NeedsPage {
 
     /** How Gmail's inbox was last read for what's waiting on you. */
     fun gmail(read: PlaceRead, now: Long): String = read.note ?: read.readAt?.let { "Gmail's inbox read ${Format.ago(it, now)}" } ?: "Gmail's inbox not read yet"
+
+    /** How WhatsApp's chats were last read for what needs you, or null before the first. */
+    fun chats(read: PlaceRead, now: Long): String? = read.note ?: read.readAt?.let { "WhatsApp's chats read ${Format.ago(it, now)}" }
 
     /** How the school's mail was last read: by the PC alone, so a read asked for waits for it. */
     fun school(read: PlaceRead, pc: PcSeen, now: Long): String {

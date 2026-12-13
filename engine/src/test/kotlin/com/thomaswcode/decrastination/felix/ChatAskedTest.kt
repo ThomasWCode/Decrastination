@@ -166,16 +166,18 @@ class ChatAskedTest {
             fun asking(details: String, research: String = "") = """{"reply":"Looking.","newTasks":[],"changes":[],"memories":[],"suggestedReplies":[],"actions":[],"research":"$research","details":[$details]}"""
             felix.answers(asking(""""stats""""))
             felix.answers(asking(""""calendar:2026-12""""))
-            // Past the two rounds: a search asked for still.
+            felix.answers(asking(""""calendar:2027-01""""))
+            felix.answers(asking(""""mail:concert""""))
+            // Past the four rounds: a search asked for still.
             felix.answers(asking("", research = "the concert's dates"))
             assertTrue(felix.conversation.ask("how's my term looking?"))
             felix.settle()
-            val sent = (1..3).map { felix.server.takeRequest().body.readUtf8() }
-            assertFalse(sent.take(2).any { "That's the last that can be brought" in it })
-            assertTrue("That's the last that can be brought for this message" in sent[2], sent[2])
+            val sent = (1..5).map { felix.server.takeRequest().body.readUtf8() }
+            assertFalse(sent.take(4).any { "That's the last that can be brought" in it })
+            assertTrue("That's the last that can be brought for this message" in sent[4], sent[4])
             val reply = felix.stores.chat.value.messages.last { it.from == Speaker.Felix }
             assertTrue(reply.acts.any { it.problem && it.line.startsWith(Act.NOT_BROUGHT) }, reply.acts.toString())
-            assertEquals(3, felix.stores.model.value.calls.size)
+            assertEquals(5, felix.stores.model.value.calls.size)
         }
     }
 

@@ -5,6 +5,7 @@ import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretStore
+import com.thomaswcode.decrastination.felix.FoundMail
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sources.SourceUnavailable
 import java.io.IOException
@@ -43,7 +44,16 @@ interface MailReader {
      */
     suspend fun conversation(threadId: String, zone: ZoneId): String?
 
+    /** The conversations Gmail's own search finds for [words], the newest first, a few at most (D-182): by their headers alone. */
+    suspend fun search(words: String): List<FoundMail>
+
+    /** Conversation [threadId] to read, its subject and its newest messages oldest first, whether or not it holds a draft; null where it's gone. */
+    suspend fun whole(threadId: String, zone: ZoneId): Pair<String, String>?
+
     companion object {
+        /** Conversations a search lists at most. */
+        const val MAX_FOUND = 10
+
         /** Conversations whose text one read fetches at most: the rest wait for the next, a quarter of an hour on. */
         const val MAX_TEXTS = 12
     }
@@ -169,6 +179,32 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         return if (uids.isEmpty()) null else text(imap, uids, zone, MAX_MESSAGES_DRAFT)
     }
 
+    override suspend fun search(words: String): List<FoundMail> = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap -> search(imap, words) }
+
+    /** The search over a connection signed in already: apart, for the tests' scripted server. The words go as a literal, so they're never logged, and can hold anything. */
+    internal fun search(imap: ImapClient, words: String): List<FoundMail> {
+        imap.examine(StarredConversations.allMail(imap.list()))
+        // A message's number rises as it comes to All Mail, so the last of them are the newest.
+        val uids = imap.uidSearchRaw(words.replace(Regex("""\s+"""), " ").trim()).sorted().takeLast(MAX_LOOKED)
+        if (uids.isEmpty()) return emptyList()
+        return imap.uidFetch(uids, StarredConversations.ENVELOPE).mapNotNull(GmailThreads::message)
+            .sortedByDescending { it.receivedAt }.distinctBy { it.threadId }.take(MailReader.MAX_FOUND)
+            .map { m ->
+                val from = listOfNotNull(m.fromName, m.fromAddress?.let { "<$it>" }).joinToString(" ").ifEmpty { "Someone" }
+                FoundMail(m.threadId, from, m.subject.ifBlank { "(no subject)" }, m.receivedAt, m.sent)
+            }
+    }
+
+    override suspend fun whole(threadId: String, zone: ZoneId): Pair<String, String>? = gmailSession(secrets, { Log.d(Log.TAG, "IMAP $it") }) { imap -> whole(imap, threadId, zone) }
+
+    internal fun whole(imap: ImapClient, threadId: String, zone: ZoneId): Pair<String, String>? {
+        imap.examine(StarredConversations.allMail(imap.list()))
+        val uids = imap.uidSearch(GmailThreads.messagesOf(listOf(threadId))).sorted()
+        if (uids.isEmpty()) return null
+        val subject = imap.uidFetch(listOf(uids.first()), StarredConversations.ENVELOPE).firstNotNullOfOrNull(GmailThreads::message)?.subject.orEmpty()
+        return text(imap, uids, zone, MAX_MESSAGES_DRAFT)?.let { subject to it }
+    }
+
     /** The text of a conversation's newest [max] messages among [uids] (oldest first), each cut to what a reading needs of it; null where one's gone. */
     private fun text(imap: ImapClient, uids: List<Long>, zone: ZoneId, max: Int = MAX_MESSAGES): String? {
         val reading = uids.takeLast(max)
@@ -211,6 +247,9 @@ class GmailInbox(private val secrets: SecretStore) : MailReader {
         /** A conversation's newest messages read for whether it's waiting on you, and each one's text as far as it's read. */
         private const val MAX_MESSAGES = 4
         private const val MAX_MESSAGE_CHARS = 3_000
+
+        /** The messages a search finds that are looked at for their conversations: the newest. */
+        private const val MAX_LOOKED = 60
 
         /** More of it for a reply's draft, which answers the whole of it. */
         private const val MAX_MESSAGES_DRAFT = 8

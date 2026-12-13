@@ -2,21 +2,25 @@ package com.thomaswcode.decrastination.felix
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.About
+import com.thomaswcode.decrastination.core.AssessLater
 import com.thomaswcode.decrastination.core.By
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatMessage
-import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.data.CompletionRecord
-import com.thomaswcode.decrastination.core.AssessLater
 import com.thomaswcode.decrastination.core.FelixQuestion
+import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
+import com.thomaswcode.decrastination.core.Need
+import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.ProposalState
+import com.thomaswcode.decrastination.core.SessionOffer
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.StepOrigin
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.data.CompletionRecord
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.learn.CheckIn
 import java.time.Instant
 import java.time.LocalDate
@@ -108,6 +112,118 @@ class LooksTest {
         felix.byServer = false
         felix.looks.check()
         assertEquals(1, stores.chat.value.messages.size)
+    }
+
+    private fun says(text: String) = """{"texts":["$text"],"send":1,"replies":["ok"],"nextCheckMin":20,"memories":[]}"""
+
+    /** An hour's work due [due], so to be started the day before it. */
+    private fun work(id: String, due: String) =
+        TaskItem(id = "teams:$id", source = Source.Teams, sourceId = id, title = "Work $id", dueAt = Fixtures.at(due), kind = Kind.Homework, sourceEffortMin = 60, firstSeenAt = now, lastSeenAt = now, subSteps = listOf(SubStep("Read", 60, id = "r$id")))
+
+    @Test
+    fun `on the day to start something he says so at quarter past six on a school day, all of it at once, once, with a session's card for each (D-184)`() = runBlocking {
+        stores.tasks.update { it.copy(tasks = listOf(work("a", "2026-10-20T23:59"), work("b", "2026-10-20T12:00"), work("c", "2026-10-22T23:59"), work("d", "2026-10-20T23:59").copy(workedMin = 5))) }
+        felix.failFast()
+        // His own check an hour off doesn't hold it: its time's the one you gave.
+        stores.chat.update { it.copy(felix = it.felix.copy(nextCheckAt = Fixtures.at("2026-10-19T23:00"))) }
+        felix.clock.time = Fixtures.at("2026-10-19T18:14")
+        felix.looks.check()
+        assertEquals(0, felix.server.requestCount)
+        felix.clock.time = Fixtures.at("2026-10-19T18:15")
+        felix.answers(says("a and b want starting today"))
+        felix.looks.check()
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Reason: Start" in asked && "Today's the day to start, nothing done yet: Work b, due Tue 20 Oct, 12:00, about 1 h of it, first step: Read; Work a, due Tue 20 Oct, 23:59" in asked, asked)
+        assertFalse("Work c" in asked.substringAfter("Today's the day to start").substringBefore("Their"))
+        val message = stores.chat.value.messages.single()
+        assertEquals(MessageKind.Start, message.kind)
+        assertEquals(listOf("teams:b" to SessionOffer("rb", "Read"), "teams:a" to SessionOffer("ra", "Read")), message.proposals.map { it.open to it.session })
+        felix.clock.time = Fixtures.at("2026-10-19T20:00")
+        felix.looks.check()
+        assertEquals(1, stores.chat.value.messages.size, "once a day")
+    }
+
+    @Test
+    fun `on a day off he says what to start from eleven, and not while a timer's running with time left`() = runBlocking {
+        stores.tasks.update { it.copy(tasks = listOf(work("a", "2026-10-20T23:59"))) }
+        felix.schoolDay = false
+        felix.failFast()
+        felix.clock.time = Fixtures.at("2026-10-19T10:59")
+        felix.looks.check()
+        felix.clock.time = Fixtures.at("2026-10-19T11:00")
+        stores.session.update { it.copy(timer = TaskTimer("teams:z", null, null, "Other", startedAt = felix.clock.time, minutes = 30)) }
+        felix.looks.check()
+        assertEquals(0, felix.server.requestCount)
+        felix.clock.time += 30 * 60_000L
+        felix.answers(says("start a today"))
+        felix.looks.check()
+        assertEquals("teams:a", stores.chat.value.messages.single().about.taskId)
+    }
+
+    private fun need(id: String, who: String = "Miss Hart", by: String = "") = Need("gmail:$id", Place.Gmail, who, "Trip", "Send the form back", by, receivedAt = now, version = "1", madeAt = now)
+
+    @Test
+    fun `something new that needs you is put to him once, all of it together, not one he's to leave nor one dealt with since (D-184)`() = runBlocking {
+        val needs = listOf(need("1"), need("2", who = "The library"), need("3"), need("4"))
+        stores.needs.update { it.copy(needs = needs) }
+        stores.settings.update { it.copy(felixLeaves = listOf("library")) }
+        felix.looks.needsOpened(needs)
+        assertEquals(listOf("gmail:1", "gmail:3", "gmail:4"), stores.chat.value.felix.events.map { it.ref })
+        stores.needs.update { s -> s.copy(needs = s.needs.map { if (it.key == "gmail:3") it.copy(closed = Need.Closed.Replied, closedAt = now) else it }) }
+        felix.answers("""{"texts":["","",""],"send":1,"replies":[],"nextCheckMin":5,"memories":[]}""")
+        felix.looks.check()
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Reason: Needs" in asked)
+        assertEquals(2, asked.split("an email (Gmail) from Miss Hart, “Trip”: Send the form back").size - 1, asked)
+        // His choice not to write is his say on them: they aren't put to him again, that day or while nothing's new.
+        val state = stores.chat.value.felix
+        assertTrue(state.events.isEmpty())
+        assertEquals(setOf("Needs:gmail:1", "Needs:gmail:4"), state.told.keys)
+        assertEquals("", stores.chat.value.messages.single().text)
+        felix.failFast()
+        felix.looks.needsOpened(listOf(need("1")))
+        felix.clock.time += 2 * 3_600_000L
+        felix.looks.check()
+        assertEquals(1, felix.server.requestCount, "not twice in a day")
+        assertEquals(1, stores.chat.value.felix.events.size, "kept till a day's gone by")
+        felix.clock.time += 23 * 3_600_000L
+        felix.answers(says("miss hart's still after that form"))
+        felix.looks.check()
+        assertEquals("miss hart's still after that form" to MessageKind.Needs, stores.chat.value.messages.last().let { it.text to it.kind })
+    }
+
+    @Test
+    fun `a deadline its source moved is put to him, but Power Planner's, one he's watching, and one moved back`() = runBlocking {
+        val was = Fixtures.at("2026-10-28T09:00")
+        val planner = work("p", "2026-10-29T09:00").copy(id = "powerplanner:p", source = Source.PowerPlanner)
+        stores.tasks.update { it.copy(tasks = listOf(work("a", "2026-10-29T09:00"), work("w", "2026-10-29T09:00"), planner)) }
+        felix.looks.deadlinesMoved(stores.tasks.value.tasks.map { it to was }, watched = { it == "teams:w" })
+        assertEquals(listOf<Pair<String, Long?>>("teams:a" to was), stores.chat.value.felix.events.map { it.ref to it.was })
+        felix.answers(says("a's thursday now"))
+        felix.looks.check()
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Reason: Moved" in asked && "Work a, due Thu 29 Oct, 09:00 now, was Wed 28 Oct, 09:00" in asked, asked)
+        assertEquals(MessageKind.Moved to "teams:a", stores.chat.value.messages.single().let { it.kind to it.about.taskId })
+        // Moved and put back before he's said it: nothing to say, and it's let go.
+        felix.failFast()
+        felix.looks.deadlinesMoved(listOf(work("b", "2026-10-29T09:00") to was), watched = { false })
+        stores.tasks.update { it.copy(tasks = it.tasks + work("b", "2026-10-28T09:00")) }
+        felix.clock.time += 3_600_000L
+        felix.looks.check()
+        assertTrue(stores.chat.value.felix.events.isEmpty())
+        assertEquals(1, felix.server.requestCount)
+    }
+
+    @Test
+    fun `the morning tells what's come and what's wanted by tomorrow, so it isn't a message of its own after`() = runBlocking {
+        stores.needs.update { it.copy(needs = listOf(need("new"), need("soon", who = "Mr Cole", by = "2026-10-20"), need("later", who = "Dr Mann", by = "2026-10-30"))) }
+        felix.looks.needsOpened(listOf(need("new")))
+        felix.answers(says("morning. miss hart wants that form"))
+        assertTrue(felix.looks.morning())
+        val asked = felix.server.takeRequest().body.readUtf8()
+        assertTrue("Waiting on them: an email (Gmail) from Miss Hart" in asked && "from Mr Cole, “Trip”: Send the form back, wanted by Tue 20 Oct" in asked, asked)
+        assertFalse("Dr Mann" in asked)
+        assertTrue(stores.chat.value.felix.events.isEmpty() && "Needs:gmail:new" in stores.chat.value.felix.told)
     }
 
     @Test

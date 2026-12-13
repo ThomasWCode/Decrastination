@@ -112,7 +112,9 @@
                             "Weekly",
                             "WeeklyEnd",
                             "Remind",
-                            "Note"
+                            "Note",
+                            "Draft",
+                            "Pace"
                         ]
                     },
                     "taskId": {

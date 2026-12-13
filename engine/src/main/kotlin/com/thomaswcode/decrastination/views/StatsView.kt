@@ -110,7 +110,7 @@ object StatsViews {
         val days = StatsPage.days(chosen.second, date) { school.isSchoolDay(it) }
         val stats = Stats.summary(log, now, zone, days)
         val most = stats.days.maxOf { it.completions }.coerceAtLeast(1)
-        val learned = Stats.calibrationRows(calibration, log.completions)
+        val learned = Stats.calibrationRows(calibration, log.completions, log.paces)
         val sessions = Stats.sessionsBySubject(log, settings.classMap, now, zone, days).map(StatsPage::session)
         return StatsView(
             periods = PERIODS.map { (key, value) -> PeriodChoice(key, StatsPage.PERIODS.first { it.first == value }.second, key == chosen.first) },

@@ -22,6 +22,8 @@ data class NeedsView(
     val pc: String,
     val gmail: String,
     val school: String,
+    /** How WhatsApp's chats were last read for what needs you (D-183), once they have been. */
+    val chats: String? = null,
     /** What asks the PC to read the school's mail now, while anything can be changed here and no read's waiting already. */
     val readSchool: Action? = null,
     val readSchoolLabel: String = NeedsPage.READ_SCHOOL,
@@ -36,6 +38,8 @@ data class NeedLine(
     val line: String,
     val by: String? = null,
     val quote: String = "",
+    /** What the app knows that's worth knowing as you answer a chat (D-183). */
+    val know: String? = null,
     /** What's become of its draft, and the draft's own words once it's saved. */
     val draft: String? = null,
     val draftText: String = "",
@@ -52,10 +56,10 @@ object NeedsViews {
     fun of(state: NeedsState, now: Long, zone: ZoneId, writable: Boolean): NeedsView = NeedsView(
         items = NeedRules.listed(state.needs).map { need ->
             NeedLine(
-                key = need.key, what = need.what, subject = need.subject, line = NeedsPage.line(need, now), by = NeedsPage.by(need, now, zone), quote = need.quote,
+                key = need.key, what = need.what, subject = need.subject, line = NeedsPage.line(need, now), by = NeedsPage.by(need, now, zone), quote = need.quote, know = NeedsPage.know(need),
                 draft = NeedsPage.draft(need, state.pc), draftText = need.draft?.text.orEmpty(),
                 askDraft = NeedButton(if (need.draft == null) NeedsPage.DRAFT else NeedsPage.DRAFT_AGAIN, AskDraft(need.key)).takeIf { writable && NeedsPage.canDraft(need) },
-                dismiss = NeedButton(NeedsPage.NOT_WAITING, DismissNeed(need.key)).takeIf { writable },
+                dismiss = NeedButton(NeedsPage.dismiss(need), DismissNeed(need.key)).takeIf { writable },
             )
         },
         putAway = NeedsPage.putAway(state, now).map { need ->
@@ -64,6 +68,7 @@ object NeedsViews {
         pc = NeedsPage.pc(state.pc, now),
         gmail = NeedsPage.gmail(state.gmail, now),
         school = NeedsPage.school(state.school, state.pc, now),
+        chats = NeedsPage.chats(state.chats, now),
         readSchool = ReadSchoolMail.takeIf { writable && state.school.askedAt == null },
     )
 }

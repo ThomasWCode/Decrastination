@@ -10,6 +10,7 @@ import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NeedsState
+import com.thomaswcode.decrastination.data.SpeaksMigration
 import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -24,7 +25,7 @@ import kotlinx.coroutines.runBlocking
 class NeedsTest {
     private val dir: File = Files.createTempDirectory("needs").toFile()
     private val clock = FixedClock(Fixtures.at("2026-12-11T17:00"))
-    private val store = JsonStore(File(dir, "needs.json"), NeedsState.serializer(), ::NeedsState)
+    private val store = JsonStore(File(dir, "needs.json"), NeedsState.serializer(), ::NeedsState, migrations = listOf(SpeaksMigration.NEEDS))
     private val drafts = mutableListOf<String>()
     private var schoolReads = 0
     private val needs = Needs(

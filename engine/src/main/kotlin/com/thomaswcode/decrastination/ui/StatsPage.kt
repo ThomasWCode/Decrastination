@@ -58,6 +58,9 @@ object StatsPage {
         MessageKind.Reminder -> "Your reminders"
         MessageKind.Note -> "Notes"
         MessageKind.Week -> "Notes on the week"
+        MessageKind.Start -> "The day to start something"
+        MessageKind.Moved -> "Deadlines moved"
+        MessageKind.Needs -> "New things that need you"
     }
 
     /** A reason's line (A-11 of docs/plan_assistant): "Mornings: 14". */
