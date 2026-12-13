@@ -15,6 +15,9 @@
                     "what": {
                         "type": "string"
                     },
+                    "know": {
+                        "type": "string"
+                    },
                     "by": {
                         "type": "string"
                     },
@@ -26,6 +29,7 @@
                     "n",
                     "waiting",
                     "what",
+                    "know",
                     "by",
                     "quote"
                 ],

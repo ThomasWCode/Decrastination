@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.enrich
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixPrompts
+import com.thomaswcode.decrastination.felix.LookRoundPrompts
 import com.thomaswcode.decrastination.needs.NeedsPrompts
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -67,6 +68,7 @@ class SchemaLimitsTest {
             "school search" to NeedsPrompts.SCHOOL_SEARCH_SCHEMA,
             "mail fresh" to NeedsPrompts.FRESH_SCHEMA,
             "chat triage" to NeedsPrompts.CHATS_SCHEMA,
+            "look round" to LookRoundPrompts.SCHEMA,
         ) + Enrichments.Job.entries.associate { "enrichment ${it.name}" to ReadingPrompts.schema(it) }
     }
 }

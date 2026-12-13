@@ -513,8 +513,12 @@ class ServerJobsTest {
         val graph = ServerGraph(db, dir, Plain, "test")
         var briefed = 0
         val failing: suspend () -> Unit = { error("no") }
-        graph.morning(failing, failing, { briefed++ }, failing)
+        graph.morning(failing, failing, { briefed++ }, failing, look = failing)
         assertEquals(1, briefed, "they don't stop it")
+        // The look round's before the briefing, which tells what it found (D-197).
+        val order = mutableListOf<String>()
+        graph.morning({}, {}, { order += "briefing" }, {}, look = { order += "look" })
+        assertEquals(listOf("look", "briefing"), order)
         assertFailsWith<IllegalStateException> { graph.morning({}, {}, { error("no") }, {}) }
         Unit
     }

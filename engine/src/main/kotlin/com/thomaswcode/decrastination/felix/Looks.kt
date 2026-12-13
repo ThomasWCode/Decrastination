@@ -99,6 +99,8 @@ class Looks(
     private val needs: () -> NeedsState = { NeedsState() },
     /** Whether a day's a school day: when the work to start is said goes by it (Q209). */
     private val schoolDay: (LocalDate) -> Boolean = { it.dayOfWeek.value <= 5 },
+    /** What today's look round found (D-197, [LookRound.found]), for his morning to tell. */
+    private val noticed: (Long) -> List<String> = { emptyList() },
 ) {
     /** One look at a time: a check while one writes is covered by it. */
     private val writing = Mutex()
@@ -363,13 +365,15 @@ class Looks(
             .filter { n -> NeedRules.isDay(n.by) && n.by <= tomorrow && come.none { it.ref == n.key } && !NeedRules.left(n, settings.value.felixLeaves) }
             .map(WeekNote::need)
         val waiting = new + soon
-        if (FelixPrompts.dueSoon(open, now, clock.zone()).isEmpty() && late.isEmpty() && moved.isEmpty() && waiting.isEmpty()) return@withLock false
+        // What the day's look round found (D-197): reason enough for a morning by itself.
+        val noticed = noticed(now)
+        if (FelixPrompts.dueSoon(open, now, clock.zone()).isEmpty() && late.isEmpty() && moved.isEmpty() && waiting.isEmpty() && noticed.isEmpty()) return@withLock false
         val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock false
         val settings = this.settings.value
         val profile = this.profile(now)
         val user = FelixPrompts.describe(
             FelixPrompts.Reason.Morning, null, chat.value.messages, null, now, clock.zone(), reminders = remindersToday(now), tasks = open,
-            lateStarts = late, timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now), moved = moved, needs = waiting,
+            lateStarts = late, timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now), moved = moved, needs = waiting, noticed = noticed,
         )
         // Asked in the app's scope, not the briefing's: past [MORNING_MS] the briefing goes without
         // it, and the call, paid for, comes back and is counted all the same.

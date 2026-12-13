@@ -1,0 +1,39 @@
+{
+    "type": "object",
+    "properties": {
+        "details": {
+            "type": "array",
+            "items": {
+                "type": "string"
+            }
+        },
+        "found": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "what": {
+                        "type": "string"
+                    },
+                    "where": {
+                        "type": "string"
+                    },
+                    "offer": {
+                        "type": "string"
+                    }
+                },
+                "required": [
+                    "what",
+                    "where",
+                    "offer"
+                ],
+                "additionalProperties": false
+            }
+        }
+    },
+    "required": [
+        "details",
+        "found"
+    ],
+    "additionalProperties": false
+}

@@ -131,7 +131,11 @@ class FelixHarness(
         calibration = { stores.learning.value.calibration },
         needs = { stores.needs.value },
         schoolDay = { schoolDay },
+        noticed = { lookRound.found(it) },
     )
+
+    /** The day's look round (D-197), as the server has it: its looks the chat's own ([reach]). */
+    val lookRound: LookRound = LookRound(stores.tasks, stores.settings, stores.chat, clock, gateway, reach, { calendar(stores) }, profile = { conversation.profile(it) }, needs = { stores.needs.value })
 
     /** Whether today's a school day, as his looks are told. */
     @Volatile var schoolDay = true

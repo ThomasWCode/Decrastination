@@ -83,7 +83,7 @@ object NeedsPrompts {
         Not waiting: a newsletter, a receipt, a notification or anything sent by a machine; a message that only tells them something; a thank-you or a sign-off that ends the conversation; a message to many people that asks nothing of the student in particular; something the conversation shows is already dealt with.
         Where the last message is a machine's (a notification, an automatic reply) but an earlier one of a person's asks the student for something that nothing since has dealt with, that person is still waiting: answer for what they asked.
 
-        For one that's waiting: `what`, what they want from the student, 12 words at most, beginning with a verb ("Confirm you can come on Friday"); `by`, the day it's wanted by as YYYY-MM-DD where the conversation gives one, else empty; `quote`, the sentence of theirs that asks it, as they wrote it, 200 characters at most. For one that isn't: `waiting` false and the rest empty. When it's unclear, it isn't waiting: a missed item costs less than a list of things that need nothing.
+        For one that's waiting: `what`, what they want from the student, 12 words at most, beginning with a verb ("Confirm you can come on Friday"); `by`, the day it's wanted by as YYYY-MM-DD where the conversation gives one, else empty; `quote`, the sentence of theirs that asks it, as they wrote it, 200 characters at most; `know`, something worth knowing as they answer, 20 words at most, with its day and time, else empty: a fact in their calendar or tasks below that bears on it (they're busy then, something's due that day, it clashes: "You have a driving lesson Fri 18 Dec, 16:00 to 17:00"), or something the conversation itself shows that changes what they'd do (the day it was wanted by has passed, an offer or a code in it has run out, a time or a place has changed since). That they're free, or that nothing's listed, is nothing to know. For one that isn't: `waiting` false and the rest empty. When it's unclear, it isn't waiting: a missed item costs less than a list of things that need nothing.
 
         Answer for every conversation, by its number. $DATA
     """.trimIndent()
@@ -93,14 +93,23 @@ object NeedsPrompts {
             "type" to "array",
             "items" to InstructionPrompts.obj(
                 "n" to mapOf("type" to "integer"), "waiting" to mapOf("type" to "boolean"),
-                "what" to InstructionPrompts.STRING, "by" to InstructionPrompts.STRING, "quote" to InstructionPrompts.STRING,
+                "what" to InstructionPrompts.STRING, "know" to InstructionPrompts.STRING, "by" to InstructionPrompts.STRING, "quote" to InstructionPrompts.STRING,
             ),
         ),
     )
 
-    /** [threads] as the reading is shown them: today, then each under its number, with who it's from, when it came and its text. */
-    fun triage(threads: List<MailThread>, now: Long, zone: ZoneId): String = buildString {
+    /**
+     * [threads] as the reading is shown them: today, the student's [calendar] and [tasks], which what's worth knowing is drawn
+     * from (D-197), then each conversation under its number, with who it's from, when it came and its text.
+     */
+    fun triage(threads: List<MailThread>, calendar: List<String>, tasks: List<String>, now: Long, zone: ZoneId): String = buildString {
         appendLine("Today is ${day(now, zone)}.")
+        appendLine()
+        appendLine("The student's calendar, the next fortnight:")
+        if (calendar.isEmpty()) appendLine("(nothing in it)") else calendar.forEach { appendLine("- $it") }
+        appendLine()
+        appendLine("The student's open tasks:")
+        if (tasks.isEmpty()) appendLine("(none)") else tasks.forEach { appendLine("- $it") }
         threads.forEachIndexed { i, thread ->
             appendLine()
             appendLine("## ${i + 1}")

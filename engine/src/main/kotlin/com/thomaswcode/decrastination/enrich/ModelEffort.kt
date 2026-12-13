@@ -11,16 +11,17 @@ import java.util.concurrent.ConcurrentHashMap
  * can still be set from a PC for testing ([overrides]).
  */
 object ModelEffort {
-    enum class Job { Email, Assignment, Effort, Instruction, PhotoToTask, Chat, Reply, Felix, Tidy, Research, Mail, Draft }
+    enum class Job { Email, Assignment, Effort, Instruction, PhotoToTask, Chat, Reply, Felix, Tidy, Research, Mail, Draft, LookRound }
 
     /**
      * How long a call waits for its answer, by job: the tidy, which thinks longest, five minutes; Felix's
-     * messages two; the rest three. The three
+     * messages two, and the look round before his morning, which waits for it; the rest three. The three
      * readings are one reader's ([ClaudeEnricher]), so theirs are alike.
      */
     private val TIMEOUT_MIN = mapOf(
         Job.Email to 3L, Job.Assignment to 3L, Job.Effort to 3L, Job.Instruction to 3L, Job.PhotoToTask to 3L,
         Job.Chat to 3L, Job.Reply to 3L, Job.Felix to 2L, Job.Tidy to 5L, Job.Research to 3L, Job.Mail to 3L, Job.Draft to 3L,
+        Job.LookRound to 2L,
     )
 
     fun timeout(job: Job): Duration = Duration.ofMinutes(TIMEOUT_MIN.getValue(job))
@@ -36,6 +37,7 @@ object ModelEffort {
         Job.Chat to "the chat", Job.Reply to "replies", Job.Felix to "Felix",
         Job.Tidy to "the tidy of what's remembered", Job.Research to "Felix's web searches",
         Job.Mail to "what's waiting on you in the mail", Job.Draft to "drafts of replies",
+        Job.LookRound to "the morning's look round",
     )
 
     /** The jobs by how hard it thinks on each, in words (Settings → Claude, UI-18): "High" and those, then "Medium". */

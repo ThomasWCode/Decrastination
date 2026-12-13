@@ -186,7 +186,7 @@ Felix's look-ups are a call of their own (`enrich/WebResearcher.kt`, the tool `w
 - A rest holds what runs by itself (readings, the morning's message, a reminder's words written ahead, the tidy); what you're waiting for goes through it (the chat, an instruction, a photo of homework), unless the key failed.
 - **Key problems** (`KeyProblem`): rejected (401), not allowed (403), no credit (402, a billing error, a 400 about credit). Alerted once a stretch, Setup saying what puts it right; a call that works, or a new key, ends it.
 - **The record** (AC-07): the last 100 calls (`ModelState.calls`), each with its job, what it's about, effort, tokens in, out and from the cache, time taken, why it stopped, how it went and its cost; Settings → Claude → *Recent calls*.
-- **One client** (`ModelGateway.client`): every reader sends through the one client the key and the endpoint have, made once and again only when either changes, with its job's timeout (`ModelEffort.timeout`: the tidy five minutes; Felix two; the rest three); `ModelGateway.build` is the one place a client is built.
+- **One client** (`ModelGateway.client`): every reader sends through the one client the key and the endpoint have, made once and again only when either changes, with its job's timeout (`ModelEffort.timeout`: the tidy five minutes; Felix and the morning's look round two; the rest three); `ModelGateway.build` is the one place a client is built.
 
 ## Claude's other calls
 
@@ -198,6 +198,7 @@ Every call goes through `ModelGateway.call`, so the cap and rests above apply; e
 | A photo of homework read as tasks (NF-01) | high | this file, sources.md |
 | An instruction | high | felix.md |
 | Felix's messages, the chat, the tidy of what he remembers, web research | medium | felix.md |
+| The morning's look round (D-197): two calls a morning at most, about 13 cents a morning by three runs on real data | high | felix.md |
 
 ## The evaluation set
 

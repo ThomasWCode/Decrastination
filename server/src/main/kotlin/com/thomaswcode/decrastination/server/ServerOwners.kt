@@ -24,6 +24,7 @@ import com.thomaswcode.decrastination.enrich.Readings
 import com.thomaswcode.decrastination.enrich.RuleEnricher
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixPorts
+import com.thomaswcode.decrastination.felix.LookRound
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.felix.Reach
@@ -209,6 +210,13 @@ class ServerOwners(
         onUnworked = { runCatching { gmailFinishes.unworked(it) }.onFailure { e -> Log.w(Log.TAG, "Taking back an email's finish failed: ${e::class.simpleName}") } },
     )
 
+    /** The day's look round (D-197), before the morning's briefing: its looks Felix's own, which only read. */
+    val lookRound: LookRound = LookRound(
+        stores.tasks, stores.settings, stores.chat, clock, gateway, reach, calendarTime,
+        profile = { conversation.profile(it) },
+        needs = { stores.needs.value },
+    )
+
     override val looks: Looks = Looks(
         stores.tasks, stores.settings, stores.log, stores.chat, stores.felix, clock, scope, gateway, focus, ports, chatOutbox,
         profile = { conversation.profile(it) },
@@ -220,6 +228,7 @@ class ServerOwners(
         calibration = { stores.learning.value.calibration },
         needs = { stores.needs.value },
         schoolDay = { stores.school.value.isSchoolDay(it) },
+        noticed = { lookRound.found(it) },
     )
 
     override val conversation: Conversation = Conversation(

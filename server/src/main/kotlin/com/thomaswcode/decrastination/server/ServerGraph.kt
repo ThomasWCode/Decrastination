@@ -625,7 +625,7 @@ class ServerGraph(
                 owners.conversation.answerFound()
             },
             ServerJob("morning", due = { last, now -> morningDue(last, now) }) {
-                morning({ owners.conversation.forgetExpired() }, { owners.ownTasks.rollWeeks() }, { owners.briefing.run() }, { owners.conversation.pruneFelix() })
+                morning({ owners.conversation.forgetExpired() }, { owners.ownTasks.rollWeeks() }, { owners.briefing.run() }, { owners.conversation.pruneFelix() }, look = { owners.lookRound.run() })
             },
             ServerJob("check-in", due = { last, now -> sundayDue(last, now, stores.settings.value.checkInMin) }) { owners.conversation.remindCheckIn() },
             ServerJob("review", due = { last, now -> sundayDue(last, now, stores.settings.value.checkInMin + Daily.REVIEW_AFTER_MIN) }) { owners.learning.review(ifDue = true) },
@@ -750,9 +750,11 @@ class ServerGraph(
     }
 
     /** What the phone's morning alarm does, as it does it: only the [briefing] can fail the job, as a retry would say it again. */
-    internal suspend fun morning(forget: suspend () -> Unit, roll: suspend () -> Unit, briefing: suspend () -> Unit, prune: suspend () -> Unit) {
+    internal suspend fun morning(forget: suspend () -> Unit, roll: suspend () -> Unit, briefing: suspend () -> Unit, prune: suspend () -> Unit, look: suspend () -> Unit = {}) {
         aside("Forgetting what's run out", forget)
         aside("Rolling the weeks", roll)
+        // The day's look round (D-197), whose finds the briefing tells: a morning goes without it where it fails.
+        aside("Looking round", look)
         briefing()
         aside("Pruning Felix's notes", prune)
     }
