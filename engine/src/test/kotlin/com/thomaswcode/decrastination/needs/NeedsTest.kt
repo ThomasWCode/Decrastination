@@ -281,14 +281,35 @@ class NeedsTest {
         // Opened again and answered with the same day, it's the one kept; one judged before with none, opened this time, gives its own.
         needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, recent, false, dated = "Tickets close", on = "2026-12-16"), Judged(form.key, recent, false, dated = "The form's due", on = "2026-12-15")))
         assertEquals(listOf(form.key to "The form's due", notice.key to "Tickets close at noon", "gmail:1" to "Applications close at 6pm"), store.value.dates.map { it.key to it.what })
-        // The next read is told those with a date kept are judged, so the notices it may open go to others; Gmail's isn't its to know.
-        assertEquals(
-            listOf(NeedsPrompts.SchoolKnown("A club organiser", "Saturday's session", "2026-12-10 15:10", waiting = false, ""), NeedsPrompts.SchoolKnown("A club organiser", "Saturday's session", "2026-12-10 15:10", waiting = false, "")),
-            NeedsPrompts.schoolKnown(store.value.needs, store.value.dates, store.value.judged),
-        )
         // Moved out of the inbox while the read would still list it, it's no news; Gmail's stays.
         needs.schoolRead(listOf(form), listOf(Judged(form.key, recent, false)))
         assertEquals(listOf(form.key, "gmail:1"), store.value.dates.map { it.key })
+    }
+
+    @Test
+    fun `the next read of the school's mail is told what's waiting and what has a date kept, each once (D-198)`() = runBlocking {
+        val recent = "2026-12-10 15:10|false"
+        val concert = thread("c", recent, place = Place.School).copy(who = "The office", subject = "The spring concert")
+        val form = thread("f", recent, place = Place.School).copy(who = "A teacher", subject = "The trip's form")
+        val plain = thread("p", recent, place = Place.School).copy(who = "A tutor", subject = "Well done")
+        // A Gmail date beside them, which isn't the school read's to know.
+        needs.judged(listOf(thread("1")), listOf(Judged("gmail:1", "m1", false, dated = "Applications close at 6pm", on = "2026-12-18")))
+        needs.schoolRead(
+            listOf(concert, form, plain),
+            listOf(
+                Judged(concert.key, recent, false, dated = "Tickets close at noon", on = "2026-12-16"),
+                Judged(form.key, recent, true, "Send back the form", "2026-12-14", "Please return it.", dated = "The trip leaves at 8:00", on = "2026-12-20"),
+                Judged(plain.key, recent, false),
+            ),
+        )
+        // The waiting one once, as waiting, though it has a date too; the notice with a date as judged; the one with neither not at all.
+        assertEquals(
+            listOf(
+                NeedsPrompts.SchoolKnown("A teacher", "The trip's form", "2026-12-10 15:10", waiting = true, "Send back the form"),
+                NeedsPrompts.SchoolKnown("The office", "The spring concert", "2026-12-10 15:10", waiting = false, ""),
+            ),
+            NeedsPrompts.schoolKnown(store.value.needs, store.value.dates, store.value.judged),
+        )
     }
 
     @Test
