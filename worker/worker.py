@@ -281,6 +281,30 @@ def stopped(process: subprocess.Popen) -> None:
         pass
 
 
+NO_BROWSER = "no browser is chosen for the PC's worker"
+BROWSER_SHUT = "the PC's Chrome isn't open"
+# What finds or changes to another browser: a browser job is given neither (D-199), whatever its words come to.
+OTHER_BROWSERS = "mcp__claude-in-chrome__list_connected_browsers,mcp__claude-in-chrome__switch_browser"
+
+
+def browser_open() -> bool:
+    """Whether Chrome is running on this PC: with it shut, a browser job could only reach somebody else's browser (D-199).
+
+    Told on Windows alone, where the worker runs; elsewhere it's taken as open, and the job's own words still stop it.
+    Where it can't be told there, it's taken as shut: the job waits for its next time rather than run in a browser unknown.
+    """
+    if os.name != "nt":
+        return True
+    try:
+        listed = subprocess.run(
+            ["tasklist", "/FI", "IMAGENAME eq chrome.exe", "/FO", "CSV", "/NH"], capture_output=True, text=True, timeout=20,
+            creationflags=subprocess.CREATE_NO_WINDOW,  # type: ignore[attr-defined]
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return "chrome.exe" in listed.stdout.lower()
+
+
 def run_job(job: dict, config: dict, cut: threading.Event | None = None, server: "Server | None" = None) -> tuple[bool, str, str]:
     """[job] run headless: whether it worked, its answer (the JSON its schema asks for) and, where it didn't, why in a few words.
 
@@ -294,6 +318,12 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
         env = {name: value for name, value in os.environ.items() if name not in NO_KEYS}
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
         return pc.run_pc_job(job, config, cut, server, home(), claude_command(config), env, flags, stopped)
+    # A browser job runs in this PC's own browser or not at all (D-199): never in whichever one happens to be connected.
+    if job.get("chrome"):
+        if not config.get("chrome_device"):
+            return False, "", NO_BROWSER
+        if not browser_open():
+            return False, "", BROWSER_SHUT
     # A process just stopped can hold its folder a moment on Windows: one left behind is the temp folder's to clear.
     with tempfile.TemporaryDirectory(prefix="decrastination-job-", ignore_cleanup_errors=True) as folder:
         system = job["system"] + ("\n\n" + job["second"] if job.get("second") else "")
@@ -314,9 +344,8 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
             "--model", config.get("model", "opus"),
         ]
         if job.get("chrome"):
-            command += ["--chrome", "--allowedTools", "mcp__claude-in-chrome__*"]
-            if config.get("chrome_device"):
-                prompt += "\n\nThe browser's deviceId: " + config["chrome_device"]
+            command += ["--chrome", "--allowedTools", "mcp__claude-in-chrome__*", "--disallowedTools", OTHER_BROWSERS]
+            prompt += "\n\nThe browser's deviceId: " + config["chrome_device"]
         else:
             command += ["--tools", "", "--strict-mcp-config"]
         env = {name: value for name, value in os.environ.items() if name not in NO_KEYS}
