@@ -1,0 +1,113 @@
+# Client behaviour, operations and cleanup
+
+[Timeline and release rules](README.md) · [Recovery, data and approvals](protection.md)
+
+<a id="7"></a>
+
+## 7. Change only what the owner selected
+
+| Review IDs | Change | Acceptance test |
+|---|---|---|
+| W09, A11, B14 | Send explicit Start or Stop from the widget. Match the displayed session atomically at the owner, including website Stop. Share eligibility and duration rules between `Focus`, `TaskSheet` and `TaskView`. | Replay stale Start and Stop after a remote change, including a new session on the same task. Two 30-minute steps with a 120-minute override show and time 60 each. Hidden work cannot start, but an active timer can stop. |
+| W08, W12 | Preserve the original instant unless the start changes. Separate an unspecified event duration from a work estimate. Default to one hour under D-187. | Rename across zones, switch kind after typing minutes and edit an event with an explicit length. Both clients keep the intended time and duration. |
+| W10, B19 | Track submitted and dirty values separately. Expose and enforce line count and per-line length in the shared settings view. | Delay a save, edit the same field and another one. The reply leaves both newer values dirty. Test one long line and too many short lines separately. |
+| B24, A13, docs/D16 | Verify overlapping foreground workers on older Android and reserve distinct notification IDs where required. Align form, restore, timer, widget, blocking and navigation wording with manual focus and deadlines. Use stage 2's recovery text. | Exercise both completion orders before Android 12. Check launcher description, hidden tasks, Undo, Files, onboarding, browser selection, Back and picture-in-picture against the current screens. |
+
+<a id="8"></a>
+
+## 8. Preserve drafts and clear signed-out sessions
+
+| Review IDs | Change | Acceptance test |
+|---|---|---|
+| A05, W06, W07 | Protect Android preparation and upload with guaranteed cleanup. On web reserve photo slots immediately and block both send paths while decoding. Retain failed messages with their original ID, reply, subject and attachments separately from the next draft. | Revoke file access, delay hashing and lose a reply after server acceptance. The next send works, the new draft stays intact and retry produces exactly one message and action. |
+| W05, W14, W20 | Propagate logout to other tabs, clear private views and drafts on logout or 401, and recheck on return. Allow sign-out while asleep. Expire phone and worker codes by the supplied deadline. | Use two tabs, a hidden tab, an expired session and a push subscription. No stale content or live-looking expired code. Sign-out leaves the server asleep. |
+| W13, W17, B17, W18, B18 | Render explanations and questions independently of photo results. Make mirror ratings read-only, including after a mode change. Label Stats bars as completed tasks in visual and accessible text. | Try empty and fully rejected suggestions, rated and unrated rows, a timer-only day and a completion-only day. |
+| W15, W16, W19 | Wrap narrow navigation, make the Work URL authoritative and restore visible focus to attachment controls. | At 320, 375 and 768 px check every page with both warnings. Test keyboard traversal in both themes and close, reopen, reload, Back and Forward for two tasks. |
+| B20 | Explain which worker jobs need a browser. Show the selected browser, preserve it on omission when pairing again and provide an explicit clear option. Follow D-199. | Fresh pairing, repeat pairing and clearing each leave the documented capability. Use a stand-in without opening a real account. |
+
+<a id="9"></a>
+
+## 9. Prove what is running and what is backed up
+
+Split deployment, scheduler and switch changes so failures can be isolated. Keep the [hosting instructions](../spec/hosting.md) with the scripts.
+
+| Review IDs | Change | Acceptance test |
+|---|---|---|
+| O06 | Publish immutable server and web image identities. Promote a single release manifest only after both exist. Check identities and a representative view before switching traffic. | Interrupt the second publication. The previous pair remains available. Rehearse a compatible rollback. Until promotion is atomic, require backwards-compatible releases and verify both running versions. |
+| S08, O05 | Guard the entire scheduled turn including metadata reads. Propagate cancellation, back off and record the last successful turn. Track nightly uploads separately from reset copies. Distinguish disabled, missing, failed and accepted destinations. | Recover from a read failure without restart. With replication off, lose and restore the nightly destination. A reset upload cannot satisfy the nightly check. Alert and retry a missed window. |
+| O04, O07, W11, docs/D21 | Enforce the replication choice on boot and independently of deployment holds. Report requested and observed status, alert on divergence and refresh switches on tab return and periodically. Record last proven progress across counter resets. Describe delays and coverage gaps accurately. | Hold updates, fail a stop and reboot. Reset the metric and then omit it. Only new progress clears the stall. A second client's switch and job completion appear without stale replies overwriting local changes. |
+| B25 | **Decision before changing sleep semantics.** List permitted actions in asleep and mirror modes separately. Recommend pausing routine writes during sleep under D-189. Keep wake, sign-out, heartbeat and pending stop acknowledgements available. Agree how expiry catches up. | With a short-lived file and pending PC request, inspect watchers, tidy, presence, expiry and wake. No new paid work while asleep. An expired approval cannot become valid on wake. |
+| O08 | Check for existing independent monitoring first. If absent, propose a low-frequency public homepage and harmless status check with a confirmed alert destination. | Take down only the disposable frontend. Show an alert while the server heartbeat remains healthy, then prove recovery. Keep credentials and content out of probes. |
+
+<a id="10"></a>
+
+## 10. Make source, model and learning rules consistent
+
+| Review IDs | Change | Acceptance test |
+|---|---|---|
+| state/D11, docs/D24 | Resolve the effective timetable before deriving class-relative deadlines. Recompute on accepting an empty timetable. Separate the exploratory Power Planner probe from a strict app-compatible pass. | Keep then accept a missing timetable with a fixed-time control and matching class IDs. Alternate property names and malformed timestamps cannot pass as app-compatible. |
+| state/D12, docs/D14 | Scope envelope and thread caches by account. Explain cross-source deduplication, trimming, invalidation and the distinction between attachment names and links. | Simulate two mailboxes sharing UID and validity with different content. No stale thread or body survives. Check a single-source sync with old attachments and linked tasks. |
+| B13, B21, B22, docs/D11 | Show credentials for the current mode. Check final text, task photos, inline images and file media against the budget before accounting. Distinguish skipped repairs from attempted calls. Describe actual effort, profile exceptions, optional cap and non-blocking alert. | Use fake transports for local mode, missing or working server keys, just-insufficient repair room and largest supported combinations. Compare requests, allowance, counters and history. Qualify any unprovable cost bound. |
+| docs/D10, docs/D12 | Align current triggers, follow-up tools, prompt identity and retry prose. Keep historical feedback intact. Edit only prose outside generated sections. | Test source versus display title after rename, forced reread, remembered bad input, failed or held request and a usable answer. Verify golden and generated sections. |
+| B23, docs/D13 | Recommend retaining completion order and labelling recorded assessments accurately. If answer order is required, agree a timestamp migration and a fallback for old records first. Explain mixed-deck rates separately from timer credit. | Answer late across a pace change. Check two qualifying decks, the last ten qualifying samples within 50 readings, and actual task minutes when the timer ends. |
+
+<a id="11"></a>
+
+## 11. Bring checks and instructions into line
+
+Make the test changes early where another stage depends on them. Do the final documentation pass after behaviour settles.
+
+| Review IDs | Change | Acceptance test |
+|---|---|---|
+| B27, B28 | In `pull_teams_state.ps1` publish only a verified capture. In `phone-check.sh` parse settings as JSON and report read failures separately from an unset calendar. | With a fake device, preserve previous output after failed verification. Test compact, spaced, null, missing and truncated settings. |
+| docs/D03, docs/D04 | Map browser routes and modes explicitly, including Week. Correct test names for storage and repeated stops. Compare reading golden changes against the PR base as well as local changes. Distinguish worker goldens from API schema checks. | A committed changed or new reading golden without its required version bump fails on a disposable branch. Verify the correct bump passes. Keep this check offline. Report which pages each mode actually exercises. |
+| docs/D05, docs/D07 | Correct calendar flags, approximate previews, stub coverage and briefing side effects. Replace retired fixture and test instructions. Require synthetic examples and numeric ordering. | Follow commands on disposable data. Match output to the debug handler. Confirm named test classes actually ran, including `WeeklyRulesTest`. |
+| docs/D06, docs/D22, docs/D23, U11 | Update current repository introductions, worker map, Python checks, review triggers, callbacks and comments on tasks, reminders, chat and command outcomes. Distinguish historical decisions. Remove ignored snapshot flags and unused workflow setup after checking consumers. Keep active golden and generated-doc flags. | Compare the live instructions with workflows and source, including refused commands. Validate workflow syntax, links and examples. Preserve historical plans and the global instructions file. |
+
+<a id="12"></a>
+
+## 12. Remove dead code in small, reversible changes
+
+The original review compiled a subset of removals on a separate copy. Recheck references after the fixes. The counts below describe the original candidates. A new caller is a reason to keep the code.
+
+| Review IDs | Change | Acceptance test |
+|---|---|---|
+| U01 | Recompute unused imports against the CSV's 192 candidates in 60 files. Match by path and import text. Commit imports alone. | No unrelated edits. Compile production and tests in all four modules. Preserve implicit operators and delegates. |
+| U02, U03 | Recheck the 20 declarations, including watcher triggers. Remove the four direct Android dependencies separately if still redundant. Check ZXing, coroutines-test, MockWebServer and preview tooling independently. | Confirm watcher order and debounce. Compare dependency graphs, debug and release builds, IDE preview needs and test fixtures. Keep dependencies used by other modules. |
+| U04, U05, U07 | Check external setup before dropping permissions, unused click events and the icon. Simplify fixed chooser, time and photo arguments. Remove only retired Day, move and photo-check presentation. | Lint, upgrade and verify Teams, Anki, browser and message handling. Keep old work cancellation. Check Week, live photo flows, shared selectors and task links on narrow screens in both themes. |
+| U06, U08, U09, U10 | Remove unused internal view and worker arguments. Resolve the worker turn minimum versus advertised maximum. Return accurate queue states. Keep the SQL routing column. Share one archive-month predicate. | Test 1, 3 and higher turn limits, claim through timeout, plain and extended years, old archives and recovery filenames. Retire response fields only after client compatibility tests. Keep field-level Undo and row-level errors. |
+| U12, U13 | Treat clock interfaces, parent-code state, secret enum names, held notifications, model labels and calendar colour as separate compatibility checks. Preserve migration names and reserved numeric IDs. | Replay old commands, decode prior stores and call records, test held rows on upgrade and compare payload equality. Keep any contract without a proven migration. Do not remove live elapsed-time checks. |
+| U14 | Move test coverage to current contrast, picker conversion, rollover, check-in, calibration and edit paths before removing test-only helpers. | Each replacement test fails under a deliberate local regression and passes after reverting it. Preserve intentional old-format tests. Check actual executed classes and counts. |
+
+<a id="13"></a>
+
+## 13. Prove recovery and close the register
+
+1. **Restore twice in isolation.** Use separate environments for an R2 point-in-time restore and a recent B2 import. Suppress jobs, outbound integrations and production replication. Check key continuity, integrity, readable stores, counts and newest expected edits for each format. Compare exclusions for WhatsApp history and file bodies. Record any gap between the recovered point and the latest known write.
+2. **Exercise the handover.** Reconcile a newer phone copy with a pending action and a lost acknowledgement. Interrupt once before the switch and once afterwards. Prove one effect, no backwards pull and no duplicate job. Check an older supported client and both web modes.
+3. **Check the final builds.** Run the local checks below and the image jobs in CI. Verify the device paths on the appropriate Android versions. Check accessibility services remain enabled and bound, inspect crashes and remove test leftovers. Check lock-screen disclosure, export destinations and PC permissions. Keep any untested variant visible.
+4. **Close by evidence.** Reconcile the original 64 and 66 entries with the rows here. Record the release and test, a disproving case, or an explicit decision to retain a risk. Track blocked items separately. A passing suite alone cannot close a provider, signing or restore check. Record remaining dependency advisory work separately from these two reviews.
+
+### Local checks
+
+Use JDK 17, the repository Gradle wrapper, Android SDK 36, Python 3.10 or later and Node 24. The wrapper resolves JVM dependencies. Worker tests use the standard library. Install browser dependencies once per clean checkout. Run in PowerShell from the repository root.
+
+```powershell
+Push-Location web
+npm ci
+npx playwright install chromium
+Pop-Location
+```
+
+While editing, compile first and run the affected test classes. Before pushing, run the full checks on the stack's top branch. Stop on the first failure.
+
+```powershell
+python -m py_compile (Get-ChildItem scripts/*.py,worker/*.py,worker/tests/*.py).FullName &&
+python -m unittest discover -s worker/tests &&
+./gradlew testDebugUnitTest lintDebug assembleDebug :server:buildFatJar &&
+npm --prefix web test
+```
+
+Run `python -X tracemalloc=6 -W always::ResourceWarning -m unittest discover -s worker/tests -p test_pc.py -k RunTest` for pipe cleanup. Check the output for warnings even on success. Run `./gradlew --stop` when session builds finish.
+
+For changed prompts, inspect golden diffs and the reading version. For changed API schemas, run the real schema compilation check deliberately before merge. Use the worker contract tests for worker-only schemas. Use private labelled cases through the app parser when a prompt changes. Keep credentials, real inputs and live drill evidence out of public artefacts.
