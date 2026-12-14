@@ -176,6 +176,10 @@ class WorkerTest(unittest.TestCase):
         args = asked["args"]
         self.assertIn("--chrome", args)
         self.assertEqual("mcp__claude-in-chrome__*", args[args.index("--allowedTools") + 1])
+        # Nothing that finds or changes to another browser (D-199).
+        self.assertEqual(
+            "mcp__claude-in-chrome__list_connected_browsers,mcp__claude-in-chrome__switch_browser", args[args.index("--disallowedTools") + 1],
+        )
         self.assertNotIn("--tools", args)
         self.assertEqual("120", args[args.index("--max-turns") + 1])
         self.assertTrue(asked["prompt"].endswith("The browser's deviceId: a-made-up-device"))
