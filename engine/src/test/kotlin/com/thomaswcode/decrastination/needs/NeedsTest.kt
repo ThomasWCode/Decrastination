@@ -265,6 +265,74 @@ class NeedsTest {
     }
 
     @Test
+    fun `a date in the school's mail is kept from the read that found it, and goes with its conversation from the inbox (D-198)`() = runBlocking {
+        // Each versioned as the PC's read versions one: its last message's time, and whether it's yours.
+        val recent = "2026-12-10 15:10|false"
+        val notice = thread("n", recent, place = Place.School)
+        val form = thread("f", recent, place = Place.School)
+        // A Gmail one beside them, which a read of the school's mail leaves alone.
+        needs.judged(listOf(thread("1")), listOf(Judged("gmail:1", "m1", false, dated = "Applications close at 6pm", on = "2026-12-18")))
+        needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, recent, false, dated = "Tickets close at noon", on = "2026-12-16"), Judged(form.key, recent, false)))
+        assertEquals(listOf(notice.key to "2026-12-16", "gmail:1" to "2026-12-18"), store.value.dates.map { it.key to it.on })
+        // Read again as it was, it isn't opened again and is answered with no date: the date found before stands.
+        val found = store.value.dates
+        needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, recent, false), Judged(form.key, recent, false)))
+        assertEquals(found, store.value.dates)
+        // Opened again and answered with the same day, it's the one kept; one judged before with none, opened this time, gives its own.
+        needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, recent, false, dated = "Tickets close", on = "2026-12-16"), Judged(form.key, recent, false, dated = "The form's due", on = "2026-12-15")))
+        assertEquals(listOf(form.key to "The form's due", notice.key to "Tickets close at noon", "gmail:1" to "Applications close at 6pm"), store.value.dates.map { it.key to it.what })
+        // Moved out of the inbox while the read would still list it, it's no news; Gmail's stays.
+        needs.schoolRead(listOf(form), listOf(Judged(form.key, recent, false)))
+        assertEquals(listOf(form.key, "gmail:1"), store.value.dates.map { it.key })
+    }
+
+    @Test
+    fun `the next read of the school's mail is told what's waiting and what has a date kept, each once (D-198)`() = runBlocking {
+        val recent = "2026-12-10 15:10|false"
+        val concert = thread("c", recent, place = Place.School).copy(who = "The office", subject = "The spring concert")
+        val form = thread("f", recent, place = Place.School).copy(who = "A teacher", subject = "The trip's form")
+        val plain = thread("p", recent, place = Place.School).copy(who = "A tutor", subject = "Well done")
+        // A Gmail date beside them, which isn't the school read's to know.
+        needs.judged(listOf(thread("1")), listOf(Judged("gmail:1", "m1", false, dated = "Applications close at 6pm", on = "2026-12-18")))
+        needs.schoolRead(
+            listOf(concert, form, plain),
+            listOf(
+                Judged(concert.key, recent, false, dated = "Tickets close at noon", on = "2026-12-16"),
+                Judged(form.key, recent, true, "Send back the form", "2026-12-14", "Please return it.", dated = "The trip leaves at 8:00", on = "2026-12-20"),
+                Judged(plain.key, recent, false),
+            ),
+        )
+        // The waiting one once, as waiting, though it has a date too; the notice with a date as judged; the one with neither not at all.
+        assertEquals(
+            listOf(
+                NeedsPrompts.SchoolKnown("A teacher", "The trip's form", "2026-12-10 15:10", waiting = true, "Send back the form"),
+                NeedsPrompts.SchoolKnown("The office", "The spring concert", "2026-12-10 15:10", waiting = false, ""),
+            ),
+            NeedsPrompts.schoolKnown(store.value.needs, store.value.dates, store.value.judged),
+        )
+    }
+
+    @Test
+    fun `a date in the school's mail stays till its day once its email is past the three weeks the read lists (D-198)`() = runBlocking {
+        // Its last message 20 days before: the next read may not reach it, so its absence doesn't say it's gone.
+        val old = "2026-11-21 09:00|false"
+        val trip = thread("t", old, place = Place.School)
+        val other = thread("o", "2026-12-10 15:10|false", place = Place.School)
+        needs.schoolRead(listOf(trip, other), listOf(Judged(trip.key, old, false, dated = "The trip leaves at 8:00", on = "2026-12-20"), Judged(other.key, other.version, false)))
+        needs.schoolRead(listOf(other), listOf(Judged(other.key, other.version, false)))
+        assertEquals(listOf(trip.key), store.value.dates.map { it.key })
+        // And at the reads after, when nothing's on record of it any more.
+        assertTrue(trip.key !in store.value.judged)
+        needs.schoolRead(listOf(other), listOf(Judged(other.key, other.version, false)))
+        assertEquals(listOf(trip.key), store.value.dates.map { it.key })
+        // The rule by itself: gone only where the read before had it inside its reach.
+        val dates = store.value.dates
+        assertEquals(dates, NeedRules.schoolDatesStanding(dates, emptyList(), mapOf(trip.key to old), "2026-11-22 17:00"))
+        assertEquals(dates, NeedRules.schoolDatesStanding(dates, emptyList(), mapOf(trip.key to "not a date|false"), "2026-11-22 17:00"))
+        assertTrue(NeedRules.schoolDatesStanding(dates, emptyList(), mapOf(trip.key to "2026-12-01 09:00|false"), "2026-11-22 17:00").isEmpty())
+    }
+
+    @Test
     fun `the school's mail is asked for, read by the PC, and what's put away isn't made again by the same messages`() = runBlocking {
         needs.askSchoolRead()
         val asked = store.value.school.askedAt

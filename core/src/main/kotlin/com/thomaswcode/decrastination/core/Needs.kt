@@ -270,6 +270,26 @@ object NeedRules {
         return dates.filterNot { it.key in taskKeys || it.key in dealt }.let { if (it.size == dates.size) dates else it }
     }
 
+    /** How far back, in days, a conversation's absence from a read of the school's inbox means it's gone: two short of the three weeks the read lists, as where it stops isn't exact. */
+    const val SCHOOL_GONE_DAYS = 19L
+
+    private val RECEIVED = Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}""")
+
+    /**
+     * [dates] without the school's whose conversation a read of its inbox, [threads], no longer holds though it would still list
+     * it: it's been moved out or deleted, so it's no news. One the read no longer reaches stays till its day, as Gmail's does:
+     * its last message, as [judged] had it at the read before (the version's start, `yyyy-MM-dd HH:mm`), is from before
+     * [reach], or nothing says when it was.
+     */
+    fun schoolDatesStanding(dates: List<MailDate>, threads: List<MailThread>, judged: Map<String, String>, reach: String): List<MailDate> {
+        val here = threads.mapTo(HashSet()) { it.key }
+        val school = key(Place.School, "")
+        return dates.filterNot { date ->
+            val received = judged[date.key]?.substringBefore('|').orEmpty()
+            date.key.startsWith(school) && date.key !in here && RECEIVED.matches(received) && received >= reach
+        }
+    }
+
     /**
      * [dates] with those a reading [judged] of [threads] found (D-198): one a conversation, its newest reading's (none, where
      * that found none); kept from [today] on, the soonest [MAX_DATES].

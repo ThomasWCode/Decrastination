@@ -248,8 +248,7 @@ class MailWork(
         if (!asked && now - last < SCHOOL_EVERY_MS) return
         val zone = clock.zone()
         val state = stores.needs.value
-        // What's judged already, so the PC doesn't open those again as they are: the open items, by what the list shows of each.
-        val known = state.needs.filter { it.place == Place.School && it.open }.map { NeedsPrompts.SchoolKnown(it.who, it.subject, it.version.substringBefore('|'), waiting = true, it.what) }
+        val known = NeedsPrompts.schoolKnown(state.needs, state.dates, state.judged)
         queue.add(
             SCHOOL_MAIL,
             WorkPayload(NeedsPrompts.SCHOOL_READ, "", NeedsPrompts.schoolRead(known, now, zone), schema(NeedsPrompts.SCHOOL_READ_SCHEMA), chrome = true, maxTurns = SCHOOL_TURNS, minutes = SCHOOL_MINUTES),
