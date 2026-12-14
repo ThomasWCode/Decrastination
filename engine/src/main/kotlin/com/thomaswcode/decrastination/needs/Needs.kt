@@ -14,6 +14,8 @@ import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.NeedsState
 import com.thomaswcode.decrastination.data.PlaceRead
 import java.time.Instant
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -164,8 +166,14 @@ class Needs(
                 val kept = keptJudged(state.judged, Place.School, threads)
                 val versions = threads.associate { it.key to it.version }
                 val fresh = judged.filter { versions[it.key] == it.version && kept[it.key] != it.version }
-                // The dates it found (D-198): of those read afresh, as one judged already isn't opened again; one whose conversation has left the inbox goes.
-                val dates = NeedRules.dated(NeedRules.schoolDatesStanding(state.dates, threads), threads, fresh, Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate(), now)
+                // The dates it found (D-198): of those read afresh, and of one judged already that's opened this time and gives a day not
+                // kept for it (a notice past the read's five before, or judged before dates were read); one judged already and
+                // answered with none keeps its own. One whose conversation has left the inbox goes.
+                val today = Instant.ofEpochMilli(now).atZone(clock.zone())
+                val standing = NeedRules.schoolDatesStanding(state.dates, threads, state.judged, RECEIVED.format(today.minusDays(NeedRules.SCHOOL_GONE_DAYS)))
+                val has = standing.associate { it.key to it.on }
+                val again = judged.filter { versions[it.key] == it.version && kept[it.key] == it.version && it.dated.isNotBlank() && NeedRules.isDay(it.on) && has[it.key] != it.on }
+                val dates = NeedRules.dated(standing, threads, fresh + again, today.toLocalDate(), now)
                 state.copy(needs = NeedRules.judged(settled, threads, fresh, now), judged = kept + fresh.map { it.key to it.version }, school = PlaceRead(readAt = now), dates = dates)
             }
         }
@@ -224,6 +232,9 @@ class Needs(
     }
 
     private companion object {
+        /** A school conversation's last message's time as its version starts with it (`NeedsAnswers.school`). */
+        val RECEIVED: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.UK)
+
         /** How often a read that changes nothing still moves its time on: enough to show the mail's being read. */
         const val READ_AT_EVERY_MS = 3_600_000L
     }
