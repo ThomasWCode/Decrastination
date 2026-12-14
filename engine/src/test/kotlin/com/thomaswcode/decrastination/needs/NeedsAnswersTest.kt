@@ -101,6 +101,16 @@ class NeedsAnswersTest {
     }
 
     @Test
+    fun `a job in the browser uses the browser the PC names or none, never the one that happens to be connected (D-199)`() {
+        listOf(NeedsPrompts.SCHOOL_READ, NeedsPrompts.SCHOOL_DRAFT, NeedsPrompts.SCHOOL_SEARCH).forEach { words ->
+            assertTrue("`select_browser` with the deviceId the task gives. If the task gives none, or that fails, stop there: call no other browser tool" in words)
+            assertTrue("Never use another browser, even where it's the only one connected" in words)
+            assertTrue("Never call `list_connected_browsers` or `switch_browser`" in words)
+            assertTrue("with exactly one connected, use it" !in words)
+        }
+    }
+
+    @Test
     fun `a read of the school's mail that didn't happen says why, and is no read`() {
         assertEquals("Outlook is signed out in Chrome on the PC: sign in there", NeedsAnswers.school("""{"signedIn":false,"read":false,"why":"","conversations":[]}""", now, zone)?.failed)
         assertEquals("The school's mail couldn't be read: the browser isn't connected", NeedsAnswers.school("""{"signedIn":true,"read":false,"why":" the browser isn't connected ","conversations":[]}""", now, zone)?.failed)
