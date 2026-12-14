@@ -281,6 +281,11 @@ class NeedsTest {
         // Opened again and answered with the same day, it's the one kept; one judged before with none, opened this time, gives its own.
         needs.schoolRead(listOf(notice, form), listOf(Judged(notice.key, recent, false, dated = "Tickets close", on = "2026-12-16"), Judged(form.key, recent, false, dated = "The form's due", on = "2026-12-15")))
         assertEquals(listOf(form.key to "The form's due", notice.key to "Tickets close at noon", "gmail:1" to "Applications close at 6pm"), store.value.dates.map { it.key to it.what })
+        // The next read is told those with a date kept are judged, so the notices it may open go to others; Gmail's isn't its to know.
+        assertEquals(
+            listOf(NeedsPrompts.SchoolKnown("A club organiser", "Saturday's session", "2026-12-10 15:10", waiting = false, ""), NeedsPrompts.SchoolKnown("A club organiser", "Saturday's session", "2026-12-10 15:10", waiting = false, "")),
+            NeedsPrompts.schoolKnown(store.value.needs, store.value.dates, store.value.judged),
+        )
         // Moved out of the inbox while the read would still list it, it's no news; Gmail's stays.
         needs.schoolRead(listOf(form), listOf(Judged(form.key, recent, false)))
         assertEquals(listOf(form.key, "gmail:1"), store.value.dates.map { it.key })

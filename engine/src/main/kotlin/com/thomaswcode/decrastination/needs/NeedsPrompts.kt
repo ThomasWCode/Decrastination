@@ -1,7 +1,9 @@
 package com.thomaswcode.decrastination.needs
 
+import com.thomaswcode.decrastination.core.MailDate
 import com.thomaswcode.decrastination.core.MailThread
 import com.thomaswcode.decrastination.core.Need
+import com.thomaswcode.decrastination.core.NeedRules
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
@@ -228,6 +230,19 @@ object NeedsPrompts {
             known.forEach { appendLine("- ${it.from} | ${it.subject} | ${it.received} | ${if (it.waiting) "waiting: ${it.what}" else "not waiting"}") }
         }
     }.trimEnd()
+
+    /**
+     * What a read of the school's mail is told is judged already, so the PC doesn't open those again as they are: the open items
+     * ([needs]), and each conversation a date is kept for ([dates], D-198) as [judged] has its last message, so the notices a
+     * read may open for a date go to others next time. By what the list shows of each.
+     */
+    fun schoolKnown(needs: List<Need>, dates: List<MailDate>, judged: Map<String, String>): List<SchoolKnown> {
+        val open = needs.filter { it.place == Place.School && it.open }
+        val school = NeedRules.key(Place.School, "")
+        val dated = dates.filter { date -> date.key.startsWith(school) && open.none { it.key == date.key } }
+        return open.map { SchoolKnown(it.who, it.subject, it.version.substringBefore('|'), waiting = true, it.what) } +
+            dated.mapNotNull { date -> judged[date.key]?.let { SchoolKnown(date.who, date.subject, it.substringBefore('|'), waiting = false, "") } }
+    }
 
     /** A conversation of the school's mail as it was last judged. */
     data class SchoolKnown(val from: String, val subject: String, val received: String, val waiting: Boolean, val what: String)
