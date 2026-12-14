@@ -176,7 +176,11 @@ object NeedsPrompts {
 
     private fun account(place: Place) = if (place == Place.Gmail) "their personal Gmail" else "their school Outlook"
 
-    private const val BROWSER = "Pick the browser before any other browser tool: `select_browser` with the deviceId the task gives, where it gives one. If that fails, `list_connected_browsers`: with exactly one connected, use it; otherwise stop and answer that the mail wasn't read, saying the browser isn't connected. Never ask which to use: nobody is there to answer."
+    /**
+     * The browser a job on the PC uses: the one the worker's config names, or none (D-199). Another browser signed in to the same
+     * Claude account is somebody else's, with their mail in it, so one is never found by being the only one connected.
+     */
+    private const val BROWSER = "Pick the browser before any other browser tool: `select_browser` with the deviceId the task gives. If the task gives none, or that fails, stop there: call no other browser tool, and answer that the mail wasn't read, saying the browser isn't connected. Never use another browser, even where it's the only one connected: it may be somebody else's, with their mail. Never call `list_connected_browsers` or `switch_browser`, and never ask which to use: nobody is there to answer."
 
     private const val OPEN = "`tabs_context_mcp` (with `createIfEmpty`), then a tab of your own at `https://outlook.office.com/mail/` (it goes on to `outlook.cloud.microsoft/mail/`, the signed-in inbox). If it's a Microsoft sign-in page, don't sign in and touch no password field: stop and answer `signedIn` false."
 

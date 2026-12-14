@@ -90,6 +90,12 @@ class WorkerTest(unittest.TestCase):
     def asked(self):
         return json.loads(Path(self.record).read_text(encoding="utf-8"))
 
+    def browser(self, is_open):
+        """Chrome taken as open or shut on this PC, for this test alone."""
+        before = worker.browser_open
+        worker.browser_open = lambda: is_open
+        self.addCleanup(setattr, worker, "browser_open", before)
+
     def made(self, **config):
         return worker.Worker(worker.Server(self.server.url, "the-token"), config, show=lambda state, text: self.shown.append((state, text)), sleep=lambda seconds: None)
 
@@ -163,6 +169,7 @@ class WorkerTest(unittest.TestCase):
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
         made = self.made(chrome_device="a-made-up-device")
+        self.browser(True)
         made.step()
         made.job.join()
         asked = self.asked()
@@ -172,6 +179,24 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn("--tools", args)
         self.assertEqual("120", args[args.index("--max-turns") + 1])
         self.assertTrue(asked["prompt"].endswith("The browser's deviceId: a-made-up-device"))
+
+    def test_a_browser_job_never_starts_without_this_pcs_own_browser(self):
+        # With no browser chosen, or Chrome shut, the only browser a job could reach is somebody else's (D-199).
+        for config, is_open, why in (({}, True, worker.NO_BROWSER), ({"chrome_device": "a-made-up-device"}, False, worker.BROWSER_SHUT)):
+            self.browser(is_open)
+            self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
+            made = self.made(**config)
+            made.step()
+            made.job.join()
+            self.assertEqual(why, self.server.answers[-1][1]["why"])
+            self.assertFalse(self.server.answers[-1][1]["ok"])
+            self.assertFalse(Path(self.record).exists())
+        # A job with no browser isn't held by either.
+        self.server.jobs.append(dict(JOB))
+        made = self.made()
+        made.step()
+        made.job.join()
+        self.assertTrue(self.server.answers[-1][1]["ok"])
 
     def test_an_answer_in_the_results_text_is_taken_and_a_failure_says_why_without_the_jobs_words(self):
         os.environ["FAKE_CLAUDE_MODE"] = "text"
