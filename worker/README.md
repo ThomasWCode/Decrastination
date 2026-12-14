@@ -25,7 +25,7 @@ It holds no prompt: a job carries the words it's run from. Its only rules are a 
    python worker/worker.py pair --server https://your.server --chrome-device <id>
    ```
 
-   and type the code. `--chrome-device` is the Claude in Chrome id of this PC's browser, which school mail's jobs pick it by; leave it out and a job has to find the one browser connected for itself.
+   and type the code. `--chrome-device` is the Claude in Chrome id of this PC's browser, which school mail's jobs pick it by. Leave it out and no job that needs the browser runs: another browser signed in to the same Claude account is somebody else's, so none is ever found by being the only one connected (D-199).
 
 A worker's token opens the queue's routes (`/api/worker/`) and nothing else. Revoke it on the Phone page.
 
