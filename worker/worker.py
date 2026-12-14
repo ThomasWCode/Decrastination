@@ -282,13 +282,16 @@ def stopped(process: subprocess.Popen) -> None:
 
 
 NO_BROWSER = "no browser is chosen for the PC's worker"
-BROWSER_SHUT = "Chrome isn't open on the PC"
+BROWSER_SHUT = "the PC's Chrome isn't open"
+# What finds or changes to another browser: a browser job is given neither (D-199), whatever its words come to.
+OTHER_BROWSERS = "mcp__claude-in-chrome__list_connected_browsers,mcp__claude-in-chrome__switch_browser"
 
 
 def browser_open() -> bool:
     """Whether Chrome is running on this PC: with it shut, a browser job could only reach somebody else's browser (D-199).
 
     Told on Windows alone, where the worker runs; elsewhere it's taken as open, and the job's own words still stop it.
+    Where it can't be told there, it's taken as shut: the job waits for its next time rather than run in a browser unknown.
     """
     if os.name != "nt":
         return True
@@ -298,7 +301,7 @@ def browser_open() -> bool:
             creationflags=subprocess.CREATE_NO_WINDOW,  # type: ignore[attr-defined]
         )
     except (OSError, subprocess.SubprocessError):
-        return True
+        return False
     return "chrome.exe" in listed.stdout.lower()
 
 
@@ -341,7 +344,7 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
             "--model", config.get("model", "opus"),
         ]
         if job.get("chrome"):
-            command += ["--chrome", "--allowedTools", "mcp__claude-in-chrome__*"]
+            command += ["--chrome", "--allowedTools", "mcp__claude-in-chrome__*", "--disallowedTools", OTHER_BROWSERS]
             prompt += "\n\nThe browser's deviceId: " + config["chrome_device"]
         else:
             command += ["--tools", "", "--strict-mcp-config"]
