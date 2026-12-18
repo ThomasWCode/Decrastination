@@ -22,7 +22,7 @@ def run(*command, cwd=ROOT):
 def browser(install, jar):
     if install:
         run(NPM, "ci", cwd=WEB)
-        run(NPX, "playwright", "install", "--with-deps", "chromium", cwd=WEB)
+        run(NPX, "playwright", "install", "--with-deps", "--only-shell", "chromium", cwd=WEB)
     for target in ("lint", "test:unit", "build"):
         run(NPM, "run", target, cwd=WEB)
     # A previous build's JAR can still exist when this build failed.
@@ -33,6 +33,7 @@ def browser(install, jar):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--install", action="store_true", help="Run npm ci and install Chromium with its OS dependencies")
+    parser.add_argument("--website-only", action="store_true", help="Only build the JAR and check the website")
     parser.add_argument("--max-workers", type=int, help="Limit Gradle workers on a shared machine")
     args = parser.parse_args()
     flags = ["--console=plain"]
@@ -43,7 +44,8 @@ def main():
         jar = pool.submit(run, GRADLE, ":server:buildFatJar", *flags)
         web = pool.submit(browser, args.install, jar)
         jar.result()
-        run(GRADLE, "testDebugUnitTest", "lintDebug", "assembleDebug", *flags)
+        if not args.website_only:
+            run(GRADLE, "testDebugUnitTest", "lintDebug", "assembleDebug", *flags)
         web.result()
 
 
