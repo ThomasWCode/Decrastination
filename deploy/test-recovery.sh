@@ -100,9 +100,12 @@ export DECRASTINATION_DIR="$PWD"
 grep -q 'restore .* -timestamp point' calls
 refused resume
 refused reconcile
+refused confirm-clear chat-archive-2001-03.json
 refused update
 (start prepare)
 refused prepare
+(start confirm-clear chat-archive-2001-03.json)
+grep -q 'server.Recovery confirm-clear chat-archive-2001-03.json' calls
 (start reconcile)
 grep -q '127.0.0.1:8090:8080 .*server.Recovery reconcile' calls
 refused resume

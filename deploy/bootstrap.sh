@@ -27,13 +27,11 @@ OWNER_USER="${SUDO_USER:-ubuntu}"
 APP_UID=1000
 action="${1:-update}"
 case "$action" in
-  update|fresh|recover|prepare|reconcile|resume) ;;
-  *) echo "Use fresh, recover, prepare, reconcile or resume. See docs/spec/hosting.md." >&2; exit 1 ;;
+  update|fresh|prepare|reconcile|resume) [ "$#" -le 1 ] || exit 1 ;;
+  recover) [ "$#" -le 2 ] || exit 1 ;;
+  confirm-clear) [ "$#" -eq 2 ] || exit 1 ;;
+  *) echo "Use fresh, recover, prepare, reconcile, confirm-clear or resume. See docs/spec/hosting.md." >&2; exit 1 ;;
 esac
-if [ "$#" -gt 1 ] && { [ "$action" != recover ] || [ "$#" -ne 2 ]; }; then
-  echo "Only recover takes an optional restore timestamp." >&2
-  exit 1
-fi
 
 # The timer takes the same lock. An interrupted recovery needs an explicit next step, even after a reboot.
 install -d -m 0750 -o "$OWNER_USER" -g "$OWNER_USER" "$APP_DIR"
@@ -43,11 +41,11 @@ flock 9
 source "$HERE/start.sh"
 if [ -e "$APP_DIR/data/.recovering" ]; then
   cd "$APP_DIR"
-  start "$action"
+  start "$action" "${2:-}"
   exit 0
 fi
 case "$action" in
-  prepare|reconcile|resume) echo "No recovery in progress." >&2; exit 1 ;;
+  prepare|reconcile|confirm-clear|resume) echo "No recovery in progress." >&2; exit 1 ;;
 esac
 
 echo "==> packages"

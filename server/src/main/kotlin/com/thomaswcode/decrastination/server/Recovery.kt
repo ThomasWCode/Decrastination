@@ -1,13 +1,18 @@
 package com.thomaswcode.decrastination.server
 
+import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.data.CalendarRead
+import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.sync.SeedBatch
+import com.thomaswcode.decrastination.sync.StoreText
 import io.ktor.server.engine.embeddedServer
 import io.ktor.server.netty.Netty
 import java.io.File
 import kotlin.system.exitProcess
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 
 /**
  * The only entry point for a restored database (docs/spec/hosting.md). Run as a class of its own, so an image from before
@@ -28,8 +33,9 @@ internal object Recovery {
             val cipher = MasterKeyCipher(System.getenv("MASTER_KEY"))
             Database(file.path).use { db ->
                 checkCopy(db, dir, cipher)
-                when (args.single()) {
+                when (args.first()) {
                     "prepare" -> prepare(db)
+                    "confirm-clear" -> confirmClear(db, args.drop(1).single())
                     "reconcile", "verify" -> {
                         check(db.meta(PHASE) in setOf(PREPARED, SWITCHED))
                         val graph = ServerGraph(db, dir, cipher, System.getenv("APP_VERSION") ?: "dev", recovering = true)
@@ -74,11 +80,39 @@ internal object Recovery {
         }
     }
 
-    /** No missing shared store, month or calendar, even where the server already has an older copy under the same name. */
-    internal fun whole(seed: SeedBatch, held: List<String>): Boolean {
-        val names = seed.stores.map { it.name }.toSet()
-        return names.size == seed.stores.size && names.containsAll(Stores.MIRRORED) && CalendarRead.NAME in names &&
-            held.filter(Archives::isMonth).all { it in names }
+    /** A phone deletes a cleared month. The server keeps a row with an empty list, possibly written by an older version. */
+    private fun emptyMonth(text: String?): Boolean {
+        val row = text?.let { runCatching { Json.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return false
+        return row["messages"] == JsonArray(emptyList()) && row.keys.all { it == "messages" || it == "version" }
+    }
+
+    /** A missing month can come back as an empty one on the phone's next seed. No proof of a clear in either case. */
+    internal fun safeMonth(store: StoreText, backend: SqliteBackend): Boolean {
+        if (!Archives.isMonth(store.name)) return true
+        val old = backend.read(store.name) ?: return true
+        if (emptyMonth(old)) return true
+        val month = runCatching { JsonStore.json.decodeFromString(ChatArchive.serializer(), store.text) }.getOrNull()
+        return !month?.messages.isNullOrEmpty()
+    }
+
+    internal fun whole(seed: SeedBatch, backend: SqliteBackend): Boolean {
+        val stores = seed.stores.associateBy { it.name }
+        return stores.size == seed.stores.size && stores.keys.containsAll(Stores.MIRRORED) && CalendarRead.NAME in stores &&
+            backend.names().filter(Archives::isMonth).all { name ->
+                stores[name]?.let { safeMonth(it, backend) } ?: emptyMonth(backend.read(name))
+            }
+    }
+
+    /** Only by hand, one verified clear at a time, on the isolated working copy. */
+    internal fun confirmClear(db: Database, file: String) {
+        check(db.meta(PHASE) == PREPARED && db.meta("mode") == "mirror" && Archives.isMonth(file))
+        val backend = SqliteBackend(db)
+        check(backend.holds(file))
+        db.transaction {
+            val month = ChatArchive()
+            backend.keep(file, month.version, JsonStore.json.encodeToString(ChatArchive.serializer(), month), "recovery")
+            backend.letGoOfCopies { it == file }
+        }
     }
 
     /** A switch during this recovery, its revision and every hash unchanged. An old PC instruction could have run since the snapshot. */

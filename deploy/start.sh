@@ -23,7 +23,7 @@ recovery() {
   local -a port=()
   if [ "$1" = reconcile ]; then port=(-p 127.0.0.1:8090:8080); fi
   docker compose run --rm --no-deps --name decrastination-recovery "${port[@]}" --entrypoint java server \
-    -Xmx1g -cp /app/server.jar com.thomaswcode.decrastination.server.Recovery "$1"
+    -Xmx1g -cp /app/server.jar com.thomaswcode.decrastination.server.Recovery "$@"
 }
 
 phase() {
@@ -44,6 +44,7 @@ start() {
         echo "Check outbox IDs and compare both copies before running reconcile."
         ;;
       reconcile:prepared) recovery reconcile ;;
+      confirm-clear:prepared) recovery confirm-clear "$2" ;;
       resume:prepared)
         recovery verify
         unlink data/.recovering

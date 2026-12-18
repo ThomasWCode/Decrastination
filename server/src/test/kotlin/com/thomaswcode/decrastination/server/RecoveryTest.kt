@@ -1,5 +1,8 @@
 package com.thomaswcode.decrastination.server
 
+import com.thomaswcode.decrastination.core.ChatArchive
+import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.Protocol
 import com.thomaswcode.decrastination.sync.SeedAnswer
@@ -26,6 +29,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -55,6 +59,37 @@ class RecoveryTest {
             File(dir, "secrets.bin").writeBytes(cipher.encrypt("{}".toByteArray()))
             assertFailsWith<IllegalStateException> { Recovery.checkCopy(db, dir, cipher) }
             assertEquals(ServerGraph.COMMANDS, db.meta("mode"))
+        }
+    }
+
+    @Test
+    fun `an empty month may be absent but a missing older conversation needs explicit reconciliation`() = runBlocking {
+        Database(path).use { db ->
+            Recovery.prepare(db)
+            val graph = ServerGraph(db, dir, cipher, "test", recovering = true)
+            val stores = (graph.stores.mirrored + graph.calendarRead).map { StoreText(it.name, it.version, it.text()) }
+            val full = SeedBatch("Europe/London", "test", stores)
+            val file = "chat-archive-2001-03.json"
+            val empty = StoreText(file, ChatArchive().version, json.encodeToString(ChatArchive()))
+            val previous = """{"version":1,"messages":[]}"""
+            graph.backend.keep(file, 1, previous)
+            assertTrue(Recovery.whole(full, graph.backend))
+            assertFalse(Protocol.hash(previous) == Protocol.hash(empty.text))
+            val original = json.encodeToString(ChatArchive(listOf(ChatMessage("id", Speaker.You, "Note", 1))))
+            graph.backend.keep(file, empty.version, original)
+            val gone = full.copy(stores = stores + empty)
+            assertFalse(Recovery.whole(full, graph.backend))
+            assertFalse(Recovery.whole(gone, graph.backend))
+            assertEquals(listOf(file), graph.seed(gone, "phone")!!.refused)
+            assertEquals(original, graph.backend.read(file))
+            assertFailsWith<IllegalStateException> { Recovery.confirmClear(db, "chat.json") }
+            Recovery.confirmClear(db, file)
+            assertEquals(empty.text, graph.backend.read(file))
+            assertTrue(Recovery.whole(full, graph.backend))
+            assertTrue(graph.switchOver(SwitchSeed("id", full), "phone") is ServerGraph.Switched.Over)
+            assertFailsWith<IllegalStateException> { Recovery.confirmClear(db, file) }
+            Recovery.verify(graph)
+            graph.stopForATest()
         }
     }
 

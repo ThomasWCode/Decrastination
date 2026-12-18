@@ -436,7 +436,7 @@ class ServerGraph(
         db.transaction {
             for (store in batch.stores) {
                 val known = if (Archives.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
-                if (known == null || store.version > known) {
+                if (known == null || store.version > known || (recovering && !Recovery.safeMonth(store, backend))) {
                     refused += store.name
                     continue
                 }
@@ -468,7 +468,7 @@ class ServerGraph(
     suspend fun switchOver(asked: SwitchSeed, device: String): Switched = writing.withLock {
         switchedUnder(asked.id)?.let { return@withLock Switched.Over(it) }
         if (mode == COMMANDS) return@withLock Switched.Refused("The server takes commands already")
-        if (recovering && !Recovery.whole(asked.seed, backend.names())) return@withLock Switched.Refused("Check the phone's stores and archive before switching")
+        if (recovering && !Recovery.whole(asked.seed, backend)) return@withLock Switched.Refused("Check the phone's stores and archive before switching")
         val newer = asked.seed.stores.filter { store ->
             val known = if (Archives.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
             known == null || store.version > known
