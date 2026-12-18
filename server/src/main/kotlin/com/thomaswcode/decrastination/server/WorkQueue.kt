@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.server
 
+import java.sql.ResultSet
 import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -24,8 +25,8 @@ data class WorkPayload(
     val about: Map<String, String> = emptyMap(),
 )
 
-/** A job waiting, or taken; or held, for your yes (D-190). */
-class Work(val id: String, val kind: String, val payload: WorkPayload, val needsPc: Boolean, val createdAt: Long, val attempts: Int, val state: String)
+/** A queued job with its state at the end of the operation that returned it. */
+class Work(val id: String, val kind: String, val payload: WorkPayload, val createdAt: Long, val attempts: Int, val state: String)
 
 /** A job as the PC's worker is given it: what to run, never what it's about. */
 @Serializable
@@ -43,6 +44,11 @@ class WorkQueue(
     private val once: Set<String> = emptySet(),
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+
+    private fun ResultSet.work(state: String): Work = Work(
+        getString("id"), getString("kind"), json.decodeFromString(WorkPayload.serializer(), getString("payload")),
+        getLong("created_at"), getInt("attempts"), state,
+    )
 
     /** A job of [kind] added, about [keys] (the conversations it reads, so none is queued twice): its id. */
     fun add(kind: String, payload: WorkPayload, needsPc: Boolean, keys: Collection<String>, now: Long): String {
@@ -71,10 +77,10 @@ class WorkQueue(
 
     /** The jobs of [kind] in [state], the oldest first. */
     fun list(kind: String, state: String): List<Work> = db.transactionless { c ->
-        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE kind = ? AND state = ? ORDER BY created_at, id").use { q ->
+        c.prepareStatement("SELECT id, kind, payload, created_at, attempts FROM work WHERE kind = ? AND state = ? ORDER BY created_at, id").use { q ->
             q.setString(1, kind)
             q.setString(2, state)
-            q.executeQuery().use { r -> buildList { while (r.next()) add(Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), state)) } }
+            q.executeQuery().use { r -> buildList { while (r.next()) add(r.work(state)) } }
         }
     }
 
@@ -109,8 +115,8 @@ class WorkQueue(
     fun takeForServer(now: Long, queuedBy: Long = now): Work? = take("needs_pc = 0 AND created_at <= $queuedBy", SERVER, now)
 
     private fun take(where: String, by: String, now: Long): Work? = db.transaction { c ->
-        val work = c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE state = '$WAITING' AND $where ORDER BY created_at, id LIMIT 1").use { q ->
-            q.executeQuery().use { r -> if (r.next()) Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), TAKEN) else null }
+        val work = c.prepareStatement("SELECT id, kind, payload, created_at, attempts FROM work WHERE state = '$WAITING' AND $where ORDER BY created_at, id LIMIT 1").use { q ->
+            q.executeQuery().use { r -> if (r.next()) r.work(TAKEN) else null }
         } ?: return@transaction null
         c.prepareStatement("UPDATE work SET state = '$TAKEN', taken_by = ?, taken_at = ? WHERE id = ?").use {
             it.setString(1, by)
@@ -123,11 +129,11 @@ class WorkQueue(
 
     /** Job [id] as [by] took it, if it's still theirs: an answer for one given back or given up is nobody's. */
     fun taken(id: String, by: String, includeStopping: Boolean = false): Work? = db.transactionless { c ->
-        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts, state FROM work WHERE id = ? AND state IN ('$TAKEN', ?) AND taken_by = ?").use { q ->
+        c.prepareStatement("SELECT id, kind, payload, created_at, attempts, state FROM work WHERE id = ? AND state IN ('$TAKEN', ?) AND taken_by = ?").use { q ->
             q.setString(1, id)
             q.setString(2, if (includeStopping) STOPPING else TAKEN)
             q.setString(3, by)
-            q.executeQuery().use { r -> if (r.next()) Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), r.getString(7)) else null }
+            q.executeQuery().use { r -> if (r.next()) r.work(r.getString("state")) else null }
         }
     }
 
@@ -171,6 +177,7 @@ class WorkQueue(
      */
     fun overdue(now: Long): List<Work> = db.transaction {
         pastTime(now).filter { it.kind !in once }.filter { failed(it.id, "The PC didn't answer in time", now) }
+            .map { Work(it.id, it.kind, it.payload, it.createdAt, it.attempts, FAILED) }
     }
 
     /** The jobs of [kind] the PC took and hasn't answered within their minutes and a few more: for whoever runs them to settle, as [once] kinds aren't by [overdue]. */
@@ -201,12 +208,12 @@ class WorkQueue(
         val woke = db.meta("worker-wake")?.toLongOrNull()
         if (woke != null && now - woke in 0 until GRACE_MIN * MINUTE_MS) return emptyList()
         return db.transactionless { c ->
-            c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER'").use { q ->
+            c.prepareStatement("SELECT id, kind, payload, created_at, attempts, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER'").use { q ->
                 q.executeQuery().use { r ->
                     buildList {
                         while (r.next()) {
-                            val work = Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), TAKEN)
-                            if (r.getLong(7) < now - (work.payload.minutes + GRACE_MIN) * MINUTE_MS) add(work)
+                            val work = r.work(TAKEN)
+                            if (r.getLong("taken_at") < now - (work.payload.minutes + GRACE_MIN) * MINUTE_MS) add(work)
                         }
                     }
                 }
@@ -289,10 +296,10 @@ class WorkQueue(
 
     /** The jobs of [kind] waiting since before [before]: nothing's taken them. */
     fun waitingSince(kind: String, before: Long): List<Work> = db.transactionless { c ->
-        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE kind = ? AND state = '$WAITING' AND created_at < ?").use { q ->
+        c.prepareStatement("SELECT id, kind, payload, created_at, attempts FROM work WHERE kind = ? AND state = '$WAITING' AND created_at < ?").use { q ->
             q.setString(1, kind)
             q.setLong(2, before)
-            q.executeQuery().use { r -> buildList { while (r.next()) add(Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), WAITING)) } }
+            q.executeQuery().use { r -> buildList { while (r.next()) add(r.work(WAITING)) } }
         }
     }
 
