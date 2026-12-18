@@ -357,6 +357,11 @@ def short_tool(tool: str) -> str:
     return {"mcp__pc__upload_file": "Send to Files", "mcp__pc__fetch_file": "Fetch from Files"}.get(tool, tool)
 
 
+def history_prefix(text: str, limit: int) -> str:
+    """Keep at most the server's UTF-16 units, dropping any split surrogate pair."""
+    return text[:limit].encode("utf-16-le", errors="surrogatepass")[:limit * 2].decode("utf-16-le", errors="ignore")
+
+
 def steps_of(uses: list[tuple[str, str, dict]], answers: dict[str, str], denied: set[str]) -> tuple[list[dict], bool]:
     """The job's steps, in order ([uses]: Claude Code's id, tool and input for each), each with how it was let: by you ([answers]), not
     let ([denied], auto mode's or the hook's), or run."""
@@ -370,8 +375,9 @@ def steps_of(uses: list[tuple[str, str, dict]], answers: dict[str, str], denied:
             return steps, True
         name, what = short_tool(tool), what_of(tool, given)
         limit = MAX_WHAT if tool in ("Bash", "WebFetch") or tool.endswith("__fetch_file") or any(_paths(tool, given)) else MAX_OTHER
-        shortened |= len(name) > MAX_TOOL or len(what) > limit
-        steps.append({"tool": name[:MAX_TOOL], "what": what[:limit], "how": how})
+        kept_name, kept_what = history_prefix(name, MAX_TOOL), history_prefix(what, limit)
+        shortened |= kept_name != name or kept_what != what
+        steps.append({"tool": kept_name, "what": kept_what, "how": how})
     return steps, shortened
 
 

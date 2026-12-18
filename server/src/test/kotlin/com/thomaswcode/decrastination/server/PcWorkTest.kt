@@ -175,6 +175,17 @@ class PcWorkTest {
     }
 
     @Test
+    fun `a legacy fallback at the old cutoff might be incomplete`() = runBlocking {
+        val step = """{"tool":"Other","what":"{${"x".repeat(499)}","how":"Ran"}"""
+        for ((index, flag) in listOf("", ""","shortened":false""").withIndex()) {
+            job("legacy$index")
+            val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+            pc.answered(work, WorkAnswer(true, """{"steps":[$step]$flag}"""))
+            assertEquals(index == 0, "may be incomplete" in said.last())
+        }
+    }
+
+    @Test
     fun `an ask unanswered in five minutes is denied`() = runBlocking<Unit> {
         job()
         val work = assertNotNull(queue.takeForPc("pc", clock.now()))

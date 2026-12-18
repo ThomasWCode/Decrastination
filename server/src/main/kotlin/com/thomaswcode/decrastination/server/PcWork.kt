@@ -155,8 +155,10 @@ class PcWork(
         val shortened = done.shortened == true || done.steps.size > MAX_STEPS || done.steps.any { it.tool.length > MAX_TOOL || it.what.length > MAX_WHAT }
         // An older worker doesn't say whether its record stopped exactly at the limit.
         val history = when {
-            shortened -> "The step history was shortened.\n\n"
-            done.shortened == null && (done.steps.size == MAX_STEPS || done.steps.any { it.what.length == MAX_WHAT }) -> "The step history may be incomplete.\n\n"
+            shortened -> FelixWords.PC_SHORT_HISTORY
+            done.shortened == null && (done.steps.size == MAX_STEPS || done.steps.any {
+                it.what.length == MAX_WHAT || (it.what.length == 500 && it.what.startsWith('{'))
+            }) -> FelixWords.PC_UNCERTAIN_HISTORY
             else -> ""
         }
         over(work, history + text, done.files, done.steps, if (answer.ok) "done" else "failed", answer.seconds)
