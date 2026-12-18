@@ -297,6 +297,16 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("partial result", saved["answer"])
         self.assertTrue(saved["ended"])
 
+    def test_old_and_current_turn_limits_reach_both_commands(self):
+        for kind, mode in ((JOB["kind"], "structured"), (worker.PC_JOB, "pc")):
+            os.environ["FAKE_CLAUDE_MODE"] = mode
+            for turns, expected in ((1, "3"), (3, "3"), (40, "40")):
+                with self.subTest(kind=kind, turns=turns):
+                    ok, _, why = worker.run_job(dict(JOB, kind=kind, maxTurns=turns), {}, server=self.made().server)
+                    self.assertTrue(ok, why)
+                    args = self.asked()["args"]
+                    self.assertEqual(expected, args[args.index("--max-turns") + 1])
+
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
         made = self.made(chrome_device="a-made-up-device")

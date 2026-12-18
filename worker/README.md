@@ -78,6 +78,8 @@ Under `%LOCALAPPDATA%\Decrastination\worker`:
 
 A job runs in an empty folder of its own, deleted as it ends, with none of this account's Claude Code settings (`--setting-sources ""`), so its `CLAUDE.md` and output style don't colour an answer. A job with no browser is given no tools; one with the browser, the browser's alone; a job on your PC, those below.
 
+The lowest turn limit for any job is three. Earlier servers may ask for one, which the worker treats as three. Higher limits go through unchanged. A job can finish before its limit.
+
 ## A job on your PC
 
 A job of kind `pc-task` (D-190) is what you asked Felix to do on this PC, run once at most (`pc.py`): `claude -p`, as you, from an empty folder of its own.

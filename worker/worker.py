@@ -424,7 +424,7 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
             "--output-format", "json",
             "--json-schema", json.dumps(job["schema"]),
             "--system-prompt-file", str(system_file),
-            "--max-turns", str(max(int(job.get("maxTurns", 1)), 3)),
+            "--max-turns", str(pc.turn_limit(job)),
             "--permission-mode", "dontAsk",
             "--no-session-persistence",
             # None of this account's own settings: its CLAUDE.md, output style and hooks are for its own sessions, and
@@ -808,7 +808,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "selftest":
         job = {
             "system": "You sort messages. Answer in the shape asked.", "second": "", "prompt": "Message: 'Can you confirm by Friday?' Is someone waiting on a reply?",
-            "schema": {"type": "object", "properties": {"waiting": {"type": "boolean"}}, "required": ["waiting"], "additionalProperties": False}, "chrome": False, "maxTurns": 1, "minutes": 3,
+            "schema": {"type": "object", "properties": {"waiting": {"type": "boolean"}}, "required": ["waiting"], "additionalProperties": False}, "chrome": False, "maxTurns": 3, "minutes": 3,
         }
         started = time.monotonic()
         ok, answer, why = run_job(job, load_config())

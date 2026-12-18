@@ -18,8 +18,8 @@ data class WorkPayload(
     val prompt: String,
     val schema: JsonObject,
     val chrome: Boolean = false,
-    /** How many turns and minutes the PC gives it at most. */
-    val maxTurns: Int = 1,
+    /** The PC gives the job this many turns at most. Older payloads asking for fewer than three get three. */
+    val maxTurns: Int = 3,
     val minutes: Int = 5,
     val about: Map<String, String> = emptyMap(),
 )

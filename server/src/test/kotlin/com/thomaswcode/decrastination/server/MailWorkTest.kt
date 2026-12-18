@@ -289,6 +289,7 @@ class MailWorkTest {
         graph.messages.hear(input)
         graph.mail.readChats()
         val jobs = (1..3).map { assertNotNull(graph.mail.forPc("worker-$it")) }
+        assertTrue(jobs.all { it.maxTurns == 3 })
         assertNull(graph.mail.forPc("another"))
         val label = graph.messages.chats(0).first().now.name
         assertTrue(label.startsWith("Unknown contact "))
