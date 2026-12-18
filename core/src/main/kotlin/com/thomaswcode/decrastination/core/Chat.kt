@@ -168,10 +168,10 @@ data class PcAsk(
     }
 }
 
-/** A step a job on your PC took or tried (D-190): its [tool], the command or path in full ([what]), and how it went ([how]). */
+/** A step a job on your PC took or tried (D-190): its [tool], the recorded command or path ([what]), and how it went ([how]). */
 @Serializable
 data class PcStep(val tool: String, val what: String, val how: How) {
-    /** Its line under what the job said: how it went, its tool, and what it was, in full. */
+    /** Its line under what the job said: how it went, its tool, and what was recorded. */
     val line: String
         get() = when (how) {
             How.Ran -> ""

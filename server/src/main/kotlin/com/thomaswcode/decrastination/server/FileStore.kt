@@ -8,6 +8,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.URLConnection
 import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.nio.file.StandardCopyOption
 import java.security.SecureRandom
 import kotlinx.serialization.Serializable
@@ -19,7 +20,12 @@ import kotlinx.serialization.json.Json
  * holds one. Each is kept a week ([KEPT_MS]), or till it's deleted; past [MAX_TOTAL] in all the oldest go first. Each file is `<id>`, what
  * it is `<id>.json` beside it, written before the file's moved into place, so a file is never there without its name.
  */
-class FileStore(private val dir: File, private val clock: WallClock) {
+class FileStore(
+    private val dir: File,
+    private val clock: WallClock,
+    private val sizeOf: (File) -> Long = { Files.size(it.toPath()) },
+    private val readText: (File) -> String = { it.readText() },
+) {
     /** A file as Files lists it: its [id], [name], [size] in bytes, [type], when it came ([at]) and from where ([from]: you, your PC, an email). */
     @Serializable
     data class Kept(val id: String, val name: String, val size: Long, val type: String, val at: Long, val from: String) {
@@ -32,19 +38,36 @@ class FileStore(private val dir: File, private val clock: WallClock) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val random = SecureRandom()
 
-    /** Every file kept, the newest first. */
+    internal data class Contents(val files: List<Kept>, val bytes: Long, val warning: String?)
+    private enum class Problem { Missing, Unreadable, Invalid }
+    private data class Entry(val id: String, val size: Long, val kept: Kept? = null, val problem: Problem? = null)
+
+    /** Uncertain pairs stay in place and count towards the limit. Retry on every listing and sweep. */
     @Synchronized
-    fun list(): List<Kept> = dir.listFiles { f -> f.name.endsWith(META) }.orEmpty().mapNotNull(::read).filter { File(dir, it.id).isFile }.sortedByDescending { it.at }
+    internal fun contents(): Contents {
+        val entries = entries()
+        val held = entries.count { it.problem != null }
+        val warning = if (held == 0) null else "Some files need checking ($held). Their details or contents couldn't be verified. Refresh to retry."
+        return Contents(entries.mapNotNull { it.kept }.sortedByDescending { it.at }, entries.sumOf { it.size }, warning)
+    }
+
+    private fun entries(): List<Entry> {
+        if (Files.notExists(dir.toPath())) return emptyList()
+        val children = dir.list() ?: throw IOException("Can't list Files")
+        return children.map { it.removeSuffix(META) }.filter(ID::matches).distinct().map(::read)
+    }
+
+    fun list(): List<Kept> = contents().files
 
     /** File [id] as it's kept, while it's there. */
     @Synchronized
-    fun kept(id: String): Kept? = id.takeIf(ID::matches)?.let { read(File(dir, it + META)) }?.takeIf { File(dir, it.id).isFile }
+    fun kept(id: String): Kept? = id.takeIf(ID::matches)?.let { read(id).kept }
 
     /** File [id]'s bytes on disk, while it's there. */
     fun file(id: String): File? = kept(id)?.let { File(dir, it.id) }
 
     /** How many bytes are kept in all. */
-    fun total(): Long = list().sumOf { it.size }
+    fun total(): Long = contents().bytes
 
     /**
      * [input] kept as [name], of [type] where it's known (else guessed from its name), from [from]: its [length] said beforehand, and
@@ -71,6 +94,8 @@ class FileStore(private val dir: File, private val clock: WallClock) {
             val clean = cleanName(name)
             val kept = Kept(id, clean, length, type?.takeIf { it.isNotBlank() && it != "application/octet-stream" } ?: guess(clean), clock.now(), from)
             synchronized(this) {
+                val current = contents()
+                if (current.warning != null && current.bytes + length > MAX_TOTAL) throw Refused("Check the files that couldn't be read before adding more")
                 File(dir, id + META).writeText(json.encodeToString(Kept.serializer(), kept))
                 Files.move(part.toPath(), File(dir, id).toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
             }
@@ -86,8 +111,9 @@ class FileStore(private val dir: File, private val clock: WallClock) {
     @Synchronized
     fun delete(id: String): Boolean {
         if (!ID.matches(id)) return false
-        val there = File(dir, id).delete()
-        File(dir, id + META).delete()
+        val body = File(dir, id)
+        val there = body.delete()
+        if (there || Files.notExists(body.toPath())) File(dir, id + META).delete()
         return there
     }
 
@@ -95,11 +121,20 @@ class FileStore(private val dir: File, private val clock: WallClock) {
     @Synchronized
     fun sweep() {
         val now = clock.now()
-        dir.listFiles().orEmpty().forEach { f ->
+        dir.listFiles().orEmpty().filter { it.name.endsWith(".part") && now - it.lastModified() > STALE_PART_MS }.forEach { it.delete() }
+        for (entry in entries()) {
+            val kept = entry.kept
             when {
-                f.name.endsWith(".part") && now - f.lastModified() > STALE_PART_MS -> f.delete()
-                f.name.endsWith(META) -> read(f)?.let { if (now - it.at > KEPT_MS || !File(dir, it.id).isFile) delete(it.id) } ?: f.delete()
-                ID.matches(f.name) && !File(dir, f.name + META).isFile -> f.delete()
+                kept != null -> if (now - kept.at > KEPT_MS) delete(entry.id)
+                entry.problem == Problem.Missing -> {
+                    // A stopped upload has metadata but no final body. A body missing its metadata needs a grace period too.
+                    val body = File(dir, entry.id)
+                    val meta = File(dir, entry.id + META)
+                    val only = if (Files.notExists(body.toPath())) meta else body
+                    val at = only.lastModified()
+                    if (at > 0 && now - at > KEPT_MS) delete(entry.id)
+                }
+                else -> Log.w(Log.TAG, "Files: keeping a pair for another check (${entry.problem})")
             }
         }
         trim(keep = null)
@@ -108,22 +143,36 @@ class FileStore(private val dir: File, private val clock: WallClock) {
     /** The oldest let go while all that's kept is past [MAX_TOTAL], but [keep], the one just put there. */
     @Synchronized
     private fun trim(keep: String?) {
-        val all = list().sortedBy { it.at }.toMutableList()
-        var total = all.sumOf { it.size }
-        for (oldest in all) {
+        val all = contents()
+        // An unreadable body counts against new uploads at its maximum possible size. Never evict for an estimate.
+        if (all.warning != null) return
+        var total = all.bytes
+        for (oldest in all.files.asReversed()) {
             if (total <= MAX_TOTAL) break
             if (oldest.id == keep) continue
-            delete(oldest.id)
-            total -= oldest.size
+            if (delete(oldest.id)) total -= oldest.size
         }
     }
 
-    private fun read(meta: File): Kept? = try {
-        json.decodeFromString(Kept.serializer(), meta.readText())
-    } catch (_: IOException) {
-        null
-    } catch (_: IllegalArgumentException) {
-        null
+    private fun read(id: String): Entry {
+        val size = try {
+            sizeOf(File(dir, id))
+        } catch (_: NoSuchFileException) {
+            return Entry(id, 0, problem = Problem.Missing)
+        } catch (_: IOException) {
+            return Entry(id, MAX_FILE, problem = Problem.Unreadable)
+        }
+        val meta = File(dir, id + META)
+        if (Files.notExists(meta.toPath())) return Entry(id, size, problem = Problem.Missing)
+        val kept = try {
+            json.decodeFromString(Kept.serializer(), readText(meta))
+        } catch (_: IOException) {
+            return Entry(id, size, problem = Problem.Unreadable)
+        } catch (_: IllegalArgumentException) {
+            return Entry(id, size, problem = Problem.Invalid)
+        }
+        if (kept.id != id || kept.size != size || kept.size !in 0..MAX_FILE) return Entry(id, size, problem = Problem.Invalid)
+        return Entry(id, size, kept)
     }
 
     private fun newId(): String {

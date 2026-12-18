@@ -84,11 +84,13 @@ class MessageStore(private val file: File) {
      * under the chat ([HeardRules.placed]), and then what was heard that the backup stands for let go.
      */
     @Synchronized
-    fun take(batch: MessageBatch): MessagesHeld {
+    fun take(batch: MessageBatch, merge: Boolean = false): MessagesHeld {
         transaction {
-            batch.days.forEach(::take)
+            // A backup from a fresh installation may overlap a day with a different set of messages. Merge every piece,
+            // including the first, by the message key. It cannot prove earlier messages or names disappeared.
+            batch.days.forEach { take(if (merge) it.copy(more = true) else it) }
             batch.names?.let { names ->
-                take(names)
+                take(names, merge)
                 for (one in heard()) HeardRules.placed(one, names.chats).let { placed ->
                     if (placed.id != one.id) {
                         drop(listOf(one))
@@ -96,7 +98,7 @@ class MessageStore(private val file: File) {
                     }
                 }
             }
-            batch.through?.let { through ->
+            batch.through?.takeUnless { merge }?.let { through ->
                 drop(heard().filter { HeardRules.covered(it.at, it.heardAt, through.newest, through.at) })
             }
         }
@@ -139,8 +141,8 @@ class MessageStore(private val file: File) {
         }
     }
 
-    private fun take(names: MessageNames) {
-        connection.createStatement().use { s -> listOf("chats", "people").forEach { s.executeUpdate("DELETE FROM $it") } }
+    private fun take(names: MessageNames, merge: Boolean) {
+        if (!merge) connection.createStatement().use { s -> listOf("chats", "people").forEach { s.executeUpdate("DELETE FROM $it") } }
         connection.prepareStatement("INSERT OR REPLACE INTO chats(chat, name, grouped) VALUES(?, ?, ?)").use { q ->
             names.chats.forEach { q.setString(1, it.chat); q.setString(2, it.name); q.setInt(3, if (it.group) 1 else 0); q.addBatch() }
             q.executeBatch()

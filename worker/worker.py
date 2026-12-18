@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import ctypes
+import http.client
 import json
 import logging
 import logging.handlers
@@ -185,9 +186,9 @@ class Server:
         except (ValueError, AttributeError):
             raise Unreachable("not the server's answer") from None
 
-    def ask(self, job_id: str, tool: str, what: str, keys: bool) -> str | None:
+    def ask(self, job_id: str, tool: str, what: str, keys: bool, json_detail: bool) -> str | None:
         """A step of a job on your PC put to you (D-190): the ask's id, which its answer's looked for by; None where the job's no longer this worker's."""
-        status, body = self._post("/api/worker/asks", {"job": job_id, "tool": tool, "what": what, "keys": keys})
+        status, body = self._post("/api/worker/asks", {"job": job_id, "tool": tool, "what": what, "keys": keys, "jsonDetail": json_detail})
         if status == 404:
             return None
         if status != 200:
@@ -229,13 +230,22 @@ class Server:
         try:
             with urllib.request.urlopen(request, timeout=600) as answer, os.fdopen(handle, "wb") as out:
                 handle = -1
+                lengths = answer.headers.get_all("Content-Length", [])
+                if answer.status != 200 or len(lengths) != 1 or "Transfer-Encoding" in answer.headers:
+                    raise Unreachable("the download has no reliable size")
+                given = lengths[0].strip()
+                if not given.isascii() or not given.isdigit() or len(given) > 10 or int(given) > pc.MAX_UPLOAD:
+                    raise Unreachable("the download size isn't valid")
                 shutil.copyfileobj(answer, out)
+            size = part.stat().st_size
+            if size != int(given):
+                raise Unreachable("the download ended before the file was complete")
             os.replace(part, path)
-            return path.stat().st_size
+            return size
         except urllib.error.HTTPError as refused:
             with refused:
                 raise Unreachable("it isn't in Files any more" if refused.code == 404 else f"HTTP {refused.code}") from None
-        except (urllib.error.URLError, OSError) as failed:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as failed:
             raise Unreachable(type(failed).__name__) from None
         finally:
             if handle != -1:
@@ -269,16 +279,21 @@ def claude_command(config: dict) -> list[str]:
 CUT_OFF = "it was cut off"
 
 
-def stopped(process: subprocess.Popen) -> None:
-    """[process] stopped with all it started: on Windows Claude Code's children (its browser's bridge) go with it."""
-    if os.name == "nt":
-        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)  # type: ignore[attr-defined]
+def stopped(process: subprocess.Popen) -> str:
+    """Stop the tree and collect what the process wrote before it stopped, including any steps it reported."""
+    if os.name == "nt" and process.poll() is None:
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)  # type: ignore[attr-defined]
+        except (OSError, subprocess.TimeoutExpired):
+            pass
     if process.poll() is None:
         process.kill()
     try:
-        process.communicate(timeout=10)
+        stdout, _ = process.communicate(timeout=10)
+        return stdout or ""
     except subprocess.TimeoutExpired:
-        pass
+        process.wait()
+        return ""
 
 
 NO_BROWSER = "no browser is chosen for the PC's worker"

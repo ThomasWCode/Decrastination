@@ -90,6 +90,9 @@ data class SettingField(
     val max: Int? = null,
     /** The class codes a [CLASSES] field asks about. */
     val codes: List<String> = emptyList(),
+    /** A [LINES] field's two independent limits, applied after trimming and dropping blank lines. */
+    val maxLines: Int? = null,
+    val maxLineLength: Int? = null,
 ) {
     companion object {
         const val NUMBER = "number"
@@ -142,13 +145,15 @@ object SettingsViews {
         fun field(name: String, label: String, kind: String, min: Int? = null, max: Int? = null, codes: List<String> = emptyList()) =
             SettingField(name, label, kind, values.getValue(name), min, max, codes = codes)
         fun number(name: String, label: String, range: IntRange) = field(name, label, SettingField.NUMBER, range.first, range.last)
+        fun lines(name: String, label: String, count: Int, length: Int) =
+            SettingField(name, label, SettingField.LINES, values.getValue(name), maxLines = count, maxLineLength = length)
         val pages = listOf(
             SettingsPage(
                 "about", "About you", "Your year, your subjects, and what Claude should know",
                 listOf(
                     number("yearGroupStart", "The September you went into Year 12", SettingsLimits.YEAR_GROUP_START),
                     number("ankiTextbook", "Current German textbook", SettingsLimits.TEXTBOOK),
-                    field("profileLines", "What you'd have Claude know, a line each", SettingField.LINES, max = SettingsLimits.MAX_PROFILE_LINE),
+                    lines("profileLines", "What you'd have Claude know, a line each", SettingsLimits.MAX_PROFILE_LINES, SettingsLimits.MAX_PROFILE_LINE),
                     field("classMap", "Each class: its subject, or the Power Planner class it is, so its lessons go with it", SettingField.CLASSES, max = SettingsLimits.MAX_NAME, codes = classCodes(asked, tasks)),
                     field("mailVoice", "${NeedsPage.VOICE}. ${NeedsPage.VOICE_NOTE}", SettingField.LONG_TEXT, max = SettingsLimits.MAX_VOICE),
                 ),
@@ -162,7 +167,7 @@ object SettingsViews {
                     field("felixLine", "Who he is", SettingField.TEXT, max = SettingsLimits.MAX_FELIX_LINE),
                     number("felixDefaultCheckMin", "He checks again after, if he doesn't say (minutes)", SettingsLimits.FELIX_CHECK_MIN),
                     field("felixSearches", "He searches the web when a message needs it (about 5¢ a search)", SettingField.SWITCH),
-                    field("felixLeaves", LEAVES, SettingField.LINES, max = SettingsLimits.MAX_LEAVES * SettingsLimits.MAX_LEAVE),
+                    lines("felixLeaves", LEAVES, SettingsLimits.MAX_LEAVES, SettingsLimits.MAX_LEAVE),
                 ),
             ),
             SettingsPage(

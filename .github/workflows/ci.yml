@@ -47,39 +47,8 @@ jobs:
       - name: Isolated restore and bootstrap
         run: bash deploy/test-recovery.sh
 
-      - name: Unit tests
-        run: ./gradlew testDebugUnitTest --console=plain
-
-      - name: Lint
-        run: ./gradlew lintDebug --console=plain
-
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --console=plain
-
-      - name: Build the server
-        run: ./gradlew :server:buildFatJar --console=plain
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: The website's dependencies
-        working-directory: web
-        run: npm ci
-
-      - name: The website's lint and unit tests
-        working-directory: web
-        run: npm run lint && npm run test:unit
-
-      - name: Build the website
-        working-directory: web
-        run: npm run build
-
-      - name: The website against the server, in a browser
-        working-directory: web
-        run: npx playwright install --with-deps chromium && npm run test:e2e
+      - name: Kotlin unit tests, lint and debug APK
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
 
       - name: Upload test and lint reports
         if: always()
@@ -95,8 +64,6 @@ jobs:
             engine/build/test-results/
             server/build/reports/
             server/build/test-results/
-            web/test-results/
-            web/playwright-report/
           if-no-files-found: ignore
 
       - name: Upload debug APK
@@ -105,6 +72,39 @@ jobs:
           name: decrastination-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  # Keep Chromium off the Android build runner. Package exactly the JAR and site exercised together.
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Server JAR, website checks and Playwright
+        run: python3 scripts/check_build.py --install --website-only
+
+      - name: Upload browser reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: website-reports
+          path: |
+            web/test-results/
+            web/playwright-report/
+          if-no-files-found: ignore
 
       - name: Upload what the images hold
         uses: actions/upload-artifact@v7
@@ -119,7 +119,7 @@ jobs:
   # pulls them) or from a branch by hand, tagged with its name, to try on the box first. Neither has a RUN step,
   # so both architectures build here with no emulation.
   images:
-    needs: build
+    needs: [build, website]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

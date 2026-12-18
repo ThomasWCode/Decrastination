@@ -35,6 +35,7 @@ class PcWorkTest {
     private var there = false
     private val said = mutableListOf<String>()
     private val records = mutableListOf<String>()
+    private var history = emptyList<PcStep>()
 
     private val felix = object : PcWork.Felix {
         override suspend fun ask(ask: PcAsk): String {
@@ -50,6 +51,7 @@ class PcWorkTest {
 
         override suspend fun done(text: String, files: List<ChatFile>, steps: List<PcStep>) {
             said += text
+            history = steps
         }
 
         override suspend fun note(line: String) {
@@ -130,6 +132,57 @@ class PcWorkTest {
         assertTrue(said.single().startsWith("The job on your PC didn't finish"))
         assertNull(queue.takeForPc("pc", clock.now()))
         assertEquals(PcWork.UNANSWERED, pc.asked("pc", ask))
+    }
+
+    @Test
+    fun `an approval shows everything or is refused before a card is made`() = runBlocking<Unit> {
+        job()
+        val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+        val tool = "a".repeat(40)
+        val detail = "x".repeat(4_000)
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, tool, detail)))
+        for (tail in listOf("a", "b")) {
+            assertNull(pc.ask("pc", WorkerAsk(work.id, tool, detail + tail)))
+            assertNull(pc.ask("pc", WorkerAsk(work.id, tool + tail, detail)))
+        }
+        assertNull(pc.ask("pc", WorkerAsk(work.id, "Bash", "")))
+        assertNull(pc.ask("pc", WorkerAsk(work.id, "WebFetch", "{".padEnd(2_000, 'a'))))
+        assertEquals(detail, messages.single().ask!!.what)
+        assertEquals(tool, messages.single().ask!!.tool)
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Read", "{draft}.txt")))
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Glob", "{src,test}/**/*.kt")))
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Glob", "{src,test}".padEnd(2_000, 'a'), jsonDetail = false)))
+        assertNull(pc.ask("pc", WorkerAsk(work.id, "Tool", "{", jsonDetail = true)))
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Tool", """{"ok":true}""", jsonDetail = true)))
+    }
+
+    @Test
+    fun `the answer says when the worker or server shortened the history`() = runBlocking {
+        val step = """{"tool":"Bash","what":"list","how":"Ran"}"""
+        val long = step.replace("list", "x".repeat(3_999) + "🌍")
+        for ((index, answer) in listOf(
+            """{"steps":[${List(201) { step }.joinToString()}]}""",
+            """{"steps":[$long]}""",
+            """{"steps":[$step],"shortened":true}""",
+        ).withIndex()) {
+            job("m$index")
+            val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+            pc.answered(work, WorkAnswer(true, answer))
+            assertTrue("shortened" in said.last())
+            assertEquals(if (index == 0) 200 else 1, history.size)
+            assertTrue(history.all { it.what.length <= 4_000 && !it.what.last().isHighSurrogate() })
+        }
+    }
+
+    @Test
+    fun `a legacy fallback at the old cutoff might be incomplete`() = runBlocking {
+        val step = """{"tool":"Other","what":"{${"x".repeat(499)}","how":"Ran"}"""
+        for ((index, flag) in listOf("", ""","shortened":false""").withIndex()) {
+            job("legacy$index")
+            val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+            pc.answered(work, WorkAnswer(true, """{"steps":[$step]$flag}"""))
+            assertEquals(index == 0, "may be incomplete" in said.last())
+        }
     }
 
     @Test

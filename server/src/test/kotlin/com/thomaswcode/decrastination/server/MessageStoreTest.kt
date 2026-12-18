@@ -132,6 +132,31 @@ class MessageStoreTest {
     }
 
     @Test
+    fun `a small backup merges disjoint ids even on overlapping days and retains names and provisional messages`() {
+        val original = listOf(message("a"), message("b"))
+        val old = MessageNames(listOf(WhatsAppChat("1@g.us", "Old group", true)), mapOf("2@s.whatsapp.net" to "A friend"))
+        val fresh = MessageNames(listOf(WhatsAppChat("3@g.us", "New group", true)), emptyMap())
+        for (size in 1..3) {
+            store.take(MessageBatch(listOf(MessageDay(day, original)), names = old))
+            store.hear(listOf(heard("Earlier", at = noon - 3_600_000)))
+            val additions = (1..size).map { message("new-$it") }
+            val batch = MessageBatch(listOf(MessageDay(day, additions)), names = fresh, through = BackupThrough(noon, noon))
+            repeat(2) { store.take(batch, merge = true) }
+            assertEquals(WhatsAppDays.mark(day, original + additions), store.days().single())
+            assertEquals(2, count("chats"))
+            assertEquals(1, count("people"))
+            assertEquals(1, store.held().heard)
+            assertEquals("Old group", store.chats(since = 0).single().now.name)
+            // A later, complete history can still propagate real deletions.
+            store.take(batch)
+            assertEquals(WhatsAppDays.mark(day, additions), store.days().single())
+            assertEquals(1, count("chats"))
+            assertEquals(0, count("people"))
+            assertEquals(0, store.held().heard)
+        }
+    }
+
+    @Test
     fun `the names are the last backup's alone`() {
         store.take(MessageBatch(names = MessageNames(listOf(WhatsAppChat("1@g.us", "Old name", true), WhatsAppChat("3@g.us", "Gone", true)), mapOf("2@s.whatsapp.net" to "Aunt Example"))))
         store.take(MessageBatch(names = MessageNames(listOf(WhatsAppChat("1@g.us", "New name", true)), emptyMap())))

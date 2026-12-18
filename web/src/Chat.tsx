@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { api, putFile, readTo, saying, send, sendChatPhoto, tryAgain } from "./api";
+import { api, putFile, readTo, saying, send, tryAgain } from "./api";
 import { Link, type Go } from "./App";
 import { useLive } from "./live";
 import { Markdown } from "./Markdown";
 import { NewTask } from "./NewTask";
+import { PendingMessages, submitMessage, type Picture } from "./PendingMessages";
 import { photoHash } from "./photos";
 import { shrunk } from "./PhotoTasks";
 import type { About, Action, ChangeRow, ChatAskView, ChatButton, ChatCard, ChatChip, ChatFile, ChatFileView, ChatPhotoView, ChatQuote, ChatRow, ChatView, OwnTaskFormView } from "./types";
@@ -20,8 +21,7 @@ const LOST = "chat-lost";
 const MAX_FILES = 8;
 
 /**
- * The message that may have got there unheard, kept with its words, its photos' names and its files' ids, so a page moved to and back
- * still sends it as itself.
+ * An earlier build left one lost message in the box. Keep its ID if it's still the same draft.
  */
 function lostOne(): { text: string; id: string; photos?: string[]; files?: string[] } | null {
   const held = sessionStorage.getItem(LOST);
@@ -45,7 +45,7 @@ function Pictures({ photos }: { photos: ChatPhotoView[] }) {
   );
 }
 
-/** A message's files on the box (D-191): each its name and size, to download while Files keeps it, its name alone after. */
+/** A message's files on the box (D-191): each its name and size, to download while Files keeps it, its metadata retained after deletion. */
 function Attached({ files }: { files: ChatFileView[] }) {
   return (
     <ul className="chat-files" aria-label="Files">
@@ -313,6 +313,10 @@ function Message({ row, view, doing, go }: { row: ChatRow; view: ChatView; doing
   const again = () => void tryAgain().then(setSaid);
   const back = (action: Action) => void saying(action).then(setSaid);
   const rated = row.rating === "Up" ? "thumbs up" : row.rating === "Down" ? "thumbs down" : null;
+  const canRate = view.canChange && row.ratable;
+  useEffect(() => {
+    if (!canRate) setRating(null);
+  }, [canRate]);
   return (
     <article className={row.yours ? "chat-message yours" : "chat-message his"} id={`message-${row.id}`} data-testid="message">
       {/* A photo or a file alone has no words: its bubble's the photo's (6.8.0), or the file's (D-191). */}
@@ -330,7 +334,8 @@ function Message({ row, view, doing, go }: { row: ChatRow; view: ChatView; doing
       <p className="time">
         {row.time}
         {row.waiting ? <span className="waiting"> · waiting for your answer</span> : null}
-        {rated ? (
+        {rated && !canRate ? <span>Rated {rated}</span> : null}
+        {rated && canRate ? (
           <button className="rated" onClick={() => setRating(row.rating === "Up")}>
             Rated {rated}: change
           </button>
@@ -349,7 +354,7 @@ function Message({ row, view, doing, go }: { row: ChatRow; view: ChatView; doing
           <button className="quiet" onClick={copy}>
             Copy
           </button>
-          {row.ratable ? (
+          {canRate ? (
             <>
               <button className="quiet" onClick={() => setRating(true)}>
                 Thumbs up
@@ -378,7 +383,7 @@ function Message({ row, view, doing, go }: { row: ChatRow; view: ChatView; doing
         </div>
       ) : null}
       <Said said={said} />
-      {rating !== null ? <Rate key={String(rating)} row={row} up={rating} max={view.maxFeedback} close={() => setRating(null)} /> : null}
+      {canRate && rating !== null ? <Rate key={String(rating)} row={row} up={rating} max={view.maxFeedback} close={() => setRating(null)} /> : null}
       {row.ask ? <PcAsk ask={row.ask} /> : null}
       {row.shown.map((card) => (
         <Card key={card.id} card={card} form={view.form ?? null} go={go} />
@@ -560,9 +565,9 @@ export function aboutFrom(search: string): About | null {
  * the words go as a turn about that subject, not as the answer to a question about something else (6.6.0). Its [photos] and its
  * [files], already in Files (D-191), each only where there are some.
  */
-export function messageOf(text: string, id: string, replying: ChatQuote | null, quiet: string | null, about: About | null, photos: { hash: string; kept: boolean }[] = [], files: ChatFile[] = []): Action {
+export function messageOf(text: string, id: string, replying: ChatQuote | null, quiet: string | null, about: About | null, photos: { hash: string; kept: boolean }[] = [], files: ChatFile[] = []) {
   const replyTo = replying?.id ?? (about ? null : quiet);
-  return { type: "SendMessage", text, id, replyTo, takeItsSubject: replying !== null, ...(about ? { about } : {}), ...(photos.length > 0 ? { photos } : {}), ...(files.length > 0 ? { files } : {}) };
+  return { type: "SendMessage" as const, text, id, replyTo, takeItsSubject: replying !== null, ...(about ? { about } : {}), ...(photos.length > 0 ? { photos } : {}), ...(files.length > 0 ? { files } : {}) };
 }
 
 /** What [about] is, in a few words, as the phone's chip over its box says it. */
@@ -570,12 +575,23 @@ export function aboutLine(about: About): string {
   return `About ${about.taskTitle ?? about.eventTitle ?? about.day ?? "it"}`;
 }
 
-function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout }: { view: ChatView; replying: ChatQuote | null; chosen: boolean; sent: () => void; letGo: () => void; about: About | null; dropAbout: () => void; keepAbout: (about: About) => void }) {
+function Preview({ jpeg }: { jpeg: Blob }) {
+  const image = useRef<HTMLImageElement>(null);
+  useEffect(() => {
+    const url = URL.createObjectURL(jpeg);
+    if (image.current) image.current.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [jpeg]);
+  return <img ref={image} alt="A photo to send" />;
+}
+
+function Box({ view, replying, chosen, sent, letGo, about, dropAbout }: { view: ChatView; replying: ChatQuote | null; chosen: boolean; sent: () => void; letGo: () => void; about: About | null; dropAbout: () => void }) {
   const [draft, setDraft] = useState(() => sessionStorage.getItem(DRAFT) ?? "");
   const [said, setSaid] = useState<string | null>(null);
   // The photos chosen for it (6.8.0), shrunk as they're chosen as a check's pages are, each with its name, [view.maxPhotos] at most;
   // and the tick box, ticked each time they're shown.
-  const [photos, setPhotos] = useState<{ hash: string; jpeg: Blob; url: string }[]>([]);
+  const [photos, setPhotos] = useState<{ key: string; picture: Picture | null }[]>([]);
+  const preparing = photos.some((photo) => !photo.picture);
   const [deleting, setDeleting] = useState(true);
   const picker = useRef<HTMLInputElement>(null);
   // The files chosen for it (D-191), each put in Files as it's chosen, so the message only names them; [MAX_FILES] at most.
@@ -591,19 +607,25 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
     const room = view.maxPhotos - photos.length;
     if (files.length > room) setSaid(`Only ${view.maxPhotos} photos go with a message.`);
     if (photos.length === 0) setDeleting(true);
-    const taken = Array.from(files).slice(0, room);
+    const taken = Array.from(files).slice(0, room).map((file) => ({ file, key: crypto.randomUUID() }));
     if (picker.current) picker.current.value = "";
+    // Reserve each place at once. A result can fill only its own place, if it's still there.
+    setPhotos((was) => [...was, ...taken.map(({ key }) => ({ key, picture: null }))].slice(0, view.maxPhotos));
     void (async () => {
       // One at a time: several pictures decoded at once can be more than a phone's browser holds.
-      const made: { hash: string; jpeg: Blob; url: string }[] = [];
-      for (const file of taken) {
-        const jpeg = await shrunk(file, view.photoSide);
-        made.push({ hash: await photoHash(jpeg), jpeg, url: URL.createObjectURL(jpeg) });
+      for (const { file, key } of taken) {
+        try {
+          const jpeg = await shrunk(file, view.photoSide);
+          const picture = { hash: await photoHash(jpeg), jpeg };
+          setPhotos((was) => was.some((other) => other.picture?.hash === picture.hash)
+            ? was.filter((slot) => slot.key !== key)
+            : was.map((slot) => slot.key === key ? { key, picture } : slot));
+        } catch {
+          setPhotos((was) => was.filter((slot) => slot.key !== key));
+          setSaid("That picture couldn't be read.");
+        }
       }
-      return made;
-    })()
-      .then((made) => setPhotos((was) => [...was, ...made.filter((one) => !was.some((other) => other.hash === one.hash))].slice(0, view.maxPhotos)))
-      .catch(() => setSaid("That picture couldn't be read."));
+    })();
   };
   const attach = (list: FileList | null) => {
     if (!list || list.length === 0) return;
@@ -633,43 +655,26 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
       setSaid("A file's still uploading.");
       return;
     }
-    const going = photos;
+    if (preparing) return;
+    const going = photos.flatMap((photo) => photo.picture ? [photo.picture] : []);
     const names = going.map((photo) => photo.hash);
-    const goingFiles = files;
-    const put = goingFiles.flatMap((file) => (file.put ? [file.put] : []));
+    const put = files.flatMap((file) => (file.put ? [file.put] : []));
     const ids = put.map((file) => file.id);
     // One that may have got there unheard goes again as itself, so it's the one message.
     const lost = lostOne();
     const id = lost?.text === text && (lost.photos ?? []).join() === names.join() && (lost.files ?? []).join() === ids.join() ? lost.id : crypto.randomUUID();
+    const message = messageOf(text, id, replying, view.quiet ?? null, about, names.map((hash) => ({ hash, kept: !deleting })), put);
+    if (!submitMessage(message, going)) {
+      setSaid("This tab couldn't keep a copy for retry. The message hasn't been sent.");
+      return;
+    }
+    sessionStorage.removeItem(LOST);
     change("");
     setPhotos([]);
     setFiles([]);
     setSaid(null);
     sent();
-    const message = messageOf(text, id, replying, view.quiet ?? null, about, names.map((hash) => ({ hash, kept: !deleting })), put);
-    // What it's about goes with it, once: taken as it goes, so one sent before its answer comes is about whatever it says; back if it didn't go.
-    const subject = about;
-    if (subject) dropAbout();
-    // Its photos to the server first, as the phone's go ahead of its commands, so the message that names them finds them there.
-    void Promise.all(going.map((photo) => sendChatPhoto(photo.hash, photo.jpeg)))
-      .then(() => saying(message), () => "The photos didn't reach the server. Try again.")
-      .then((why) => {
-        if (why === null) {
-          sessionStorage.removeItem(LOST);
-          going.forEach((photo) => URL.revokeObjectURL(photo.url));
-          return;
-        }
-        sessionStorage.setItem(LOST, JSON.stringify({ text, id, photos: names, files: ids }));
-        if (subject) keepAbout(subject);
-        setPhotos((now) => [...going, ...now.filter((photo) => !names.includes(photo.hash))].slice(0, view.maxPhotos));
-        setFiles((now) => [...goingFiles, ...now.filter((file) => !goingFiles.some((other) => other.key === file.key))].slice(0, MAX_FILES));
-        setSaid(why);
-        setDraft((typed) => {
-          const back = typed ? `${text}\n\n${typed}` : text;
-          sessionStorage.setItem(DRAFT, back);
-          return back;
-        });
-      });
+    if (about) dropAbout();
   };
   const key = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     // While an input method composes, Enter is its own: it confirms what's being written.
@@ -710,16 +715,13 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
       {photos.length > 0 ? (
         <div className="chosen-photos" role="group" aria-label="Photos to send">
           {photos.map((photo) => (
-            <span key={photo.hash} className="chosen-photo">
-              <img src={photo.url} alt="A photo to send" />
+            <span key={photo.key} className="chosen-photo">
+              {photo.picture ? <Preview jpeg={photo.picture.jpeg} /> : <span className="preparing">Preparing…</span>}
               <button
                 type="button"
                 className="quiet"
                 aria-label="Not this one"
-                onClick={() => {
-                  URL.revokeObjectURL(photo.url);
-                  setPhotos((was) => was.filter((other) => other.hash !== photo.hash));
-                }}
+                onClick={() => setPhotos((was) => was.filter((other) => other.key !== photo.key))}
               >
                 ×
               </button>
@@ -756,7 +758,7 @@ function Box({ view, replying, chosen, sent, letGo, about, dropAbout, keepAbout 
           <input ref={filePicker} className="hidden" type="file" multiple disabled={files.length >= MAX_FILES} onChange={(event) => attach(event.target.files)} data-testid="chat-file-input" />
         </label>
         {/* A photo or a file alone is a message: each counts as words. */}
-        <button className="button" disabled={(!draft.trim() && photos.length === 0 && files.length === 0) || uploading}>
+        <button className="button" disabled={(!draft.trim() && photos.length === 0 && files.length === 0) || uploading || preparing}>
           Send
         </button>
       </div>
@@ -904,7 +906,7 @@ export function ChatPage({ go }: { go: Go }) {
         if (!undo) return;
         const marked = undo.marked as { ids: string[] };
         setUndoing({ said: marked.ids.length === 1 ? "Marked answered" : `${marked.ids.length} marked answered`, undo });
-        setTimeout(() => setUndoing((now) => (now?.undo === undo ? null : now)), view.undoMs);
+        setTimeout(() => setUndoing((now) => (now?.undo === undo ? null : now)), outcome.undoForMs ?? view.undoMs);
       })
       .catch(() => setSaid("That didn't reach the server. Try again."));
   };
@@ -1009,6 +1011,7 @@ export function ChatPage({ go }: { go: Go }) {
             ))}
           </div>
         ) : null}
+        {view.canChange ? <PendingMessages side={view.photoSide} /> : null}
         {view.canChange ? (
           <Box
             view={view}
@@ -1025,7 +1028,6 @@ export function ChatPage({ go }: { go: Go }) {
             }}
             about={about}
             dropAbout={dropAbout}
-            keepAbout={(back) => setAbout((now) => now ?? back)}
           />
         ) : (
           <p className="chat-read-only">To write to {view.name}, use the phone for now.</p>

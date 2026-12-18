@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.Timetable
+import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.learn.CheckIn
@@ -27,10 +28,12 @@ import com.thomaswcode.decrastination.sync.protocol.Owners
 import com.thomaswcode.decrastination.sync.protocol.RateMessage
 import com.thomaswcode.decrastination.sync.protocol.RecordCheckIn
 import com.thomaswcode.decrastination.sync.protocol.ReplyFromNotification
+import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
 import com.thomaswcode.decrastination.sync.protocol.StartTimer
 import com.thomaswcode.decrastination.sync.protocol.StopTimer
+import com.thomaswcode.decrastination.sync.protocol.UndoTidy
 import java.io.File
 import java.nio.file.Files
 import java.sql.Connection
@@ -82,6 +85,92 @@ class CommandApplierTest {
     private suspend fun send(command: Command): Outcome = graph.applier.apply(CommandBatch(listOf(command)), "phone").single()
 
     private fun rows() = db.read { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM commands").use { it.next(); it.getInt(1) } } }
+
+    @Test
+    fun `the previous commands table gains receipts before the first tidy and can be reopened twice`() = runBlocking {
+        val old = File(dir, "old.db").path
+        DriverManager.getConnection("jdbc:sqlite:$old").use { connection ->
+            connection.createStatement().use { statement ->
+                statement.execute("""CREATE TABLE commands(
+                    id TEXT PRIMARY KEY, device TEXT NOT NULL, protocol INTEGER NOT NULL, payload TEXT NOT NULL,
+                    received_at INTEGER NOT NULL, at INTEGER NOT NULL, outcome TEXT NOT NULL, why TEXT, revision INTEGER NOT NULL)""")
+                statement.execute("INSERT INTO commands VALUES('sent', 'phone', 1, '{}', 1, 1, 'applied', NULL, 11)")
+            }
+        }
+        repeat(2) {
+            Database(old).use { upgraded ->
+                val server = ServerGraph(upgraded, dir, Plain, "test")
+                server.backend.trimCommands(2)
+                val duplicate = CommandBatch(listOf(Command("sent", at, own("Duplicate"))))
+                assertEquals(Outcome("sent", Outcome.APPLIED, revision = 11), server.applier.apply(duplicate, "phone").single())
+                assertTrue(server.stores.tasks.value.tasks.isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun `a failed receipt rolls the change back so it can be tried again`() = runBlocking {
+        val command = Command("once", at, own("Once"))
+        db.transaction { c ->
+            c.createStatement().use { it.execute("CREATE TRIGGER refuse BEFORE INSERT ON command_receipts BEGIN SELECT RAISE(ABORT, 'no room'); END") }
+        }
+        assertFailsWith<SQLException> { send(command) }
+        assertEquals(0, rows())
+        assertTrue(graph.stores.tasks.value.tasks.isEmpty())
+        db.transaction { c -> c.createStatement().use { it.execute("DROP TRIGGER refuse") } }
+        assertEquals(Outcome.APPLIED, send(command).state)
+    }
+
+    @Test
+    fun `an expired Undo is not made again, and a reset removes the tidy answer`() = runBlocking {
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("q", Speaker.Felix, "A question", at))) }
+        val command = Command("mark", at, MarkAnswered(listOf("q")))
+        val first = send(command)
+        assertNotNull(first.undo)
+        db.transaction { c -> c.createStatement().use { it.execute("UPDATE commands SET received_at = $at") } }
+        assertEquals(first.copy(undo = null), send(command))
+        val undo = Command("tidy", at, UndoTidy(at))
+        val done = send(undo)
+        assertNotNull(done.said)
+        graph.backend.letGoOfCopies { it == "memory.json" }
+        assertEquals(done.copy(said = null), send(undo))
+    }
+
+    @Test
+    fun `a lost reset answer is still on record once the command itself is gone, even across a restart`() = runBlocking {
+        val reset = Command("reset", at, ResetData(Reset.Chat))
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("old", Speaker.Felix, "Before", at))) }
+        val done = send(reset)
+        assertEquals(Outcome.APPLIED, done.state, done.why)
+        assertTrue(graph.stores.chat.value.messages.isEmpty())
+        val new = ChatMessage("new", Speaker.Felix, "After", at + 1)
+        graph.stores.chat.update { it.copy(messages = listOf(new)) }
+        val received = db.read { c -> c.createStatement().use { s -> s.executeQuery("SELECT received_at FROM commands").use { it.next(); it.getLong(1) } } }
+        graph.backend.trimCommands(received)
+        assertEquals(done, send(reset))
+        graph.backend.trimCommands(received + 1)
+        assertEquals(0, rows())
+        Database(File(dir, "test.db").path).use { reopened ->
+            val next = ServerGraph(reopened, dir, Plain, "test")
+            assertEquals(done.copy(said = null), next.applier.apply(CommandBatch(listOf(reset)), "phone").single())
+            assertEquals(listOf(new), next.stores.chat.value.messages)
+        }
+    }
+
+    @Test
+    fun `a repeated Mark answered keeps its Undo only for the original window, and never after a clear`() = runBlocking {
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("q", Speaker.Felix, "A question", at))) }
+        val command = Command("mark", System.currentTimeMillis(), MarkAnswered(listOf("q")))
+        val marked = assertNotNull(send(command).undo)
+        val retry = send(command)
+        assertEquals(marked, retry.undo)
+        assertTrue(assertNotNull(retry.undoForMs) in 1L..6_000L)
+        send(Command("gone", at, ClearChat))
+        assertNull(send(command).undo)
+        val undo = Command("tidy", at, UndoTidy(at))
+        assertEquals("That review tidied nothing.", send(undo).said)
+        assertEquals("That review tidied nothing.", send(undo).said)
+    }
 
     @Test
     fun `a command goes through its owner, at its own moment, as one revision`() = runBlocking {
@@ -332,9 +421,9 @@ class CommandApplierTest {
     @Test
     fun `a website's moment is the server's, whatever the browser says`() = runBlocking {
         val before = System.currentTimeMillis()
-        for ((id, moment) in listOf("early" to at, "late" to System.currentTimeMillis() + 86_400_000L)) {
+        for ((id, moment) in listOf("early" to 1L, "late" to System.currentTimeMillis() + 86_400_000L)) {
             val command = Command(id, moment, SaveOwnTask(id, OwnTask(title = id)))
-            graph.applier.apply(CommandBatch(listOf(command)), Client.WEBSITE)
+            graph.applier.apply(CommandBatch(listOf(command)), Client.WEBSITE, unknownBefore = before - SqliteBackend.COMMANDS_MS)
             assertTrue(graph.stores.tasks.value.tasks.single { it.title == id }.firstSeenAt in before..System.currentTimeMillis(), id)
         }
     }

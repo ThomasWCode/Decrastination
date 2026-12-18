@@ -40,6 +40,13 @@ MAX_UPLOAD = 200 * 1024 * 1024
 MAX_STEPS = 200
 """The most steps kept of a job."""
 
+MAX_TOOL = 40
+MAX_WHAT = 4000
+"""The card's limits, in UTF-16 code units as on the server."""
+
+MAX_OTHER = 500
+"""How much of the fallback JSON to keep when a step has no command, URL or path."""
+
 TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebFetch"
 """Claude Code's own tools a job has: PowerShell's is left out, so every command goes by the same rules."""
 
@@ -246,11 +253,13 @@ class Relay:
         tool = str(args.get("tool_name") or "")
         given = args.get("input") if isinstance(args.get("input"), dict) else {}
         use = str(args.get("tool_use_id") or "")
-        what = str(given.get("command") or "") if tool == "Bash" else (_paths(tool, given) or [""])[0] or json.dumps(given)[:2000]
-        if touches(what, self.home) or (tool != "Bash" and inside(what, self.home)):
+        what = what_of(tool, given)
+        if not tool.strip() or not what.strip() or not given or len(tool.encode("utf-16-le")) > MAX_TOOL * 2 or len(what.encode("utf-16-le")) > MAX_WHAT * 2:
+            return self._answer(use, "denied", given, "The whole action must fit on the approval card. Keep the tool within 40 characters and its detail within 4,000.")
+        if touches(what, self.home) or any(inside(path, self.home) for path in _paths(tool, given) if path):
             return self._answer(use, "denied", given, "The worker's own folder isn't a job's to touch.")
         try:
-            asked = self.server.ask(self.job_id, tool, what, reads_keys(what) if tool == "Bash" else False)
+            asked = self.server.ask(self.job_id, tool, what, reads_keys(what) if tool == "Bash" else False, json_detail(tool, given))
         except Exception:
             return self._answer(use, "denied", given, "They couldn't be asked just now, so it isn't done.")
         if asked is None:
@@ -327,6 +336,11 @@ def mcp_config(python: str, tools_py: str, relay: Relay) -> dict:
     return {"mcpServers": {"pc": {"command": python, "args": [tools_py], "env": {"DECRASTINATION_RELAY": relay.url, "DECRASTINATION_RELAY_SECRET": relay.secret}}}}
 
 
+def json_detail(tool: str, given: dict) -> bool:
+    """Whether the card shows the fallback object, rather than a command, URL or path."""
+    return tool not in ("Bash", "WebFetch") and not tool.endswith("__fetch_file") and not any(_paths(tool, given))
+
+
 def what_of(tool: str, given: dict) -> str:
     """A step's command or path, in full, as it's kept."""
     if tool == "Bash":
@@ -336,23 +350,35 @@ def what_of(tool: str, given: dict) -> str:
     if tool.endswith("__fetch_file"):
         return f"{given.get('id', '')} to {given.get('path', '')}"
     paths = [p for p in _paths(tool, given) if p]
-    return " ".join(paths) if paths else json.dumps(given)[:500]
+    return " ".join(paths) if paths else json.dumps(given)
 
 
 def short_tool(tool: str) -> str:
     return {"mcp__pc__upload_file": "Send to Files", "mcp__pc__fetch_file": "Fetch from Files"}.get(tool, tool)
 
 
-def steps_of(uses: list[tuple[str, str, dict]], answers: dict[str, str], denied: set[str]) -> list[dict]:
+def history_prefix(text: str, limit: int) -> str:
+    """Keep at most the server's UTF-16 units, dropping any split surrogate pair."""
+    return text[:limit].encode("utf-16-le", errors="surrogatepass")[:limit * 2].decode("utf-16-le", errors="ignore")
+
+
+def steps_of(uses: list[tuple[str, str, dict]], answers: dict[str, str], denied: set[str]) -> tuple[list[dict], bool]:
     """The job's steps, in order ([uses]: Claude Code's id, tool and input for each), each with how it was let: by you ([answers]), not
     let ([denied], auto mode's or the hook's), or run."""
     steps = []
+    shortened = False
     for use, tool, given in uses:
         if tool in ("StructuredOutput", "mcp__pc__approve"):
             continue
         how = {"allowed": "Allowed", "denied": "Denied"}.get(answers.get(use, ""), "Blocked" if use in denied else "Ran")
-        steps.append({"tool": short_tool(tool), "what": what_of(tool, given)[:4000], "how": how})
-    return steps[:MAX_STEPS]
+        if len(steps) == MAX_STEPS:
+            return steps, True
+        name, what = short_tool(tool), what_of(tool, given)
+        limit = MAX_WHAT if tool in ("Bash", "WebFetch") or tool.endswith("__fetch_file") or any(_paths(tool, given)) else MAX_OTHER
+        kept_name, kept_what = history_prefix(name, MAX_TOOL), history_prefix(what, limit)
+        shortened |= kept_name != name or kept_what != what
+        steps.append({"tool": kept_name, "what": kept_what, "how": how})
+    return steps, shortened
 
 
 def run_pc_job(job: dict, config: dict, cut: threading.Event | None, server, home: Path, claude: list[str], env: dict, flags: int, stopped) -> tuple[bool, str, str]:
@@ -391,34 +417,33 @@ def run_pc_job(job: dict, config: dict, cut: threading.Event | None, server, hom
             # An ask waits five minutes and a half for an answer: the tool's call is given seven before Claude Code gives up on it.
             job_env = dict(env, CLAUDE_CODE_USE_POWERSHELL_TOOL="0", MCP_TOOL_TIMEOUT=str(7 * 60 * 1000))
             try:
-                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=work, env=job_env, creationflags=flags)
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", cwd=work, env=job_env, creationflags=flags)
             except OSError:
                 return False, "", "Claude Code couldn't be started"
-            lines: list[str] = []
-            reader = threading.Thread(target=lambda: lines.extend(process.stdout), daemon=True)
-            drain = threading.Thread(target=lambda: process.stderr.read(), daemon=True)
-            reader.start()
-            drain.start()
-            try:
-                process.stdin.write(job["prompt"])
-                process.stdin.close()
-            except OSError:
-                pass
-            deadline = time.monotonic() + int(job.get("minutes", 30)) * 60
             why = ""
-            while process.poll() is None:
-                if cut is not None and cut.is_set():
-                    stopped(process)
-                    why = "it was cut off"
-                    break
-                if time.monotonic() > deadline:
-                    stopped(process)
-                    why = "it ran out of time"
-                    break
-                time.sleep(0.5)
-            reader.join(timeout=10)
+            # One reader throughout, including a stop. communicate drains the pipe and joins its thread on Windows.
+            with process:
+                try:
+                    deadline = time.monotonic() + int(job.get("minutes", 30)) * 60
+                    given = job["prompt"]
+                    while True:
+                        try:
+                            stdout, _ = process.communicate(input=given, timeout=0.5)
+                            break
+                        except subprocess.TimeoutExpired:
+                            given = None
+                            if cut is not None and cut.is_set():
+                                why = "it was cut off"
+                            elif time.monotonic() > deadline:
+                                why = "it ran out of time"
+                            if why:
+                                stdout = stopped(process)
+                                break
+                finally:
+                    if process.poll() is None:
+                        stopped(process)
             denied: set[str] = set()
-            for line in lines:
+            for line in stdout.splitlines():
                 try:
                     event = json.loads(line)
                 except ValueError:
@@ -430,11 +455,11 @@ def run_pc_job(job: dict, config: dict, cut: threading.Event | None, server, hom
                 elif event.get("type") == "result":
                     result = event
                     denied = {str(d.get("tool_use_id") or "") for d in event.get("permission_denials") or [] if isinstance(d, dict)}
-            steps = steps_of(uses, relay.answers, denied)
+            steps, shortened = steps_of(uses, relay.answers, denied)
             said = ""
             if isinstance(result, dict) and isinstance(result.get("structured_output"), dict):
                 said = str(result["structured_output"].get("said") or "")
-            answer = json.dumps({"said": said, "steps": steps, "files": relay.sent})
+            answer = json.dumps({"said": said, "steps": steps, "files": relay.sent, "shortened": shortened})
             if why:
                 return False, answer, why
             if not isinstance(result, dict):

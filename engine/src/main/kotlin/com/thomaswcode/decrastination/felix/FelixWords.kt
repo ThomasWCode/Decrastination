@@ -129,6 +129,8 @@ object FelixWords {
 
     /** What a job on your PC said where it gave no words of its own. */
     const val PC_DONE = "Done on your PC."
+    const val PC_SHORT_HISTORY = "The step history was shortened.\n\n"
+    const val PC_UNCERTAIN_HISTORY = "The step history may be incomplete.\n\n"
 
     /** The most of a brief said in a line. */
     private const val PC_BRIEF = 120

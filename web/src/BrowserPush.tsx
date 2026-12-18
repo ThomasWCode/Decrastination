@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "./api";
+import { api, sessionEnded } from "./api";
 import type { PushView } from "./types";
 
 /** From the start of signing out, unless that fails: what's still being asked for is let go, or it could outlast the session. */
@@ -51,7 +51,7 @@ async function save(key: string, channels: string[]): Promise<string | null> {
   }
   const subscription = held ?? (await registered.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) }));
   // Signing out can't see one still being made, and may already have looked.
-  if (leaving) {
+  if (leaving || sessionEnded()) {
     await subscription.unsubscribe();
     return "Signing out stopped that.";
   }

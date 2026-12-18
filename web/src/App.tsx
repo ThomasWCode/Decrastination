@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { ASLEEP, api } from "./api";
+import { ASLEEP, SIGNED_OUT, api, endSession, sessionEnded } from "./api";
 import { BackupPage } from "./Backup";
 import { stopTelling } from "./BrowserPush";
 import { ChatPage } from "./Chat";
@@ -125,14 +125,47 @@ function Bar({ url, go, signOut, stillIn }: { url: URL; go: Go; signOut: () => v
 export function App() {
   const [signedIn, setSignedIn] = useState<boolean | null>(null);
   const [stillIn, setStillIn] = useState(false);
-  // The box asleep (Q211), heard from any refusal: its switches are all it answers.
+  // The box asleep (Q211), heard from any refusal.
   const [asleep, setAsleep] = useState(false);
   const [url, go] = useLocation();
   useEffect(() => {
-    api
-      .me()
-      .then((me) => setSignedIn(me.signedIn))
-      .catch(() => setSignedIn(false));
+    let latest = 0;
+    const check = () => {
+      if (sessionEnded()) return;
+      const request = ++latest;
+      api.me().then(
+        (me) => {
+          if (request !== latest || sessionEnded()) return;
+          if (me.signedIn) setSignedIn(true);
+          else endSession();
+        },
+        () => {
+          if (request === latest) setSignedIn((was) => was ?? false);
+        },
+      );
+    };
+    const ended = () => setSignedIn(false);
+    const elsewhere = (event: StorageEvent) => {
+      if (event.key === SIGNED_OUT) endSession(false);
+    };
+    const back = () => {
+      if (!document.hidden) check();
+    };
+    const restored = (event: PageTransitionEvent) => {
+      if (event.persisted) check();
+    };
+    window.addEventListener(SIGNED_OUT, ended);
+    window.addEventListener("storage", elsewhere);
+    document.addEventListener("visibilitychange", back);
+    window.addEventListener("pageshow", restored);
+    check();
+    return () => {
+      latest++;
+      window.removeEventListener(SIGNED_OUT, ended);
+      window.removeEventListener("storage", elsewhere);
+      document.removeEventListener("visibilitychange", back);
+      window.removeEventListener("pageshow", restored);
+    };
   }, []);
   useEffect(() => {
     const heard = () => setAsleep(true);
@@ -150,20 +183,18 @@ export function App() {
       </main>
     );
   }
-  if (asleep) return <AsleepPage />;
   const signOut = () => {
-    // What the chat's box held goes with the session.
-    sessionStorage.clear();
     // Before it ends, as it takes the session to ask: whether or not that gets through, you're signed out.
     stopTelling(() => api.signOut())
-      .then(() => setSignedIn(false))
+      .then(() => endSession())
       .catch(() => setStillIn(true));
   };
+  if (asleep) return <AsleepPage signOut={signOut} stillIn={stillIn} />;
   return (
     <div className="site">
       <Bar url={url} go={go} signOut={signOut} stillIn={stillIn} />
       {url.pathname === "/work" ? (
-        <WorkPage go={go} />
+        <WorkPage url={url} go={go} />
       ) : url.pathname === "/files" ? (
         <FilesPage />
       ) : url.pathname === "/stats" ? (

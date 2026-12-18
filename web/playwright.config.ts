@@ -12,7 +12,8 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
-  workers: 1,
+  // Mirror and commands have separate databases. Within each, tests share data and must run one at a time.
+  workers: 2,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
@@ -52,7 +53,7 @@ export default defineConfig({
     },
   ],
   projects: [
-    { name: "reading", testIgnore: /(chat|writes)\.spec\.ts/, use: { ...browser, baseURL: "http://127.0.0.1:4175", storageState: "e2e/.state.json" } },
-    { name: "writing", testMatch: /(chat|writes)\.spec\.ts/, use: { ...browser, baseURL: "http://127.0.0.1:4176", storageState: "e2e/.state-writes.json" } },
+    { name: "reading", workers: 1, testIgnore: /(chat|writes)\.spec\.ts/, use: { ...browser, baseURL: "http://127.0.0.1:4175", storageState: "e2e/.state.json" } },
+    { name: "writing", workers: 1, testMatch: /(chat|writes)\.spec\.ts/, use: { ...browser, baseURL: "http://127.0.0.1:4176", storageState: "e2e/.state-writes.json" } },
   ],
 });

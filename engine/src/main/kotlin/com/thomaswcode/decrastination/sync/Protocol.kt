@@ -16,6 +16,10 @@ object Protocol {
     /** The phone's time zone, said with each exchange once it's sending commands, as a seed says it in its body. */
     const val ZONE_HEADER = "X-Zone"
 
+    /** The server must be at least this far along before applying a checked batch, even on a full pull. */
+    const val MIN_REVISION = "X-Min-Revision"
+    const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024
+
     /** A store's text as a hash, as both ends count it. */
     fun hash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
 }

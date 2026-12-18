@@ -592,7 +592,7 @@ class ApiTest {
     fun `a fault of the box answers a 500, with nothing said of the command, and sent again it lands`() = server {
         val cookie = signIn()
         graph.commandsForATest()
-        val batch = CommandBatch(listOf(Command("one", 1L, SaveOwnTask("s-Essay", OwnTask(title = "Essay")))))
+        val batch = CommandBatch(listOf(Command("one", System.currentTimeMillis(), SaveOwnTask("s-Essay", OwnTask(title = "Essay")))))
         suspend fun sent() = plain().post("/api/commands") {
             header(HttpHeaders.Cookie, cookie)
             header("X-Requested-With", "test")
@@ -710,14 +710,18 @@ class ApiTest {
             assertEquals(HttpStatusCode.Forbidden, plain().get(path) { header(HttpHeaders.Cookie, cookie) }.status, path)
             assertEquals(HttpStatusCode.Unauthorized, plain().get(path).status, path)
         }
-        for (path in listOf("/api/messages/days", "/api/messages/heard", "/api/messages/clear")) {
+        for (path in listOf("/api/messages/days", "/api/messages/merge", "/api/messages/heard", "/api/messages/clear")) {
             assertEquals(HttpStatusCode.Forbidden, plain().post(path) { header(HttpHeaders.Cookie, cookie); header("X-Requested-With", "test"); contentType(ContentType.Application.Json); setBody("{}") }.status, path)
         }
-        for (path in listOf("/api/messages/days", "/api/messages/heard")) {
+        for (path in listOf("/api/messages/days", "/api/messages/merge", "/api/messages/heard")) {
             // One that says it's past what a part ever comes to isn't read.
             assertEquals(HttpStatusCode.PayloadTooLarge, plain().post(path) { asPhone(); setBody(TextContent(" ".repeat(16 * 1024 * 1024 + 1), ContentType.Application.Json)) }.status, path)
         }
         assertEquals(1, graph.messages.held().count)
+        val merged = MessageBatch(listOf(MessageDay(1, listOf(message.copy(id = "b")))))
+        val reply = plain().post("/api/messages/merge") { asPhone(); setBody(json.encodeToString(merged)) }
+        assertEquals(HttpStatusCode.OK, reply.status)
+        assertEquals(2, json.decodeFromString<MessagesHeld>(reply.bodyAsText()).count)
         assertNull(graph.backend.read("messages.json"), "no store holds them")
         // A phone's reset, in mirror mode too, where no command would reach the server.
         assertEquals(0, json.decodeFromString<MessagesHeld>(plain().post("/api/messages/clear") { asPhone(); setBody("{}") }.bodyAsText()).count)
@@ -787,6 +791,30 @@ class ApiTest {
         assertEquals(HttpStatusCode.OK, upload(jpeg, website).status, "it's read, with no key saying so")
         // A phone's too, once it sends commands, as Claude's the server's to ask then (D-142).
         assertEquals(HttpStatusCode.OK, upload(jpeg, byPhone).status)
+    }
+
+    @Test
+    fun `the checked command route takes nothing behind the phone and requires its minimum revision`() = server {
+        val phone = paired()
+        graph.commandsForATest()
+        db.setMeta("revision", "61")
+        suspend fun post(minimum: String?, at: Long = System.currentTimeMillis(), id: String = "first", route: String = "/api/commands/checked") = plain().post(route) {
+            bearerAuth(phone.token)
+            header(Protocol.HEADER, Protocol.VERSION.toString())
+            if (minimum != null) header("X-Min-Revision", minimum)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(CommandBatch.serializer(), CommandBatch(listOf(Command(id, at, SaveOwnTask("s", OwnTask(title = "Essay")))))))
+        }
+        assertEquals(HttpStatusCode.BadRequest, post(null).status)
+        assertEquals(HttpStatusCode.BadRequest, post("-1").status)
+        assertEquals(HttpStatusCode.BadRequest, post("61", id = "x".repeat(129)).status)
+        assertEquals(HttpStatusCode.PreconditionFailed, post("100").status)
+        assertEquals(HttpStatusCode.Conflict, post("61", 1L, "unknown").status)
+        assertEquals(HttpStatusCode.Conflict, post(null, 1L, "unknown", "/api/commands").status)
+        assertTrue(graph.stores.tasks.value.tasks.isEmpty())
+        assertEquals(61L, db.currentRevision())
+        assertEquals(HttpStatusCode.OK, post("61").status)
+        assertEquals(listOf("Essay"), graph.stores.tasks.value.tasks.map { it.title })
     }
 
     @Test
@@ -1200,6 +1228,17 @@ class ApiTest {
         val id = job.getValue("id").jsonPrimitive.content
         assertEquals(PcWork.PC, job.getValue("kind").jsonPrimitive.content)
         assertTrue(given.id in job.getValue("prompt").jsonPrimitive.content)
+        // An older worker that sends overlong commands must never get an approval for their common prefix.
+        for (tail in listOf("a", "b")) {
+            val over = WorkerAsk(id, "Bash", "x".repeat(4_000) + tail)
+            val refused = plain().post("/api/worker/asks") {
+                bearerAuth(pc.token)
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(over))
+            }
+            assertEquals(HttpStatusCode.BadRequest, refused.status)
+        }
+        assertTrue(graph.stores.chat.value.messages.none { it.ask?.job == id })
         // A step asked of you: waiting, then as you answered.
         val asking = json.encodeToString(WorkerAsk.serializer(), WorkerAsk(id, "Bash", "rm old.txt"))
         val ask = json.decodeFromString<WorkerAsked>(plain().post("/api/worker/asks") { bearerAuth(pc.token); contentType(ContentType.Application.Json); setBody(asking) }.bodyAsText()).id

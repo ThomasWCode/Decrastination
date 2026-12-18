@@ -11,6 +11,7 @@
 		request>uri query {
 			delete code
 			delete state
+			delete name
 		}
 	}
 }
