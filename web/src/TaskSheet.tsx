@@ -85,7 +85,7 @@ function Field({ field, ask, press, busy }: { field: TaskField; ask: (ask: TaskA
   );
 }
 
-/** A task, over the list: what it is, what's planned of it, and what can be done with it, each as the server says (D-137). */
+/** The task's details, deadlines and available actions as the server supplies them (D-137). */
 export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFormView | null; go: Go; close: () => void }) {
   const load = useCallback(() => api.task(id), [id]);
   const { value: task, failed } = useLive(load);

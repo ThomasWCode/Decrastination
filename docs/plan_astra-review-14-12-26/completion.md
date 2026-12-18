@@ -131,6 +131,8 @@ The original review compiled a subset of removals on a separate copy. Recheck re
 
 **U06 · Website responses**. `ViewCompatibilityTest` checks the earlier defaults for task buttons and chat lines. Browser tests read responses with those extra fields, clear a task deadline and exercise Undo under a chat warning. `SettingsViewTest` checks that ordinary text fields carry strings.
 
+**U07 · Website presentation**. Browser tests open This week and a linked task at 375 pixels in both themes. They check the shared style of an editable field and task notes. The photo cases exercise both chat attachments and creating tasks from a photo.
+
 <a id="13"></a>
 
 ## 13. Prove recovery and close the register

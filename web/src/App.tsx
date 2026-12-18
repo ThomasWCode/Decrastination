@@ -31,14 +31,14 @@ function useLocation(): [URL, (to: string) => void] {
 export type Go = (to: string) => void;
 
 /** A link inside the site: the address changes, nothing reloads. */
-export function Link({ to, go, current, date, className, children }: { to: string; go: Go; current?: boolean; date?: string; className?: string; children: ReactNode }) {
+export function Link({ to, go, current, className, children }: { to: string; go: Go; current?: boolean; className?: string; children: ReactNode }) {
   const follow = (event: MouseEvent) => {
     if (event.metaKey || event.ctrlKey) return;
     event.preventDefault();
     go(to);
   };
   return (
-    <a href={to} onClick={follow} aria-current={current ? "page" : undefined} data-date={date} className={className}>
+    <a href={to} onClick={follow} aria-current={current ? "page" : undefined} className={className}>
       {children}
     </a>
   );

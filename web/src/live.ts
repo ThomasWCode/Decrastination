@@ -32,7 +32,7 @@ export function newestOnly<T>(load: () => Promise<T>, show: (value: T) => void, 
   };
 }
 
-/** How often a page is asked for again with nothing changed: the time moves on, with the now line and what's next. */
+/** Refresh time-sensitive labels and deadlines even when the revision hasn't changed. */
 const EVERY_MS = 60_000;
 
 /** [load]'s answer, fetched again when the revision moves, as the page comes back into view, and each minute it's in view. */

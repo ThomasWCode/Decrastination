@@ -363,6 +363,28 @@ for (const same of [false, true]) {
   });
 }
 
+for (const scheme of ["light", "dark"] as const) {
+  test(`Week and shared task controls fit a narrow ${scheme} screen`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto("/week");
+    await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.locator(".week-page").evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
+    await page.goto("/work?task=own:seed");
+    const sheet = page.getByTestId("task-sheet");
+    await sheet.getByRole("button", { name: "Change Takes" }).click();
+    const minutes = sheet.getByLabel("Takes", { exact: true });
+    await expect(minutes).toBeVisible();
+    await expect(minutes).toHaveCSS("border-radius", "6px");
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await sheet.getByRole("button", { name: "Change Takes" }).click();
+    await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(sheet.getByRole("form", { name: "Edit task" }).getByLabel("Notes")).toHaveCSS("border-radius", "6px");
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  });
+}
+
 test("a step takes a timer of its own", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "New task" }).click();
