@@ -24,6 +24,8 @@ Each row has one primary stage. Run its failure case before changing the code an
 
 Ship the bootstrap safeguard first. Then add server checks and compatible receipts before relying on them in `Replica`. Test the phone against both server versions.
 
+**O02 and B01, 7.10.4.** `bash deploy/test-recovery.sh` exercises fresh provisioning, a healthy rerun and an interrupted restore with stand-in services. `./gradlew :server:test --tests '*RecoveryTest*'` checks a real temporary database, the key, the restricted routes, a complete seed and a lost switch reply across a restart. Both passed locally. The isolated R2 and phone handover drill remains open for stage 13.
+
 | Review IDs | Change | Evidence to keep |
 |---|---|---|
 | O02, B01 | Split fresh provisioning, ordinary rerun and recovery in `deploy/bootstrap.sh`. Keep a persistent recovery flag across restarts. With updates, jobs, replication and public traffic stopped, check SQLite integrity and the original key. Put a recovered commands database in mirror mode before starting a restricted reconciliation session. | A missing key or interrupted run stays isolated. A rerun preserves an existing healthy database. Seed from the newer phone, reconcile pending IDs, compare stores and explicitly switch back before resuming services. Document any website edits absent from both copies. |

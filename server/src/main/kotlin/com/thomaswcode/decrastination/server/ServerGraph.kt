@@ -187,6 +187,8 @@ class ServerGraph(
     /** What reads Gmail for what's waiting on you, and what puts a draft into it, by the sign-ins held here: IMAP's, but for a test's stand-ins. */
     mailReader: (SecretStore) -> MailReader = { GmailInbox(it) },
     mailDrafts: (SecretStore) -> MailDrafts = { GmailDrafts(it) },
+    /** Only the recovery command sets this. Even after the switch, nothing runs until an ordinary start. */
+    internal val recovering: Boolean = false,
 ) {
     /** The clock the phone's zone is told to. */
     val serverClock = ServerClock(db)
@@ -202,7 +204,7 @@ class ServerGraph(
     var mode: String = db.meta(MODE) ?: MIRROR
         private set
 
-    val backend = SqliteBackend(db).apply { writable = mode != MIRROR }
+    val backend = SqliteBackend(db).apply { writable = mode != MIRROR && !recovering }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
@@ -384,6 +386,10 @@ class ServerGraph(
     private val archiveReads = ConcurrentHashMap<String, Long>()
 
     init {
+        if (!recovering) startMaintenance()
+    }
+
+    private fun startMaintenance() {
         // A store's every write is kept for a while: at each start, and daily while it runs.
         // A chat photo's file let go as soon as its message is done with it (6.8.0): answered (ticked), taken back, or the chat cleared;
         // one that came ahead of its message waits the grace, as a task's does.
@@ -462,6 +468,7 @@ class ServerGraph(
     suspend fun switchOver(asked: SwitchSeed, device: String): Switched = writing.withLock {
         switchedUnder(asked.id)?.let { return@withLock Switched.Over(it) }
         if (mode == COMMANDS) return@withLock Switched.Refused("The server takes commands already")
+        if (recovering && !Recovery.whole(asked.seed, backend.names())) return@withLock Switched.Refused("Check the phone's stores and archive before switching")
         val newer = asked.seed.stores.filter { store ->
             val known = if (Archives.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
             known == null || store.version > known
@@ -480,13 +487,14 @@ class ServerGraph(
             // straight after can't have one run again, and the next comes at its time as if this server had run them all along.
             jobs.ranAt(asked.ran.filterKeys { it in PHONES_TODAY })
             db.setMeta(MODE, COMMANDS)
+            if (recovering) db.setMeta(Recovery.PHASE, Recovery.SWITCHED)
             SeedAnswer(db.currentRevision(), emptyList(), version, backend.hashes()).also { answer ->
                 db.setMeta(SWITCHED, switchJson.encodeToString(SwitchRecord.serializer(), SwitchRecord(asked.id, answer)))
             }
         }
         written.forEach { byName[it]?.reload() }
         if (written.any(Archives::isMonth)) stores.chatArchive.forget()
-        goneOver()
+        if (recovering) mode = COMMANDS else goneOver()
         if (written.isNotEmpty()) _revisions.tryEmit(answer.revision)
         Switched.Over(answer)
     }
@@ -741,6 +749,7 @@ class ServerGraph(
 
     /** What runs by itself: the jobs, and, once the server applies commands, what watches the stores. */
     fun start(scope: CoroutineScope) {
+        check(!recovering)
         if (mode == COMMANDS) {
             owners.start()
             changes.start()
@@ -1132,7 +1141,7 @@ class ServerGraph(
 
 /** The switch as it was made: the final seed's id, and what it was answered. */
 @Serializable
-private data class SwitchRecord(val id: String, val answer: SeedAnswer)
+internal data class SwitchRecord(val id: String, val answer: SeedAnswer)
 
 /** A month's store of the chat's archive, by its name. */
 object Archives {

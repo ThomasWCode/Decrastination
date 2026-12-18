@@ -9,8 +9,8 @@ cd "${DECRASTINATION_DIR:-/opt/decrastination}"
 exec 9>.update.lock
 flock -n 9 || exit 0
 
-# Held by hand: a rollback, or a restore in hand.
-if [ -f .hold ]; then exit 0; fi
+# A rollback, a restore in hand or a missing volume. Never let a timer create a replacement database.
+if [ -e .hold ] || [ -e data/.recovering ] || [ ! -s data/decrastination.db ]; then exit 0; fi
 
 # R2 switched off in the app (D-189): the server leaves this file, and Litestream is kept stopped while it's there, stopped first,
 # so a pull or an update that fails can't keep it going. Gone, `up -d` starts it again.
