@@ -17,6 +17,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The PR merge commit and its parents, including the base we're checking against.
+          fetch-depth: 2
+
+      - name: Check committed reading prompts against the PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/check_reading_version.py "$BASE"
 
       - uses: actions/setup-java@v6
         with:

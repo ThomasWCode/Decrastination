@@ -370,7 +370,10 @@ test("Help me start asks him in the chat", async ({ page }) => {
 
 test("scrolling back reads the archive, and it's there to read but not to act on", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: "Earlier messages" }).click();
+  // Scrolling the button into view can itself load the archive and remove the button before a click.
+  const list = page.getByTestId("chat-list");
+  await expect.poll(() => list.evaluate((box) => box.scrollTop)).toBeGreaterThan(0);
+  await list.evaluate((box) => { box.scrollTop = 0; });
   const old = message(page, "An old word of his");
   await expect(old).toBeVisible();
   await old.hover();
