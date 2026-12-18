@@ -13,6 +13,8 @@
 | W10, B19 | Track submitted and dirty values separately. Expose and enforce line count and per-line length in the shared settings view. | Delay a save, edit the same field and another one. The reply leaves both newer values dirty. Test one long line and too many short lines separately. |
 | B24, A13, docs/D16 | Verify overlapping foreground workers on older Android and reserve distinct notification IDs where required. Align form, restore, timer, widget, blocking and navigation wording with manual focus and deadlines. Use stage 2's recovery text. | Exercise both completion orders before Android 12. Check launcher description, hidden tasks, Undo, Files, onboarding, browser selection, Back and picture-in-picture against the current screens. |
 
+**W10, B19 · Settings**. The browser tests delay a settings or sign-in reply and edit the same field and another. They also change a value back before a fresh view arrives. `SettingsViewTest` checks each list's two limits. Playwright checks the first invalid line and both boundaries without truncating the draft.
+
 <a id="8"></a>
 
 ## 8. Preserve drafts and clear signed-out sessions
@@ -24,6 +26,16 @@
 | W13, W17, B17, W18, B18 | Render explanations and questions independently of photo results. Make mirror ratings read-only, including after a mode change. Label Stats bars as completed tasks in visual and accessible text. | Try empty and fully rejected suggestions, rated and unrated rows, a timer-only day and a completion-only day. |
 | W15, W16, W19 | Wrap narrow navigation, make the Work URL authoritative and restore visible focus to attachment controls. | At 320, 375 and 768 px check every page with both warnings. Test keyboard traversal in both themes and close, reopen, reload, Back and Forward for two tasks. |
 | B20 | Explain which worker jobs need a browser. Show the selected browser, preserve it on omission when pairing again and provide an explicit clear option. Follow D-199. | Fresh pairing, repeat pairing and clearing each leave the documented capability. Use a stand-in without opening a real account. |
+
+**7.10.5 · Browser checks**
+
+- **W05, W14, W20**. Playwright checks two tabs, a refused send, a returning tab with an expired session, sign-out while asleep with a test push subscription, and both pairing deadlines.
+- **W15, W16, W19**. Playwright checks the bar on every route with both notices at 320, 375 and 768 pixels. It checks task navigation from a chat card, reload and both history directions, and keyboard focus on Photo and File in both colour schemes.
+- **W13**. A stand-in supplies three photo readings without an editable task. The page shows a question, a rejected suggestion or an empty result.
+- **W17, B17**. A mirror shows a rating as text. A simulated switch to mirror closes the form and the editor stays closed on returning to commands.
+- **W18, B18**. A completion on one day draws a full bar. A 90-minute timer on another draws none. The visible and accessible heading names completed tasks.
+
+**W06, W07 · Website**. The chat tests delay decoding and hashing, remove pending pictures and lose a response both before and after acceptance. They check the original command, a separate new draft, an interrupted photo upload across reload, and multiple unconfirmed messages at logout.
 
 <a id="9"></a>
 
@@ -38,6 +50,8 @@ Split deployment, scheduler and switch changes so failures can be isolated. Keep
 | O04, O07, W11, docs/D21 | Enforce the replication choice on boot and independently of deployment holds. Report requested and observed status, alert on divergence and refresh switches on tab return and periodically. Record last proven progress across counter resets. Describe delays and coverage gaps accurately. | Hold updates, fail a stop and reboot. Reset the metric and then omit it. Only new progress clears the stall. A second client's switch and job completion appear without stale replies overwriting local changes. |
 | B25 | **Decision before changing sleep semantics.** List permitted actions in asleep and mirror modes separately. Recommend pausing routine writes during sleep under D-189. Keep wake, sign-out, heartbeat and pending stop acknowledgements available. Agree how expiry catches up. | With a short-lived file and pending PC request, inspect watchers, tidy, presence, expiry and wake. No new paid work while asleep. An expired approval cannot become valid on wake. |
 | O08 | Check for existing independent monitoring first. If absent, propose a low-frequency public homepage and harmless status check with a confirmed alert destination. | Take down only the disposable frontend. Show an alert while the server heartbeat remains healthy, then prove recovery. Keep credentials and content out of probes. |
+
+**W11 · Switches**. The browser tests change R2, Claude and sleep from another client. A delayed read finishes after a local change. A stand-in job finishes while the page stays open. These tests cover the displayed settings. Deployment and replication need their own checks.
 
 <a id="10"></a>
 

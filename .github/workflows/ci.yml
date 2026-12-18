@@ -47,39 +47,14 @@ jobs:
       - name: Isolated restore and bootstrap
         run: bash deploy/test-recovery.sh
 
-      - name: Unit tests
-        run: ./gradlew testDebugUnitTest --console=plain
-
-      - name: Lint
-        run: ./gradlew lintDebug --console=plain
-
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --console=plain
-
-      - name: Build the server
-        run: ./gradlew :server:buildFatJar --console=plain
-
       - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: web/package-lock.json
 
-      - name: The website's dependencies
-        working-directory: web
-        run: npm ci
-
-      - name: The website's lint and unit tests
-        working-directory: web
-        run: npm run lint && npm run test:unit
-
-      - name: Build the website
-        working-directory: web
-        run: npm run build
-
-      - name: The website against the server, in a browser
-        working-directory: web
-        run: npx playwright install --with-deps chromium && npm run test:e2e
+      - name: Unit tests, lint, debug APK, server and website including Playwright
+        run: python3 scripts/check_build.py --install
 
       - name: Upload test and lint reports
         if: always()

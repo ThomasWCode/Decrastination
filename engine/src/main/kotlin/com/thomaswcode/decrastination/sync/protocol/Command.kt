@@ -59,6 +59,8 @@ data class Outcome(
     val undo: Action? = null,
     /** What's said of it, where its owner's words are the answer ([Action.said]), which went through or not. */
     val said: String? = null,
+    /** On a retry, only what's left of the original time for Undo. */
+    val undoForMs: Long? = null,
 ) {
     companion object {
         const val APPLIED = "applied"

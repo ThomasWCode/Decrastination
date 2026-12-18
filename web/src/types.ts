@@ -134,6 +134,8 @@ export interface SettingField {
   min?: number | null;
   max?: number | null;
   codes: string[];
+  maxLines?: number | null;
+  maxLineLength?: number | null;
 }
 
 export interface SettingsPage {
@@ -277,6 +279,7 @@ export interface Outcome {
   revision: number;
   /** What takes it back, where only its owner could say. */
   undo?: Action | null;
+  undoForMs?: number | null;
   /** What's said of it, where its owner's words are the answer. */
   said?: string | null;
 }

@@ -117,6 +117,16 @@ async function seeded(server: string, sessionFile: string, commands: boolean) {
   const root = join("..", "fixtures", "stores");
   const newest = newestShape(readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name));
   const stores = seedStores(join(root, newest));
+  if (!commands) {
+    // Two different days in the mirror's first week. Only the completion draws a bar, even with a long timer on the other day.
+    const log = stores.find((store) => store.name === "log.json");
+    if (!log) throw new Error("No log.json");
+    const record = JSON.parse(log.text);
+    const doneAt = new Date().setUTCHours(12, 0, 0, 0) - 24 * HOUR;
+    record.completions = [{ ...record.completions[0], doneAt, workedMin: 0 }];
+    record.sessions = [{ ...record.sessions[0], className: "A timed task", startedAt: doneAt - 24 * HOUR, minutes: 90 }];
+    log.text = JSON.stringify(record);
+  }
   const version = await api.get("/api/version");
   if (!version.ok()) throw new Error(`Reading store versions failed: ${version.status()}`);
   checkVersions(stores, (await version.json()).stores);

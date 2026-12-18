@@ -3,8 +3,11 @@
     python -m unittest discover -s worker/tests
 """
 
+import http.client
+import io
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import threading
@@ -12,6 +15,7 @@ import time
 import unittest
 import urllib.request
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import pc  # noqa: E402
@@ -241,6 +245,43 @@ class StepsTest(unittest.TestCase):
 
 
 class RunTest(unittest.TestCase):
+    def test_process_and_pipes_close_on_success_timeout_cut_and_exception(self):
+        import worker
+
+        real = subprocess.Popen
+        made = []
+
+        def keep(*args, **kwargs):
+            process = real(*args, **kwargs)
+            if "--output-format" in args[0]:
+                made.append(process)
+            return process
+
+        with tempfile.TemporaryDirectory() as folder, patch("subprocess.Popen", side_effect=keep):
+            env = {
+                "DECRASTINATION_CLAUDE": json.dumps([sys.executable, str(Path(__file__).with_name("fake_claude.py"))]),
+                "FAKE_CLAUDE_RECORD": str(Path(folder) / "record.json"),
+                "DECRASTINATION_WORKER_HOME": str(Path(folder) / "home"),
+            }
+            job = {"id": "job", "kind": "pc-task", "system": "test", "prompt": "test", "schema": {}}
+            for mode in ("success", "timeout", "cut", "exception"):
+                with self.subTest(mode=mode), patch.dict(os.environ, **env, FAKE_CLAUDE_MODE="pc" if mode == "success" else "slow"):
+                    cut = threading.Event()
+                    if mode == "exception":
+                        with self.assertRaises(ValueError):
+                            worker.run_job(dict(job, minutes="invalid"), {}, cut, Server([]))
+                    else:
+                        if mode == "cut":
+                            cut.set()
+                        ok, _, why = worker.run_job(dict(job, minutes=0 if mode == "timeout" else 1), {}, cut, Server([]))
+                        self.assertEqual(mode == "success", ok)
+                        self.assertEqual({"success": "", "cut": "it was cut off", "timeout": "it ran out of time"}[mode], why)
+                    process = made[-1]
+                    self.assertIsNotNone(process.poll())
+                    for stream in (process.stdin, process.stdout, process.stderr):
+                        if stream is not None:
+                            self.assertTrue(stream.closed)
+
     def test_a_job_on_the_pc_run_with_its_settings_and_its_steps_kept(self):
         import worker
 
@@ -275,6 +316,31 @@ class RunTest(unittest.TestCase):
 
 
 class FetchTest(unittest.TestCase):
+    def test_only_a_complete_download_replaces_the_destination(self):
+        import worker
+
+        class Socket:
+            def makefile(self, *_):
+                return io.BytesIO(response)
+
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "report.csv"
+            target.write_bytes(b"earlier")
+            server = worker.Server("http://127.0.0.1:9", "t")
+            for header in ("Content-Length: 10", "", "Content-Length: -1", "Content-Length: 3\r\nContent-Length: 9", "Content-Length: 3"):
+                response = f"HTTP/1.1 200 OK\r\n{header}\r\n\r\nabc".encode()
+                answer = http.client.HTTPResponse(Socket())
+                answer.begin()
+                with patch("urllib.request.urlopen", return_value=answer):
+                    if header == "Content-Length: 3":
+                        self.assertEqual(3, server.fetch("job", "file", target))
+                        self.assertEqual(b"abc", target.read_bytes())
+                    else:
+                        with self.assertRaises(worker.Unreachable):
+                            server.fetch("job", "file", target)
+                        self.assertEqual(b"earlier", target.read_bytes())
+                self.assertEqual([target], list(Path(folder).iterdir()))
+
     def test_a_fetch_that_fails_leaves_what_was_beside_it(self):
         import worker
 

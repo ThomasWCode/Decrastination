@@ -56,14 +56,15 @@ export function PhotoTasks({ form, side }: { form: OwnTaskFormView; side: number
           {said}
         </p>
       ) : null}
-      {read && task ? (
+      {read ? (
         <div className="photo-tasks">
-          <p className="note">
-            Read from your photo: {at + 1} of {read.tasks.length}. Check it, then add it.
-          </p>
-          {read.question ? <p className="note">{read.question}</p> : null}
-          {read.leftOut.length > 0 ? <p className="note">Left out: {read.leftOut.join("; ")}</p> : null}
-          <NewTask key={task.sourceId} form={form} from={task} close={over} />
+          <div role="status">
+            {task ? <p className="note">Read from your photo: {at + 1} of {read.tasks.length}. Check it, then add it.</p> : null}
+            {read.question ? <p className="note">{read.question}</p> : null}
+            {read.leftOut.length > 0 ? <p className="note">Left out: {read.leftOut.join("; ")}</p> : null}
+            {!task && !read.question && !read.leftOut.length && !read.why ? <p className="note">No tasks were found in the photo.</p> : null}
+          </div>
+          {task ? <NewTask key={task.sourceId} form={form} from={task} close={over} /> : null}
         </div>
       ) : null}
     </>

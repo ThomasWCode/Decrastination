@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api } from "./api";
 import { Asking } from "./AskFirst";
 import { ago, useLive } from "./live";
@@ -11,29 +11,37 @@ import type { PairingCode } from "./types";
 export function PhonePage() {
   const load = useCallback(() => api.devices(), []);
   const { value: devices, failed } = useLive(load);
-  const [code, setCode] = useState<PairingCode | null>(null);
-  const [pcCode, setPcCode] = useState<PairingCode | null>(null);
+  const [code, setCode] = useState<(PairingCode & { kind: "phone" | "worker" }) | null>(null);
+  const [pairing, setPairing] = useState(false);
   const [revoked, setRevoked] = useState<string[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
-  const pair = () => {
+  useEffect(() => {
+    if (!code) return;
+    const expire = () => setCode((shown) => shown === code ? null : shown);
+    const check = () => {
+      if (Date.now() >= code.expiresAt) expire();
+    };
+    const timer = setTimeout(expire, Math.max(0, code.expiresAt - Date.now()));
+    document.addEventListener("visibilitychange", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      window.removeEventListener("pageshow", check);
+    };
+  }, [code]);
+  const pair = (kind: "phone" | "worker") => {
+    setPairing(true);
+    setCode(null);
     setProblem(null);
     api
-      .pair()
+      .pair(kind)
       .then((made) => {
-        setCode(made);
-        setPcCode(null);
+        if (made.expiresAt > Date.now()) setCode({ ...made, kind });
+        else setProblem("That code has expired. Ask for another.");
       })
-      .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."));
-  };
-  const pairPc = () => {
-    setProblem(null);
-    api
-      .pair("worker")
-      .then((made) => {
-        setPcCode(made);
-        setCode(null);
-      })
-      .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."));
+      .catch(() => setProblem("A code couldn't be made. Sign in again if this goes on."))
+      .finally(() => setPairing(false));
   };
   const revoke = (id: string) => {
     setProblem(null);
@@ -48,13 +56,13 @@ export function PhonePage() {
       <section>
         <h2>Pair a phone</h2>
         <p>On the phone, open Settings, then The website, tap Pair and type this code. It works once, for five minutes.</p>
-        {code ? (
+        {code?.kind === "phone" ? (
           <p className="code" data-testid="pairing-code">
             {code.code}
           </p>
         ) : null}
-        <button className="button" onClick={pair}>
-          {code ? "Show another code" : "Show a code"}
+        <button className="button" disabled={pairing} onClick={() => pair("phone")}>
+          {code?.kind === "phone" ? "Show another code" : "Show a code"}
         </button>
         {problem ? <p className="problem">{problem}</p> : null}
       </section>
@@ -64,13 +72,13 @@ export function PhonePage() {
           The PC's worker runs the heavy work while the PC is on, and is the only thing that reaches school mail. On the PC, run <code>python worker/worker.py pair</code> and type this code. It works once, for five
           minutes.
         </p>
-        {pcCode ? (
+        {code?.kind === "worker" ? (
           <p className="code" data-testid="pc-pairing-code">
-            {pcCode.code}
+            {code.code}
           </p>
         ) : null}
-        <button className="button" onClick={pairPc}>
-          {pcCode ? "Show another PC code" : "Show a PC code"}
+        <button className="button" disabled={pairing} onClick={() => pair("worker")}>
+          {code?.kind === "worker" ? "Show another PC code" : "Show a PC code"}
         </button>
       </section>
       <section>

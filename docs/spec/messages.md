@@ -80,6 +80,7 @@ Five routes, the phone's alone ([server.md](server.md) §The API), and no comman
 | `GET /messages` | what's held: the count, the digest, the newest message's time, how many heard |
 | `GET /messages/days` | each day's count and digest |
 | `POST /messages/days` | some days, each in place of what was held of it; with the last, the names and how far the backup stands |
+| `POST /messages/merge` | each part added by message key, names updated, no days cleared or provisional rows retired |
 | `POST /messages/heard` | what the live readers heard |
 | `POST /messages/clear` | all of it let go, at a reset on the phone |
 

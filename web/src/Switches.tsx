@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ASLEEP, api } from "./api";
 import type { SwitchesChange, SwitchesView } from "./types";
 
@@ -33,12 +33,46 @@ const ALL_OFF: SwitchesChange = { claude: false, asleep: true, r2: false };
 export function Switches({ woken }: { woken?: () => void }) {
   const [view, setView] = useState<SwitchesView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [asking, setAsking] = useState<{ change: SwitchesChange; running: string[] } | null>(null);
+  const [asking, setAsking] = useState<{ change: SwitchesChange; running: SwitchesView["running"] } | null>(null);
   const [busy, setBusy] = useState(false);
+  // A change invalidates every earlier read. A read while it's being applied could still see the old values.
+  const newest = useRef(0);
+  const changing = useRef(false);
   useEffect(() => {
-    api.switches().then(setView, () => setProblem(WORDS.unreached));
-  }, []);
+    const read = () => {
+      if (changing.current) return;
+      const request = ++newest.current;
+      api.switches().then(
+        (now) => {
+          if (request !== newest.current) return;
+          setView(now);
+          setProblem(null);
+          // A decision about one set of jobs cannot carry over to another.
+          setAsking((asked) => asked && JSON.stringify(asked.running) === JSON.stringify(now.running) ? asked : null);
+          if (woken && !now.asleep) woken();
+          if (!woken && now.asleep) window.dispatchEvent(new Event(ASLEEP));
+        },
+        () => {
+          if (request === newest.current) setProblem(WORDS.unreached);
+        },
+      );
+    };
+    const visible = () => {
+      if (!document.hidden) read();
+    };
+    read();
+    const timer = setInterval(visible, 30_000);
+    document.addEventListener("visibilitychange", visible);
+    return () => {
+      newest.current++;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", visible);
+    };
+  }, [woken]);
   const change = (wanted: SwitchesChange) => {
+    if (changing.current) return;
+    changing.current = true;
+    newest.current++;
     setBusy(true);
     api
       .switch(wanted)
@@ -46,14 +80,16 @@ export function Switches({ woken }: { woken?: () => void }) {
         (now) => {
           setView(now);
           setProblem(null);
-          if (now.ask) setAsking({ change: wanted, running: now.running.map((one) => one.words) });
-          else if (wanted.asleep === false && !now.asleep) woken?.();
-          // Put to sleep from here, the site's its switches alone at once, as the rest is refused now.
-          else if (wanted.asleep === true && now.asleep) window.dispatchEvent(new Event(ASLEEP));
+          setAsking(now.ask ? { change: wanted, running: now.running } : null);
+          if (woken && !now.asleep) woken();
+          if (!woken && now.asleep) window.dispatchEvent(new Event(ASLEEP));
         },
         () => setProblem(WORDS.unreached),
       )
-      .finally(() => setBusy(false));
+      .finally(() => {
+        changing.current = false;
+        setBusy(false);
+      });
   };
   if (!view) return <p className="note">{problem ?? "Reading them from the box…"}</p>;
   const row = (label: string, on: boolean, note: string, set: (on: boolean) => void) => (
@@ -99,8 +135,8 @@ export function Switches({ woken }: { woken?: () => void }) {
       {asking ? (
         <div className="asking" role="alertdialog" aria-label={WORDS.askTitle}>
           <p className="title">{WORDS.askTitle}</p>
-          {asking.running.map((line) => (
-            <p key={line}>{line}</p>
+          {asking.running.map((one) => (
+            <p key={`${one.since}-${one.words}`}>{one.words}</p>
           ))}
           <p>{WORDS.askText}</p>
           <div className="buttons">
@@ -132,25 +168,14 @@ export function Switches({ woken }: { woken?: () => void }) {
   );
 }
 
-/** The site while the box is asleep (Q211): all it answers is the switches, so they're all there is, to wake it. */
-export function AsleepPage() {
-  // Woken from elsewhere (the phone), the site's itself again: its switches read again each half minute while it's shown.
-  useEffect(() => {
-    const clock = setInterval(() => {
-      if (document.hidden) return;
-      api.switches().then(
-        (now) => {
-          if (!now.asleep) window.location.reload();
-        },
-        () => undefined,
-      );
-    }, 30_000);
-    return () => clearInterval(clock);
-  }, []);
+/** The site while the box is asleep (Q211): switches and a way to sign out without waking it. */
+export function AsleepPage({ signOut, stillIn }: { signOut: () => void; stillIn: boolean }) {
   return (
     <main className="asleep">
       <h1>The box is asleep</h1>
-      <p>It does nothing while it sleeps, and answers only here. What you change on the phone waits there till it's woken.</p>
+      <p>What you change on the phone waits there till the box is woken. You can sign out without waking it.</p>
+      <button className="quiet" onClick={signOut}>Sign out</button>
+      {stillIn ? <p className="problem" role="status">You're still signed in: that didn't reach the server.</p> : null}
       <Switches woken={() => window.location.reload()} />
     </main>
   );

@@ -81,6 +81,21 @@ class SettingsViewTest {
     }
 
     @Test
+    fun `a list gives its line count and the length of each line separately`() {
+        val sheet = view()
+        val profile = sheet.field("profileLines")
+        assertEquals(SettingField.LINES, profile.kind)
+        assertEquals(SettingsLimits.MAX_PROFILE_LINES, profile.maxLines)
+        assertEquals(SettingsLimits.MAX_PROFILE_LINE, profile.maxLineLength)
+        val leaves = sheet.field("felixLeaves")
+        assertEquals(SettingField.LINES, leaves.kind)
+        assertEquals(SettingsLimits.MAX_LEAVES, leaves.maxLines)
+        assertEquals(SettingsLimits.MAX_LEAVE, leaves.maxLineLength)
+        assertNull(sheet.field("mailVoice").maxLines)
+        assertEquals(SettingsLimits.MAX_VOICE, sheet.field("mailVoice").max)
+    }
+
+    @Test
     fun `school's days are said as the phone says them`() {
         val school = SchoolCalendar(noSchool = listOf(NoSchool("2026-10-26", "2026-10-30", "half term")), halfDays = listOf(HalfDay("2026-11-02", 750)))
         assertEquals(listOf("No school, Mon 26 Oct to Fri 30 Oct · half term", "Half-day, Mon 2 Nov: ends 12:30"), view(school = school).school.map { it.line })

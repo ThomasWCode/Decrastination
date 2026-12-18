@@ -317,8 +317,9 @@ class ServerGraph(
     )
 
     /** Files as the phone's screen and the website's page show them (D-191). */
-    fun filesView(): FilesView = files.list().let { kept ->
-        FilesViews.of(kept.map { FilesViews.Kept(it.id, it.name, it.size, it.type, it.at, it.from) }, kept.sumOf { it.size }, FileStore.MAX_TOTAL, FileStore.MAX_FILE, FileStore.KEPT_MS, clock.now(), clock.zone())
+    fun filesView(): FilesView = files.contents().let { kept ->
+        val view = FilesViews.of(kept.files.map { FilesViews.Kept(it.id, it.name, it.size, it.type, it.at, it.from) }, kept.bytes, FileStore.MAX_TOTAL, FileStore.MAX_FILE, FileStore.KEPT_MS, clock.now(), clock.zone())
+        kept.warning?.let { view.copy(about = "${view.about} $it") } ?: view
     }
 
     /** The jobs whose answers are being taken in: one at a time each, as the worker sends one again when it's slow to be answered. */

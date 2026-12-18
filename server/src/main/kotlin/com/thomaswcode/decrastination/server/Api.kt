@@ -130,9 +130,6 @@ private const val MAX_PHOTO_BYTES = 4 * 1024 * 1024L
 /** How long a browser keeps a chat photo it's fetched (6.8.0): a week, as its name is always the same photo. */
 private const val PHOTO_CACHE_S = 7 * 24 * 3_600
 
-/** More than the commands a client sends at once ever come to: what waits is each a few kilobytes, a calendar's read some tens. */
-private const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024L
-
 /** Whether [bytes] starts as a JPEG does. */
 private fun isJpeg(bytes: ByteArray) = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
 
@@ -414,6 +411,26 @@ private fun Route.seedRoutes(graph: ServerGraph) {
     }
 }
 
+/** A separate route for a phone that needs its revision checked: an older server would ignore a new header on /commands. */
+private suspend fun ApplicationCall.commands(graph: ServerGraph, minimum: Long) {
+    if (graph.db.currentRevision() < minimum) return respond(HttpStatusCode.PreconditionFailed, Problem("The server is behind this phone"))
+    heardZone(graph)
+    // Mirror mode's writer is the phone, by its seeds: a command now would be undone by the next one.
+    if (graph.mode != ServerGraph.COMMANDS) return respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
+    if (tooLong(Protocol.MAX_COMMANDS_BYTES.toLong())) return respond(HttpStatusCode.PayloadTooLarge, Problem("Those commands are too big"))
+    val device = (client as? Client.Phone)?.id ?: Client.WEBSITE
+    val batch = receive<CommandBatch>()
+    // Receipt ids stay after the payload goes. Only take short ids, even from an older client.
+    if (batch.commands.any { it.id.isBlank() || it.id.length > 128 }) return respond(HttpStatusCode.BadRequest, Problem("Invalid command id"))
+    try {
+        respond(graph.applier.apply(batch, device, minimum, graph.clock.now() - SqliteBackend.COMMANDS_MS))
+    } catch (_: CommandApplier.Behind) {
+        respond(HttpStatusCode.PreconditionFailed, Problem("The server is behind this phone"))
+    } catch (_: CommandApplier.Unknown) {
+        respond(HttpStatusCode.Conflict, Problem("An old command has no receipt. Check what happened before letting it go."))
+    }
+}
+
 private fun Route.signedInRoutes(web: Web) {
     val graph = web.graph
     seedRoutes(graph)
@@ -507,15 +524,11 @@ private fun Route.signedInRoutes(web: Web) {
         graph.revisions.onSubscription { emit(graph.db.currentRevision()) }.collect { send(ServerSentEvent(data = it.toString(), event = "revision")) }
     }
 
-    post("/commands") {
-        call.heardZone(graph)
-        // Mirror mode's writer is the phone, by its seeds: a command now would be undone by the next one.
-        if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
-        // By what it says it is first, as the photos' routes are: nothing's read that's bigger than commands come to (6.4.0).
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_COMMANDS_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("Those commands are too big"))
-        val device = (call.client as? Client.Phone)?.id ?: Client.WEBSITE
-        call.respond(graph.applier.apply(call.receive<CommandBatch>(), device))
+    post("/commands") { call.commands(graph, 0) }
+    post("/commands/checked") {
+        val minimum = call.request.header(Protocol.MIN_REVISION)?.toLongOrNull()?.takeIf { it >= 0 }
+            ?: return@post call.respond(HttpStatusCode.BadRequest, Problem("A minimum revision is required"))
+        call.commands(graph, minimum)
     }
 
     // Asked again at your word, outside any command: a call mustn't hold the state's write lock.
@@ -535,10 +548,10 @@ private fun Route.signedInRoutes(web: Web) {
         if (call.client !is Client.Phone) return@get call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
         call.respond(graph.messages.days())
     }
-    post("/messages/days") {
+    for (path in listOf("/messages/days", "/messages/merge")) post(path) {
         if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
         if (call.tooLong(MessagesWire.MAX_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
-        call.respond(graph.messages.take(call.receive<MessageBatch>()))
+        call.respond(graph.messages.take(call.receive<MessageBatch>(), merge = path == "/messages/merge"))
     }
     // A reset on the phone: by the phone itself, as one mirroring sends no command.
     post("/messages/clear") {

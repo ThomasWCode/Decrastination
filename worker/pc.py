@@ -417,34 +417,33 @@ def run_pc_job(job: dict, config: dict, cut: threading.Event | None, server, hom
             # An ask waits five minutes and a half for an answer: the tool's call is given seven before Claude Code gives up on it.
             job_env = dict(env, CLAUDE_CODE_USE_POWERSHELL_TOOL="0", MCP_TOOL_TIMEOUT=str(7 * 60 * 1000))
             try:
-                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", cwd=work, env=job_env, creationflags=flags)
+                process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", cwd=work, env=job_env, creationflags=flags)
             except OSError:
                 return False, "", "Claude Code couldn't be started"
-            lines: list[str] = []
-            reader = threading.Thread(target=lambda: lines.extend(process.stdout), daemon=True)
-            drain = threading.Thread(target=lambda: process.stderr.read(), daemon=True)
-            reader.start()
-            drain.start()
-            try:
-                process.stdin.write(job["prompt"])
-                process.stdin.close()
-            except OSError:
-                pass
-            deadline = time.monotonic() + int(job.get("minutes", 30)) * 60
             why = ""
-            while process.poll() is None:
-                if cut is not None and cut.is_set():
-                    stopped(process)
-                    why = "it was cut off"
-                    break
-                if time.monotonic() > deadline:
-                    stopped(process)
-                    why = "it ran out of time"
-                    break
-                time.sleep(0.5)
-            reader.join(timeout=10)
+            # One reader throughout, including a stop. communicate drains the pipe and joins its thread on Windows.
+            with process:
+                try:
+                    deadline = time.monotonic() + int(job.get("minutes", 30)) * 60
+                    given = job["prompt"]
+                    while True:
+                        try:
+                            stdout, _ = process.communicate(input=given, timeout=0.5)
+                            break
+                        except subprocess.TimeoutExpired:
+                            given = None
+                            if cut is not None and cut.is_set():
+                                why = "it was cut off"
+                            elif time.monotonic() > deadline:
+                                why = "it ran out of time"
+                            if why:
+                                stdout = stopped(process)
+                                break
+                finally:
+                    if process.poll() is None:
+                        stopped(process)
             denied: set[str] = set()
-            for line in lines:
+            for line in stdout.splitlines():
                 try:
                     event = json.loads(line)
                 except ValueError:

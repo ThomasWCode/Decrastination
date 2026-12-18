@@ -270,6 +270,26 @@ test("your own can be home only, and back", async ({ page }) => {
 // A pixel: the photo's what the browser does with it, and reading it takes Claude, whose answer's made up here.
 const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
+test("a photo with no tasks still shows the question, omissions or an empty reading", async ({ page }) => {
+  await page.route("**/api/views/work", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), photoSide: 1568 } });
+  });
+  const answers = [
+    { tasks: [], leftOut: [], question: "Which day is it due?" },
+    { tasks: [], leftOut: ["An invalid estimate"], question: null },
+    { tasks: [], leftOut: [], question: null },
+  ];
+  await page.route("**/api/photos/tasks", (route) => route.fulfill({ json: answers.shift() }));
+  await page.goto("/work");
+  for (const words of ["Which day is it due?", "Left out: An invalid estimate", "No tasks were found in the photo."]) {
+    await page.locator('input[type="file"]').setInputFiles({ name: "sheet.png", mimeType: "image/png", buffer: PHOTO });
+    await expect(page.getByText(words)).toBeVisible();
+    await expect(page.getByRole("form", { name: "New task" })).toHaveCount(0);
+  }
+  expect(answers).toHaveLength(0);
+});
+
 test("tasks read from a photo are checked one at a time, and kept only if they're added", async ({ page }) => {
   await page.route("**/api/views/work", async (route) => {
     const response = await route.fetch();
@@ -310,6 +330,120 @@ test("a setting's saved, and comes back as saved", async ({ page }) => {
   await settingsPage(page, /^Felix/);
   await expect(page.getByLabel("He checks again after, if he doesn't say (minutes)")).toHaveValue(next);
 });
+
+test("a late settings save leaves newer edits on the same and another field dirty", async ({ page }) => {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/commands", async (route) => {
+    const response = await route.fetch();
+    await wait;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await settingsPage(page, /^About you/);
+  const voice = page.getByLabel(/^How you write emails/);
+  const profile = page.getByLabel(/^What you'd have Claude know/);
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await voice.fill("An earlier edit");
+  const sent = page.waitForRequest("**/api/commands");
+  await save.click();
+  await sent;
+  await voice.fill("A later edit");
+  await profile.fill("A second field");
+  release();
+  await expect(page.getByText("Unsaved changes.")).toBeVisible();
+  await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+  await expect(voice).toHaveValue("A later edit");
+  await expect(profile).toHaveValue("A second field");
+  await expect(save).toBeEnabled();
+  const next = page.waitForRequest("**/api/commands");
+  await save.click();
+  expect((await next).postDataJSON().commands[0].action.fields).toEqual({ mailVoice: "A later edit", profileLines: ["A second field"] });
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+});
+
+test("a late settings answer leaves an edit back to the old value ready to save", async ({ page }) => {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/commands", async (route) => {
+    await wait;
+    const { id } = route.request().postDataJSON().commands[0];
+    await route.fulfill({ json: [{ id, state: "applied", revision: 1 }] });
+  });
+  await settingsPage(page, /^About you/);
+  const voice = page.getByLabel(/^How you write emails/);
+  const prior = await voice.inputValue();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await voice.fill("Save before the next live view");
+  const sent = page.waitForRequest("**/api/commands");
+  await save.click();
+  await sent;
+  await expect(save).toBeDisabled();
+  await voice.fill(prior);
+  release();
+  await expect(page.getByText("Unsaved changes.")).toBeVisible();
+  await expect(voice).toHaveValue(prior);
+  await expect(save).toBeEnabled();
+});
+
+test("a late sign-in save clears only the fields it acknowledged", async ({ page }) => {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  let saves = 0;
+  await page.route("**/api/credentials", async (route) => {
+    await wait;
+    const held = ++saves === 3 ? ["GmailAddress", "PowerPlannerUsername"] : ["GmailAddress"];
+    await route.fulfill({ json: { held } });
+  });
+  await settingsPage(page, /^Sources/);
+  const form = page.getByRole("form", { name: "Sign-ins" });
+  const address = form.getByLabel("Address");
+  const username = form.getByLabel("Username");
+  const save = form.getByRole("button", { name: "Save sign-ins" });
+  await address.fill("first@example.org");
+  const sent = page.waitForRequest("**/api/credentials");
+  await save.click();
+  await sent;
+  await address.fill("next@example.org");
+  await username.fill("another-field");
+  release();
+  await expect(address).toHaveAttribute("placeholder", "Held");
+  await expect(address).toHaveValue("next@example.org");
+  await expect(username).toHaveValue("another-field");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(address).toHaveValue("");
+  await expect(username).toHaveValue("another-field");
+  await expect(form.getByRole("status")).toContainText("Some sign-ins weren't saved.");
+  await save.click();
+  await expect(username).toHaveValue("");
+});
+
+for (const [section, label, count, length] of [
+  [/^About you/, /^What you'd have Claude know/, 20, 200],
+  [/^Felix/, /^Who he doesn't message you about unasked/, 40, 80],
+] as const) {
+  test(`a list setting reports its first line past ${count} lines or ${length} characters`, async ({ page }) => {
+    await settingsPage(page, section);
+    const box = page.getByLabel(label);
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const problem = page.getByRole("alert");
+    const long = "x".repeat(length);
+    await box.fill(`first\n\n${long}x`);
+    await expect(problem).toHaveText(`Line 3 is too long. Use at most ${length} characters per line.`);
+    await expect(box).toHaveValue(`first\n\n${long}x`);
+    await expect(save).toBeDisabled();
+    const lines = Array.from({ length: count }, (_, index) => `Line ${index}`).join("\n");
+    await box.fill(`${lines}\n\nlast`);
+    await expect(problem).toHaveText(`Line ${count + 2} exceeds the limit of ${count} non-empty lines.`);
+    await expect(save).toBeDisabled();
+    await box.fill(`${lines}\n  `);
+    await expect(problem).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await box.fill(`  ${long}  `);
+    await expect(problem).toHaveCount(0);
+    await expect(save).toBeEnabled();
+  });
+}
 
 test("how you write emails is saved, many lines as one text", async ({ page }) => {
   await settingsPage(page, /^About you/);
@@ -485,6 +619,32 @@ test("signing out stops this browser being told", async ({ browser, baseURL }) =
   const left = await page.evaluate(async () => (await navigator.serviceWorker.ready).pushManager.getSubscription());
   expect(left).toBeNull();
   await context.close();
+});
+
+test("signing out while asleep stops this browser and leaves the box asleep", async ({ browser, baseURL, request }) => {
+  const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const headers = { "X-Requested-With": "test" };
+  try {
+    expect((await context.request.post("/api/test/signin")).ok()).toBeTruthy();
+    const page = await context.newPage();
+    await pushable(page);
+    await settingsPage(page, /^Notifications/);
+    const felix = page.getByRole("region", { name: "This browser" }).getByRole("checkbox", { name: "Felix's messages" });
+    await felix.click();
+    await expect(felix).toBeChecked();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Switches/ }).click();
+    await page.getByLabel("The box awake").click();
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    expect(await page.evaluate(stillHeld)).toBeNull();
+    expect(await (await context.request.get("/api/me")).json()).toMatchObject({ signedIn: false });
+    expect(await (await request.get("/api/switches")).json()).toMatchObject({ asleep: true });
+  } finally {
+    await request.post("/api/switches", { headers, data: { claude: true, asleep: false, r2: true } });
+    await context.close();
+  }
 });
 
 test("signing out goes ahead even if the browser can't be stopped", async ({ browser, baseURL }) => {
@@ -699,7 +859,76 @@ test("Setup offers the empty timetable held back, as this server applies what's 
   await expect(row.getByRole("button")).toHaveText(["Use the empty one"]);
 });
 
-test("the switches turn Claude, R2 and the box off and on, and asleep the site is its switches alone (Q211)", async ({ page }) => {
+test("switches follow a second client on return and every half minute, including in sleep", async ({ page, request }) => {
+  const set = async (data: { claude?: boolean; r2?: boolean; asleep?: boolean }) => {
+    const response = await request.post("/api/switches", { data, headers: { "X-Requested-With": "test" } });
+    expect(response.ok()).toBe(true);
+  };
+  await page.clock.install();
+  await settingsPage(page, /^Switches/);
+  const claude = page.getByLabel("Claude", { exact: true });
+  const r2 = page.getByLabel("Copies to R2", { exact: true });
+  try {
+    await expect(r2).toBeChecked();
+    await set({ r2: false, claude: false });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(r2).not.toBeChecked();
+    await expect(claude).not.toBeChecked();
+    await set({ asleep: true });
+    await page.clock.fastForward(30_000);
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeVisible();
+    await expect(r2).not.toBeChecked();
+    await set({ r2: true });
+    await page.clock.fastForward(30_000);
+    await expect(r2).toBeChecked();
+    await set({ asleep: false, claude: true });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeVisible();
+  } finally {
+    await set({ claude: true, r2: true, asleep: false });
+  }
+});
+
+test("a stale switch read cannot reverse a change or bring a finished job back", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const state = { claude: true, r2: true, asleep: false, finishing: false, ask: false, running: [{ words: "A test job", since: 1 }] };
+  await page.route("**/api/switches", async (route) => {
+    if (route.request().method() === "POST") {
+      state.r2 = false;
+      return route.fulfill({ json: state });
+    }
+    if (++reads === 2) {
+      const old = structuredClone(state);
+      await wait;
+      return route.fulfill({ json: old });
+    }
+    return route.fulfill({ json: state });
+  });
+  await settingsPage(page, /^Switches/);
+  const r2 = page.getByLabel("Copies to R2", { exact: true });
+  await expect(page.getByText("A test job")).toBeVisible();
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => reads).toBe(2);
+  state.running = [];
+  await r2.click();
+  await expect(r2).not.toBeChecked();
+  const stale = page.waitForResponse("**/api/switches");
+  release();
+  await (await stale).finished();
+  await expect(r2).not.toBeChecked();
+  await expect(page.getByText("A test job")).toHaveCount(0);
+  state.running = [{ words: "A later job", since: 2 }];
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("A later job")).toBeVisible();
+  state.running = [];
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("A later job")).toHaveCount(0);
+});
+
+test("the switches turn Claude, R2 and the box off and on, and keep working while asleep (Q211)", async ({ page }) => {
   await page.goto("/settings");
   await page.getByRole("button", { name: /^Switches/ }).click();
   try {
@@ -756,15 +985,121 @@ test("a file's put in Files, comes down whole under its own name, and is deleted
   await expect(row).toHaveCount(0);
 });
 
-test("a file downloaded with Delete after downloading ticked goes once it's all come down", async ({ page }) => {
+test("a browser without a save picker keeps the file until the saved copy is confirmed", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined });
+  });
   const row = await putInFiles(page, "made-up sheet.txt", "A made-up sheet");
   await expect(row.getByLabel("Delete after downloading")).not.toBeChecked();
   await row.getByLabel("Delete after downloading").check();
   const download = page.waitForEvent("download");
   await row.getByRole("link", { name: "Download made-up sheet.txt" }).click();
   expect(readFileSync(await (await download).path(), "utf-8")).toBe("A made-up sheet");
+  const asking = row.getByRole("alertdialog", { name: "Did you save made-up sheet.txt?" });
+  await asking.getByRole("button", { name: "Keep it" }).click();
+  await page.reload();
+  await expect(row).toBeVisible();
+  await row.getByLabel("Delete after downloading").check();
+  const again = page.waitForEvent("download");
+  await row.getByRole("link", { name: "Download made-up sheet.txt" }).click();
+  expect(readFileSync(await (await again).path(), "utf-8")).toBe("A made-up sheet");
+  await asking.getByRole("button", { name: "I saved it. Delete from Files" }).click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Files" })).toBeVisible();
   await expect(row).toHaveCount(0);
 });
+
+test("a browser that blocks the download leaves the file on the box", async ({ page }) => {
+  const row = await putInFiles(page, "made-up blocked.txt", "Made-up words");
+  await page.evaluate(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined });
+    document.addEventListener("click", (event) => {
+      if (event.target instanceof HTMLAnchorElement && event.target.protocol === "blob:") event.preventDefault();
+    });
+  });
+  await row.getByLabel("Delete after downloading").check();
+  await row.getByRole("link", { name: /^Download / }).click();
+  await expect(row.getByRole("alertdialog")).toBeVisible();
+  await page.reload();
+  await expect(row).toBeVisible();
+});
+
+// The browser's own private file system gives each test a real destination without a system dialog.
+async function savePicker(page: Page, result: "cancel" | "write" | "close" | "unreadable" | "corrupt" | "save") {
+  await page.evaluate(async (result) => {
+    const folder = await navigator.storage.getDirectory();
+    const file = await folder.getFileHandle("destination", { create: true });
+    const prior = await file.createWritable();
+    await prior.write("Previous contents");
+    await prior.close();
+    Object.defineProperty(window, "showSaveFilePicker", {
+      value: async () => {
+        if (result === "cancel") throw new DOMException("Cancelled", "AbortError");
+        return {
+          async createWritable() {
+            const stream = await file.createWritable();
+            return {
+              async write(blob: Blob) {
+                if (result === "write") throw new Error("Write failed");
+                await stream.write(blob);
+              },
+              async close() {
+                if (result === "close") throw new Error("Close failed");
+                await stream.close();
+              },
+              abort: () => stream.abort(),
+            };
+          },
+          async getFile() {
+            if (result === "unreadable") throw new Error("Read failed");
+            const saved = await file.getFile();
+            return result === "corrupt" ? new File([saved.slice(0, -1), "?"], saved.name) : saved;
+          },
+        };
+      },
+    });
+  }, result);
+}
+
+async function savedText(page: Page) {
+  return page.evaluate(async () => {
+    const folder = await navigator.storage.getDirectory();
+    return (await (await folder.getFileHandle("destination")).getFile()).text();
+  });
+}
+
+for (const result of ["cancel", "refused", "truncated", "write", "close", "unreadable", "corrupt", "save"] as const) {
+  test(`Delete after downloading checks the local copy before deleting: ${result}`, async ({ page }) => {
+    // Corrupt just the last byte of the second piece.
+    const text = result === "corrupt" ? "x".repeat(1024 * 1024 + 1) : "A made-up list";
+    const row = await putInFiles(page, `made-up ${result}.txt`, text);
+    await savePicker(page, result === "refused" || result === "truncated" ? "save" : result);
+    const link = row.getByRole("link", { name: /^Download / });
+    const path = await link.getAttribute("href");
+    if (!path) throw new Error("Missing file link");
+    if (result === "refused" || result === "truncated") {
+      await page.route(path, (route) => route.request().method() === "GET" ? route.fulfill({ status: result === "refused" ? 403 : 200, body: "short" }) : route.continue());
+    }
+    let deletes = 0;
+    page.on("request", (request) => {
+      if (request.method() === "DELETE") deletes++;
+    });
+    await row.getByLabel("Delete after downloading").check();
+    await link.click();
+    if (result === "save") {
+      await expect(row).toHaveCount(0);
+      expect(await savedText(page)).toBe(text);
+      expect(deletes).toBe(1);
+    } else {
+      await expect(row.getByRole("status")).toContainText("kept");
+      expect(await savedText(page)).toBe(result === "corrupt" || result === "unreadable" ? text : "Previous contents");
+      await page.reload();
+      await expect(row).toBeVisible();
+      expect(deletes).toBe(0);
+    }
+  });
+}
 
 test("a file Files won't keep says why", async ({ page }) => {
   await page.route("**/api/files?*", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));

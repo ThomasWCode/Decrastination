@@ -30,7 +30,7 @@ Ship the bootstrap safeguard first. Then add server checks and compatible receip
 |---|---|---|
 | O02, B01 | Split fresh provisioning, ordinary rerun and recovery in `deploy/bootstrap.sh`. Keep a persistent recovery flag across restarts. With updates, jobs, replication and public traffic stopped, check SQLite integrity and the original key. Put a recovered commands database in mirror mode before starting a restricted reconciliation session. | A missing key or interrupted run stays isolated. A rerun preserves an existing healthy database. Seed from the newer phone, reconcile pending IDs, compare stores and explicitly switch back before resuming services. Document any website edits absent from both copies. |
 | state/D02 | Separate the last accepted revision from the request for a full pull. Audit every zeroing path in `Replica.kt`. Check the minimum revision before applying a batch on the server and again before adopting the pull. Allow a new baseline only through deliberate recovery or pairing. | Restart at revision 100 with queued work against revision 61. No replay, lost queue or store replacement, even after refusal, drop, forced refresh or interruption. Test an old zero-valued state with unknown history conservatively. Also prove intentional reseeding works. |
-| S02, B16 | Commit a minimal destructive-action receipt atomically with its effects in `CommandApplier` and SQLite. Separate it from the 90-day payload. Recover permitted result text and Undo data on a retry. Honour erasure and expiry. Require reconciliation for old requests whose outcome cannot be proved. | Lose the response, restart, prune at either side of 90 days and retry the same ID after new edits. The effect occurs once. Replay Mark answered and Undo tidy. Clearing history must not resurrect content or restart an Undo window. |
+| S02, B16 | Commit a minimal destructive-action receipt atomically with its effects in `CommandApplier` and SQLite. Separate it from the 90-day payload. Recover permitted result text and Undo data on a retry. Honour erasure and expiry. Require reconciliation for old requests whose outcome cannot be proved. | Lose the response, restart, prune at either side of 90 days and retry the same ID after new edits. The effect occurs once. Replay Mark answered and Undo tidy. Clearing history must not resurrect content or restart an Undo window. **7.10.5** · `CommandApplierTest` covers a restart and prune across a chat reset, a failed receipt, SQL upgrade, Mark answered expiry, erasure and Undo tidy. `ApiTest` covers refusal of an old id without a receipt. |
 | state/D10 | Send ordered prefixes within the 32 MiB limit using the final UTF-8 request size. Keep IDs and remove only acknowledged commands. Identify an oversized single item for explicit resolution. | Use a tiny test ceiling, non-ASCII text, a lost middle reply and a large single action. Prove order and eventual pull without dropping anything or overwriting pending edits. |
 
 <a id="2"></a>
@@ -51,12 +51,20 @@ First repair the backup writer and validator. Then use their result in the reset
 
 ## 3. Keep file originals until the destination is proven
 
+**S05, 7.10.5.** `python -m unittest discover -s worker/tests -p test_pc.py -k FetchTest` reproduces a short HTTP response. Both tests pass. A complete response replaces the destination. Early EOF, a refused connection and unverifiable lengths leave existing files intact.
+
 | Review IDs | Change | Evidence to keep |
 |---|---|---|
 | W01, S05 | In `Files.tsx` wait for a verified write and close where supported. Otherwise request confirmation of a saved copy before deletion. On PC check the expected length of the temporary part before replacing a destination. | Refused, cancelled, truncated and failed writes preserve the source and any prior destination. A complete save permits the requested deletion once. |
 | A02, A03, A06 | On API 26–28 use unique temporary files and publish without overwriting. Open through a narrowly scoped provider with a read grant. On newer Android require one published row and verify bytes before deletion, pruning or reset. Apply this to backup writers too. | Check duplicate names, interruption, missing viewer and a provider returning zero after writing. Use an API 28 emulator and a current device. No false success. |
 | S03, A08, A09 | Separate missing, unreadable, invalid and expired metadata in `FileStore`. Quarantine uncertain pairs within quota and retry. Bound concurrent Android staging and stop at the limit plus one byte. Keep action errors independent of list refresh. | A temporary read fault recovers the original. Malformed metadata and interrupted uploads remain distinguishable. Unknown-size multi-select cleans partial files. Failed upload and delete errors survive a successful listing. |
 | B09, docs/D08 | Filter upload names from both proxy log paths. Align archive action guidance, retained file ID, name, size and type, and relevant file reads with D-191. Resolve any conflict over implicit reads before widening access. | Check accepted and rejected synthetic uploads in application and proxy logs. Compare live, archived and mirror actions. Deleting a body leaves only the documented references. |
+
+**W01 · 7.10.5**. A cancelled save reproduced a successful deletion on the test server. `web/e2e/writes.spec.ts` exercises a picker backed by Chromium's private file system. Cancellation, a refused or short response, a failed write or close and a mismatched copy leave the original on the server. A verified save deletes once. The ordinary browser download needs separate confirmation, including when the browser blocks the download. The native system dialogue is simulated.
+
+**B09 and docs/D08**. Caddy 2.11.9 exposed a synthetic filename before the filter change. After it, both upload routes returned 200 from a local stand-in and 502 on a broken connection. Neither the access log nor the error log contained the marker. D-202 confirms the existing relevant-file rule. Chat retains the ID, name, size and media type after the body is deleted.
+
+**S03**. Two sweeps reproduced the deletion of a sound body with damaged metadata. `FileStoreTest` now checks read failures, malformed metadata, a mismatched ID, orphan grace, expiry and interrupted uploads. All six cases and the API tests passed.
 
 <a id="4"></a>
 
@@ -65,6 +73,8 @@ First repair the backup writer and validator. Then use their result in the reset
 Use [D-190](../decisions.md) for explicit PC tasks. Ship the server's rejection of incomplete requests first. Add compatible polling and acknowledgement before showing confirmed cancellation. Update the installed worker as a separate release step.
 
 **B03, 7.10.5.** `PcWorkTest` and `ApiTest` cover the exact limits, two different tails, a request from an older worker and a 201-step history. `python -m unittest discover -s worker/tests -p test_pc.py` covers the worker's own refusal and shortened history. Verify the installed worker separately. Android notification identity and expiry remain with A01 and A04.
+
+**S10, 7.10.5.** `python -X tracemalloc=6 -W always::ResourceWarning -m unittest discover -s worker/tests -p test_pc.py -k RunTest` passed without warnings on Windows. The stand-in covers success, timeout, cancellation and an exception. Four runs in one process ended at the same handle count.
 
 | Review IDs | Change | Evidence to keep |
 |---|---|---|

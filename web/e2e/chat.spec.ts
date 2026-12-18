@@ -71,6 +71,51 @@ test("a message is answered, and the box is ready for the next", async ({ page }
 const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 const OTHER = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4IScHAAK2AQU0pnWqAAAAAElFTkSuQmCC", "base64");
 
+for (const stage of ["decoding", "hashing"] as const) {
+  test(`a photo still ${stage} reserves its slot and blocks Enter and Send`, async ({ page }) => {
+    await page.goto("/");
+    const box = page.getByRole("textbox", { name: /^Tell / });
+    await box.fill("With the picture");
+    await page.evaluate((stage) => {
+      const wait = new Promise<void>((resolve) => Object.assign(window, { finishPhoto: resolve }));
+      const make = window.createImageBitmap.bind(window);
+      const digest = crypto.subtle.digest.bind(crypto.subtle);
+      const hold = async () => {
+        Object.assign(window, { preparingPhoto: true });
+        await wait;
+      };
+      if (stage === "decoding") Object.assign(window, { createImageBitmap: async (file: File) => { await hold(); return make(file); } });
+      else Object.assign(crypto.subtle, { digest: async (name: string, bytes: ArrayBuffer) => {
+        await hold();
+        const answer = await digest(name, bytes);
+        Object.assign(window, { digestFinished: true });
+        return answer;
+      } });
+    }, stage);
+    const input = page.getByTestId("chat-photo-input");
+    const photo = { name: "small.png", mimeType: "image/png", buffer: PHOTO };
+    await input.setInputFiles([photo, photo, photo, photo]);
+    await expect.poll(() => page.evaluate(() => "preparingPhoto" in window)).toBe(true);
+    await box.press("Enter");
+    await expect(box).toHaveValue("With the picture");
+    await expect(input).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeDisabled();
+    const chosen = page.getByRole("group", { name: "Photos to send" });
+    if (stage === "hashing") {
+      for (let n = 0; n < 4; n++) await chosen.getByRole("button", { name: "Not this one" }).first().click();
+      await box.fill("After removal");
+    }
+    await page.evaluate(() => (window as Window & { finishPhoto?: () => void }).finishPhoto?.());
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    if (stage === "decoding") await expect(chosen.getByRole("img")).toHaveCount(1);
+    else {
+      await expect.poll(() => page.evaluate(() => "digestFinished" in window)).toBe(true);
+      await expect(box).toHaveValue("After removal");
+      await expect(chosen).toHaveCount(0);
+    }
+  });
+}
+
 test("a photo alone is a message, shown till he's answered it and his line of it after; one kept stays", async ({ page }) => {
   await page.goto("/");
   const offered = page.getByRole("button", { name: "Not replying to this" });
@@ -348,7 +393,46 @@ test("a task he shows you opens its sheet", async ({ page }) => {
   await his.getByRole("button", { name: "Open" }).click();
   await expect(page).toHaveURL(/\/work\?task=/);
   await expect(page.getByTestId("task-sheet").getByRole("heading", { name: "A task he shows you" })).toBeVisible();
+  const first = page.url();
+  const sheet = page.getByTestId("task-sheet");
+  await sheet.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(page).toHaveURL(/\/work$/);
+  const another = page.getByTestId("task").filter({ hasNotText: "A task he shows you" }).first().getByRole("button").first();
+  const title = await another.innerText();
+  await another.click();
+  const second = page.url();
+  expect(second).not.toBe(first);
+  expect(new URL(second).searchParams.get("task")).toBeTruthy();
+  await page.reload();
+  await expect(sheet.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(sheet).toHaveCount(0);
+  await page.goBack();
+  await expect(page).toHaveURL(first);
+  await expect(sheet.getByRole("heading", { name: "A task he shows you" })).toBeVisible();
+  await page.goForward();
+  await expect(sheet).toHaveCount(0);
+  await page.goForward();
+  await expect(page).toHaveURL(second);
+  await expect(sheet.getByRole("heading", { name: title, exact: true })).toBeVisible();
 });
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`attachment labels show keyboard focus in ${scheme} mode`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.goto("/");
+    const text = page.getByRole("textbox", { name: /^Tell / });
+    await text.fill("Draft");
+    const photo = page.getByTestId("chat-photo-input");
+    const file = page.getByTestId("chat-file-input");
+    for (const [key, control] of [["Tab", photo], ["Tab", file], ["Tab", null], ["Shift+Tab", file], ["Shift+Tab", photo]] as const) {
+      await page.keyboard.press(key);
+      if (!control) continue;
+      await expect(control).toBeFocused();
+      await expect(control.locator("..")).toHaveCSS("outline-style", "solid");
+    }
+  });
+}
 
 test("a focus session he offers starts at its card's Start, and not before", async ({ page }) => {
   await page.goto("/");
@@ -389,28 +473,96 @@ test("a quote goes to what it quotes, in the archive too", async ({ page }) => {
   await expect(page.locator("#message-seed-old-asked")).toBeInViewport();
 });
 
-test("what got there unheard goes again as itself, so it's the one message, a move to another page between", async ({ page }) => {
-  await page.goto("/");
-  let lost = false;
-  await page.route("**/api/commands", async (route) => {
-    if (lost) return route.continue();
-    lost = true;
-    await route.fetch();
-    await route.abort();
+for (const when of ["before", "after"] as const) {
+  test(`a send lost ${when} acceptance retries unchanged beside a new draft`, async ({ page }) => {
+    const about = { taskId: "own:seed", taskTitle: "A task he shows you" };
+    await page.goto("/?about=" + encodeURIComponent(JSON.stringify(about)));
+    const commands: unknown[] = [];
+    let release = (): void => undefined;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/commands", async (route) => {
+      const command = route.request().postDataJSON().commands[0];
+      if (command.action.type !== "SendMessage") return route.continue();
+      commands.push(command);
+      if (commands.length > 1) return route.continue();
+      if (when === "after") await route.fetch();
+      await wait;
+      await route.abort();
+    });
+    const box = page.getByRole("textbox", { name: /^Tell / });
+    const his = message(page, "Busy, but it fits.");
+    await his.hover();
+    await his.getByRole("button", { name: "Reply", exact: true }).click();
+    await page.getByTestId("chat-photo-input").setInputFiles({ name: "sheet.png", mimeType: "image/png", buffer: PHOTO });
+    await page.getByLabel("Delete after use").uncheck();
+    const name = `retry-${when}.txt`;
+    await page.getByTestId("chat-file-input").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("Some notes") });
+    const words = `A message lost ${when}`.padEnd(2_000, ".");
+    await box.fill(words);
+    await page.getByRole("button", { name: "Send", exact: true }).click();
+    await expect.poll(() => commands.length).toBe(1);
+    const next = `New draft ${when} acceptance`;
+    await box.fill(next);
+    release();
+    await expect(page.getByText("That didn't reach the server. Try again.")).toBeVisible();
+    await expect(box).toHaveValue(next);
+    const waiting = page.getByRole("region", { name: "Messages to retry" });
+    await expect(waiting).toContainText(words);
+    await expect(waiting).toContainText(name);
+    await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Work" }).click();
+    await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Chat" }).click();
+    await expect(box).toHaveValue(next);
+    await waiting.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(waiting).toHaveCount(0);
+    await expect(box).toHaveValue(next);
+    expect(commands[0]).toMatchObject({ action: { text: words, about, replyTo: "seed-his", photos: [{ kept: true }], files: [{ name }] } });
+    expect(commands[1]).toEqual(commands[0]);
+    await box.press("Enter");
+    await expect.poll(() => commands.length).toBe(3);
+    expect(commands[2]).toMatchObject({ action: { text: next } });
+    expect(commands[2]).not.toHaveProperty("action.files");
+    expect(commands[2]).not.toHaveProperty("action.photos");
+    expect(commands[2]).not.toHaveProperty("action.about");
+    await expect(page.getByTestId("message").filter({ hasText: next })).toHaveCount(1);
+    await expect(page.getByTestId("message").filter({ hasText: words })).toHaveCount(1);
   });
+}
+
+test("a photo upload interrupted by a reload needs the original picture to retry", async ({ page }) => {
+  await page.route("**/api/chat-photos/*", (route) => route.request().method() === "POST" ? route.abort() : route.continue());
+  await page.goto("/");
+  const picked = { name: "sheet.png", mimeType: "image/png", buffer: PHOTO };
+  await page.getByTestId("chat-photo-input").setInputFiles(picked);
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  const waiting = page.getByRole("region", { name: "Messages to retry" });
+  await expect(waiting).toContainText("The photos didn't reach the server.");
+  await page.unroute("**/api/chat-photos/*");
+  await page.reload();
+  const again = waiting.locator('input[type="file"]');
+  await again.setInputFiles({ ...picked, buffer: OTHER });
+  await expect(waiting.getByRole("status")).toContainText("Choose the same photos");
+  const sent = page.waitForRequest((request) => request.url().endsWith("/api/commands") && request.postDataJSON().commands[0].action.type === "SendMessage");
+  await again.setInputFiles(picked);
+  expect((await sent).postDataJSON().commands[0].action.photos).toHaveLength(1);
+  await expect(waiting).toHaveCount(0);
+});
+
+test("two failed messages remain separate, and logout discards both", async ({ page }) => {
+  await page.route("**/api/commands", (route) => route.abort());
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { signedIn: false } }));
+  await page.goto("/");
   const box = page.getByRole("textbox", { name: /^Tell / });
-  await box.fill("Said once");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(page.getByText("That didn't reach the server. Try again.")).toBeVisible();
-  await expect(box).toHaveValue("Said once");
-  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Work" }).click();
-  await page.getByRole("navigation", { name: "Pages" }).getByRole("link", { name: "Chat" }).click();
-  await expect(box).toHaveValue("Said once");
-  await page.getByRole("button", { name: "Send", exact: true }).click();
-  await expect(box).toHaveValue("");
-  // One sent after it: a second copy of the first would have landed by the time this shows.
-  await say(page, "Said after it");
-  await expect(page.getByTestId("message").filter({ hasText: "Said once" })).toHaveCount(1);
+  const waiting = page.getByRole("region", { name: "Messages to retry" });
+  for (const words of ["First unsent", "Second unsent"]) {
+    await box.fill(words);
+    await box.press("Enter");
+    await expect(waiting).toContainText(words);
+  }
+  await expect(waiting.getByRole("button", { name: "Retry" })).toHaveCount(2);
+  await box.fill("A third draft");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
 test("leaving reads what the page showed, not what's been written since", async ({ page }) => {
@@ -438,17 +590,47 @@ test("leaving reads what the page showed, not what's been written since", async 
   await expect(page.getByRole("img", { name: "Nothing unread" })).toBeVisible();
 });
 
-test("signing out takes what the box held with it", async ({ browser, baseURL }) => {
+test("signing out takes both tabs' messages and drafts with it", async ({ browser, baseURL }) => {
   // A session of its own, as this one ends it.
   const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
   expect((await context.request.post("/api/test/signin")).ok()).toBeTruthy();
   const page = await context.newPage();
   await page.goto("/");
   await page.getByRole("textbox", { name: /^Tell / }).fill("Not for whoever's next");
+  const other = await context.newPage();
+  await other.goto("/");
+  await other.getByRole("textbox", { name: /^Tell / }).fill("In the other tab");
+  await other.evaluate(() => {
+    Object.defineProperty(document, "hidden", { value: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
   await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
-  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+  for (const tab of [page, other]) {
+    await expect(tab.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    expect(await tab.evaluate(() => sessionStorage.length)).toBe(0);
+    await expect(tab.getByTestId("message")).toHaveCount(0);
+  }
   await context.close();
+});
+
+test("a refused send clears private content and cannot put the old draft back", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: /^Tell / }).fill("A private draft");
+  await page.route("**/api/commands", (route) => route.fulfill({ status: 401 }));
+  await page.getByRole("button", { name: "Send", exact: true }).click();
+  await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+  await expect(page.getByTestId("message")).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
+});
+
+test("the returning tab checks an expired session even if its views still answer", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("textbox", { name: /^Tell / }).fill("Left while away");
+  await page.route("**/api/me", (route) => route.fulfill({ json: { signedIn: false } }));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+  await expect(page.getByTestId("message")).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.length)).toBe(0);
 });
 
 test("how the chat looks, to be seen", async ({ page }) => {
