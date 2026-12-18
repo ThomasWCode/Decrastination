@@ -318,7 +318,7 @@ class SettingsActivity : ComponentActivity() {
                                     TextButton(onClick = { scope.launch { graph.resumeTeamsAutoSync() } }) { Text("Resume") }
                                 }
                             }
-                            TimeField("First unlock after", draft.teamsFirstUnlockMin, "teamsFirstUnlockMin", form) { draft = draft.copy(teamsFirstUnlockMin = it) }
+                            TimeField("First unlock after", draft.teamsFirstUnlockMin, "teamsFirstUnlockMin") { draft = draft.copy(teamsFirstUnlockMin = it) }
                             NumberField("Then every (minutes)", draft.teamsSyncEveryMin, SettingsLimits.TEAMS_EVERY_MIN, "teamsSyncEveryMin", form) { draft = draft.copy(teamsSyncEveryMin = it) }
                         }
                         item { Section("Anki") }
@@ -334,9 +334,9 @@ class SettingsActivity : ComponentActivity() {
                     CALENDAR -> item { CalendarSection(graph, this@SettingsActivity) }
 
                     NOTIFICATIONS -> item {
-                        TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin", form) { draft = draft.copy(briefingWeekdayMin = it) }
-                        TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin", form) { draft = draft.copy(briefingWeekendMin = it) }
-                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin", form) { draft = draft.copy(checkInMin = it) }
+                        TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin") { draft = draft.copy(briefingWeekdayMin = it) }
+                        TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin") { draft = draft.copy(briefingWeekendMin = it) }
+                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin") { draft = draft.copy(checkInMin = it) }
                         Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by the day's four go with the next briefing.")
                     }
 
@@ -491,9 +491,9 @@ private fun PickedField(label: String, shown: String, modifier: Modifier = Modif
     )
 }
 
-/** A time of day (UI-01), shown as HH:MM and picked on a clock. [form] isn't needed: a picked time is always one. */
+/** A time of day (UI-01), shown as HH:MM and picked on a clock. */
 @Composable
-private fun TimeField(label: String, minuteOfDay: Int, key: String, @Suppress("UNUSED_PARAMETER") form: Form, onChange: (Int) -> Unit) {
+private fun TimeField(label: String, minuteOfDay: Int, key: String, onChange: (Int) -> Unit) {
     var picking by rememberSaveable(key) { mutableStateOf(false) }
     PickedField(label, Format.clock(minuteOfDay)) { picking = true }
     if (picking) TimeDialog(label, minuteOfDay, onClose = { picking = false }) { onChange(it); picking = false }
