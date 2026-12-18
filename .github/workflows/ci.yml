@@ -28,6 +28,9 @@ jobs:
       - name: Check the Python scripts compile
         run: python3 -m py_compile scripts/*.py worker/*.py worker/tests/*.py
 
+      - name: Check calendar reads with a stand-in phone
+        run: python3 scripts/test_phone_checks.py
+
       - name: The PC worker's tests
         run: python3 -m unittest discover -s worker/tests
 

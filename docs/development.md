@@ -57,9 +57,9 @@ Everything committed is world-readable: code, tests, docs, commit messages, PR d
 
 ## The phone
 
-Run `python scripts/test_phone_checks.py` on Windows with Git Bash and Python 3.10 or newer. It uses a stand-in for adb. The calendar check needs a readable JSON settings object. Only a missing or null calendar ID skips the query. The widget capture replaces its previous output only after the certificate check succeeds.
-
 The app is sideloaded onto the owner's main phone, over adb from this PC. Treat it as their daily device: leave it exactly as found.
+
+Run `python scripts/test_phone_checks.py` with Python 3.10 or newer and Bash. It uses a stand-in for adb. The calendar check needs a readable JSON settings object. Only a missing or null calendar ID skips the query. The widget test runs on Windows with Git Bash and PowerShell. It checks that only a verified capture replaces the previous output.
 
 **Installing**
 - Never uninstall Decrastination: its data and accessibility service go with it. Install over it with `adb install -r`.

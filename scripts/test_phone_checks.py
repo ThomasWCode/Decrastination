@@ -59,6 +59,13 @@ source "$1"
                     self.assertIn("calendar_id=17 AND", query.read_text())
                 self.assertEqual("no calendar written to" in result.stdout, expected == "unset")
                 self.assertEqual("CAN'T READ THE SETTINGS" in result.stdout, expected == "failed")
+        result = subprocess.run(
+            [bash, "-c", "python() { return 1; }; python3() { return 1; }; " + stub,
+             "test", (SCRIPTS / "phone-check.sh").as_posix()],
+            cwd=self.root, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("CAN'T RUN PYTHON", result.stdout)
 
     @unittest.skipUnless(os.name == "nt", "Windows widget capture")
     def test_publish_only_after_verification(self):
