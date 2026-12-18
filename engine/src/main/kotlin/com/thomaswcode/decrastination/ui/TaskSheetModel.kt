@@ -6,10 +6,8 @@ import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.Note
 import com.thomaswcode.decrastination.core.Notes
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.core.remaining
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import java.time.ZoneId
-import kotlin.math.roundToInt
 
 /** What a task's sheet says beyond its fields (UI-09): its notes, its next step and the instructions on it. Pure. */
 object TaskSheetModel {
@@ -51,10 +49,3 @@ object TaskSheetModel {
             .sortedByDescending { it.appliedAt ?: it.at }
             .map { it.text }
 }
-
-/**
- * Whether all of [task]'s work is done: every step ticked, or its minutes worked, what's left rounding to none
- * ([remaining]).
- */
-fun worked(task: TaskItem, multiplier: Double): Boolean =
-    if (task.subSteps.isNotEmpty()) task.subSteps.all { it.done } else task.remaining(multiplier).roundToInt() <= 0

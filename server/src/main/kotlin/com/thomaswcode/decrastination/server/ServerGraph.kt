@@ -392,9 +392,6 @@ class ServerGraph(
     /** WhatsApp's messages, as the phone sends them (D-181): beside the state, and in none of its copies. */
     val messages: MessageStore = MessageStore(File(dataDir, MESSAGES))
 
-    /** The months of the archive read once they're asked for. */
-    private val archiveReads = ConcurrentHashMap<String, Long>()
-
     init {
         if (!recovering) startMaintenance()
     }

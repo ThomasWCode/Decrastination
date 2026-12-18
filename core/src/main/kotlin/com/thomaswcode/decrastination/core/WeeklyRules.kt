@@ -75,11 +75,7 @@ object WeeklyRules {
         return if (task.status == Status.Done) maxOf(worked, task.effortMin) else worked
     }
 
-    /** [week]'s work (its Monday) as it stands, a line each: "Guitar practice: 60 of 180 min". */
-    fun weekLines(tasks: List<TaskItem>, week: LocalDate): List<String> =
-        tasks.filter { it.weekly?.week == week.toString() }.map { "${it.title}: ${doneMin(it)} of ${it.effortMin} min" }
-
-    /** What's been done of [rule]'s work in [week], as [weekLines] counts it; null with no task for that week. */
+    /** What's been done of [rule]'s work in [week], as [doneMin] counts it. Null where the week has no task. */
     fun doneLine(rule: WeeklyRule, tasks: List<TaskItem>, week: LocalDate): String? =
         tasks.firstOrNull { it.weekly?.rule == rule.id && it.weekly.week == week.toString() }?.let { "${doneMin(it)} of ${it.effortMin} min" }
 

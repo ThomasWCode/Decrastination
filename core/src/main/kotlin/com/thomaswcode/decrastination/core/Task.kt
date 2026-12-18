@@ -323,8 +323,6 @@ data class TaskItem(
         return shareOut(yours, steps)
     }
 
-    fun isAvailable(now: Long): Boolean = availableFrom == null || availableFrom <= now
-
     companion object {
         fun id(source: Source, sourceId: String): String = "${source.name.lowercase()}:$sourceId"
 

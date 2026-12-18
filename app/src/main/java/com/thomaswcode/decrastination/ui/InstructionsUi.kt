@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.ui
 
-import android.app.Activity
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,7 +28,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.thomaswcode.decrastination.AppGraph
-import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.InstructionStatus
@@ -38,8 +36,6 @@ import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.sync.protocol.ApplyInstruction
 import com.thomaswcode.decrastination.sync.protocol.DeleteInstruction
 import com.thomaswcode.decrastination.sync.protocol.RereadInstruction
-import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 
@@ -153,14 +149,3 @@ fun InstructionContent(graph: AppGraph, instruction: Instruction, tasks: Map<Str
         }
     }
 }
-
-/**
- * Your words about [about] said to Claude, in the chat (Q29), which opens: Claude answers
- * there, with cards of what he's made. One of yours still waiting is answered with them (D-98).
- */
-fun sendInstruction(activity: Activity, text: String, about: About) {
-    activity.startActivity(AskActivity.intent(activity, about, text))
-}
-
-/** [time] as a day, where you are. */
-fun dayOf(time: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()

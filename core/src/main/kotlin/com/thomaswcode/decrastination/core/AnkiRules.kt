@@ -174,15 +174,8 @@ object AnkiRules {
     private val SECTION_NAME = Regex("""^[1-9]\.[1-9]$""")
 
     /**
-     * For each assignment, the vocabulary sections ("1.2") its deck tasks from the current
-     * [textbook] hold, open or finished. A missed one holds none, nor does another textbook's.
-     */
-    fun heldSections(tasks: List<TaskItem>, textbook: Int): Map<String, Set<String>> = heldDecks(tasks, textbook).mapValues { it.value.keys }
-
-    /**
-     * For each assignment, the deck tasks [heldSections] counts, by the section each holds; with
-     * [missed], those since missed too (a deck dropped as its assignment closed), for the work they
-     * had.
+     * For each assignment, the deck tasks for this textbook by section. With [missed],
+     * include decks dropped when their assignment closed so their work still counts.
      */
     fun heldDecks(tasks: List<TaskItem>, textbook: Int, missed: Boolean = false): Map<String, Map<String, TaskItem>> = tasks
         .filter { it.source == Source.Anki && it.sourceId.startsWith(DECK_PREFIX) && (missed || it.status != Status.Missed) }

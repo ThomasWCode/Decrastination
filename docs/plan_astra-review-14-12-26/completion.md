@@ -120,6 +120,8 @@ Make the test changes early where another stage depends on them. Do the final do
 
 **U14 · Current behaviour**. Nine new tests caught nine deliberate regressions and passed after each change was undone. They cover widget contrast, picker minutes, notification rollover, weekly work, check-in selection, calibration rows, task edits, quick Undo and browser blocking. The old memory-format tests, service observations, database rollback checks and shutdown hooks stay in place.
 
+**U02 · Watcher**. Removed seventeen unused declarations. U12 covers the two clock helpers and the old sync code. The phone still settles timers, checks reminders and updates the widget after two quiet seconds. The server still settles timers on task changes. `ChangeWatcherTest` catches an early run and checks ordering, failure handling and cancellation.
+
 The original review compiled a subset of removals on a separate copy. Recheck references after the fixes. The counts below describe the original candidates. A new caller is a reason to keep the code.
 
 | Review IDs | Change | Acceptance test |

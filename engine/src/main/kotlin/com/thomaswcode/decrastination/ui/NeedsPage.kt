@@ -21,7 +21,6 @@ object NeedsPage {
     /** The same on a chat's item that asks for more than a reply (D-183). */
     const val DONE_WITH = "Done with it"
     const val BRING_BACK = "Bring back"
-    const val PUT_AWAY = "Put away"
     const val READ_SCHOOL = "Read school mail now"
 
     /** The setting a reply's draft is written by (D-179), and what's said under it. */

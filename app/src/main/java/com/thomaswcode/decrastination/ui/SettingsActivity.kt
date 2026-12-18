@@ -451,11 +451,6 @@ private fun <T> ParsedField(label: String, shown: String, key: String, form: For
 private fun TextField(label: String, value: String, max: Int, key: String, form: Form, onChange: (String) -> Unit) =
     ParsedField(label, value, key, form, { it.trim().takeIf { s -> s.isNotEmpty() && s.length <= max } }, onChange, number = false)
 
-/** Text up to [max] characters, or blank for none. */
-@Composable
-private fun OptionalTextField(label: String, value: String, max: Int, key: String, form: Form, onChange: (String) -> Unit) =
-    ParsedField(label, value, key, form, { it.trim().takeIf { s -> s.length <= max } }, onChange, number = false)
-
 @Composable
 private fun NumberField(label: String, value: Int, range: IntRange, key: String, form: Form, onChange: (Int) -> Unit) =
     ParsedField(label, value.toString(), key, form, { it.trim().toIntOrNull()?.takeIf { n -> n in range } }, onChange, number = true)
