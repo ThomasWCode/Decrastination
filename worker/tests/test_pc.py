@@ -148,6 +148,24 @@ class RelayTest(unittest.TestCase):
         self.assertEqual([("Bash", "rm a", False), ("Bash", "echo $API_KEY", True)], server.asks)
         self.assertEqual({"t1": "allowed", "t2": "denied"}, relay.answers)
 
+    def test_approval_never_asks_for_a_prefix(self):
+        server = Server(["allowed"] * 6)
+        relay = pc.Relay(server, "job-1", self.home, None)
+        try:
+            def request(tool, given):
+                return json.loads(self.call(relay, "/approve", {"tool_name": tool, "input": given}))["behavior"]
+
+            self.assertEqual("allow", request("Bash", {"command": "a" * 4000}))
+            self.assertEqual("allow", request("t" * 40, {"input": "x" * 2500}))
+            self.assertEqual("deny", request("t" * 41, {"input": "short"}))
+            for tail in ("a", "b", "🌍"):
+                self.assertEqual("deny", request("Bash", {"command": "x" * 4000 + tail}))
+            self.assertEqual("deny", request("Bash", {"command": "x" * 3999 + "🌍"}))
+        finally:
+            relay.close()
+        self.assertEqual(2, len(server.asks))
+        self.assertEqual({"input": "x" * 2500}, json.loads(server.asks[1][1]))
+
     def test_another_secret_is_refused(self):
         relay = pc.Relay(Server([]), "job-1", self.home, None)
         try:
@@ -187,7 +205,8 @@ class StepsTest(unittest.TestCase):
             ("t5", "mcp__pc__upload_file", {"path": "C:/x/note.txt"}),
             ("t6", "StructuredOutput", {"said": "done"}),
         ]
-        steps = pc.steps_of(uses, {"t2": "allowed", "t3": "denied"}, {"t4"})
+        steps, shortened = pc.steps_of(uses, {"t2": "allowed", "t3": "denied"}, {"t4"})
+        self.assertFalse(shortened)
         self.assertEqual(
             [
                 {"tool": "Bash", "what": "ls", "how": "Ran"},
@@ -198,6 +217,19 @@ class StepsTest(unittest.TestCase):
             ],
             steps,
         )
+
+    def test_history_marks_overlong_values_and_extra_rows(self):
+        at_limit = [("t", "Bash", {"command": "a" * 4000})]
+        self.assertFalse(pc.steps_of(at_limit * 200, {}, set())[1])
+        rows, shortened = pc.steps_of(at_limit * 201, {}, set())
+        self.assertTrue(shortened)
+        self.assertEqual(200, len(rows))
+        rows, shortened = pc.steps_of([("t", "Bash", {"command": "x" * 4001})], {}, set())
+        self.assertTrue(shortened)
+        self.assertEqual(4000, len(rows[0]["what"]))
+        rows, shortened = pc.steps_of([("t", "Other", {"input": "x" * 600})], {}, set())
+        self.assertTrue(shortened)
+        self.assertEqual(500, len(rows[0]["what"]))
 
 
 class RunTest(unittest.TestCase):
@@ -224,7 +256,7 @@ class RunTest(unittest.TestCase):
                     os.environ[k] = v
             folder.cleanup()
         self.assertTrue(ok, why)
-        self.assertEqual({"said": "listed it, didn't delete", "steps": [{"tool": "Bash", "what": "ls", "how": "Ran"}, {"tool": "Bash", "what": "rm old.txt", "how": "Blocked"}], "files": []}, json.loads(answer))
+        self.assertEqual({"said": "listed it, didn't delete", "steps": [{"tool": "Bash", "what": "ls", "how": "Ran"}, {"tool": "Bash", "what": "rm old.txt", "how": "Blocked"}], "files": [], "shortened": False}, json.loads(answer))
         args = asked["args"]
         self.assertEqual("auto", args[args.index("--permission-mode") + 1])
         self.assertEqual("mcp__pc__approve", args[args.index("--permission-prompt-tool") + 1])

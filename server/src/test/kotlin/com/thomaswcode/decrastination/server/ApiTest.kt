@@ -1200,6 +1200,17 @@ class ApiTest {
         val id = job.getValue("id").jsonPrimitive.content
         assertEquals(PcWork.PC, job.getValue("kind").jsonPrimitive.content)
         assertTrue(given.id in job.getValue("prompt").jsonPrimitive.content)
+        // An older worker that sends overlong commands must never get an approval for their common prefix.
+        for (tail in listOf("a", "b")) {
+            val over = WorkerAsk(id, "Bash", "x".repeat(4_000) + tail)
+            val refused = plain().post("/api/worker/asks") {
+                bearerAuth(pc.token)
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(over))
+            }
+            assertEquals(HttpStatusCode.BadRequest, refused.status)
+        }
+        assertTrue(graph.stores.chat.value.messages.none { it.ask?.job == id })
         // A step asked of you: waiting, then as you answered.
         val asking = json.encodeToString(WorkerAsk.serializer(), WorkerAsk(id, "Bash", "rm old.txt"))
         val ask = json.decodeFromString<WorkerAsked>(plain().post("/api/worker/asks") { bearerAuth(pc.token); contentType(ContentType.Application.Json); setBody(asking) }.bodyAsText()).id

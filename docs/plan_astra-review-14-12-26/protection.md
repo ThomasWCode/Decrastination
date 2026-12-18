@@ -64,6 +64,8 @@ First repair the backup writer and validator. Then use their result in the reset
 
 Use [D-190](../decisions.md) for explicit PC tasks. Ship the server's rejection of incomplete requests first. Add compatible polling and acknowledgement before showing confirmed cancellation. Update the installed worker as a separate release step.
 
+**B03, 7.10.5.** `PcWorkTest` and `ApiTest` cover the exact limits, two different tails, a request from an older worker and a 201-step history. `python -m unittest discover -s worker/tests -p test_pc.py` covers the worker's own refusal and shortened history. Verify the installed worker separately. Android notification identity and expiry remain with A01 and A04.
+
 | Review IDs | Change | Evidence to keep |
 |---|---|---|
 | B03, A01, A04 | Reject requests that cannot show the complete action in `PcWork`. Label shortened history. Give Allow, Deny and Reply distinct Android intent identities per request. Settle atomically against the server clock. | Check 40-character tool and 4,000-character detail boundaries, two different tails and 201 history rows. Retain the first notification token while showing a second. Test delivery after expiry and timely acceptance with a delayed acknowledgement. |

@@ -466,7 +466,12 @@ private fun Route.signedInRoutes(web: Web) {
     // What a job on your PC asks of you (D-190): put to you on the phone and the website, its id what the worker waits on; and how it stands.
     post("/worker/asks") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker asks for its jobs"))
-        val id = graph.pc.ask(worker.id, call.receive<WorkerAsk>()) ?: return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        val ask = call.receive<WorkerAsk>()
+        val id = graph.pc.ask(worker.id, ask) ?: return@post if (!graph.pc.canShow(ask)) {
+            call.respond(HttpStatusCode.BadRequest, Problem("The whole action must fit on the card. Use up to 40 characters for the tool and 4,000 for the detail."))
+        } else {
+            call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        }
         call.respond(WorkerAsked(id, "waiting"))
     }
     post("/worker/asks/{id}") {

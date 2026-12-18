@@ -14,6 +14,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 
 /** What the PC's worker asks of you for a job (D-190): the [job]'s step, by its [tool], [what] in full, and whether it'd read your [keys]. */
 @Serializable
@@ -114,10 +115,17 @@ class PcWork(
         queue.late(PC, now).forEach { over(it, FelixWords.pcFailed("the PC didn't answer in time"), emptyList(), emptyList(), "late", 0) }
     }
 
-    /** [ask], from worker [worker], put to you while its job is that worker's: the ask's message id, which it waits on; null for a job not its. */
+    /** Old workers may send a prefix of a JSON object where there's no command or path. It must be complete too. */
+    internal fun canShow(ask: WorkerAsk): Boolean {
+        if (ask.tool.isBlank() || ask.tool.length > MAX_TOOL || ask.what.isBlank() || ask.what.length > MAX_WHAT) return false
+        return ask.tool == "Bash" || !ask.what.startsWith('{') || runCatching { json.parseToJsonElement(ask.what) as JsonObject }.isSuccess
+    }
+
+    /** Null for an action that can't be shown in full or a job that isn't this worker's. */
     suspend fun ask(worker: String, ask: WorkerAsk): String? {
+        if (!canShow(ask)) return null
         val work = queue.taken(ask.job, worker)?.takeIf { it.kind == PC } ?: return null
-        return felix.ask(PcAsk(work.id, PcAsk.Kind.Step, ask.what.take(MAX_WHAT), tool = ask.tool.take(MAX_TOOL), keys = ask.keys, until = clock.now() + PcAsk.STEP_MS))
+        return felix.ask(PcAsk(work.id, PcAsk.Kind.Step, ask.what, tool = ask.tool, keys = ask.keys, until = clock.now() + PcAsk.STEP_MS))
     }
 
     /** How ask [id] stands for worker [worker]: past its time unanswered it's denied now; one of a job that's no longer its, unanswered. */
@@ -134,14 +142,21 @@ class PcWork(
 
     /** What the worker sends back of a job: what it said, the steps it took, and the files it sent you, by their ids. */
     @Serializable
-    private data class Done(val said: String = "", val steps: List<PcStep> = emptyList(), val files: List<String> = emptyList())
+    private data class Done(val said: String = "", val steps: List<PcStep> = emptyList(), val files: List<String> = emptyList(), val shortened: Boolean? = null)
 
     /** [answer], [work]'s from the PC, taken in: said in the chat with its files and steps, whatever came of it, and the job over. */
     suspend fun answered(work: Work, answer: WorkAnswer) {
         val done = runCatching { json.decodeFromString(Done.serializer(), answer.answer) }.getOrNull() ?: Done()
         val said = done.said.trim()
         val text = if (answer.ok && said.isNotEmpty()) said else if (answer.ok) FelixWords.PC_DONE else FelixWords.pcFailed(answer.why.ifBlank { "it stopped" }) + if (said.isNotEmpty()) "\n\n$said" else ""
-        over(work, text, done.files, done.steps, if (answer.ok) "done" else "failed", answer.seconds)
+        val shortened = done.shortened == true || done.steps.size > MAX_STEPS || done.steps.any { it.tool.length > MAX_TOOL || it.what.length > MAX_WHAT }
+        // An older worker doesn't say whether its record stopped exactly at the limit.
+        val history = when {
+            shortened -> "The step history was shortened.\n\n"
+            done.shortened == null && (done.steps.size == MAX_STEPS || done.steps.any { it.what.length == MAX_WHAT }) -> "The step history may be incomplete.\n\n"
+            else -> ""
+        }
+        over(work, history + text, done.files, done.steps, if (answer.ok) "done" else "failed", answer.seconds)
     }
 
     /** The PC's jobs running, cut off as Claude's switched off (D-189): each over, not to run again; its worker and job, to be told to stop. */
@@ -155,9 +170,11 @@ class PcWork(
         queue.done(work.id, outcome, clock.now())
         chat().messages.filter { it.ask?.job == work.id && it.ask?.state == PcAsk.State.Waiting }.forEach { felix.settle(it.id, PcAsk.State.Unanswered) }
         val kept = sent.distinct().mapNotNull { files.kept(it)?.file }
-        felix.done(text, kept, steps.take(MAX_STEPS).map { it.copy(tool = it.tool.take(MAX_TOOL), what = it.what.take(MAX_WHAT)) })
+        felix.done(text, kept, steps.take(MAX_STEPS).map { it.copy(tool = it.tool.prefix(MAX_TOOL), what = it.what.prefix(MAX_WHAT)) })
         record(TITLE, seconds.coerceIn(0, MINUTES * 60 * 2), outcome)
     }
+
+    private fun String.prefix(limit: Int) = take(limit).dropLastWhile { it.isHighSurrogate() }
 
     private fun brief(work: Work): String = work.payload.about[BRIEF].orEmpty()
 

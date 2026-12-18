@@ -35,6 +35,7 @@ class PcWorkTest {
     private var there = false
     private val said = mutableListOf<String>()
     private val records = mutableListOf<String>()
+    private var history = emptyList<PcStep>()
 
     private val felix = object : PcWork.Felix {
         override suspend fun ask(ask: PcAsk): String {
@@ -50,6 +51,7 @@ class PcWorkTest {
 
         override suspend fun done(text: String, files: List<ChatFile>, steps: List<PcStep>) {
             said += text
+            history = steps
         }
 
         override suspend fun note(line: String) {
@@ -130,6 +132,41 @@ class PcWorkTest {
         assertTrue(said.single().startsWith("The job on your PC didn't finish"))
         assertNull(queue.takeForPc("pc", clock.now()))
         assertEquals(PcWork.UNANSWERED, pc.asked("pc", ask))
+    }
+
+    @Test
+    fun `an approval shows everything or is refused before a card is made`() = runBlocking {
+        job()
+        val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+        val tool = "a".repeat(40)
+        val detail = "x".repeat(4_000)
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, tool, detail)))
+        for (tail in listOf("a", "b")) {
+            assertNull(pc.ask("pc", WorkerAsk(work.id, tool, detail + tail)))
+            assertNull(pc.ask("pc", WorkerAsk(work.id, tool + tail, detail)))
+        }
+        assertNull(pc.ask("pc", WorkerAsk(work.id, "Bash", "")))
+        assertNull(pc.ask("pc", WorkerAsk(work.id, "WebFetch", "{".padEnd(2_000, 'a'))))
+        assertEquals(detail, messages.single().ask!!.what)
+        assertEquals(tool, messages.single().ask!!.tool)
+    }
+
+    @Test
+    fun `the answer says when the worker or server shortened the history`() = runBlocking {
+        val step = """{"tool":"Bash","what":"list","how":"Ran"}"""
+        val long = step.replace("list", "x".repeat(3_999) + "🌍")
+        for ((index, answer) in listOf(
+            """{"steps":[${List(201) { step }.joinToString()}]}""",
+            """{"steps":[$long]}""",
+            """{"steps":[$step],"shortened":true}""",
+        ).withIndex()) {
+            job("m$index")
+            val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+            pc.answered(work, WorkAnswer(true, answer))
+            assertTrue("shortened" in said.last())
+            assertEquals(if (index == 0) 200 else 1, history.size)
+            assertTrue(history.all { it.what.length <= 4_000 && !it.what.last().isHighSurrogate() })
+        }
     }
 
     @Test
