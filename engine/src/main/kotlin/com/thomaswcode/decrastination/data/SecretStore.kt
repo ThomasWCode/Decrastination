@@ -24,7 +24,7 @@ enum class Secret {
     GmailAppPassword,
     AnthropicApiKey,
 
-    /** The parent override's authenticator secret (Q17). */
+    /** Historical key name (Q17, D-171). Keep it when rewriting an older secrets file. No current feature reads its value. */
     TotpSecret,
 
     /** What this phone shows the server it's paired with (docs/spec/sync.md §Pairing). */

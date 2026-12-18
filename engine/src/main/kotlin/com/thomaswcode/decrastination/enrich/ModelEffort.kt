@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap
  * can still be set from a PC for testing ([overrides]).
  */
 object ModelEffort {
+    /** Reply remains a name in old call records and the ai-effort command. No current caller submits that job. */
     enum class Job { Email, Assignment, Effort, Instruction, PhotoToTask, Chat, Reply, Felix, Tidy, Research, Mail, Draft, LookRound }
 
     /**
@@ -34,14 +35,14 @@ object ModelEffort {
     private val SAYS = mapOf(
         Job.Email to "emails", Job.Assignment to "assignments", Job.Effort to "estimates", Job.Instruction to "instructions",
         Job.PhotoToTask to "photos made tasks",
-        Job.Chat to "the chat", Job.Reply to "replies", Job.Felix to "Felix",
+        Job.Chat to "the chat", Job.Felix to "Felix",
         Job.Tidy to "the tidy of what's remembered", Job.Research to "Felix's web searches",
         Job.Mail to "what's waiting on you in the mail", Job.Draft to "drafts of replies",
         Job.LookRound to "the morning's look round",
     )
 
     /** The jobs by how hard it thinks on each, in words (Settings → Claude, UI-18): "High" and those, then "Medium". */
-    fun table(): List<Pair<String, String>> = Job.entries.groupBy { of(it) }.map { (effort, jobs) ->
+    fun table(): List<Pair<String, String>> = Job.entries.filterNot { it == Job.Reply }.groupBy { of(it) }.map { (effort, jobs) ->
         val name = when (effort) {
             OutputConfig.Effort.HIGH -> "High"
             OutputConfig.Effort.MEDIUM -> "Medium"

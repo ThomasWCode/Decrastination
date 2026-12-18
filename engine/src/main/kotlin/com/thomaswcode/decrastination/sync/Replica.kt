@@ -404,8 +404,7 @@ class Replica(
      */
     private suspend fun exchange(): Boolean {
         if (sync.value.reconcile) return recovery()
-        // The switch's seed first, where its answer's still to come (D-141), whichever way this was asked for: no command goes ahead
-        // of it, and none made with a parent code ahead of the code ([sendSwitch] sends that first).
+        // No command can precede the switch's final seed while its answer is outstanding (D-141).
         if (sync.value.switching != null && !switchAgain()) return false
         val token = stores.secrets[Secret.DeviceToken] ?: return false
         val headers = mapOf("Content-Type" to "application/json", "Authorization" to "Bearer $token", Protocol.HEADER to Protocol.VERSION.toString(), Protocol.ZONE_HEADER to clock.zone().id)

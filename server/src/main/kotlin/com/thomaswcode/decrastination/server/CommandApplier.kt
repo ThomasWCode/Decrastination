@@ -109,7 +109,7 @@ class CommandApplier(
 
     /**
      * [command] at the moment it's read as. The website's is this one: it has no queue to send late, and a browser can say
-     * anything. A phone's may be earlier, as one made offline is, but never later: the moment decides a code's lock and a wait.
+     * anything. A phone's may be earlier, as one made offline is, but never later than the server's clock.
      */
     private fun stamped(command: Command, device: String): Command {
         val now = clock.now()

@@ -7,7 +7,7 @@ The app writes upcoming deadline reminders, one event for work done in its lesso
 
 `Sync.refreshCalendar` reads the phone's calendar (`READ_CALENDAR`) from 24 hours ago to the end of the 90th day on (`CalendarTime.readUntil`, DX-14).
 - Only the calendars ticked in Settings → Calendar (`Settings.calendarsExcluded`, DX-13), never the one picked for the app's events; events you've declined are left out.
-- Each event's location and description (its first 500 characters) are read too (DX-12), and its colour.
+- Each event's location and description (its first 500 characters) are read too (DX-12), and its colour. A change to the colour alone counts as a new read. `ObserveCalendar` carries the ARGB value or null.
 - It's read at the app's start, when the calendar changes (once quiet 5 seconds) or the calendars picked do, after a sync that changed anything, and at the morning briefing, among others (a time-zone or clock change, the calendar permission granted in Setup or Settings' Calendar page). A failed read keeps the events last read, and from when to when that read ran.
 
 Felix uses the calendar in chat, for the morning look round and to interpret instructions about events. Chat starts with the fortnight ahead and can request later events ([felix.md](felix.md)). Triage can include the coming fortnight alongside open tasks when assessing messages. Events no longer reserve work time, trigger questions about availability or silence Felix (D-193).
