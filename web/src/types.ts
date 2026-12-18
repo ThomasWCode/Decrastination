@@ -339,7 +339,6 @@ export interface TaskAction {
   ask?: TaskAsk | null;
   confirm?: string | null;
   detail?: string | null;
-  undo?: Action | null;
   /** The page it goes to once it's gone through. */
   then?: string | null;
 }
@@ -434,8 +433,6 @@ export interface ChatDid {
   line: string;
   undone: boolean;
   undo?: Action | null;
-  /** Said outside the fold (6.10.1): red where it didn't pass. */
-  problem?: boolean;
 }
 
 export interface ChatButton {

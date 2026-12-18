@@ -24,6 +24,8 @@ Work says when a phone was last heard from: "From the phone 5 min ago" (`Devices
 
 ## Staying current
 
+On a task sheet, Undo or Clear belongs to the field it changes (`TaskField.undo`). A chat action can offer its own Undo (`ChatDid.undo`). A warning belongs to the whole message (`ChatRow.problem`). The browser ignores extra fields sent by older servers.
+
 The switches refresh when the tab becomes visible and every 30 seconds while visible. This includes the list of running jobs and the switches shown while the box sleeps. A change made here supersedes earlier reads. A confirmation about jobs closes when the set of jobs changes. The R2 switch shows the requested setting. It cannot establish whether copies are being made.
 
 Task notes, standing instructions and rewrites show their own character limits from the server. A refusal or a lost reply leaves the text in the open form. Retrying the same words uses the same command ID after a lost reply. A late success clears only the text it saved. If the task or instruction disappears while the form is open, the draft stays available to copy.

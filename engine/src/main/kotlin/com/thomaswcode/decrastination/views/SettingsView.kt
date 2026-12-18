@@ -101,7 +101,6 @@ data class SettingField(
         const val TIME = "time"
         const val SWITCH = "switch"
         const val TEXT = "text"
-        const val OPTIONAL_TEXT = "optionalText"
         const val LINES = "lines"
 
         /** Words of many lines, kept as one text: how you write. */

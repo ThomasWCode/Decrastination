@@ -100,7 +100,7 @@ function Input({ field, value, change, off }: { field: SettingField; value: Valu
       return (
         <label className="long">
           {label}
-          <input disabled={off} value={(value as string | null) ?? ""} maxLength={field.max ?? undefined} onChange={(event) => change(event.target.value || (field.kind === "optionalText" ? null : ""))} />
+          <input disabled={off} value={(value as string | null) ?? ""} maxLength={field.max ?? undefined} onChange={(event) => change(event.target.value)} />
         </label>
       );
   }

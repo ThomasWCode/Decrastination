@@ -129,6 +129,8 @@ The original review compiled a subset of removals on a separate copy. Recheck re
 | U12, U13 | Treat clock interfaces, parent-code state, secret enum names, held notifications, model labels and calendar colour as separate compatibility checks. Preserve migration names and reserved numeric IDs. | Replay old commands, decode prior stores and call records, test held rows on upgrade and compare payload equality. Keep any contract without a proven migration. Do not remove live elapsed-time checks. |
 | U14 | Move test coverage to current contrast, picker conversion, rollover, check-in, calibration and edit paths before removing test-only helpers. | Each replacement test fails under a deliberate local regression and passes after reverting it. Preserve intentional old-format tests. Check actual executed classes and counts. |
 
+**U06 · Website responses**. `ViewCompatibilityTest` checks the earlier defaults for task buttons and chat lines. Browser tests read responses with those extra fields, clear a task deadline and exercise Undo under a chat warning. `SettingsViewTest` checks that ordinary text fields carry strings.
+
 <a id="13"></a>
 
 ## 13. Prove recovery and close the register

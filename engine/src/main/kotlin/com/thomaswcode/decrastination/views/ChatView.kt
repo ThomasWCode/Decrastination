@@ -130,7 +130,7 @@ data class ChatSourceLine(val title: String, val url: String? = null)
 
 /** What he did, a line, with its Undo while it can be taken back; struck through once it's [undone]. */
 @Serializable
-data class ChatDid(val line: String, val undone: Boolean = false, val undo: Action? = null, val problem: Boolean = false)
+data class ChatDid(val line: String, val undone: Boolean = false, val undo: Action? = null)
 
 /** A button: what it sends, or the form it opens first ([edit]), what's filled in then going in [action]'s `edited`. */
 @Serializable

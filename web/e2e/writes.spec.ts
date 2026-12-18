@@ -257,6 +257,25 @@ test("a due date of your own is given, then cleared", async ({ page }) => {
   await expect(sheet.locator(".field").first()).toContainText("No due date");
 });
 
+test("the earlier task response keeps Undo on the field that owns it", async ({ page }) => {
+  await page.route("**/api/views/task/*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    for (const action of view.actions) action.undo = null;
+    for (const field of view.fields) if (field.undo) field.undo.undo = null;
+    await route.fulfill({ response, json: view });
+  });
+  await newTask(page, "An editable deadline");
+  const sheet = await sheetOf(page, "An editable deadline");
+  await sheet.getByRole("button", { name: "Change Due" }).click();
+  await sheet.getByLabel("Due", { exact: true }).fill(`${dated(tomorrow())}T09:00`);
+  await sheet.getByRole("button", { name: "Set" }).click();
+  const clear = sheet.getByRole("button", { name: "Clear Due" });
+  await clear.click();
+  await expect(clear).toBeHidden();
+  await expect(sheet.locator(".field").first()).toContainText("No due date");
+});
+
 test("a source's task takes minutes of yours, and Undo gives them back", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "Teams" }).click();

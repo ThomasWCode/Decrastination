@@ -489,6 +489,30 @@ for (const scheme of ["light", "dark"] as const) {
   });
 }
 
+test("the earlier chat response keeps a row warning and its line Undo", async ({ page }) => {
+  const undo = { type: "UndoAct", messageId: "sample", index: 0 };
+  await page.route("**/api/views/chat*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    const row = view.rows.findLast((entry: { yours: boolean }) => !entry.yours);
+    Object.assign(row, { folds: true, problem: true, wrong: "One change failed", lines: [{ line: "A change to undo", undone: false, undo, problem: false }] });
+    await route.fulfill({ response, json: view });
+  });
+  await page.route("**/api/commands", async (route) => {
+    const { id, action } = route.request().postDataJSON().commands[0];
+    if (action.type !== "UndoAct") return route.fallback();
+    await route.fulfill({ json: [{ id, state: "refused", why: "The task has changed" }] });
+  });
+  await page.goto("/");
+  const row = page.getByTestId("message").filter({ hasText: "One change failed" });
+  const fold = row.getByRole("button", { name: /One change failed/ });
+  await expect(fold).toHaveClass(/problem/);
+  await fold.click();
+  const line = row.locator(".chat-did").filter({ hasText: "A change to undo" });
+  await line.getByRole("button", { name: "Undo" }).click();
+  await expect(row.getByText("The task has changed")).toBeVisible();
+});
+
 test("a focus session he offers starts at its card's Start, and not before", async ({ page }) => {
   await page.goto("/");
   const his = message(page, "Just the first ten minutes of it.");

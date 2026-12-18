@@ -36,6 +36,15 @@ class SettingsViewTest {
     private fun SettingsView.field(name: String) = pages.flatMap { it.fields }.single { it.name == name }
 
     @Test
+    fun `ordinary text settings always carry a string`() {
+        val fields = view().pages.flatMap { it.fields }
+        assertFalse(fields.any { it.kind == "optionalText" })
+        val text = fields.filter { it.kind == SettingField.TEXT }
+        assertTrue(text.isNotEmpty())
+        assertTrue(text.all { (it.value as? JsonPrimitive)?.isString == true })
+    }
+
+    @Test
     fun `a browser's offered telling only with the box's key, and not while mirroring`() {
         fun push(key: String?, writable: Boolean) = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), LONDON, writable, pushKey = key).push
         assertEquals(PushView("made-up"), push("made-up", writable = true))

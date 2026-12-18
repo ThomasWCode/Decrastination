@@ -95,7 +95,7 @@ data class NoteLine(val line: String, val delete: TaskAction? = null)
 
 /**
  * A button: its words, what it does, and, where it can't be undone at a tap, the question first. It sends [action], or asks
- * [ask] of the server where that takes the server's rules; [undo] is what takes it back once it's gone through.
+ * [ask] of the server where that takes the server's rules. [TaskField.undo] belongs to the field.
  */
 @Serializable
 data class TaskAction(
@@ -104,7 +104,6 @@ data class TaskAction(
     val ask: TaskAsk? = null,
     val confirm: String? = null,
     val detail: String? = null,
-    val undo: Action? = null,
     /** The page it goes to once it's gone through: the chat, for what's asked of him there. */
     val then: String? = null,
 )
