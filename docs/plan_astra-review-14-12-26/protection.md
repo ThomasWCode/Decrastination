@@ -24,6 +24,8 @@ Each row has one primary stage. Run its failure case before changing the code an
 
 Ship the bootstrap safeguard first. Then add server checks and compatible receipts before relying on them in `Replica`. Test the phone against both server versions.
 
+**O02 and B01, 7.10.4.** `bash deploy/test-recovery.sh` exercises fresh provisioning, a healthy rerun and an interrupted restore with stand-in services. `./gradlew :server:test --tests '*RecoveryTest*'` checks a real temporary database, the key, the restricted routes, a complete seed and a lost switch reply across a restart. Both passed locally. The isolated R2 and phone handover drill remains open for stage 13.
+
 | Review IDs | Change | Evidence to keep |
 |---|---|---|
 | O02, B01 | Split fresh provisioning, ordinary rerun and recovery in `deploy/bootstrap.sh`. Keep a persistent recovery flag across restarts. With updates, jobs, replication and public traffic stopped, check SQLite integrity and the original key. Put a recovered commands database in mirror mode before starting a restricted reconciliation session. | A missing key or interrupted run stays isolated. A rerun preserves an existing healthy database. Seed from the newer phone, reconcile pending IDs, compare stores and explicitly switch back before resuming services. Document any website edits absent from both copies. |
@@ -105,3 +107,11 @@ Start these checks alongside stage 0. Neither requires a live rotation to establ
 | O01 | D-6 ties the app and widget through signature permissions. Inventory both release paths and supported Android versions. Rehearse a supported update to privately held signing on a spare device with synthetic data. Preserve both installed apps and the committed keystore. | Require explicit approval across both repositories, verified in-place updates, provider access, retained data and a recovery path. If any fails, keep the existing arrangement and record the residual risk. Never regenerate the key or uninstall to make the test pass. |
 
 Check R2 managed and custom domains, lifecycle, locks and token scope independently. Verify cloud network policy, messaging access, recovery-key custody and alert recipients with provider evidence. A denied configuration read leaves the setting unknown. Record only outcomes in the public repository. Keep missing evidence open through stage 13.
+
+**Recovery evidence for O03 and stage 13**
+
+The first private drill on 1 November 2026 matched all 14 stores in 26 seconds. The earlier `private/tools/restore_drill.py` documents that comparison. Its ordinary server launch is unsuitable for a restored commands database. Use the [isolated procedure](../spec/hosting.md#a-new-box-restoring-rolling-back). The deletion checks on 1 and 3 November (`private/tools/b2_refusals.py`) established the risk in D-144. Do not repeat them on live backups.
+
+- A separate read-only key retrieved a nightly file from the private bucket. Its byte count matched. No SHA-1 or MD5 was available for comparison. The backup service imported it into isolated stores. Reopening preserved the expected task and chat IDs. A new export passed validation.
+- Object Lock was enabled without default retention. The sampled file had neither a retention deadline nor a legal hold. The owner accepted the existing uploader's delete and lifecycle permissions under D-144 and declined disposable-bucket permission tests. No production key or policy changed.
+- A local R2 point-in-time restore passed SQLite integrity checks. All store rows decoded as JSON. The off-host key authenticated the sealed credentials. The owner confirmed in the console that the public development URL was disabled, no custom domains or locks were configured and only the default multipart abort rule was present. API access to these settings was denied. Token scope, a full handover and final release checks remain open.

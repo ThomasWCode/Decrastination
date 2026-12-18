@@ -44,6 +44,9 @@ jobs:
       - name: The PC worker's tests
         run: python3 -m unittest discover -s worker/tests
 
+      - name: Isolated restore and bootstrap
+        run: bash deploy/test-recovery.sh
+
       - name: Unit tests
         run: ./gradlew testDebugUnitTest --console=plain
 

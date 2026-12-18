@@ -144,8 +144,12 @@ class StorageWatchTest {
         // R2's stored and its requests past their shares, and B2's: three at once.
         val said = mutableListOf<String>()
         val watch = StorageWatch(File(dir, "storage.json"), dir, r2 = { Triple(9_600_000_000, 1_200_000L to 30_000L, null) }, clock = clock) { said += it }
-        repeat(30) { watch.noteB2(330_000_000) }
+        // Start with the previous 29 writes on disk. The last one brings the total to 99%.
+        val previous = StorageRecord(b2Writes = List(29) { B2Write(clock.now(), 330_000_000) })
+        File(dir, "storage.json").writeText(Json.encodeToString(StorageRecord.serializer(), previous))
+        watch.noteB2(330_000_000)
         watch.read()
+        assertEquals(30, watch.record().b2Writes.size)
         assertEquals(1, said.size)
         val lines = said.single().lines()
         assertTrue(lines.any { it.startsWith("R2, stored: 96%") } && lines.any { it.startsWith("R2, Class A requests this month: 120%") } && lines.any { it.startsWith("B2, the nightly files kept: 99%") }, said.single())

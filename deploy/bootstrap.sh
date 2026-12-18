@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# One-shot setup of a fresh Ubuntu 24.04 instance on Oracle Cloud for Decrastination's server.
-# Idempotent: safe to run again. Run from a copy of this folder on the box:
+# Setup of an Ubuntu 24.04 instance on Oracle Cloud. Run from a copy of this folder on the box:
 #
-#   sudo ./bootstrap.sh
+#   sudo ./bootstrap.sh                  # install, or update an existing deployment
+#   sudo ./bootstrap.sh fresh            # a new installation, only on an empty replica
+#   sudo ./bootstrap.sh recover          # rebuild on a replacement host, then follow docs/spec/hosting.md
 #
 # What it does:
 #   1. Installs Docker from Docker's own repository.
 #   2. Opens ports 80 and 443 in the instance firewall (Oracle's Ubuntu images ship iptables rules that
 #      reject everything but SSH: the cloud security list is not enough on its own).
 #   3. Installs /opt/decrastination: the compose file, Litestream's config, the update script, .env.
-#   4. Makes MASTER_KEY once, if .env has none.
+#   4. Makes MASTER_KEY only for an explicitly fresh installation.
 #   5. Turns on unattended security upgrades.
-#   6. Once .env is filled: restores the database from R2 if the box has none and R2 has one, starts
-#      everything and turns on the timer that pulls new images.
+#   6. Keeps an R2 restore isolated until the phone's switch is verified.
 set -euo pipefail
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -25,6 +25,28 @@ APP_DIR=/opt/decrastination
 OWNER_USER="${SUDO_USER:-ubuntu}"
 # The containers' user: the data's owner, whoever logs in.
 APP_UID=1000
+action="${1:-update}"
+case "$action" in
+  update|fresh|prepare|reconcile|resume) [ "$#" -le 1 ] || { echo "$action takes no arguments." >&2; exit 1; } ;;
+  recover) [ "$#" -le 2 ] || { echo "recover takes only an optional RFC 3339 timestamp." >&2; exit 1; } ;;
+  confirm-clear) [ "$#" -eq 2 ] || { echo "confirm-clear needs one archive filename, chat-archive-YYYY-MM.json." >&2; exit 1; } ;;
+  *) echo "Use fresh, recover, prepare, reconcile, confirm-clear or resume. See docs/spec/hosting.md." >&2; exit 1 ;;
+esac
+
+# The timer takes the same lock. An interrupted recovery needs an explicit next step, even after a reboot.
+install -d -m 0750 -o "$OWNER_USER" -g "$OWNER_USER" "$APP_DIR"
+exec 9>"$APP_DIR/.update.lock"
+flock 9
+# shellcheck source=deploy/start.sh
+source "$HERE/start.sh"
+if [ -e "$APP_DIR/data/.recovering" ]; then
+  cd "$APP_DIR"
+  start "$action" "${2:-}"
+  exit 0
+fi
+case "$action" in
+  prepare|reconcile|confirm-clear|resume) echo "No recovery in progress." >&2; exit 1 ;;
+esac
 
 echo "==> packages"
 export DEBIAN_FRONTEND=noninteractive
@@ -69,7 +91,6 @@ fi
 netfilter-persistent save >/dev/null
 
 echo "==> ${APP_DIR}"
-install -d -m 0750 -o "$OWNER_USER" -g "$OWNER_USER" "$APP_DIR"
 install -m 0644 -o "$OWNER_USER" "$HERE/compose.yaml" "$APP_DIR/compose.yaml"
 install -m 0644 -o "$OWNER_USER" "$HERE/litestream.yml" "$APP_DIR/litestream.yml"
 install -m 0755 -o "$OWNER_USER" "$HERE/decrastination-update.sh" "$APP_DIR/decrastination-update.sh"
@@ -78,12 +99,6 @@ install -d -m 0700 -o "$APP_UID" -g "$APP_UID" "$APP_DIR/caddy" "$APP_DIR/caddy/
 if [ ! -f "$APP_DIR/.env" ]; then
   install -m 0600 -o "$OWNER_USER" "$HERE/env.production.example" "$APP_DIR/.env"
   echo "    wrote ${APP_DIR}/.env: fill it in"
-fi
-if grep -q '^MASTER_KEY=$' "$APP_DIR/.env"; then
-  key="$(openssl rand -base64 32)"
-  sed -i "s|^MASTER_KEY=\$|MASTER_KEY=${key}|" "$APP_DIR/.env"
-  unset key
-  echo "    made MASTER_KEY: keep a copy off the box"
 fi
 
 echo "==> systemd timer"
@@ -105,13 +120,5 @@ if grep -qE '^(GITHUB_CLIENT_ID|GITHUB_CLIENT_SECRET|ALLOWED_GITHUB_USER_ID|R2_A
   exit 0
 fi
 
-echo "==> starting"
 cd "$APP_DIR"
-docker compose pull --quiet
-# A rebuilt box comes up with the state: before the server starts, or it makes an empty database of its own.
-docker compose run --rm --no-deps litestream restore -config /etc/litestream.yml -if-db-not-exists -if-replica-exists /data/decrastination.db
-docker compose up -d --wait --wait-timeout 120
-systemctl enable --now decrastination-update.timer
-
-echo
-echo "done. Check: curl -s https://\$DOMAIN/api/health"
+start "$action" "${2:-}"

@@ -173,11 +173,12 @@ private object SignedInSelector : RouteSelector() {
 }
 
 /** Every route but the few that are open needs a client: a session, or a device's token (W-3, W-16). */
-private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
+private fun signedIn(graph: ServerGraph, web: Web? = null) = createRouteScopedPlugin("SignedIn") {
     onCall { call ->
         val bearer = call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
-        val device = web.graph.devices.check(bearer)
+        val device = graph.devices.check(bearer)
         when {
+            web == null && device?.kind != Devices.PHONE -> call.respond(HttpStatusCode.Forbidden, Problem("Only the paired phone can recover the server"))
             // A worker's token passes for a phone's nowhere: only the queue's routes are its own, which are no part of what a phone speaks.
             device != null && device.kind == Devices.WORKER -> {
                 if (!call.request.path().startsWith(WORKER_ROUTES)) {
@@ -194,9 +195,9 @@ private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
                     return@onCall
                 }
                 call.attributes.put(CLIENT, Client.Phone(device.id))
-                if (refusedAsleep(web, call)) return@onCall
+                if (web != null && refusedAsleep(web, call)) return@onCall
             }
-            web.sessions.check(call.session(web)) -> {
+            web != null && web.sessions.check(call.session(web)) -> {
                 // A cross-site form can't send this header: what changes something needs it.
                 if (call.request.httpMethod != HttpMethod.Get && call.request.header("X-Requested-With") == null) {
                     call.respond(HttpStatusCode.Forbidden, Problem("Missing X-Requested-With"))
@@ -268,8 +269,7 @@ private fun ApplicationCall.setCookie(web: Web, name: String, value: String, max
     )
 }
 
-/** The whole API (docs/spec/server.md §The API). A route turns a request into a call on the graph; none writes a store. */
-fun Application.api(web: Web) {
+private fun Application.apiFormats() {
     install(ContentNegotiation) { json(json) }
     install(XForwardedHeaders)
     install(SSE)
@@ -282,6 +282,27 @@ fun Application.api(web: Web) {
             call.respond(HttpStatusCode.InternalServerError, Problem("Something went wrong"))
         }
     }
+}
+
+/** The isolated restore sees the phone's seed, the photos it needs and the switch. No pulls, commands, sign-in or worker routes. */
+internal fun Application.recoveryApi(graph: ServerGraph) {
+    check(graph.recovering)
+    apiFormats()
+    routing {
+        route("/api") {
+            get("/version") { call.respond(graph.version()) }
+            createChild(SignedInSelector).apply {
+                install(signedIn(graph))
+                seedRoutes(graph)
+            }
+        }
+    }
+}
+
+/** The whole API (docs/spec/server.md §The API). A route turns a request into a call on the graph; none writes a store. */
+fun Application.api(web: Web) {
+    check(!web.graph.recovering)
+    apiFormats()
     install(RateLimit) {
         register(AUTH_LIMIT) {
             rateLimiter(limit = 10, refillPeriod = 1.minutes)
@@ -345,15 +366,57 @@ fun Application.api(web: Web) {
             }
 
             createChild(SignedInSelector).apply {
-                install(signedIn(web))
+                install(signedIn(web.graph, web))
                 signedInRoutes(web)
             }
         }
     }
 }
 
+private fun Route.seedRoutes(graph: ServerGraph) {
+    post("/stores/seed") {
+        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
+        if (graph.mode == ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
+        // Asked again as it's kept: the switch may have been made while this waited for its body or its turn.
+        graph.seed(call.receive<SeedBatch>(), phone.id)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
+    }
+    // The phone's last whole seed, the switch made in its transaction (D-141); its answer said again for the same id, in either mode.
+    post("/stores/switch") {
+        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
+        when (val switched = graph.switchOver(call.receive<SwitchSeed>(), phone.id)) {
+            is ServerGraph.Switched.Over -> call.respond(switched.answer)
+            is ServerGraph.Switched.Refused -> call.respond(HttpStatusCode.Conflict, Problem(switched.why))
+        }
+    }
+    // A task's photo, a phone's, sent ahead of the command that keeps it, so the server's reading of the task has it (D-148).
+    post("/task-photos/{hash}") {
+        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("A task's photo comes from the phone"))
+        val hash = call.parameters["hash"].orEmpty()
+        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
+        val length = call.request.contentLength()
+        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
+        val jpeg = call.receive<ByteArray>()
+        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
+        if (!graph.keepTaskPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
+        call.respond(HttpStatusCode.NoContent)
+    }
+    // A photo for a message of yours (6.8.0), from the phone or the website, sent ahead of the message that names it; and fetched back, so
+    // each shows the other's. Its hash, its size and that it's a JPEG checked, as a task's photo's are.
+    post("/chat-photos/{hash}") {
+        val hash = call.parameters["hash"].orEmpty()
+        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
+        val length = call.request.contentLength()
+        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
+        val jpeg = call.receive<ByteArray>()
+        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
+        if (!graph.keepChatPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
+        call.respond(HttpStatusCode.NoContent)
+    }
+}
+
 private fun Route.signedInRoutes(web: Web) {
     val graph = web.graph
+    seedRoutes(graph)
     post("/devices/pair") {
         if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("A device is paired from the website"))
         // A phone's, unless the page asks for the PC's worker's (D-177): what a device is, is given at its pairing.
@@ -437,20 +500,6 @@ private fun Route.signedInRoutes(web: Web) {
         }
         // The revision it's at first: a client knows it's connected, and one that's reconnected catches what it missed.
         graph.revisions.onSubscription { emit(graph.db.currentRevision()) }.collect { send(ServerSentEvent(data = it.toString(), event = "revision")) }
-    }
-    post("/stores/seed") {
-        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
-        if (graph.mode == ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
-        // Asked again as it's kept: the switch may have been made while this waited for its body or its turn.
-        graph.seed(call.receive<SeedBatch>(), phone.id)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
-    }
-    // The phone's last whole seed, the switch made in its transaction (D-141); its answer said again for the same id, in either mode.
-    post("/stores/switch") {
-        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
-        when (val switched = graph.switchOver(call.receive<SwitchSeed>(), phone.id)) {
-            is ServerGraph.Switched.Over -> call.respond(switched.answer)
-            is ServerGraph.Switched.Refused -> call.respond(HttpStatusCode.Conflict, Problem(switched.why))
-        }
     }
 
     post("/commands") {
@@ -577,30 +626,6 @@ private fun Route.signedInRoutes(web: Web) {
         val jpeg = call.receive<ByteArray>()
         if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
         graph.readPhoto(jpeg)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem("A photo is being read already"))
-    }
-    // A task's photo, a phone's, sent ahead of the command that keeps it, so the server's reading of the task has it (D-148).
-    post("/task-photos/{hash}") {
-        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("A task's photo comes from the phone"))
-        val hash = call.parameters["hash"].orEmpty()
-        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
-        val jpeg = call.receive<ByteArray>()
-        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
-        if (!graph.keepTaskPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
-        call.respond(HttpStatusCode.NoContent)
-    }
-    // A photo for a message of yours (6.8.0), from the phone or the website, sent ahead of the message that names it; and fetched back, so
-    // each shows the other's. Its hash, its size and that it's a JPEG checked, as a task's photo's are.
-    post("/chat-photos/{hash}") {
-        val hash = call.parameters["hash"].orEmpty()
-        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
-        val jpeg = call.receive<ByteArray>()
-        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
-        if (!graph.keepChatPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
-        call.respond(HttpStatusCode.NoContent)
     }
     get("/chat-photos/{hash}") {
         val hash = call.parameters["hash"].orEmpty()

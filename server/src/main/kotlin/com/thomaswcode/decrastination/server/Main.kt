@@ -100,6 +100,7 @@ fun main(args: Array<String>) {
         exitProcess(1)
     }
     val dataDir = File(System.getenv("DATA_DIR") ?: "/data").apply { mkdirs() }
+    check(!File(dataDir, Recovery.FLAG).exists()) { "Recovery in progress. Follow the restore steps before starting the server." }
     val db = Database(File(dataDir, "decrastination.db").path)
     val version = System.getenv("APP_VERSION") ?: "dev"
     // Only a test's server has a stand-in for Claude: one on a box would send the owner's tasks to it.
