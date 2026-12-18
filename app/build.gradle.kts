@@ -95,7 +95,6 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
-    implementation(libs.zxing.core)
     implementation(libs.anthropic.java)
     // Every Jackson module the SDK brings at one patched version (gradle/libs.versions.toml).
     implementation(platform(libs.jackson.bom))
