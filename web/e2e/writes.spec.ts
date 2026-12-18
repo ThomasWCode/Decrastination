@@ -295,7 +295,7 @@ test("tasks read from a photo are checked one at a time, and kept only if they'r
 });
 
 /** Settings' page [name], from the side. */
-async function settingsPage(page: Page, name: string) {
+async function settingsPage(page: Page, name: RegExp) {
   await page.goto("/settings");
   await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name }).click();
 }
