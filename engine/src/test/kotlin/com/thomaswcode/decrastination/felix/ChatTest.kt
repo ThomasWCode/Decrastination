@@ -14,9 +14,6 @@ import com.thomaswcode.decrastination.core.ChatState
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Given
-import com.thomaswcode.decrastination.core.Instruction
-import com.thomaswcode.decrastination.core.InstructionRules
-import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnStep
@@ -41,7 +38,6 @@ import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sources.gmail.Mime
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
-import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

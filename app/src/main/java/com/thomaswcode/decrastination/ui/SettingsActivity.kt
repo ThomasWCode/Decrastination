@@ -67,7 +67,6 @@ import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.learn.AnkiProgress
-import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
 import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import java.time.Instant

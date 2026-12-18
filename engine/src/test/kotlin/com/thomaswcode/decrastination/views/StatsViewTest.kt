@@ -13,7 +13,6 @@ import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.MemoryTidyRecord
 import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import com.thomaswcode.decrastination.sync.protocol.ForgetCalibration
 import com.thomaswcode.decrastination.sync.protocol.UndoTidy
 import com.thomaswcode.decrastination.ui.ReviewPage
@@ -25,7 +24,6 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.serialization.json.Json
 
 /** Stats, This week and the weeks' records as the website draws them (docs/spec/website.md). */
 class StatsViewTest {

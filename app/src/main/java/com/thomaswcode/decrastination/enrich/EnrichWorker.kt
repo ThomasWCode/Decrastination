@@ -1,7 +1,6 @@
 package com.thomaswcode.decrastination.enrich
 
 import android.content.Context
-import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy

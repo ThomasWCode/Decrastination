@@ -3,20 +3,15 @@ package com.thomaswcode.decrastination.felix
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.AssessLater
-import com.thomaswcode.decrastination.core.By
-import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.FelixQuestion
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.Place
-import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.SessionOffer
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
-import com.thomaswcode.decrastination.core.Status
-import com.thomaswcode.decrastination.core.StepOrigin
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.CompletionRecord
@@ -30,15 +25,9 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import okhttp3.mockwebserver.Dispatcher
-import okhttp3.mockwebserver.MockResponse
-import okhttp3.mockwebserver.RecordedRequest
 
 /**
  * His looks (LR-03) on temporary stores (docs/plan_v4/architecture.md §The rules), his message read by the real

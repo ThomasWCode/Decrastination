@@ -34,7 +34,6 @@ import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.AddNote
 import com.thomaswcode.decrastination.sync.protocol.ApplyInstruction
 import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
-import com.thomaswcode.decrastination.sync.protocol.ClearChat
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands

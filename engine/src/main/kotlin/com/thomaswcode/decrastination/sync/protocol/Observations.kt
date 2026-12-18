@@ -6,7 +6,6 @@ import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.learn.AnkiReading
 import com.thomaswcode.decrastination.sources.SourceRead
 import com.thomaswcode.decrastination.sync.SyncReport
-import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 

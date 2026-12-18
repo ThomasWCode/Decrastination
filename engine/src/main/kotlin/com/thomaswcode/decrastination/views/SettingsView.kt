@@ -18,11 +18,9 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteFact
 import com.thomaswcode.decrastination.sync.protocol.DeleteHalfDay
 import com.thomaswcode.decrastination.sync.protocol.DeleteNoSchool
 import com.thomaswcode.decrastination.sync.protocol.DeleteRule
-import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.NeedsPage
 import com.thomaswcode.decrastination.ui.SetupPage
 import com.thomaswcode.decrastination.ui.SwitchesPage
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter

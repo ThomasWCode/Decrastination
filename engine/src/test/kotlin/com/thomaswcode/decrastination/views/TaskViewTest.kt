@@ -21,12 +21,10 @@ import com.thomaswcode.decrastination.core.yours
 import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
 import com.thomaswcode.decrastination.sync.protocol.TakeBackQuick
-import java.time.LocalDate
 import com.thomaswcode.decrastination.data.TaskTimer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 

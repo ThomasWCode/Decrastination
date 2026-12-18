@@ -23,7 +23,6 @@ import com.thomaswcode.decrastination.views.SwitchesChange
 import com.thomaswcode.decrastination.views.SwitchesView
 import java.io.IOException
 import java.nio.file.Files
-import java.util.Base64
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals

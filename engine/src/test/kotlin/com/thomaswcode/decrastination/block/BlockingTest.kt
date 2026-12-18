@@ -3,14 +3,10 @@ package com.thomaswcode.decrastination.block
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Blocklist
-import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Settings
-import com.thomaswcode.decrastination.core.Source
-import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.test.assertIs
 import kotlin.test.assertNull
 
 class BlocklistTest {

@@ -19,7 +19,6 @@ import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.ImportResult
 import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.SpendingControls
-import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.messages.HeardBatch
 import com.thomaswcode.decrastination.messages.MessageBatch
