@@ -246,7 +246,7 @@ class RehearsalTest {
         val now = describe(migrated)
         // Each store's lists before (from its file) and after (from what the app writes): a difference is data moved or
         // lost. Those a migration moves are compared through it instead, in the counts above ([MOVED]).
-        val before = keyed(reads)
+        val before = expectedLists(reads)
         val after = keyed(migrated)
         val lists = (before.keys + after.keys).sorted().filter { before[it] != after[it] && it !in MOVED && !letGo(it) }.map { "  $it: ${before[it] ?: "none"} before, ${after[it] ?: "none"} after" }
         // Nothing of the chat's, nor any of Felix's records, gone: every message and record by its id in the chat after.
@@ -280,6 +280,28 @@ class RehearsalTest {
     }
 
     private fun List<Read>.json(file: String): JsonObject? = firstOrNull { it.file == file }?.json
+
+    /** Before outbox v7 there was no list of rejected drafts. It must start empty. */
+    private fun expectedLists(reads: List<Read>): Map<String, Int> {
+        val counts = keyed(reads)
+        val outbox = reads.json("outbox.json") ?: return counts
+        if (Migration.versionOf(outbox) >= 7 || "taskDrafts" in outbox) return counts
+        return counts + ("outbox.json taskDrafts" to 0)
+    }
+
+    @Test
+    fun `only an earlier outbox without drafts expects a new empty list`() {
+        fun expected(text: String): Int? {
+            val outbox = JsonStore.json.parseToJsonElement(text) as JsonObject
+            val read = Read("outbox.json", null, null, true, lists = lists(outbox), json = outbox)
+            return expectedLists(listOf(read))["outbox.json taskDrafts"]
+        }
+        assertEquals(0, expected("""{"version":6}"""))
+        assertEquals(1, expected("""{"version":6,"taskDrafts":[{}]}"""))
+        assertEquals(null, expected("""{"version":7}"""))
+        assertEquals(2, expected("""{"version":8,"taskDrafts":[{},{}]}"""))
+        assertEquals(emptyMap(), expectedLists(emptyList()))
+    }
 
     /** Each read's lists by "<file> <path>", the runtime's moved fields' under the file each went to (4.0.13, 4.13.0), so a move compares. */
     private fun keyed(reads: List<Read>): Map<String, Int> = reads.flatMap { r ->
