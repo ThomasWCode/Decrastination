@@ -63,7 +63,7 @@ Three independent copies of the state at all times (D-144), in three places unde
 
 **What's in none of them**: WhatsApp's messages (`data/messages.db`, D-181). Litestream is given the state's database alone, and the nightly file would hold the whole history again each night. The phone fills them in again from WhatsApp's own backup, so a new box has them at the phone's next sync ([messages.md](messages.md)). And Files (`data/files/`, D-191): each kept a week, sent from your PC, your mail or your own device, so a new box starts with none ([server.md](server.md) §Files).
 
-**What holds the nightly copies.** They're as safe as the key: nothing in the server deletes one, but a key that leaked could. B2's console can't make a key that can't delete: its *Write Only* access carries `deleteFiles` and `writeBucketLifecycleRules` (a narrower key can be made only through B2's API, with the account's master key). The bucket has Object Lock on, but that protects nothing till the bucket's default retention is set, and it isn't: tried on 1 and 3 Nov 2026, the key deleted a version outright (`private/tools/b2_refusals.py`, a 204 where a held file answers 403). The owner's word, 3 Nov: it doesn't matter, as nothing will delete them. Without a retention in force B2 takes a file with no `Content-MD5`; should one be set, try the upload again, as S3 wants one then.
+**What holds the nightly copies.** The configured uploader can write and delete files and change lifecycle rules. It cannot list or read the files. Object Lock is enabled, but the bucket has no default retention. The lifecycle rule schedules disposal and cannot prevent a key holder from removing backups earlier. Keep recovery access separate. A change to retention needs its own upload test, including the checksum requirements of the S3 endpoint.
 
 ## A new box, restoring, rolling back
 
@@ -82,7 +82,9 @@ Three independent copies of the state at all times (D-144), in three places unde
 
 **Rolling back a release.** Pin the previous pair with `IMAGE_TAG` only if both images can read the current data. Otherwise preserve the current state and repair forwards or use the isolated recovery steps.
 
-**The drill**, each quarter (`private/tools/restore_drill.py`, on a PC, not the box): the database restored from the real bucket, its integrity checked, every store the same as the box's by hash, the real image started from it and read through its API, a Backup-format file made. First run 1 Nov 2026: 14 of 14 stores the same, in 26 s. Its other half, a nightly file from B2 taken in by a test build's Import, hasn't been run.
+**Quarterly restore drill.** Restore an R2 point in time into an empty private folder. Keep replication, background jobs and public traffic off. Check SQLite integrity, the key against the sealed credentials, the newest edits and each store against the expected revision. Record any gap. Use the restricted recovery path above for the phone handover. Never start an ordinary commands server on a restored database for a test.
+
+Separately, use a read-only key for the B2 bucket to retrieve a recent nightly file. Check its length and any supplied checksum. Import it into empty local stores with external calls disabled. Reopen the stores, check expected tasks and messages, and validate a fresh export. Check the file's own retention and legal hold independently of the bucket setting.
 
 **Keep `MASTER_KEY` off the box as well.** A restored database's encrypted credentials can't be read without it.
 
