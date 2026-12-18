@@ -144,6 +144,10 @@ class Unreachable(Exception):
     """The server gave no answer, or one that wasn't its own."""
 
 
+class DeferredAnswer(Unreachable):
+    """The box can accept this result once it wakes."""
+
+
 class Unpaired(Exception):
     """The server no longer knows this worker's token: revoked on the Phone page, so pair again."""
 
@@ -271,6 +275,8 @@ class Server:
         status, _ = self._post(f"/api/worker/jobs/{job_id}", body, timeout=60)
         if status in (401, 403):
             raise Unpaired()
+        if status == 503:
+            raise DeferredAnswer()
         if status not in (204, 404):
             raise Unreachable(f"HTTP {status}")
         return status == 204
@@ -593,6 +599,14 @@ class Worker:
                 taken = self.server.answer(job["id"], body)
                 if keep:
                     (home() / "pending.bin").unlink(missing_ok=True)
+                break
+            except DeferredAnswer:
+                # Ordinary work let finish can outlast the box's wake period too. Retry its reply before polling again.
+                if not keep and len(json.dumps(body)) <= 2 * 1024 * 1024:
+                    try:
+                        self.server.remember(job["id"], body)
+                    except OSError:
+                        self.log.error("Couldn't keep a deferred answer.")
                 break
             except (Unreachable, OSError):
                 self.sleep(RETRY_SECONDS)

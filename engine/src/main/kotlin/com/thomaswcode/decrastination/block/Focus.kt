@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.block
 
 import com.thomaswcode.decrastination.core.AnkiRules
 import com.thomaswcode.decrastination.core.Blocklist
+import com.thomaswcode.decrastination.core.Ids
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
@@ -213,33 +214,57 @@ class Focus(
      * running or stopped, one running counted first; one already running on that task or step stands, so a second tap
      * restarts nothing. Null where the task isn't open, or the step isn't there to do.
      */
-    suspend fun startTimer(taskId: String, stepIndex: Int?, now: Long = clock.now()): TaskTimer? {
-        val task = tasks.value.tasks.firstOrNull { it.id == taskId && it.isOpen && !it.hidden } ?: return null
-        val step = stepIndex?.let { i -> task.subSteps.getOrNull(i)?.takeIf { !it.done } ?: return null }
-        val minutes = stepIndex?.let { task.plannedStepMinutes(learning.value.calibration.stepMultiplierFor(task)).getOrNull(it) }
-            ?: task.left(learning.value.calibration.multiplierFor(task), learning.value.calibration.stepMultiplierFor(task)).roundToInt()
-        val made = TaskTimer(
-            taskId = taskId,
-            stepIndex = stepIndex,
-            step = step?.title,
-            label = step?.let { "${task.title}: ${it.title}" } ?: task.title,
-            minutes = minutes.coerceAtLeast(1),
-            startedAt = now,
-        )
-        val was = session.value.timer
-        if (was?.let { it.running && it.taskId == taskId && it.stepIndex == stepIndex } == true) return was
-        // The one it replaces claimed in the write that replaces it, then counted, so nothing at the same moment counts it too.
+    suspend fun startTimer(
+        taskId: String,
+        stepIndex: Int?,
+        now: Long = clock.now(),
+        expected: String? = blocking()?.sessionId,
+        stepKey: String? = null,
+    ): TaskTimer? {
+        val id = Ids.next()
+        var started: TaskTimer? = null
         var replaced: TaskTimer? = null
-        val started = session.update { state -> replaced = state.timer?.takeIf { it.running }; state.copy(timer = made) }.timer
+        // Match and replace in one write. A delayed Start can't replace a session it never saw.
+        session.update { state ->
+            started = null
+            replaced = null
+            val was = state.timer?.takeIf { it.running }
+            if (was?.sessionId != expected) return@update state
+            val task = tasks.value.tasks.firstOrNull { it.id == taskId } ?: return@update state
+            if (!canTime(task, stepIndex)) return@update state
+            if (stepKey != null && stepKey != timerStepKey(task, stepIndex)) return@update state
+            if (was?.taskId == taskId && was.stepIndex == stepIndex) {
+                started = was
+                return@update state
+            }
+            val step = stepIndex?.let { task.subSteps[it] }
+            val pace = learning.value.calibration
+            val minutes = stepIndex?.let { task.plannedStepMinutes(pace.stepMultiplierFor(task))[it] }
+                ?: task.left(pace.multiplierFor(task), pace.stepMultiplierFor(task)).roundToInt()
+            started = TaskTimer(
+                taskId = taskId,
+                stepIndex = stepIndex,
+                step = step?.title,
+                label = step?.let { "${task.title}: ${it.title}" } ?: task.title,
+                minutes = minutes.coerceAtLeast(1),
+                startedAt = now,
+                sessionId = id,
+            )
+            replaced = was
+            state.copy(timer = started)
+        }
         replaced?.let { count(it, now) }
         return started
     }
 
     /** The running timer stopped by hand at [now], its minutes counted on its task, kept with its stop till the next Start; false where none runs. */
-    suspend fun stopTimer(now: Long = clock.now()): Boolean {
+    suspend fun stopTimer(now: Long = clock.now(), expected: String? = blocking()?.sessionId): Boolean {
         // Claimed in the write that stops it, then counted, so a settle or a Start at the same moment can't count it too.
         var stopped: TaskTimer? = null
-        session.update { state -> state.timer?.takeIf { it.running }?.let { stopped = it; state.copy(timer = it.copy(stoppedAt = now)) } ?: state.also { stopped = null } }
+        session.update { state ->
+            stopped = state.timer?.takeIf { it.running && it.sessionId == expected }
+            stopped?.let { state.copy(timer = it.copy(stoppedAt = now)) } ?: state
+        }
         count(stopped ?: return false, now)
         return true
     }
@@ -301,6 +326,17 @@ class Focus(
     }
 
     companion object {
+        /** Every place offering Start uses the same rule as the timer owner. Stop depends only on its running session. */
+        fun canTime(task: TaskItem, step: Int?): Boolean =
+            task.isOpen && !task.hidden && (step == null || task.subSteps.getOrNull(step)?.done == false)
+
+        /** A step keeps its identity through a move. Older steps without an ID still have their title. */
+        fun timerStepKey(task: TaskItem, step: Int?): String? =
+            step?.let { task.subSteps.getOrNull(it) }?.let { it.id.ifEmpty { it.title } }
+
+        /** Explicit totals are shared across steps. Learned pace changes the timer, never the estimate shown on the sheet. */
+        fun stepEstimates(task: TaskItem): List<Int> = task.plannedStepMinutes(1.0)
+
         /**
          * Whether [task]'s steps can be ticked off by hand: any task's but Anki's, whose steps are its cards and are done when
          * AnkiDroid says. Ticking a source's task's last step finishes it only where it's yours to say (an email's, one of your own).

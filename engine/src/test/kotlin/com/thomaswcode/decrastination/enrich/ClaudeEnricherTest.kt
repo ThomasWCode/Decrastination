@@ -2,11 +2,21 @@ package com.thomaswcode.decrastination.enrich
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
+import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.ChatPhoto
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.Speaker
+import com.thomaswcode.decrastination.core.TaskPhoto
+import com.thomaswcode.decrastination.felix.Attached
+import com.thomaswcode.decrastination.felix.ChatMedia
+import com.thomaswcode.decrastination.felix.ChatPrompts
+import com.thomaswcode.decrastination.felix.ChatReader
+import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
@@ -47,6 +57,75 @@ class ClaudeEnricherTest {
     }
 
     private fun enricher() = ClaudeEnricher(ModelGateway.build("test-key", server.url("").toString().trimEnd('/')), LONDON)
+
+    /** Count every text block, including media labels, on the wire. */
+    private fun sentInput(): Pair<Int, List<String>> {
+        val turns = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject.getValue("messages").jsonArray
+        val types = mutableListOf<String>()
+        val chars = turns.sumOf { turn ->
+            val content = turn.jsonObject.getValue("content")
+            if (content is JsonPrimitive) content.content.length else content.jsonArray.sumOf { part ->
+                val type = part.jsonObject.getValue("type").jsonPrimitive.content
+                types += type
+                when (type) {
+                    "image" -> Pricing.PICTURE_CHARS
+                    "document" -> Pricing.PDF_CHARS
+                    else -> part.jsonObject.getValue("text").jsonPrimitive.content.length
+                }
+            }
+        }
+        return chars to types
+    }
+
+    @Test
+    fun `a task photo and its caption share the budget with every turn of a repair`() = runBlocking<Unit> {
+        val file = Files.createTempFile("task", ".jpg").toFile()
+        try {
+            file.writeBytes(byteArrayOf(1))
+            val task = assignment("A".repeat(50_000)).copy(photo = TaskPhoto(file.path, "ab12cd34ef56ab12", NOW))
+            val job = Enrichments.Job.Assignment
+            val room = Pricing.MAX_INPUT_CHARS - Pricing.PICTURE_CHARS - ReadingPrompts.photo(job).length - 2 -
+                ReadingPrompts.repair("invalid").length - ClaudeEnricher.MIN_REPAIR_ROOM
+            val client = enricher()
+            server.enqueue(reply(null, stop = "refusal"))
+            client.enrich(task, job, NOW)
+            val original = sentInput()
+            assertTrue("image" in original.second && original.first <= Pricing.MAX_INPUT_CHARS)
+            val repair = Enricher.Repair("a".repeat(room), "invalid")
+            server.enqueue(reply(null, stop = "refusal"))
+            assertTrue(client.repair(task, job, NOW, repair).repaired)
+            val second = sentInput()
+            assertTrue("image" in second.second && second.first <= Pricing.MAX_INPUT_CHARS)
+            assertFalse(client.repair(task, job, NOW, repair.copy(answer = repair.answer + "a")).repaired)
+            assertEquals(2, server.requestCount)
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun `inline photos and Files pictures and documents share one budget before sending`() = runBlocking {
+        val media = ChatMedia()
+        val pdf = Attached("first", "name".repeat(100), true, byteArrayOf(1))
+        assertTrue(media.add(pdf))
+        assertFalse(media.add(pdf))
+        assertTrue(media.add(Attached("second", "a picture", false, byteArrayOf(2), "image/png")))
+        val reader = ChatReader(ModelGateway.build("test-key", server.url("").toString().trimEnd('/')), LONDON)
+        val photos = List(ChatPrompts.MAX_PICTURES) { ChatPhoto(it.toString().padStart(16, '0')) }
+        val newest = ChatMessage("m", Speaker.You, "question", NOW, photos = photos)
+        val send = reader.prepare(listOf(newest), emptyList(), emptyList(), ChatPrompts.Context("C".repeat(50_000), ""), NOW,
+            live = photos.map { it.hash }.toSet(), photo = { byteArrayOf(3) }, media = media)
+        assertEquals(0, server.requestCount)
+        server.enqueue(reply(null, stop = "refusal"))
+        send()
+        val (chars, parts) = sentInput()
+        assertTrue(chars <= Pricing.MAX_INPUT_CHARS, "$chars")
+        assertTrue(parts.count { it == "image" } >= 2)
+        assertEquals(1, parts.count { it == "document" })
+        val largest = ChatMedia()
+        assertTrue(largest.add(Attached("large", "large", true, ByteArray(ChatMedia.MAX_BYTES))))
+        assertFalse(largest.add(Attached("more", "another", false, byteArrayOf(1), "image/png")))
+    }
 
     @Test
     fun `it asks Opus 5 point 5 at high effort for the schema's answer, with fallbacks on`() = runBlocking {

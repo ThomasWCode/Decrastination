@@ -67,7 +67,7 @@ Emails' and planner items' blocks follow the same rule: only separately dated pi
 **Put back once, then salvaged** (AI-01):
 - The first answer is read strictly (`salvage = false`). A failed check becomes a complaint naming the step and what's wrong ("The steps add up to 135 minutes, not the 200 effortMin gives").
 - The answer is sent back once, as a call of its own under the cap: the item, Claude's answer as its turn, and "Your answer had a problem: …. Return the whole answer again with only that put right." (`ClaudeEnricher.repair`, `ReadingPrompts.repair`).
-- It isn't sent back where that would leave the item under 4 000 characters of room.
+- A repair needs 4,000 characters left for the item after the answer, complaint and any photo with its caption. A skipped repair uses no place in the run, daily count or call history.
 - Read with salvage, a step whose own dates can't be (a start after its due, or a start or due after the task's) keeps its place and minutes with no dates, going by its task's; the sheet says so (`Enrichment.adjusted`). Whatever still fails is dropped.
 - Meanwhile, and if the second answer gives nothing, the first answer read with salvage stands.
 
@@ -99,13 +99,13 @@ On a phone that makes its own calls, `enrich/EnrichWorker.kt` runs it after a sy
 - Each task is looked up afresh just ahead of its call, and the reading laid only over the task as read: one that changes during the call is read in the next run. One task is read at a time, whatever's reading it (a sync's run, a rest's retry, the sheet's *Read again*, a photo's): a second run at once waits for the first's answer and finds the task read, so an unchanged task isn't paid for twice; *Read again* still reads it again, as asked.
 - **A call that fails** gives the task the rules' reading (one stale by the version alone keeps its own), and leaves Claude alone for the rest of the run; but a request the API won't take leaves only that task to the rules, till its content changes (`ModelState.enrichFailed`).
 - **Declined or unreadable** (a refusal, an answer cut off at the token limit, one that still can't be read once put back): the rules' reading is kept under Claude's name and these prompts, so it isn't asked for again till something changes.
-- **Read again with Claude** (the sheet, `Readings.readAgain`) reads that task at once, whatever read it. Its reading stands till the new one comes, and you're told if none did. Not while Claude is off, resting or at its cap. Once the phone sends commands the server reads it, begun there and not waited for, its reading coming as it's pulled (sync.md §The exchange, *Asked of the server*).
+- **Read again with Claude** (`Readings.readAgain`) asks for another reading even if the current one is up to date. The task must still be eligible. A remembered bad request for the same input hash prevents another attempt. Changing the source content or another hashed field can make it eligible again. `NoReading` means no replacement was applied and can occur without a call. `NotNow` means Claude is unavailable, resting or at the spending cap. In commands mode the server handles the request and the phone gets the result on a pull.
 - A reading that finds new vocabulary sections, or moves a deck task's date, has Anki read again at once where the phone makes the reading; the server's can't reach AnkiDroid, so its deck tasks follow at the phone's next read of Anki.
 
 ## The input hash
 
-`Enrichments.inputHash`: the first 8 bytes of a SHA-256, in hex, of what a reading reads.
-- In it: the source; the source's title (not yours, so a rename isn't new content); the text; the class; the source's own deadline (not the overlay's, which would change the hash itself); an email's sender and when its newest message came.
+`Enrichments.inputHash` identifies the source content for deciding when to read again. It uses the first eight bytes of SHA-256 in hex.
+- In it: the source; the source's title (not yours, so a rename isn't new content); the text; the class; the source's own deadline (not the overlay's, which would change the hash itself); an email's sender and when its newest message came. A rename alone keeps this identity. The next prompt uses the displayed title, including on a forced reread.
 - Only where there are some: attachments, a Teams assignment's links, your answers (AI-10), the photo's hash (AI-23).
 - Not in it: your steps, minutes, due date or other overrides, the prompts' version, the time. A change to the decks' topics clears the hash of the assignments it touches (`Syncer`), so they're read again.
 - Used for a reading's freshness (`Enrichments.current`), a request the API refused (`enrichFailed`), and whether a total Felix paced still teaches your pace (`TaskItem.pacedTeaches`, learning.md).
@@ -133,7 +133,7 @@ A start-by day is also never before the day a task can first be started (`StartB
 - With Claude on, an open task Claude read under an older version is read again once, within the run's 20 calls, the oldest first.
 - **Not a task with a step of its reading done** (`partDone`, `core/Enrichment.kt`): newer prompts could give its work as other steps, and a tick goes only to a step of its name, so work done would be listed as still to do. It's read again only when its content changes or you ask.
 - Read for such a reason, Claude is told which steps are done: each listed "(N min, done)", to be kept exactly as it is (title and minutes, still in `effortMin`), with only the work left given in the others (AI-08, `ReadingPrompts.describe`).
-- A re-read for the version alone that gets no answer keeps its reading, marked as these prompts'; one past the run's calls waits for the next run.
+- If only the prompt version is old, a usable answer replaces the reading. An answered automatic request with no usable replacement keeps the previous reading and stamps it with the current prompt version. A held or failed call, or no call left in this run, leaves the old version for a later eligible run. A forced read with no usable result also leaves the previous reading alone. A remembered bad request still blocks that unchanged input.
 - **The version is raised** with any change to a reading's prompt, schema or examples, or to the profile's shape.
 - `GoldenPromptsTest` (AR-01) keeps a golden copy of every prompt and schema in `engine/src/test/resources/prompts/`, but the web search's prompt (which `FelixInputsDocTest` holds in [felix-inputs.md](felix-inputs.md)), and fails on any difference, with its diff; `-PupdateGolden=true` writes them again.
 - Where an `enrich-*` copy or `profile.txt` differs from HEAD's, the same test fails unless `ReadingPrompts.VERSION` differs from HEAD's too.
@@ -178,7 +178,8 @@ Felix's look-ups are a call of their own (`enrich/WebResearcher.kt`, the tool `w
 
 `enrich/AiUsage.kt`, `enrich/Failures.kt`, `enrich/ModelHold.kt`, and `enrich/ModelGateway.kt`, which every call goes through (`ModelGateway.call`).
 - **Cost** per call from its tokens at list price (`Pricing`): Opus 5.5 at $4 in, $20 out, $0.20 cache reads, and $8 a million written to the cache kept an hour (every system prompt but the web search's, AC-01) or $5 to the five minutes' (a web search's results); an older Opus's $5, $25, $0.50, $10 and $6.25; $0.01 a web search. The writes go by the answer's own breakdown, any it doesn't give at the hour's rate. Counted per calendar month, in US dollars.
-- **No cap** unless you set one (`aiMonthlyCapUsd`). With one, a call goes only if the month's spend, plus every call in flight and this one at their dearest ($1.35, `Pricing.WORST_CALL_USD`: the instructions counted as written to the hour's cache), stays within it (AC-05).
+- **No cap** unless you set one (`aiMonthlyCapUsd`, D-91). Each API request checks the current month's spend and reserves an estimated $1.35 for itself and each call in flight (`Pricing.WORST_CALL_USD`). A call waits if its reservation would exceed the cap. Media, tools and prices can make actual charges higher. The separate spending alert in D-188 never blocks a call.
+- **Input budget.** Task and chat requests allow 40,000 characters including media allowances and captions. A picture reserves 1,100 and a PDF reserves 20,000. Files can take up to three quarters of the budget. Inline chat photos use at most eight slots within the remaining allowance. The combined files and inline photos can contain up to 20 MiB of raw bytes. The profile, system instructions and schema have separate estimates. Compressed PDF size cannot establish the number of billed tokens.
 - **An unusual day is said** (D-188, `core/SpendWatch.kt`): each day's spend and calls are kept 28 days (`ModelState.days`). A day past $3 and three times the middle one of those before it, or 70 calls within an hour, the PC's jobs aside, is said once that day, by the phone's notification and the website's notices. Nothing's held for it.
 - A call is counted once it comes back, whatever stopped waiting for it: once sent, it's paid for.
 - **Rest after a failure** (AC-04, `Failures.restMs`): busy (429, 529) 5, 15, then 60 minutes as failures come in a row; the server or a timeout 15, then 60; no network none; a request the API won't take none; the key 60; anything else 15.
@@ -190,14 +191,15 @@ Felix's look-ups are a call of their own (`enrich/WebResearcher.kt`, the tool `w
 
 ## Claude's other calls
 
-Every call goes through `ModelGateway.call`, so the cap and rests above apply; effort and timeout are set by job (`ModelEffort`).
+API jobs go through `ModelGateway.call`. `ModelEffort` sets their timeouts and defaults to high effort. A debug override lasts until restart. The PC worker uses Claude Code under its separate subscription. It selects the configured model and sets no SDK effort.
 
 | Calls | Effort | Spec |
 |---|---|---|
 | Email, Assignment, Effort | high | this file |
 | A photo of homework read as tasks (NF-01) | high | this file, sources.md |
 | An instruction | high | felix.md |
-| Felix's messages, the chat, the tidy of what he remembers, web research | medium | felix.md |
+| Felix's messages, replies, chat, memory tidy and web research | high | felix.md |
+| Mail triage and drafting on the server | high | needs.md |
 | The morning's look round (D-197): two calls a morning at most, about 13 cents a morning by three runs on real data | high | felix.md |
 
 ## The evaluation set

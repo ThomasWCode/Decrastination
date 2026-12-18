@@ -27,7 +27,7 @@ A calibration without its counts (`Calibration.counted` false) has its multiplie
 
 ## The pace
 
-Each multiplier starts at 1 and moves only by what you say, worked out afresh from the record (`Calibrator.multipliers`), your answers and your words in the order you gave them: *harder* multiplies it by 1.1, *easier* by 0.9, and *as expected* changes nothing. It's kept within 0.5 and 3.0.
+Each multiplier starts at 1 and moves only by what you say, worked out afresh from the record (`Calibrator.multipliers`), with answers ordered by when the work was completed (`doneAt`) and changes told to Felix ordered by when you said them. Even a late assessment of earlier work sorts before a later pace change. For each answer, *harder* multiplies it by 1.1, *easier* by 0.9, and *as expected* changes nothing. It's kept within 0.5 and 3.0.
 - An answer teaches its kind's figure.
 - A class's own figure would count once it rests on three timed pieces (`Calibrator.MIN_CLASS_TIMED`, IMP-P2-016), and no piece is timed: the timer's minutes are your word you're on it, not a measure (D-112). So its kind's figure stands for every class you've said nothing of.
 - **What you tell Felix** (D-186, `Learning.sayPace`): "longer" or "shorter" of a task's work, with a figure or none (1.1 or 0.9 then), moves its kind and class's figure by it at once. A class's own starts from where its kind's stands, and from then each answer to "How was it?" about that class moves it as well as its kind's. Of a task with no class, the kind's figure moves. Undo under his answer takes the word off the record and works the pace out without it (`takeBackPace`).
@@ -52,8 +52,8 @@ After homework or revision is confirmed done, by its source or by you, the app a
 
 ## AnkiDroid's seconds a card (DX-11)
 
-While AnkiDroid is in front, the decks' counts are read as it comes and goes (`block/AnkiWatch.kt`, `learn/AnkiProgress.kt`). A stretch's cards are its counts fallen, and its minutes go to the deck tasks it studied.
-- A deck's seconds a card are the median of its last 10 stretches with 5 or more of its cards, between 1 and 600 seconds (`AnkiProgress.secondsPerCard`).
+While AnkiDroid is in front, the decks' counts are read as it comes and goes (`block/AnkiWatch.kt`, `learn/AnkiProgress.kt`). A drop in card counts records activity. The split of a visit's minutes across decks is an estimate for the log. `Focus` credits worked minutes to a task when its timer ends.
+- Each visit gives one rate, its seconds divided by all cards studied. Every deck with at least five cards studied gets that same rate. Within the last 50 entry and exit readings, a deck's figure is the median of its last ten qualifying visits, limited to 1–600 seconds (`AnkiProgress.secondsPerCard`).
 - They're updated at the end of each visit; the week's record keeps them as they stand.
 - The quota's and the deck tasks' minutes go by them ([sources.md](sources.md) §AnkiDroid); Settings → Sources → Anki lists each deck with the stretches it rests on.
 
@@ -93,7 +93,7 @@ The Reviews page (LR-01) lists each week's record, newest first: its lines, its 
 - focus sessions by subject (D-175, `Stats.sessionsBySubject`): each subject's minutes and how many sessions, from the sessions' record (`ActivityLog.sessions`, kept as a session's minutes are counted, `Focus.count`);
 - Felix's messages by why he wrote (`Stats.felixByReason`, A-11): those with words, the chat's with the archive's newest 3,000;
 - each recorded week's totals (PL-10), read for what's older than the record's 120 days;
-- what's been learned, in words, each figure with the answers it came from as the record still holds them ("from your answers: 2 harder, 1 easier", "from what you told Felix: 1.5×", each word as you said it, the figure being those on what it stood at), to two places ("takes 1.35× the estimate"), a class's own with *Forget* (`Stats.calibrationRows`);
+- the current pace to two places, alongside the harder and easier assessments still recorded and the pace changes told to Felix. A new assessment can appear before the next recalculation. A class's own figure has *Forget* (`Stats.calibrationRows`).
 - *Export the record as CSV* (PL-11, `learn/Export.kt`): completions, Felix's messages (the archive's with the chat's) and the calibration, zipped to share.
 
 `Stats.weekLines` gives this week so far and last in figures (work finished and deadlines met), by subject, as Felix is told them when he asks (G6, [felix.md](felix.md)).

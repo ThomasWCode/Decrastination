@@ -41,7 +41,8 @@ class OwnTasks(
     private val chat: JsonStore<ChatState>,
     private val clock: WallClock,
     private val scope: CoroutineScope,
-    /** The completions a finish left: free time and the log, then "How was it?" (`AppGraph.settleCompletions`). */
+    private val timing: (String) -> Boolean = { false },
+    /** Record completions and ask "How was it?" (`AppGraph.settleCompletions`). */
     private val settle: suspend () -> Unit,
 ) {
     /**
@@ -49,24 +50,32 @@ class OwnTasks(
      * already (changed in the form, or a second tap). False if it can't be kept ([OwnTaskRules.problem]).
      * Saved whole, whatever the screen that asked does meanwhile.
      */
-    suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean = withContext(NonCancellable) {
-        if (OwnTaskRules.problem(task) != null) return@withContext false
+    suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean = keep(sourceId, task) { true } != null
+
+    /** Compare and save in one update. Return the committed task, including newly assigned step ids, for an Add card's Undo. */
+    suspend fun checked(sourceId: String, task: OwnTask, base: String?): TaskItem? =
+        keep(sourceId, task) { current -> TaskEdit.conflict(current, base, task) == null }
+
+    private suspend fun keep(sourceId: String, task: OwnTask, allowed: (TaskItem?) -> Boolean): TaskItem? = withContext(NonCancellable) {
+        if (OwnTaskRules.problem(task) != null) return@withContext null
         val id = TaskItem.id(Source.Own, sourceId)
         val overrides = InstructionRules.taskOverrides(instructions.value.applied)[id] ?: Mine.NONE
         val now = clock.now()
-        tasks.update { state ->
+        var saved = false
+        val kept = tasks.update { state ->
             val old = state.tasks.firstOrNull { it.id == id }
+            if (!allowed(old)) return@update state
+            saved = true
             val made = (if (old == null) OwnTaskRules.create(task, sourceId, now) else OwnTaskRules.edited(old, task))
                 .let { if (it.mine == overrides) it else it.withMine(overrides) }
             state.copy(tasks = if (old == null) state.tasks + made else state.tasks.map { if (it.id == id) made else it })
         }
-        true
+        if (saved) kept.tasks.firstOrNull { it.id == id } else null
     }
 
     /**
      * Your own task [taskId] done, as you say, or one done by its tick (NF-06): finished
-     * through the queue a source's confirmation goes through, so it's logged and asked about as any
-     * is; but it earns no free time ([com.thomaswcode.decrastination.block.Focus.onCompleted]), as nothing but you says it's done.
+     * through the same queue as a source's confirmation, so it's logged and asked about.
      */
     suspend fun finishOwnTask(taskId: String): Unit = withContext(NonCancellable) {
         val now = clock.now()
@@ -94,20 +103,32 @@ class OwnTasks(
 
     /** Your own task [taskId] gone, as if it never was. */
     suspend fun deleteOwnTask(taskId: String) {
+        delete(taskId, created = null)
+    }
+
+    /** A card can remove only the exact task it made, before any timer on it. */
+    suspend fun undoCreatedTask(taskId: String, created: String): Boolean = delete(taskId, created)
+
+    private suspend fun delete(taskId: String, created: String?): Boolean {
         // A task linked to it as the same work (DX-15) is back: the work it stood for has gone.
+        var removed = false
         tasks.update { state ->
+            val task = state.tasks.firstOrNull { it.id == taskId && it.source == Source.Own }
+            if (created != null && (task == null || timing(taskId) || TaskEdit.fingerprint(task) != created)) return@update state
+            removed = true
             // A week of weekly work stays gone (D-124), whatever becomes of its rule.
-            val week = state.tasks.firstOrNull { it.id == taskId && it.source == Source.Own }?.weekly
+            val week = task?.weekly
             state.copy(tasks = Duplicates.linksPresent(state.tasks.filterNot { it.id == taskId && it.source == Source.Own }), weeksDeleted = state.weeksDeleted + listOfNotNull(week))
         }
-        forgetCards(setOf(taskId))
+        if (removed) forgetCards(setOf(taskId))
+        return removed
     }
 
     /** Chat cards that added the tasks [gone] say so no more: they can be added again. */
     private suspend fun forgetCards(gone: Set<String>) {
         if (chat.value.messages.none { m -> m.proposals.any { it.made in gone } }) return
         chat.update { s ->
-            s.copy(messages = s.messages.map { m -> m.copy(proposals = m.proposals.map { p -> if (p.made in gone) p.copy(state = ProposalState.Proposed, made = null) else p }) })
+            s.copy(messages = s.messages.map { m -> m.copy(proposals = m.proposals.map { p -> if (p.made in gone) p.copy(state = ProposalState.Proposed, made = null, created = null, note = null) else p }) })
         }
     }
 
@@ -137,14 +158,13 @@ class OwnTasks(
     }
 
     /** One of your own whose steps are all done finished, and weekly work kept to its rules, from the app's start. */
-    fun start() {
-        // One of your own whose steps are all done (ticked, or kept in their slots) is finished; and one
-        // done by its tick (NF-06) given steps of yours by the chat.
-        scope.launch {
+    fun start(watching: CoroutineScope = scope) {
+        // Finish an open task of your own or a tickable task (NF-06) when all its steps are done.
+        watching.launch {
             tasks.state.map { s -> s.tasks.filter { (it.source == Source.Own || it.tickDone) && it.isOpen && it.subSteps.isNotEmpty() && it.subSteps.all { st -> st.done } }.map { it.id } }
                 .distinctUntilChanged().collect { ids -> ids.forEach { finishOwnTask(it) } }
         }
-        scope.launch {
+        watching.launch {
             instructions.state.map { WeeklyRules.inForce(it.applied) }.distinctUntilChanged().collect { rollWeeks() }
         }
     }

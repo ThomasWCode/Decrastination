@@ -19,6 +19,7 @@ data class SwitchesView(
     val finishing: Boolean = false,
     val ask: Boolean = false,
     val problem: String? = null,
+    val r2Status: String? = null,
 )
 
 /**

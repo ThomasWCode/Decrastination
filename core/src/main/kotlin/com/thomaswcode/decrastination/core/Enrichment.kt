@@ -70,9 +70,8 @@ data class Enrichment(
  * the enrichment's estimate; an email's kind; and the steps, where the source gives none.
  */
 fun TaskItem.enriched(): TaskItem = enrichedOnly().let { t ->
-    // Your instructions over both: the deadline you gave; your name for it and your steps,
-    // their ticks kept by name. A start you gave isn't laid here: the planner places the work from
-    // then on ([TaskItem.mine.from?.value]), so it's seen coming.
+    // Keep the deadline, title and steps you gave, preserving ticks by name.
+    // The earliest start stays in mine.from.
     t.copy(
         dueAt = mine.dueAt?.value ?: t.dueAt,
         title = mine.title?.value ?: sourceValues?.title ?: t.title,
@@ -114,7 +113,7 @@ fun carryMarks(steps: List<SubStep>, before: List<SubStep>): List<SubStep> {
     }
 }
 
-/** A step you or Felix ([by]) gave, as the task keeps it: where it's done as the planner reads it (PL-15), with its id. */
+/** A step from you or Felix ([by]), with its location, dates, order and persistent id. */
 fun OwnStep.asSubStep(by: By = By.You): SubStep =
     SubStep(title.trim().take(OwnTaskRules.MAX_TITLE), minutes, from = from, dueAt = dueAt, where = Where.of(where)?.name?.lowercase(), id = id, origin = if (by == By.Felix) StepOrigin.Felix else StepOrigin.Yours, anyOrder = anyOrder)
 

@@ -13,7 +13,9 @@ data class OutboxState(
     /** What the last reset came to, kept across a restart for Settings. */
     val resetResult: String? = null,
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 6,
+    val version: Int = 8,
+    /** Edits that could not be applied on the server. Each draft stays on this phone until reviewed in Setup. */
+    val taskDrafts: List<Command> = emptyList(),
 ) {
     val reset: Command? get() = commands.firstOrNull { it.action is ResetData }
 

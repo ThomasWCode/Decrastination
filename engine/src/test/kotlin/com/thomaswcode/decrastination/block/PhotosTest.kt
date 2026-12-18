@@ -18,6 +18,7 @@ import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.ChatPhotoMigration
 import com.thomaswcode.decrastination.data.CheckNotesMigration
 import com.thomaswcode.decrastination.data.LessonMigration
+import com.thomaswcode.decrastination.data.TaskEditMigration
 import com.thomaswcode.decrastination.data.NoMoodMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.AssistantMigration
@@ -90,10 +91,10 @@ import okhttp3.mockwebserver.MockWebServer
 class PhotosTest {
     private val dir: File = Files.createTempDirectory("photos").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T16:00"), LONDON)
-    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS))
+    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS))
     private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS))
     private val model = JsonStore(File(dir, "model.json"), ModelState.serializer(), ::ModelState, migrations = listOf(NoPlanMigration.MODEL, SpeaksMigration.MODEL))
-    private val chat = JsonStore(File(dir, "chat.json"), ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT, NoMoodMigration.CHAT, DeadlinesMigration.CHAT, SpeaksMigration.CHAT, PcMigration.CHAT, NoQuietMigration.CHAT, LessonMigration.CHAT))
+    private val chat = JsonStore(File(dir, "chat.json"), ChatState.serializer(), ::ChatState, migrations = listOf(ChatMigration.CHAT, TasksMigration.CHAT, FelixStore.CHAT, FelixStore.CHAT_PIECES, MemoryMigration.CHAT, StepOrderMigration.CHAT, OnlyMigration.CHAT, OutsideMigration.CHAT, MoodMigration.CHAT, SpeechMigration.CHAT, StepActionMigration.CHAT, WeeklyMigration.CHAT, ChatPhotoMigration.CHAT, NoPlanMigration.CHAT, NoMoodMigration.CHAT, DeadlinesMigration.CHAT, SpeaksMigration.CHAT, PcMigration.CHAT, NoQuietMigration.CHAT, LessonMigration.CHAT, TaskEditMigration.CHAT))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val gateway = ModelGateway(settings, { null }, model, tasks, clock, NoAlerts, scope) {}
     private val folder = File(dir, "photos")

@@ -453,7 +453,7 @@ object ChatPrompts {
         val pictures = (newestYours.flatMap { it.photos }.map { it.hash } + seen + near.map { it.hash }).filter { it in live }.distinct()
             .take(minOf(MAX_PICTURES, budget / 4 / Pricing.PICTURE_CHARS))
         val shown = pictures.withIndex().associate { (i, hash) -> hash to i + 1 }
-        val textBudget = budget - pictures.size * Pricing.PICTURE_CHARS
+        val textBudget = (budget - pictureCost(pictures)).coerceAtLeast(0)
         // What a message of yours replies to, but the message before it where that stands alone in its turn: quoted, from the
         // whole chat, as the window may not hold it, nor the window the archive's [quoted]. Two of his in a row go as one turn,
         // so a reply to the second is quoted too, or which was meant can't be told.
@@ -504,8 +504,13 @@ object ChatPrompts {
         val groups = mutableListOf(lead.mapTo(mutableListOf()) { it.id })
         recent.forEachIndexed { i, m -> if (i > 0 && recent[i - 1].from == m.from) groups.last() += m.id else if (i == 0) groups.last() += m.id else groups += mutableListOf(m.id) }
         val went = groups.drop(groups.size - 1 - earlier.size).flatten().toSet()
-        return Sent(earlier + (Speaker.You to known + "\n\n" + newest), went, pictures)
+        val turn = if (known.isEmpty()) newest else known + "\n\n" + newest
+        return Sent(earlier + (Speaker.You to turn), went, pictures)
     }
+
+    /** Each inline picture and the label sent ahead of it. An unavailable picture's short note fits in its allowance. */
+    internal fun pictureCost(hashes: List<String>): Int =
+        hashes.mapIndexed { index, hash -> Pricing.PICTURE_CHARS + pictureName(index, hash).length }.sum()
 
     private const val TODAY_GAP = "\n\n"
 

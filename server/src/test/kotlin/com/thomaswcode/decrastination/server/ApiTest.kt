@@ -359,6 +359,22 @@ class ApiTest {
     }
 
     @Test
+    fun `authenticated state and setup report only whether each server sign-in is complete`() = server {
+        graph.commandsForATest()
+        graph.setCredentials(mapOf("GmailAddress" to "mail@example.org", "GmailAppPassword" to "synthetic-password", "PowerPlannerPassword" to "synthetic-password"))
+        val phone = paired()
+        for (path in listOf("/api/state", "/api/views/setup")) {
+            val body = plain().get(path) {
+                bearerAuth(phone.token)
+                header(Protocol.HEADER, Protocol.VERSION.toString())
+            }.bodyAsText()
+            val keys = json.parseToJsonElement(body).jsonObject.getValue("keys").jsonObject
+            assertEquals(mapOf("claude" to "false", "gmail" to "true", "powerPlanner" to "false"), keys.mapValues { it.value.jsonPrimitive.content })
+            assertFalse("mail@example.org" in body || "synthetic-password" in body)
+        }
+    }
+
+    @Test
     fun `asleep, the box answers a phone and the website only at the switches, and woken it answers again (Q211)`() = server {
         graph.commandsForATest()
         graph.stores.settings.update { it.copy(aiEnabled = true) }
@@ -374,18 +390,43 @@ class ApiTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, plain().get("/api/state") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
         val read = plain().get("/api/switches") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }
         assertTrue(json.decodeFromString<SwitchesView>(read.bodyAsText()).asleep)
-        // The PC's worker is given nothing, though a job waits.
-        graph.mail.schoolDue()
+        // The worker can hear a stop. Its poll does not update presence, ask a question or grant file access.
+        db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE devices SET last_seen_at = 1 WHERE kind = 'worker'") } }
         assertNull(jobOf(poll(pc)))
-        // R2 switched off while it sleeps: the file the update script reads; on again, gone.
-        assertFalse(switch("""{"r2":false}""", cookie).r2)
+        assertEquals(1L, graph.devices.workerSeen())
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().post("/api/worker/asks") { bearerAuth(pc.token) }.status)
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().get("/api/worker/files/a") { bearerAuth(pc.token) }.status)
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().post("/api/devices/claim") {}.status)
+        assertEquals(1L, graph.devices.workerSeen())
+        // R2 switched off while it sleeps. The request isn't proof that the host has stopped the stream.
+        val requested = switch("""{"r2":false}""", cookie)
+        assertFalse(requested.r2)
+        assertTrue("No recent reading" in assertNotNull(requested.r2Status))
         assertTrue(File(dataDir, Switches.R2_OFF).exists())
         assertTrue(switch("""{"r2":true}""", phone = phone).r2)
         assertFalse(File(dataDir, Switches.R2_OFF).exists())
         // Woken from the phone, all's answered again, and the job's given.
         assertFalse(switch("""{"asleep":false}""", phone = phone).asleep)
         assertEquals(HttpStatusCode.OK, plain().get("/api/views/work") { header(HttpHeaders.Cookie, cookie) }.status)
+        graph.mail.schoolDue()
         assertNotNull(jobOf(poll(pc)))
+    }
+
+    @Test
+    fun `a reply to work let finish waits on the PC while asleep and can resume after sign-out`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        assertTrue(switch("""{"asleep":true,"running":"finish"}""", cookie).asleep)
+        assertEquals(HttpStatusCode.ServiceUnavailable, answered(pc, id))
+        assertNotNull(graph.queue.taken(id, pc.id))
+        assertEquals(HttpStatusCode.OK, plain().post("/api/auth/logout") {
+            header(HttpHeaders.Cookie, cookie)
+            header("X-Requested-With", "test")
+        }.status)
+        assertTrue(graph.switches.asleep)
+        assertEquals(HttpStatusCode.Unauthorized, plain().get("/api/switches") { header(HttpHeaders.Cookie, cookie) }.status)
+        assertFalse(switch("""{"asleep":false}""", signIn()).asleep)
+        assertEquals(HttpStatusCode.NoContent, answered(pc, id))
     }
 
     @Test
@@ -452,6 +493,13 @@ class ApiTest {
         assertTrue(cut.asleep)
         assertEquals(id, stopOf(poll(pc, busy = true)))
         assertEquals(HttpStatusCode.NotFound, answered(pc, id))
+        assertEquals(HttpStatusCode.NoContent, plain().post("/api/worker/jobs/$id") {
+            bearerAuth(pc.token)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(WorkAnswer(false, ended = true, claim = graph.queue.claim(pc.id))))
+        }.status)
+        assertNull(stopOf(poll(pc)))
+        assertTrue(graph.switches.asleep)
         assertTrue(switch("""{"r2":true}""", cookie).r2)
     }
 
@@ -852,7 +900,7 @@ class ApiTest {
             contentType(ContentType.Application.Json)
             setBody("""{"commands":[{"id":"one","at":${System.currentTimeMillis()},"action":{"type":"ResetData","what":"Calibration"}}]}""")
         }
-        for (route in listOf("/api/commands", "/api/commands/checked")) {
+        for (route in listOf("/api/commands", "/api/commands/checked", "/api/commands/checked-tasks")) {
             assertEquals(HttpStatusCode.Conflict, post(route, null, Protocol.VERSION - 1).status)
             assertEquals(HttpStatusCode.Conflict, post(route, "other", Protocol.VERSION).status)
         }

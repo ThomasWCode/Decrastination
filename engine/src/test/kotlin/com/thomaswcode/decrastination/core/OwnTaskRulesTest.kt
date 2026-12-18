@@ -147,6 +147,18 @@ class OwnTaskRulesTest {
     }
 
     @Test
+    fun `step ids keep work on the same repeated title even if positions are stale`() {
+        val original = own(steps = listOf(OwnStep("Review", 20, id = "first"), OwnStep("Review", 30, id = "second")))
+        val edited = OwnTaskRules.draftOf(original).copy(title = "New name", fromForm = true)
+        val reordered = original.copy(workedMin = 6, subSteps = listOf(
+            original.subSteps[1].copy(timedMin = 6), original.subSteps[0].copy(done = true, byHand = true),
+        ))
+        val result = OwnTaskRules.edited(reordered, edited)
+        assertEquals(listOf(true, false), result.subSteps.map { it.done })
+        assertEquals(listOf(0, 6), result.subSteps.map { it.timedMin })
+    }
+
+    @Test
     fun `in the form, a renamed step keeps its tick, a new one of an old name has none, and where it's done goes on it`() {
         val task = own(steps = listOf(OwnStep("Draft", 60), OwnStep("Redraft", 45)))
         val firstDone = task.copy(subSteps = task.subSteps.mapIndexed { i, s -> if (i == 0) s.copy(done = true) else s })

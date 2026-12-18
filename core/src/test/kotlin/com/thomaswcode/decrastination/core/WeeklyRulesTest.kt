@@ -44,7 +44,7 @@ class WeeklyRulesTest {
     }
 
     @Test
-    fun `a task of a week is your own, for home as the rule says, with a plan's date`() {
+    fun `a weekly task is your own, for home as the rule says, with a soft deadline`() {
         val task = roll().tasks.first()
         assertEquals(Source.Own, task.source)
         assertEquals(Kind.Revision, task.kind)
@@ -57,7 +57,7 @@ class WeeklyRulesTest {
     }
 
     @Test
-    fun `changing a week's task keeps its date a plan`() {
+    fun `changing a weekly task keeps its deadline soft`() {
         val task = roll().tasks.first()
         val edited = OwnTaskRules.edited(task, OwnTaskRules.draftOf(task).copy(minutes = 90))
         assertEquals(90, edited.sourceEffortMin)

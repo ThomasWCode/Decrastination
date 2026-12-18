@@ -67,7 +67,7 @@ internal fun TroubleCard(trouble: List<Trouble>, onSetup: () -> Unit, onTeams: (
 }
 
 @Composable
-internal fun KeyProblemCard(problem: KeyProblem, setup: () -> Unit) {
+internal fun KeyProblemCard(problem: KeyProblem?, onBox: Boolean, setup: () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 12.dp),
         shape = RoundedCornerShape(20.dp),
@@ -75,7 +75,8 @@ internal fun KeyProblemCard(problem: KeyProblem, setup: () -> Unit) {
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Claude has stopped working", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onErrorContainer)
-            Text("${problem.says}. ${problem.fix}; the rules stand in meanwhile.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
+            val detail = if (problem != null) "${problem.says}. ${SetupPage.keyFix(problem, onBox)}." else if (onBox) SetupPage.BOX_KEY else "Enter the phone's key in Setup."
+            Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onErrorContainer)
             Button(onClick = setup) { Text("Open Setup") }
         }
     }

@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.sync
 
+import com.thomaswcode.decrastination.data.Secret
 import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -66,7 +67,19 @@ data class PulledStore(val name: String, val version: Int, val revision: Long, v
  * them go, so the phone lets go of its own, once.
  */
 @Serializable
-data class PulledState(val revision: Long, val stores: List<PulledStore>, val mode: String? = null, val letGo: Map<String, Long> = emptyMap())
+data class PulledState(val revision: Long, val stores: List<PulledStore>, val mode: String? = null, val letGo: Map<String, Long> = emptyMap(), val keys: ServiceKeys? = null)
+
+/** Only whether each sign-in is configured. No credential, account name or key fragment crosses here. */
+@Serializable
+data class ServiceKeys(val claude: Boolean, val powerPlanner: Boolean, val gmail: Boolean) {
+    companion object {
+        fun of(held: Set<String>, claude: Boolean) = ServiceKeys(
+            claude,
+            Secret.PowerPlannerUsername.name in held && Secret.PowerPlannerPassword.name in held,
+            Secret.GmailAddress.name in held && Secret.GmailAppPassword.name in held,
+        )
+    }
+}
 
 /** What a client can ask of the server with no sign-in: its version, the protocol and each store's version. */
 @Serializable

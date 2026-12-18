@@ -26,7 +26,7 @@ class ChangeWatcher(
     private val pokes = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     /** Watches from now on: the hooks once things are quiet, then after each change. */
-    fun start(): Job = scope.launch {
+    fun start(watching: CoroutineScope = scope): Job = watching.launch {
         merge(changes.map { }, pokes).debounce(quietMs).collect { run() }
     }
 

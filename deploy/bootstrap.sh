@@ -39,6 +39,7 @@ exec 9>"$APP_DIR/.update.lock"
 flock 9
 # shellcheck source=deploy/start.sh
 source "$HERE/start.sh"
+source "$HERE/release.sh"
 if [ -e "$APP_DIR/data/.recovering" ]; then
   cd "$APP_DIR"
   start "$action" "${2:-}"
@@ -51,7 +52,7 @@ esac
 echo "==> packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq ca-certificates curl gnupg coreutils util-linux openssl unattended-upgrades iptables-persistent
+apt-get install -y -qq ca-certificates curl gnupg coreutils util-linux openssl python3 unattended-upgrades iptables-persistent
 
 echo "==> docker"
 if ! command -v docker >/dev/null 2>&1; then
@@ -94,6 +95,9 @@ echo "==> ${APP_DIR}"
 install -m 0644 -o "$OWNER_USER" "$HERE/compose.yaml" "$APP_DIR/compose.yaml"
 install -m 0644 -o "$OWNER_USER" "$HERE/litestream.yml" "$APP_DIR/litestream.yml"
 install -m 0755 -o "$OWNER_USER" "$HERE/decrastination-update.sh" "$APP_DIR/decrastination-update.sh"
+install -m 0755 -o "$OWNER_USER" "$HERE/decrastination-replication.sh" "$APP_DIR/decrastination-replication.sh"
+install -m 0644 -o "$OWNER_USER" "$HERE/release.sh" "$APP_DIR/release.sh"
+install -m 0644 -o "$OWNER_USER" "$HERE/pair_probe.py" "$APP_DIR/pair_probe.py"
 install -d -m 0700 -o "$APP_UID" -g "$APP_UID" "$APP_DIR/data"
 install -d -m 0700 -o "$APP_UID" -g "$APP_UID" "$APP_DIR/caddy" "$APP_DIR/caddy/data" "$APP_DIR/caddy/config"
 if [ ! -f "$APP_DIR/.env" ]; then
@@ -104,6 +108,8 @@ fi
 echo "==> systemd timer"
 install -m 0644 "$HERE/decrastination-update.service" /etc/systemd/system/decrastination-update.service
 install -m 0644 "$HERE/decrastination-update.timer" /etc/systemd/system/decrastination-update.timer
+install -m 0644 "$HERE/decrastination-replication.service" /etc/systemd/system/decrastination-replication.service
+install -m 0644 "$HERE/decrastination-replication.timer" /etc/systemd/system/decrastination-replication.timer
 systemctl daemon-reload
 
 echo "==> unattended upgrades"

@@ -476,7 +476,7 @@ class ChatTest {
     }
 
     @Test
-    fun `the context's list of tasks is cut by the dates shown, a plan's gone by not crowding out nearer ones`() {
+    fun `an elapsed soft deadline does not crowd nearer tasks out of the chat context`() {
         // Eighty tasks whose test dates Claude read are gone by, Teams' own at the end of November; one due tomorrow.
         val faded = (1..80).map { i -> bridge.copy(id = "teams:t$i", sourceId = "t$i", title = "t$i", dueAt = Fixtures.at("2026-10-01T08:30"), sourceValues = SourceValues(Kind.Homework, Fixtures.at("2026-11-30T23:59"), null)) }
         val context = ChatPrompts.context(faded + bridge, emptyList(), emptyList(), now, LONDON)

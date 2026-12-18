@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.thomaswcode.decrastination.AppGraph
@@ -12,9 +13,10 @@ import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.NoticeId
 import com.thomaswcode.decrastination.notify.Notify
+import com.thomaswcode.decrastination.sync.protocol.SESSION_CHANGED
 import com.thomaswcode.decrastination.sync.protocol.NoteActivity
-import com.thomaswcode.decrastination.sync.protocol.StartTimer
-import com.thomaswcode.decrastination.sync.protocol.StopTimer
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.MainActivity
 import com.thomaswcode.decrastination.ui.timerOverText
@@ -26,7 +28,7 @@ import kotlinx.coroutines.launch
 /**
  * A timer on a task or a step (D-112) on the phone: Start and Stop as the sheet, the widget and its notification
  * ask, and its notifications and alarm made to match what Focus holds ([sync]). The one place that touches them; the
- * timer itself is Focus's. It blocks nothing and teaches nothing: it's a countdown, its minutes counted on its task.
+ * timer itself is Focus's. A running timer keeps the chosen apps and sites blocked, even after zero.
  */
 object TimerAlarms {
     /** Its zero. */
@@ -37,16 +39,17 @@ object TimerAlarms {
     private const val TIMELY_MS = 30 * 60_000L
 
     /**
-     * A timer started on [taskId], or on its step [stepIndex] (D-112): something done on its task; its notification and
+     * A timer started on the task or step [action] showed (D-112): something done on its task; its notification and
      * alarm set. What to tell you.
      */
-    suspend fun start(context: Context, taskId: String, stepIndex: Int?): String {
+    suspend fun start(context: Context, action: StartSession): String {
         val graph = AppGraph.get(context)
         val before = graph.focus.timer?.takeIf { it.running }
-        val timer = graph.act(StartTimer(taskId, stepIndex)) ?: return "That task or step has changed since (done, or gone)."
-        graph.act(NoteActivity(listOf(taskId)))
+        val timer = graph.act(action)
+        if (timer != null) graph.act(NoteActivity(listOf(action.taskId)))
         sync(context)
         return when {
+            timer == null -> SESSION_CHANGED
             before == timer -> "The timer's already on it."
             before != null -> "Timer moved from ${before.label}: ${Format.minutes(timer.minutes)}."
             else -> "Timer started: ${Format.minutes(timer.minutes)}."
@@ -54,10 +57,10 @@ object TimerAlarms {
     }
 
     /** The running timer stopped by hand: its notifications gone ([sync]). What to tell you. */
-    suspend fun stop(context: Context): String {
-        val stopped = AppGraph.get(context).act(StopTimer)
+    suspend fun stop(context: Context, action: StopSession): String {
+        val stopped = AppGraph.get(context).act(action)
         sync(context)
-        return if (stopped) "Timer stopped." else "No timer was running."
+        return if (stopped) "Timer stopped." else SESSION_CHANGED
     }
 
     /**
@@ -110,7 +113,8 @@ object TimerAlarms {
         .setSilent(true)
         .setOnlyAlertOnce(true)
         .let { Notify.opening(it, context, NoticeId.Timer.code(0), sheet(context, timer)) }
-        .let { Notify.button(it, context, "Stop", NoticeId.Timer.code(1), Intent(context, TimerReceiver::class.java).setAction(ACTION_STOP)) }
+        // The data distinguishes PendingIntents. Updating extras alone would retarget an old notification.
+        .let { Notify.button(it, context, "Stop", NoticeId.Timer.code(1), Intent(context, TimerReceiver::class.java).setAction(ACTION_STOP).setData(Uri.fromParts("session", timer.sessionId, null))) }
         .build()
 
     /** "Time's up", once at its zero, popping up whatever the hour: you started it, and it isn't Felix's. */
@@ -152,7 +156,7 @@ class TimerReceiver : BroadcastReceiver() {
                 when (intent.action) {
                     // Its zero: "time's up" said, the countdown retitled.
                     TimerAlarms.ACTION_END -> TimerAlarms.sync(context)
-                    TimerAlarms.ACTION_STOP -> TimerAlarms.stop(context)
+                    TimerAlarms.ACTION_STOP -> intent.data?.schemeSpecificPart?.let { TimerAlarms.stop(context, StopSession(it)) } ?: TimerAlarms.sync(context)
                 }
             } catch (e: Exception) {
                 // Logged, not a crash: it would take the focus service's connection with it.

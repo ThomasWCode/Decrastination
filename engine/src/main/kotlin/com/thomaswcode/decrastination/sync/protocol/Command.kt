@@ -48,7 +48,7 @@ data class Command(val id: String, val at: Long, val action: Action)
 @Serializable
 data class CommandBatch(val commands: List<Command>)
 
-/** What came of a command: [state] one of [APPLIED], [DROPPED]; why, if it was dropped; and the revision it left the state at. */
+/** The command's outcome ([APPLIED], [REFUSED] or [DROPPED]), any reason and the resulting revision. */
 @Serializable
 data class Outcome(
     val id: String,
@@ -207,7 +207,10 @@ class Commands(
                 // On the disk first, so it's sent whatever stops this process: the server's copy then brings what it made (`Replica`).
                 outbox.update { it.copy(commands = it.commands + command) }
                 try {
-                    withContext(after) { replaying(command) { run(false) } }
+                    val result = withContext(after) { replaying(command) { run(false) } }
+                    // A form refused on this phone is still open. Never run that refused edit later on the server.
+                    if (action is SaveOwnTask && result == false) outbox.update { it.without(command.id) }
+                    result
                 } catch (failed: Throwable) {
                     withContext(NonCancellable) { unfinished() }
                     throw failed

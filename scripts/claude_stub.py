@@ -4,10 +4,10 @@
     adb reverse tcp:8089 tcp:8089
     adb shell am start -n com.thomaswcode.decrastination/.debug.Command --es cmd ai-check --es base http://127.0.0.1:8089
 
-Every POST gets a small, well-formed message whose text is an empty JSON object, so each reader on the
-phone sends through the real client and reads an answer back, which its own parser then finds empty.
-Nothing reaches Anthropic and nothing is kept: each request is logged by its path and size only, never
-its body, which can hold the tasks' text. Stop it with Ctrl+C.
+Every POST gets a small message whose text is an empty JSON object. This checks transport.
+The phone reports which readers ran and which were skipped. Task readers need a matching task.
+Reply, Mail, Draft and LookRound are outside this check. No response schema is validated here.
+The stub prints request sizes only. Stop it with Ctrl+C and remove the adb reverse mapping.
 """
 import json
 import sys
@@ -28,7 +28,7 @@ ANSWER = {
 class StandIn(BaseHTTPRequestHandler):
     def do_POST(self):
         size = int(self.headers.get("Content-Length") or 0)
-        self.rfile.read(size)
+        self.received = len(self.rfile.read(size))
         body = json.dumps(ANSWER).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -37,8 +37,7 @@ class StandIn(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, format, *args):
-        # The path and the request's size alone: never a header (the key) or the body (the tasks).
-        print(f"{self.command} {self.path} {self.headers.get('Content-Length') or 0} bytes", flush=True)
+        print(f"{self.command} {getattr(self, 'received', 0)} bytes", flush=True)
 
 
 if __name__ == "__main__":

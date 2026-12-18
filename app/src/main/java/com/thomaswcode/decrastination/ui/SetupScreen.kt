@@ -48,6 +48,7 @@ import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SyncState
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.EnrichWorker
 import com.thomaswcode.decrastination.enrich.ModelAlerts
@@ -56,6 +57,7 @@ import com.thomaswcode.decrastination.sources.anki.AnkiProvider
 import com.thomaswcode.decrastination.sync.ReplicaWorker
 import com.thomaswcode.decrastination.sync.SyncWorker
 import com.thomaswcode.decrastination.sync.protocol.Command
+import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.core.GmailWrites
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,6 +65,19 @@ import kotlinx.coroutines.withContext
 
 /** A part of the setup checklist: each but This phone is a page of Settings too (UI-18). */
 enum class SetupPart { Saved, Sources, Claude, Website, Phone, Backup }
+
+/** Credentials belong to the side that runs these jobs. The server reports presence only. */
+@Composable
+internal fun serviceAccess(graph: AppGraph, refresh: Int? = null, fetch: Boolean = true): SetupPage.Access {
+    val sync by graph.replica.state.collectAsStateWithLifecycle()
+    val server by graph.replica.keys.collectAsStateWithLifecycle()
+    val local by graph.secrets.present.collectAsStateWithLifecycle()
+    val commands = sync.mode == SyncState.COMMANDS
+    LaunchedEffect(commands, sync.server, sync.deviceId, refresh) {
+        if (fetch && commands && (server == null || refresh != null)) graph.replica.refreshKeys()
+    }
+    return SetupPage.Access(commands, if (commands) server else ServiceKeys.of(local.map { it.name }.toSet(), Secret.AnthropicApiKey in local))
+}
 
 /**
  * The setup checklist: what each part of the app needs, and whether it has it.
@@ -72,14 +87,20 @@ enum class SetupPart { Saved, Sources, Claude, Website, Phone, Backup }
 @Composable
 fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = SetupPart.entries.toSet(), scroll: Boolean = true) {
     val state by graph.tasks.state.collectAsStateWithLifecycle()
-    val secrets by graph.secrets.present.collectAsStateWithLifecycle()
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
+    val access = serviceAccess(graph, refresh, fetch = SetupPart.Sources in parts || SetupPart.Claude in parts)
     var editing by remember { mutableStateOf<Credential?>(null) }
     var enteringKey by remember { mutableStateOf(false) }
+    LaunchedEffect(access.onBox) {
+        if (access.onBox) {
+            enteringKey = false
+            editing = null
+        }
+    }
     // Given here: what needs it reads now, from the answer itself, which comes back even to this
     // screen made afresh meanwhile (when the change below wouldn't see a change).
     var hadAnki by remember { mutableStateOf(AnkiProvider.hasPermission(activity)) }
@@ -168,21 +189,24 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
         }
         if (SetupPart.Sources in parts) Group("Sources") {
             SetupItem(SetupPage.teams(state.status(Source.Teams)))
-            SetupItem(SetupPage.powerPlanner(state.status(Source.PowerPlanner), Secret.PowerPlannerPassword in secrets), action = "Enter" to { editing = Credential.PowerPlanner })
+            SetupItem(
+                access.source(SetupPage.powerPlanner(state.status(Source.PowerPlanner), access.keys?.powerPlanner == true), access.keys?.powerPlanner),
+                action = if (access.onBox) null else "Enter" to { editing = Credential.PowerPlanner },
+            )
             // An empty timetable held back while the last one's kept (D-165): yours to keep or take.
             SetupPage.timetable(state.emptyTimetable, graph.clock.now(), graph.clock.zone())?.let { line ->
                 SetupItem(line.title, line.done, line.detail, answers = line.answers.map { answer -> answer.label to { graph.scope.launch { graph.act(answer.action) }; Unit } })
             }
             SetupItem(SetupPage.anki(state.status(Source.Anki), ankiAllowed), action = if (ankiAllowed) null else "Allow" to { requestAnki.launch(AnkiProvider.PERMISSION) })
             SetupItem(
-                SetupPage.gmail(state.status(Source.Gmail), Secret.GmailAppPassword in secrets, graph.settings.value.gmailFinishes, GmailWrites.givenUp(graph.gmailFinishes.value)),
-                action = "Enter" to { editing = Credential.Gmail },
+                access.source(SetupPage.gmail(state.status(Source.Gmail), access.keys?.gmail == true, graph.settings.value.gmailFinishes, GmailWrites.givenUp(graph.gmailFinishes.value)), access.keys?.gmail),
+                action = if (access.onBox) null else "Enter" to { editing = Credential.Gmail },
             )
             MessagesSection(graph, activity)
         }
         if (SetupPart.Claude in parts) Group("Claude") {
             val usage = model.aiUsage.forMonth(AiUsage.monthOf(graph.clock.now(), graph.clock.zone()))
-            SetupItem(SetupPage.claude(Secret.AnthropicApiKey in secrets, settings, usage), action = "Enter key" to { enteringKey = true })
+            SetupItem(access.claudeLine(settings, usage), action = if (access.onBox) null else "Enter key" to { enteringKey = true })
         }
         if (SetupPart.Website in parts) Group("The website") { WebsiteItem(graph) }
         if (SetupPart.Phone in parts) Group("This phone") {
@@ -226,10 +250,11 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
         }
     }
 
-    if (enteringKey) {
+    if (enteringKey && !access.onBox) {
         KeyDialog(onDismiss = { enteringKey = false }) { key ->
             enteringKey = false
             scope.launch {
+                if (graph.sendsCommands()) return@launch
                 graph.secrets.put(Secret.AnthropicApiKey, key)
                 // The last key's failure isn't this one's: it's tried at once, not after the rest, and
                 // its alert goes.
@@ -243,10 +268,11 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
         }
     }
 
-    editing?.let { credential ->
+    editing?.takeUnless { access.onBox }?.let { credential ->
         CredentialDialog(credential, onDismiss = { editing = null }) { values ->
             editing = null
             scope.launch {
+                if (graph.sendsCommands()) return@launch
                 graph.secrets.put(values + credential.resets.associateWith { null })
                 SyncWorker.syncNow(activity, setOf(credential.source))
             }
@@ -313,6 +339,34 @@ private fun WebsiteItem(graph: AppGraph) {
     )
     // The oldest change waiting, once it's held up the rest for hours (the Day says so too): let go only at your word, its words first.
     val outbox by graph.stores.outbox.state.collectAsStateWithLifecycle()
+    var reviewing by remember { mutableStateOf<Command?>(null) }
+    var discarding by remember { mutableStateOf<Command?>(null) }
+    for (command in outbox.taskDrafts) {
+        val edit = command.action as? SaveOwnTask ?: continue
+        SetupItem(
+            title = "Task edit to review",
+            done = false,
+            detail = "The server couldn't apply your edit to “${edit.task.title}”. Review it as a new task or copy the changes you want into the latest task.",
+            action = "Review as new" to { reviewing = command },
+        )
+        TextButton(onClick = { discarding = command }) { Text("Discard draft") }
+    }
+    reviewing?.let { command ->
+        val draft = (command.action as SaveOwnTask).task
+        OwnTaskForm(graph, editing = null, initial = draft.copy(steps = draft.steps.map { it.copy(id = "", wasIndex = null) })) { reviewing = null }
+    }
+    discarding?.let { command ->
+        AlertDialog(
+            onDismissRequest = { discarding = null },
+            title = { Text("Discard this draft?") },
+            text = { Text("Only the saved edit on this phone will be removed. The task on the server will stay as it is.") },
+            confirmButton = { TextButton(onClick = {
+                discarding = null
+                graph.scope.launch { graph.replica.dismissTaskDraft(command.id) }
+            }) { Text("Discard") } },
+            dismissButton = { TextButton(onClick = { discarding = null }) { Text("Keep it") } },
+        )
+    }
     val held = outbox.commands.firstOrNull()?.takeIf {
         val unproven = outbox.reset?.id == it.id && outbox.preparedReset != it.id
         paired && sync.mode == SyncState.COMMANDS && (unproven || now - it.at >= SetupPage.HELD_MS)

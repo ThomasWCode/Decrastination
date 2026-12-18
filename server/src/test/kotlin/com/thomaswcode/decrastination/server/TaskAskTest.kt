@@ -12,7 +12,7 @@ import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
-import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.sync.protocol.SESSION_CHANGED
 import com.thomaswcode.decrastination.views.CheckInAsk
 import com.thomaswcode.decrastination.views.TaskAsk
 import java.io.File
@@ -184,7 +184,8 @@ class TaskAskTest {
     fun `a timer on a task that's gone says so`() = runBlocking<Unit> {
         withTasks()
         graph.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { if (it.id == own) it.copy(status = Status.Done) else it }) }
-        assertEquals(StartTimer.CHANGED, graph.ask(own, TaskAsk(TaskAsk.TIMER)).said)
+        assertEquals(SESSION_CHANGED, graph.ask(own, TaskAsk(TaskAsk.SESSION)).said)
+        assertEquals("Refresh the task before starting a timer.", graph.ask(own, TaskAsk(TaskAsk.TIMER)).said)
     }
 
     @Test
@@ -240,7 +241,7 @@ class TaskAskTest {
     fun `a step failing after one that stood says part of it went through, not that nothing did`() = runBlocking<Unit> {
         withTasks()
         noWriting("chat.json")
-        val started = graph.ask(own, TaskAsk(TaskAsk.TIMER))
+        val started = graph.ask(own, TaskAsk(TaskAsk.SESSION))
         writing()
         assertFalse(started.done)
         assertEquals("Only part of that went through", started.said)
@@ -251,7 +252,7 @@ class TaskAskTest {
     fun `the first step failing is thrown, as nothing's happened, and the page can say so`() = runBlocking<Unit> {
         withTasks()
         noWriting("session.json")
-        assertFailsWith<SQLException> { graph.ask(own, TaskAsk(TaskAsk.TIMER)) }
+        assertFailsWith<SQLException> { graph.ask(own, TaskAsk(TaskAsk.SESSION)) }
         writing()
         assertNull(graph.stores.session.value.timer)
     }

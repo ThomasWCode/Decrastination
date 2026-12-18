@@ -22,6 +22,7 @@ import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.SourceStatus
 import com.thomaswcode.decrastination.data.WeeklyReview
+import com.thomaswcode.decrastination.enrich.KeyProblem
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.messages.MessageDay
@@ -35,12 +36,14 @@ import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import java.sql.DriverManager
 import java.util.Collections
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -136,6 +139,13 @@ class ServerBackupTest {
     }
 
     @Test
+    fun `a storage accounting failure leaves an accepted upload accepted`() {
+        val folder = NotedFolder(sent) { throw IOException("disk") }
+        assertTrue(folder.write("synthetic", "example"))
+        assertEquals("example", sent.files["synthetic"])
+    }
+
+    @Test
     fun `a reset keeps a copy on the box, sends it on, and that copy brings it back`() = runBlocking<Unit> {
         withTask()
         val fact = Fact("made up", "A made-up fact", 1L)
@@ -146,6 +156,11 @@ class ServerBackupTest {
         val name = copies().single()
         assertTrue(assertNotNull(outcome.said).endsWith("A copy of everything from before is in the app's own files ($name), which the Backup page can restore."), outcome.said)
         withTimeout(5_000) { while (name !in sent.files) delay(10) }
+        withTimeout(5_000) { while (graph.storage.record().b2Writes.isEmpty()) delay(10) }
+        assertNull(graph.nights.accepted, "a reset upload cannot satisfy a nightly check")
+        graph.nightly()
+        assertNotNull(graph.nights.accepted)
+        assertEquals(NightlyWatch.Status.Accepted, graph.nights.status)
         assertEquals(File(dir, "reset-copies/$name").readText(), sent.files[name])
         assertTrue(graph.restoreCopy(name).startsWith("Restored the settings"))
         assertEquals(listOf(fact), graph.stores.memory.value.facts)
@@ -238,10 +253,12 @@ class ServerBackupTest {
     }
 
     @Test
-    fun `with nowhere for it to go, a nightly file is nothing to fail at, and a backup can still be had`() = runBlocking<Unit> {
+    fun `with nowhere for it to go a nightly file fails and a backup can still be had`() = runBlocking<Unit> {
         val other = Database(File(dir, "other.db").path).apply { setMeta("mode", ServerGraph.COMMANDS) }
         val alone = ServerGraph(other, File(dir, "other").apply { mkdirs() }, Plain, "test")
-        alone.nightly()
+        assertFailsWith<IllegalStateException> { alone.nightly() }
+        assertEquals(NightlyWatch.Status.Missing, alone.nights.status)
+        assertNull(alone.nights.accepted)
         assertTrue(assertNotNull(alone.backup()).startsWith("{"))
         other.close()
     }
@@ -310,7 +327,8 @@ class ServerBackupTest {
     @Test
     fun `Claude's said by this box's key, once the server asks it`() = runBlocking<Unit> {
         graph.stores.settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
-        assertEquals("No API key: the rules do what they can, and nothing is sent to Claude.", graph.setup().claude.detail)
+        assertTrue("ANTHROPIC_API_KEY" in graph.setup().claude.detail)
+        assertEquals(false, graph.setup().keys?.claude)
         val other = Database(File(dir, "other.db").path).apply { setMeta("mode", ServerGraph.COMMANDS) }
         val keyed = ServerGraph(other, File(dir, "other").apply { mkdirs() }, Plain, "test", claudeKey = "made-up")
         keyed.stores.settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
@@ -318,8 +336,15 @@ class ServerBackupTest {
         keyed.stores.settings.update { it.copy(aiKeyActive = false) }
         assertEquals(true, keyed.setup().claude.done, "the phone's flag has nothing to do with the box's key")
         assertNull(keyed.chat(0, null).claudeOff, "and the chat goes by what the gateway does, which is to call")
+        assertNotNull(keyed.work().photoSide)
+        keyed.stores.model.update { it.copy(aiUsage = it.aiUsage.copy(keyProblem = KeyProblem.Rejected)) }
+        assertTrue(".env" in keyed.setup().claude.detail)
+        assertTrue(keyed.notices().setup)
+        assertTrue(".env" in assertNotNull(keyed.chat(0, null).claudeOff))
+        assertNull(keyed.work().photoSide)
         keyed.stores.settings.update { it.copy(aiEnabled = false) }
         assertNotNull(keyed.chat(0, null).claudeOff)
+        keyed.stopForATest()
         other.close()
     }
 

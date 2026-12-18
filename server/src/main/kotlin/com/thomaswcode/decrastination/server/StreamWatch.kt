@@ -2,6 +2,8 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.net.Http
 import java.io.IOException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 /**
  * Whether Litestream is still carrying the database off the box (docs/spec/hosting.md §What runs on it), read from its own metrics as
@@ -10,27 +12,45 @@ import java.io.IOException
  * can't be asked. Litestream 0.5.17, tried on a PC on 3 Nov 2026: with its bucket taken away, its count of uploads stood still and
  * no count of errors came, while the database went on changing.
  */
-class StreamWatch(private val http: Http, private val metrics: String?) {
-    /** The uploads as last read: a count that starts again from nothing as Litestream restarts. */
-    private var uploads: Long? = null
+class StreamWatch(private val http: Http, private val metrics: String?, private val db: Database? = null) {
+    /** A restart of either service mustn't hide a stall. Only an increase proves progress. */
+    @Serializable
+    private data class Sample(
+        val since: Long,
+        val uploads: Long? = null,
+        val progress: Long? = null,
+        val paused: Long? = null,
+        val mismatch: Long? = null,
+    )
 
-    /** When they last moved, or the watch began. */
-    private var movedAt: Long? = null
+    @Volatile
+    private var last = db?.meta(SAMPLE)?.let { Json.decodeFromString(Sample.serializer(), it) }
 
-    /** Whether the stream is going at [now]. With nothing to watch, it's taken as going. */
-    fun going(now: Long): Boolean {
+    val progress: Long? get() = last?.progress
+
+    /** A stopped stream is expected only when requested and observed off. */
+    fun going(now: Long, requested: Boolean = true, observed: Boolean? = true): Boolean {
         val url = metrics ?: return true
-        val began = movedAt ?: now.also { movedAt = it }
-        uploaded(url)?.let { read ->
-            if (read != uploads) movedAt = now
-            uploads = read
+        val before = last ?: Sample(now)
+        val mismatch = if (observed == requested) null else before.mismatch ?: now
+        var next = before.copy(mismatch = mismatch)
+        if (requested) {
+            // Give a healthy stream time to start after a pause. An existing failure still needs a proven upload.
+            before.paused?.let { paused ->
+                next = next.copy(since = if (paused - before.since < STOPPED_MS) now else before.since, paused = null)
+            }
+            uploaded(url)?.let { read ->
+                next = next.copy(uploads = read)
+                if (before.uploads != null && read > before.uploads) next = next.copy(since = now, progress = now)
+            }
+        } else {
+            next = next.copy(paused = before.paused ?: now, uploads = null)
         }
-        return now - (movedAt ?: began) < STOPPED_MS
-    }
-
-    /** Watched afresh from [now]: R2 switched on again (D-189), Litestream's given its while to start. */
-    fun restart(now: Long) {
-        movedAt = now
+        if (next != last) {
+            db?.setMeta(SAMPLE, Json.encodeToString(Sample.serializer(), next))
+            last = next
+        }
+        return (mismatch == null || now - mismatch < Switches.OBSERVATION_MS) && (!requested || now - next.since < STOPPED_MS)
     }
 
     /** The uploads Litestream says it's made, or null where it can't be asked or has made none. */
@@ -43,6 +63,8 @@ class StreamWatch(private val http: Http, private val metrics: String?) {
     }
 
     companion object {
+        private const val SAMPLE = "stream-watch"
+
         /** How long no upload is taken as the stream stopped: well past a minute's writes and Litestream's own pace. */
         const val STOPPED_MS = 15 * 60_000L
 

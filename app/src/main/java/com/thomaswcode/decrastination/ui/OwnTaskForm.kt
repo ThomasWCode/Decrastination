@@ -46,6 +46,7 @@ import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import java.time.Instant
 import java.time.LocalTime
 import java.util.UUID
@@ -70,7 +71,12 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
     val zone = graph.clock.zone()
     val now = graph.clock.now()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val start = editing?.let(OwnTaskRules::draftOf) ?: initial ?: OwnTask(title = "")
+    // Keep the starting rows and their ids together across a pull, a rotation or a process restart.
+    val original = rememberSaveable {
+        STEPS.encodeToString(OwnTask.serializer(), editing?.let(OwnTaskRules::draftOf) ?: initial ?: OwnTask(title = ""))
+    }
+    val start = STEPS.decodeFromString(OwnTask.serializer(), original)
+    val base = rememberSaveable { editing?.let(TaskEdit::fingerprint).orEmpty() }.ifEmpty { null }
     val id = rememberSaveable { editing?.sourceId ?: UUID.randomUUID().toString() }
     var title by rememberSaveable { mutableStateOf(start.title) }
     var notes by rememberSaveable { mutableStateOf(start.notes) }
@@ -92,7 +98,10 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
     // A save under way, this form's or the one before a turn of the phone: closed once it's kept, Save back if it isn't.
     LaunchedEffect(saving) {
         if (saving) {
-            if (FormSaves.result(id) == true) onClose() else saving = false
+            if (FormSaves.result(id) == true) onClose() else {
+                if (base != null) problem = TaskEdit.CHANGED
+                saving = false
+            }
         }
     }
     val chosen = Kind.valueOf(kind)
@@ -128,7 +137,7 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
                             saving = true
                             // In the app's scope, past this form's: a turn of the phone mid-save doesn't stop it (a photo's
                             // attaching with it), and the form made again waits for how it went (U-02).
-                            FormSaves.start(graph.scope, id) { onSave?.invoke(made) ?: graph.act(SaveOwnTask.of(id, made)) }
+                            FormSaves.start(graph.scope, id) { onSave?.invoke(made) ?: graph.act(SaveOwnTask.of(id, made, base)) }
                         }
                     }) { Text("Save", fontWeight = FontWeight.Bold) }
                 }
@@ -228,7 +237,8 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
                     )
                     problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     Text(
-                        "It's planned and blocks like any task. Done, on its page, finishes it but earns no free time; its slots kept earn theirs.",
+                        if (event) "With a calendar set up, the event goes there at the time you choose."
+                        else "Start a timer on the task or a step to begin a focus session. Blocking lasts until you stop the timer or finish the work.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -93,8 +93,8 @@ object ReadingAnswers {
     private val SECTION = Regex("""^[1-9]\.[1-9]$""")
 
     /**
-     * The model's steps or blocks as checked: those the planner can take, or none, and then why not;
-     * and the lines saying whose dates were left out to keep them ([adjusted], AI-01).
+     * The model's proposed steps or blocks as checked. Keep only a usable set and explain any omissions.
+     * [adjusted] records which dates were removed so a step could be kept (AI-01).
      */
     private class Checked(val steps: List<SubStep>?, val dropped: String? = null, val adjusted: List<String> = emptyList())
 
@@ -221,7 +221,7 @@ object ReadingAnswers {
     }
 
     /**
-     * [given] as steps the planner can take, or none if any can't be, and why, naming the step and
+     * [given] as steps the app can use, or none if any can't be, and why, naming the step and
      * what's wrong with it ([noun] names them; AI-01): no title, minutes out of range (up to
      * [maxMinutes]), a date that can't be read or is out of range, a deadline before its task can
      * be started ([opens]), or an order its dates forbid (a step that can't start till after one
@@ -291,7 +291,7 @@ object ReadingAnswers {
     }
 
     /**
-     * [tail], the steps past what the planner takes, with each run of plain steps made one ("The
+     * [tail], the steps past the reading limit, with each run of plain steps made one ("The
      * rest: …") in its place. Vocabulary (its decks may hold it) and a step with dates of its own
      * keep a step of their own, between the runs, so no step moves ahead of one before it.
      */
@@ -348,8 +348,8 @@ object ReadingAnswers {
 
     /**
      * [field]'s [given] text as a time by [read], if it's plausible ([plausible]): one that can't be
-     * read, or is further ahead than the app plans, is said in [problems] to be put right. One long
-     * gone (an old email's date) is no mistake: it's left out without a word.
+     * read or more than 400 days ahead is included in [problems] for the repair prompt.
+     * The complaint below is model input. A date over 31 days old is quietly omitted.
      */
     private fun checkedTime(field: String, given: String?, now: Long, problems: MutableList<String>, read: (String) -> Long?): Long? {
         val text = given?.trim()?.takeIf { it.isNotEmpty() } ?: return null

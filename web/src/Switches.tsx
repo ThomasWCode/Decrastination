@@ -8,10 +8,10 @@ const WORDS = {
   claudeNote: "Off, nothing is sent to Claude, and your PC is given no jobs: the rules do what they can.",
   box: "The box awake",
   boxNote:
-    "Asleep, the box does nothing and answers only here, to be woken: what you change waits on the phone till then. Claude's off while it sleeps, whatever its switch says.",
+    "Sleep pauses sync, cleanup and new Claude calls. The heartbeat continues. You can change switches or sign out. Your PC can confirm a stop. Other results wait for wake.",
   r2: "Copies to R2",
   r2Note:
-    "Off, Litestream stops within three minutes. Till it's on again, what changes is copied off the box only by the nightly file to B2, and not at all while the box sleeps.",
+    "The host checks this request every minute. Once stopped, only the nightly file can back up changes off the box. That needs B2 set up and the box awake.",
   allOff: "Switch everything off",
   running: "Asking Claude now",
   finishing: "Let finish: once they're done, nothing more is sent.",
@@ -150,6 +150,7 @@ export function Switches({ woken }: { woken?: () => void }) {
       {row(WORDS.claude, view.claude, WORDS.claudeNote, (on) => change({ claude: on }))}
       {row(WORDS.box, !view.asleep, WORDS.boxNote, (on) => change({ asleep: !on }))}
       {row(WORDS.r2, view.r2, WORDS.r2Note, (on) => change({ r2: on }))}
+      {view.r2Status && <p className="note">{view.r2Status}</p>}
       <button className="quiet" disabled={busy || (!view.claude && view.asleep && !view.r2)} onClick={() => change(ALL_OFF)}>
         {WORDS.allOff}
       </button>

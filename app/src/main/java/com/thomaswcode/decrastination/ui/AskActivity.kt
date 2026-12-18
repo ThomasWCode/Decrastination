@@ -144,6 +144,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TimerAlarms
+import com.thomaswcode.decrastination.block.Focus
+import com.thomaswcode.decrastination.sync.protocol.StartSession
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatMessage
@@ -475,7 +477,8 @@ class AskActivity : ComponentActivity() {
         var remembering by rememberSaveable { mutableStateOf(false) }
         // A card's task being changed before it's added: "<message id>|<proposal id>".
         var editing by rememberSaveable { mutableStateOf<String?>(null) }
-        val claudeOn = settings.aiEnabled && settings.aiKeyActive
+        val model by graph.stores.model.state.collectAsStateWithLifecycle()
+        val claudeOn = serviceAccess(graph).active(settings, model.aiUsage.keyProblem)
         val toCheck = instructions.instructions.filter { it.state != InstructionStatus.Applied }.sortedByDescending { it.at }
         val inUse = instructions.applied.reversed()
         // His messages waiting for your answer (D-99), shown so: all but a check-in's under way can be
@@ -863,7 +866,7 @@ private fun ColumnScope.Chat(
             Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!claudeOn) {
                     Text(
-                        "Claude is off, or has no key: switch it on in Settings (its key goes in Setup). What you write here waits for it; meanwhile, New task in Tasks adds one with the form.",
+                        SetupPage.chatGuide(graph.sendsCommands()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -1507,7 +1510,11 @@ private fun ProposalCard(graph: AppGraph, messageId: String, proposal: Proposal,
                     if (shown != null) {
                         var said by remember(proposal.id) { mutableStateOf<String?>(null) }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (session != null && live && shown.isOpen) Button(onClick = { scope.launch { said = TimerAlarms.start(context, id, step) } }) { Text("Start") }
+                            if (session != null && live && Focus.canTime(shown, step)) {
+                                val current by graph.stores.session.state.collectAsStateWithLifecycle()
+                                val start = StartSession(id, step, current.timer?.takeIf { it.running }?.sessionId, Focus.timerStepKey(shown, step))
+                                Button(onClick = { scope.launch { said = TimerAlarms.start(context, start) } }) { Text("Start") }
+                            }
                             val open = {
                                 context.startActivity(
                                     Intent(context, MainActivity::class.java)

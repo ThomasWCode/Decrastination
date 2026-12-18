@@ -176,18 +176,20 @@ class ImapTest {
         """* $uid FETCH (UID $uid X-GM-MSGID ${1000 + uid} X-GM-THRID 100 X-GM-LABELS (${if (sent) "\"\\\\Sent\"" else ""}) INTERNALDATE "$at" """ +
             """ENVELOPE ("Thu, 8 Oct 2026" "Trip" (("$name" NIL "${name.lowercase()}" "example.com")) NIL NIL NIL NIL NIL NIL "<$uid@x>"))"""
 
+    private val mailbox = GmailThreads.mailbox("one@example.org")
+
     /** The conversation of [uids] as a read leaves it stored: under validity 11, its text read. */
     private fun storedConversation(vararg uids: Long): TaskItem {
         val messages = uids.map { MailMessage(it, "${1000 + it}", "100", it, "Trip", "Hughes", "hughes@example.com", sent = false) }
         val conversation = GmailThreads.conversation(messages, 11)
-        val fetched = GmailThreads.fetched(listOf(conversation), mapOf(conversation.version to GmailThreads.Body("Bring the form.")), ZoneId.of("Europe/London"))
+        val fetched = GmailThreads.fetched(listOf(conversation), mapOf(conversation.version to GmailThreads.Body("Bring the form.")), ZoneId.of("Europe/London"), mailbox)
         return Merge.apply(emptyList(), Source.Gmail, fetched, 0).tasks.single()
     }
 
     @Test
     fun `a listing with nothing new fetches no envelope`() {
         val script = listing(starred = "9", uids = "5 9")
-        val listed = StarredConversations.list(script.client, listOf(storedConversation(5, 9)))
+        val listed = StarredConversations.list(script.client, listOf(storedConversation(5, 9)), mailbox)
         assertEquals(listOf(listOf(5L, 9L)), listed.conversations.map { it.uids })
         assertEquals(
             listOf("d1 LIST \"\" \"*\"", "d2 EXAMINE \"[Gmail]/All Mail\"", "d3 UID SEARCH FLAGGED", "d4 UID SEARCH NOT DRAFT NOT X-GM-LABELS \"\\\\Draft\" X-GM-THRID 100"),
@@ -203,7 +205,7 @@ class ImapTest {
             more = envelope(12, "08-Oct-2026 19:10:00 +0100", "Tom", sent = true) + "\nd5 OK Success\n" +
                 envelope(5, "07-Oct-2026 09:00:00 +0100", "Hughes") + "\n" + envelope(9, "08-Oct-2026 18:02:00 +0100", "Hughes") + "\nd6 OK Success\n",
         )
-        val listed = StarredConversations.list(script.client, listOf(storedConversation(5, 9)))
+        val listed = StarredConversations.list(script.client, listOf(storedConversation(5, 9)), mailbox)
         val conversation = listed.conversations.single()
         assertEquals(listOf(5L, 9L, 12L), conversation.uids)
         // The reply's yours: the conversation is still with Mr Hughes.
@@ -212,9 +214,43 @@ class ImapTest {
     }
 
     @Test
+    fun `another mailbox with the same validity and UIDs gets fresh envelopes and text`() {
+        val saved = storedConversation(9)
+        val account = GmailThreads.mailbox("two@example.org")
+        assertEquals(account, GmailThreads.mailbox(" TWO@example.org "))
+        for (old in listOf(saved, saved.copy(extra = saved.extra - GmailThreads.EXTRA_MAILBOX))) {
+            val fresh = envelope(9, "08-Oct-2026 18:02:00 +0100", "Club").replace("THRID 100", "THRID 200")
+            val script = Script(
+                """
+                * LIST (\All) "/" "All Mail"
+                d1 OK Success
+                * OK [UIDVALIDITY 11] UIDs valid.
+                * 1 EXISTS
+                d2 OK Success
+                * SEARCH 9
+                d3 OK Success
+                $fresh
+                d4 OK Success
+                * SEARCH 9
+                d5 OK Success
+                """.trimIndent() + "\n",
+            )
+            val listed = StarredConversations.list(script.client, listOf(old), account)
+            val conversation = listed.conversations.single()
+            assertEquals("200", conversation.threadId)
+            assertEquals(emptyMap(), listed.stored)
+            assertEquals(listOf(conversation), GmailThreads.toRead(listed.conversations, listed.stored, 60))
+            val bodies = mapOf(conversation.version to GmailThreads.Body("Different discussion"))
+            val task = GmailThreads.fetched(listed.conversations, bodies, ZoneId.of("UTC"), account).single()
+            assertEquals("Different discussion", task.detail)
+            assertEquals(account, task.extra[GmailThreads.EXTRA_MAILBOX])
+        }
+    }
+
+    @Test
     fun `no All Mail, no read`() {
         val script = Script("* LIST (\\HasNoChildren) \"/\" \"INBOX\"\nd1 OK Success\n")
-        assertFailsWith<SourceUnavailable> { StarredConversations.list(script.client, emptyList()) }
+        assertFailsWith<SourceUnavailable> { StarredConversations.list(script.client, emptyList(), mailbox) }
     }
 
     @Test

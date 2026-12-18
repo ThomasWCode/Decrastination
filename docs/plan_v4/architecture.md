@@ -61,7 +61,7 @@ Everything that decides something (what's due, what Felix says, what a reading m
 2. **A store is written only by its named writers.** Each store belongs to one service, which calls `update` on it; others read its `StateFlow`, or call the service. Where several services each write their own part of one store (the tasks', the chat's, the log's), `ArchitectureTest` names each with what it writes, so no other can start to. `Stores.replace` is one way round an owner, for a restore or a reset, called by the backup service and nothing else, and `adopt` the other, for what a pull from the server brings, called by `sync/Replica`; the test names both. A single writer for every store isn't planned (D-107).
 3. **Services are built like `Focus`**: stores, the clock and small interfaces for Android's effects (notifications, the calendar provider, work, alarms, content resolvers) in the constructor. `AppGraph` passes the real ones; tests pass fakes and stores on temporary files.
 4. **Screens act through commands.** A composable may read flows; a change it makes is an action handed to `graph.act` (D-140), never a call on an owner, and it never calls `update` on a store. The largest screens (the chat, Settings, the task sheet) have a state holder, a plain class tested without Compose (`ChatScreenState`, `SettingsScreenState`, `TaskSheetState`); the composables only draw.
-5. **No cycles.** A service may call another's functions (the Conversation acts on instructions, your own tasks and the focus); none calls back into one that called it. Where two need each other, the later one takes a callback, as `Focus` takes `onOwnTaskDone` and the Conversation takes `requestSync`.
+5. **No cycles.** A service may call another's functions (the Conversation acts on instructions, your own tasks and the focus); none calls back into one that called it. Where two need each other, the later one takes a callback, as `Focus` takes `onWorked` and `onUnworked` and `Conversation` takes `requestSync`.
 6. **`ArchitectureTest`** holds the rules that can be checked by reading the code: only the notifier posts; only the gateway builds a Claude client; `core` imports nothing of Android or the services, and `:engine`'s build names no Android and no module but `:core` (each held by its module's build too); nothing but a store's named writers calls its `update`, no screen calls one, and `:app` holds no owner, prompt or migration, updating a store only where the phone's own state is kept (`PHONE_WRITERS`); a screen's change is an action, never a call on an owner, a debug command's likewise or made only while the phone mirrors, and `AppGraph` makes none round its command; only the backup service replaces a store whole, and only the replica (and the archive, for its months) takes one whole from the server. On the server no route calls an owner or writes a store: a change that's a command goes through `CommandApplier`, and what isn't one is `ServerGraph`'s; that's kept by review, as is the website's holding no rule (D-137), no test reading either.
 
 ## `AppGraph`
@@ -138,12 +138,12 @@ Small interfaces for what Android does, so services are tested without it:
 
 - **Claude is the model; Felix is who you talk to.** Code about calling the model says Claude (`ModelGateway`, `ClaudeEnricher`); code about the persona and his messages says Felix (`Speaker.Felix`, `felix/Outbox`). The screens say "Claude" where it's the setting or the service (*Claude on*, *Read again with Claude*).
 - **A service is named for its concern**: `Conversation`, `Sync`, `Instructions`, `OwnTasks`, `CalendarWriter`, `Preferences`, `Readings`, `Learning`. A pure object in `core/` doesn't share a service's name (`InstructionRules`, `OwnTaskRules`).
-- **Prompts and their answers by job**: `ReadingPrompts`/`ReadingAnswers`, beside `ChatPrompts`, `InstructionPrompts`, `FelixPrompts`, `SummaryPrompts` and `ResearchPrompts`.
+- **Prompts and their answers by job**: `ReadingPrompts`/`ReadingAnswers`, beside `ChatPrompts`, `InstructionPrompts`, `FelixPrompts` and `ResearchPrompts`. `WeekNote` builds the weekly summary.
 - **Your values are `mine`**, each with `By.You` or `By.Felix`; derived questions read as questions (`yourSteps`, `pacedTeaches`).
 
 ### Files
 
-- **One top-level type a file**, named for it, but for a small sealed family or a type's private helpers. **One test class a file**, but for a file of small rule tests grouped by concern (`BlockingTest.kt`, `ProtectTest.kt`, `LearnTest.kt`, `DailyTest.kt`, `WidgetModelTest.kt`).
+- **One top-level type a file**, named for it, but for a small sealed family or a type's private helpers. **One test class a file**, but for a file of small rule tests grouped by concern (`BlockingTest.kt`, `LearnTest.kt`, `DailyTest.kt`, `WidgetModelTest.kt`).
 - **Imports, not inline fully qualified names**, but where a name would be ambiguous (`java.time.Duration` beside `kotlin.time.Duration`).
 - **Classes Android holds by their name.** An activity or receiver a notification's tap names (posted, or held to be posted again) and a worker in WorkManager's queue (periodic work's, for good) are named by their class: a move leaves them pointing at nothing, unless the phone holds none under the old name when the build is installed (`private/tools/held_by_name.py` looks first), the old name stays (an `activity-alias`, a forwarding class), or a migration rewrites what names it.
 - **A package a concern**: Felix's code in `felix/`; the platform's in `data/` (stores), `enrich/` (the gateway) and `notify/`; services in their concern's package; pure rules in `core/`.
@@ -176,7 +176,7 @@ Small interfaces for what Android does, so services are tested without it:
 ### Tests
 
 - **Fixtures are made up**: no task, event, person or address from your data, ever. A test that needs real data's shape uses the rehearsal (`private/`, never committed).
-- **Snapshots and goldens change on purpose only** (`-PupdateSnapshots=true`, `-PupdateGolden=true`), with the diff in the PR.
+- **Regenerate deliberately.** `GoldenPromptsTest` accepts `-PupdateGolden=true` and `FelixInputsDocTest` accepts `-PupdateDocs=true`. Review the diff in the PR.
 - **`ArchitectureTest`** guards the rules above that can be checked by reading the code.
 - **Every service has its own tests**, built on stores in a temporary folder, as `FocusTest` does; every feature's flows are tested there too (`FelixHarness` for Felix's).
 - **Schemas**: `SchemaLimitsTest` as the tripwire, `SchemaCompileTest -PcheckSchemas=true` by the API before any schema change merges.
@@ -194,11 +194,13 @@ A cleanup PR claims to keep behaviour, and shows it three ways: every test passe
 | `docs/decisions.md` | your decisions, numbered (D-1…), dated, each with what it means for the code and where it applies; and what's still open for you |
 | `docs/development.md` | how changes are made, reviewed, checked on the phone and shipped; the public repository's rules |
 | `docs/plan_v4/` | the 4.x plan's record: this file, the plan's README, the stores and migrations, the questions answered |
-| `docs/plan_web/README.md` | the website's plan's record: what was built otherwise than planned, its W-numbers and questions, what's still open |
+| `docs/plan_web/README.md` | The website's plan, decisions and questions |
+| `docs/plan_assistant/README.md` | The assistant plan and its numbered decisions |
+| `docs/plan_astra-review-14-12-26/README.md` | The December reviews, dependencies and checks |
 | `docs/astra-review-4.3.13/`, `docs/astra-review-29-10-26/` | the reviews of 4.3.13 and 4.9.1, and what became of each finding |
 | `docs/felix-feedback/` | Felix's rated messages, as the app stores them, read to tune his prompts (D-120) |
 
-Nothing else: the old plans, reviews, findings and per-release notes were deleted once their decisions and still-true facts had moved, and there's no change log or history folder; git's tags and the PR descriptions hold what changed when.
+The table lists the main references. Git tags and pull request descriptions record individual releases.
 
 **Writing the spec:** current behaviour only, no "since" or "was" (a change is a PR, and the spec is edited to match); short paragraphs, one idea each; requirement ids and decision numbers where they apply, so the code and the spec point at each other; kept in step, a PR that changes behaviour changing its spec file in the same PR, `felix-inputs.md` regenerated by its test (`FelixInputsDocTest -PupdateDocs=true`), a decision numbered in `decisions.md` by the PR that applies it.
 

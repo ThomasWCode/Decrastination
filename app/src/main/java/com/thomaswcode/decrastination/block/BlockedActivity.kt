@@ -41,7 +41,7 @@ import androidx.lifecycle.lifecycleScope
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.data.TaskTimer
-import com.thomaswcode.decrastination.sync.protocol.StopTimer
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.ui.AppTheme
 import com.thomaswcode.decrastination.ui.FelixFab
 import com.thomaswcode.decrastination.ui.Format
@@ -124,7 +124,7 @@ class BlockedActivity : ComponentActivity() {
                     timer?.let { SessionCard(it, now) }
                     timer?.let { t ->
                         Button(onClick = { openTask(t) }, modifier = Modifier.fillMaxWidth()) { Text("Back to it") }
-                        OutlinedButton(onClick = { lifecycleScope.launch { graph.act(StopTimer) } }, modifier = Modifier.fillMaxWidth()) { Text("End the session") }
+                        OutlinedButton(onClick = { lifecycleScope.launch { graph.act(StopSession(t.sessionId)) } }, modifier = Modifier.fillMaxWidth()) { Text("End the session") }
                     }
                     TextButton(onClick = ::goHome, modifier = Modifier.fillMaxWidth()) { Text("Go to the home screen") }
                     // Room under it for Felix's button.

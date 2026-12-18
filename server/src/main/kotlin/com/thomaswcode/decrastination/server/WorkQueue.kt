@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.server
 
 import java.util.UUID
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 
@@ -175,8 +176,30 @@ class WorkQueue(
     /** The jobs of [kind] the PC took and hasn't answered within their minutes and a few more: for whoever runs them to settle, as [once] kinds aren't by [overdue]. */
     fun late(kind: String, now: Long): List<Work> = pastTime(now).filter { it.kind == kind }
 
+    /** Recorded with the switch. Restarting asleep must keep the original start of the interval. */
+    fun slept(now: Long) = db.setMeta("worker-sleep", now.toString())
+
+    private fun expiredSteps(): Set<Long> =
+        db.meta("worker-expired-steps")?.let { json.decodeFromString<Set<Long>>(it) }.orEmpty()
+
+    fun expiredDuringSleep(until: Long): Boolean = until in expiredSteps()
+
+    /**
+     * Give a worker with a deferred result time to reconnect. Keep only deadlines of steps still in chat,
+     * including any missed in an earlier sleep. An upgrade while asleep may have no recorded start.
+     */
+    fun woke(now: Long, deadlines: List<Long>) {
+        val start = db.meta("worker-sleep")?.toLongOrNull() ?: Long.MIN_VALUE
+        val expired = expiredSteps()
+        val missed = deadlines.filter { it in start..now || it in expired }.toSet()
+        db.setMeta("worker-expired-steps", json.encodeToString(missed))
+        db.setMeta("worker-wake", now.toString())
+    }
+
     /** The jobs a PC's worker took and hasn't answered within their minutes and a few more. */
     private fun pastTime(now: Long): List<Work> {
+        val woke = db.meta("worker-wake")?.toLongOrNull()
+        if (woke != null && now - woke in 0 until GRACE_MIN * MINUTE_MS) return emptyList()
         return db.transactionless { c ->
             c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER'").use { q ->
                 q.executeQuery().use { r ->

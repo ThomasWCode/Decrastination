@@ -32,7 +32,7 @@ data class NoteSource(val source: Source, val note: String) : Action, Answers<Un
     override suspend fun run(owners: Owners) = owners.sources.note(source, note)
 }
 
-/** The calendar as this phone last read it, with your answers about its events: the server can't read it, and plans by it. */
+/** The phone's calendar read, used as context by Felix on the server (D-193). */
 @Serializable
 @SerialName("ObserveCalendar")
 data class ObserveCalendar(val read: CalendarRead) : Action, Answers<Unit> {

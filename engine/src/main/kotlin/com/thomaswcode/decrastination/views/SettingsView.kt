@@ -158,7 +158,7 @@ object SettingsViews {
                     field("classMap", "Each class: its subject, or the Power Planner class it is, so its lessons go with it", SettingField.CLASSES, max = SettingsLimits.MAX_NAME, codes = classCodes(asked, tasks)),
                     field("mailVoice", "${NeedsPage.VOICE}. ${NeedsPage.VOICE_NOTE}", SettingField.LONG_TEXT, max = SettingsLimits.MAX_VOICE),
                 ),
-                "Sent to Claude with every call, with your school days and what's remembered.",
+                SetupPage.PROFILE_NOTE,
             ),
             SettingsPage("school", "School", "Days with no school, and half-days", emptyList()),
             SettingsPage(
@@ -176,7 +176,7 @@ object SettingsViews {
                 listOf(
                     field("aiMonthlyCapUsd", "Monthly cap ($, blank for none)", SettingField.OPTIONAL_NUMBER, SettingsLimits.CAP_USD.first, SettingsLimits.CAP_USD.last),
                 ),
-                "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
+                "This month: $%.2f in %d calls. ".format(Locale.UK, usage.spentUsd, usage.calls) + SetupPage.CAP_NOTE,
             ),
             SettingsPage(
                 "sources", "Sources", "Teams, Power Planner, AnkiDroid and Gmail",

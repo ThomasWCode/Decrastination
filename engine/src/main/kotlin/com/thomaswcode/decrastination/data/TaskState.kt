@@ -37,7 +37,7 @@ data class TaskState(
     /** Pairs of tasks you've said aren't the same work (DX-15), by [Duplicates.key]: not asked about again. */
     val notSame: List<String> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 8,
+    val version: Int = 9,
 ) {
     val open: List<TaskItem> get() = tasks.filter { it.isOpen }
 

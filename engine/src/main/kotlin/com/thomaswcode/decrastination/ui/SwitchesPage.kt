@@ -11,12 +11,12 @@ object SwitchesPage {
     const val CLAUDE_NOTE = "Off, nothing is sent to Claude, and your PC is given no jobs: the rules do what they can."
 
     const val BOX = "The box awake"
-    const val BOX_NOTE = "Asleep, the box does nothing and answers only here, to be woken: what you change waits on the phone till then. " +
-        "Claude's off while it sleeps, whatever its switch says."
+    const val BOX_NOTE = "Sleep pauses sync, cleanup and new Claude calls. The heartbeat continues. " +
+        "You can change switches or sign out. Your PC can confirm a stop. Other results wait for wake."
 
     const val R2 = "Copies to R2"
-    const val R2_NOTE = "Off, Litestream stops within three minutes. Till it's on again, what changes is copied off the box only by the nightly file " +
-        "to B2, and not at all while the box sleeps."
+    const val R2_NOTE = "The host checks this request every minute. Once stopped, only the nightly file can back up changes off the box. " +
+        "That needs B2 set up and the box awake."
 
     const val ALL_OFF = "Switch everything off"
 

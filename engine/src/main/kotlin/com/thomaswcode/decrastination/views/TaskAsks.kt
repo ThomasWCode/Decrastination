@@ -9,9 +9,10 @@ import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
+import com.thomaswcode.decrastination.sync.protocol.StartSession
 import com.thomaswcode.decrastination.sync.protocol.NoteActivity
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
-import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.ui.OwnChange
 import com.thomaswcode.decrastination.ui.dueChange
@@ -29,7 +30,15 @@ import kotlinx.serialization.Serializable
  * before would put back what's changed since (D-4).
  */
 @Serializable
-data class TaskAsk(val kind: String, val at: Long? = null, val minutes: Int? = null, val date: String? = null, val step: Int? = null) {
+data class TaskAsk(
+    val kind: String,
+    val at: Long? = null,
+    val minutes: Int? = null,
+    val date: String? = null,
+    val step: Int? = null,
+    val expected: String? = null,
+    val stepKey: String? = null,
+) {
     companion object {
         const val DUE = "due"
         const val MINUTES = "minutes"
@@ -39,6 +48,7 @@ data class TaskAsk(val kind: String, val at: Long? = null, val minutes: Int? = n
         const val HOME = "home"
         const val ANYWHERE = "anywhere"
         const val TIMER = "timer"
+        const val SESSION = "session"
 
         /** A task's start-by day (D-173): shown, never given. */
         const val START_BY = "startBy"
@@ -77,10 +87,10 @@ object TaskAsks {
             TaskAsk.CLEAR_DUE -> cleared(task, ChangeType.DueBy)
             TaskAsk.CLEAR_START -> cleared(task, ChangeType.StartFrom)
             TaskAsk.HOME, TaskAsk.ANYWHERE -> if (task.source != Source.Own) NOT_ON_IT else Decided(
-                actions = listOf(SaveOwnTask.of(task.sourceId, OwnTaskRules.draftOf(task).copy(where = if (ask.kind == TaskAsk.HOME) "home" else "anywhere"))),
+                actions = listOf(SaveOwnTask.of(task.sourceId, OwnTaskRules.draftOf(task).copy(where = if (ask.kind == TaskAsk.HOME) "home" else "anywhere"), TaskEdit.fingerprint(task))),
             )
-            // Something done on its task, too (D-112): seen worked on, as Felix sees it.
-            TaskAsk.TIMER -> Decided(actions = listOf(StartTimer(task.id, ask.step), NoteActivity(listOf(task.id))))
+            TaskAsk.TIMER -> Decided(why = "Refresh the task before starting a timer.")
+            TaskAsk.SESSION -> Decided(actions = listOf(StartSession(task.id, ask.step, ask.expected, ask.stepKey), NoteActivity(listOf(task.id))))
             else -> Decided(why = "That can't be asked")
         }
     }
@@ -93,7 +103,7 @@ object TaskAsks {
     fun made(task: TaskItem, change: Change, text: String): Decided {
         if (task.source != Source.Own) return Decided(actions = listOf(AddOwnChange(Ids.next(), text, About(taskId = task.id, taskTitle = task.title), change)))
         val draft = OwnTaskRules.draftWith(task, change) ?: return NOT_ON_IT
-        return OwnTaskRules.problem(draft)?.let { Decided(why = it) } ?: Decided(actions = listOf(SaveOwnTask.of(task.sourceId, draft)))
+        return OwnTaskRules.problem(draft)?.let { Decided(why = it) } ?: Decided(actions = listOf(SaveOwnTask.of(task.sourceId, draft, TaskEdit.fingerprint(task))))
     }
 
     private val NOT_ON_IT = Decided(why = "That can't be changed on it")

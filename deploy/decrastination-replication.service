@@ -1,0 +1,9 @@
+[Unit]
+Description=Apply the R2 switch and confirm Litestream's state
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/decrastination/decrastination-replication.sh
+TimeoutStartSec=150s

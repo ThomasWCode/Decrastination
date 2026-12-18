@@ -80,7 +80,7 @@ class StatsTest {
     }
 
     @Test
-    fun `the pace says the answers it came from, as the log still holds them`() {
+    fun `the pace labels recorded answers even when they postdate the displayed figure`() {
         val calibration = Calibration(multipliers = mapOf("Homework|" to 1.1, "Revision|" to 0.9))
         val answers = listOf(
             completion("a", "2026-10-09T18:00", null).copy(assessment = Calibrator.HARDER),
@@ -90,7 +90,7 @@ class StatsTest {
             completion("d", "2026-10-07T18:00", null).copy(assessment = Calibrator.HARDER, yourEstimate = true),
         )
         assertEquals(
-            listOf("Homework: takes 1.1× the estimate (from your answers: 2 harder, 1 easier)", "Revision: takes 0.9× the estimate (from your answers)"),
+            listOf("Homework: takes 1.1× the estimate (2 harder, 1 easier recorded)", "Revision: takes 0.9× the estimate"),
             Stats.calibrationRows(calibration, answers).map { it.line },
         )
     }
@@ -105,7 +105,7 @@ class StatsTest {
             listOf(
                 "Homework: takes 1.1× the estimate (from 6 timed pieces)",
                 "Homework, Physics: takes 1.34× the estimate (from 4 timed pieces)",
-                "Revision: takes 0.9× the estimate (from your answers)",
+                "Revision: takes 0.9× the estimate",
                 "Homework, German: 2 timed pieces so far; its own figure counts from 3",
             ),
             Stats.calibrationLines(calibration),

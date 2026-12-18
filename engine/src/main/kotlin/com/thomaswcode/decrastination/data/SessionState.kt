@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.data
 
+import java.util.UUID
 import kotlinx.serialization.Serializable
 
 /** What the phone keeps from moment to moment: the timer (Focus's). Kept in `session.json`. */
@@ -8,7 +9,7 @@ data class SessionState(
     /** The timer on a task or a step (D-112), running or stopped by hand; none once its task or step is done. Not backed up: a running timer is this phone's moment. */
     val timer: TaskTimer? = null,
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 6,
+    val version: Int = 7,
 )
 
 /**
@@ -29,6 +30,8 @@ data class TaskTimer(
     /** Its zero has been told (the "time's up" notification posted, the running one retitled). */
     val told: Boolean = false,
     val stoppedAt: Long? = null,
+    /** A new start gets an ID from its command. A timer from before version 7 gets the same ID on every reader. */
+    val sessionId: String = "legacy-" + UUID.nameUUIDFromBytes("$taskId:$stepIndex:$startedAt".toByteArray()),
 ) {
     val endsAt: Long get() = startedAt + minutes * 60_000L
     val running: Boolean get() = stoppedAt == null

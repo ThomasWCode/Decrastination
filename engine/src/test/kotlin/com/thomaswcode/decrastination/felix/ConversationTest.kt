@@ -243,6 +243,20 @@ class ConversationTest {
     }
 
     @Test
+    fun `a legacy Add card with no creation snapshot leaves the task for deliberate review`() = runBlocking<Unit> {
+        val task = OwnTask("Keep the draft")
+        val made = com.thomaswcode.decrastination.core.OwnTaskRules.create(task, "before", now)
+        val proposal = Proposal("card", task = task, state = ProposalState.Applied, made = made.id)
+        stores.tasks.update { it.copy(tasks = listOf(made)) }
+        stores.chat.update { ChatState(listOf(ChatMessage("older", Speaker.Felix, "Added", now, proposals = listOf(proposal)))) }
+        conversation.undoProposal("older", "card")
+        assertEquals(made, stores.tasks.value.tasks.single())
+        val kept = stores.chat.value.messages.single().proposals.single()
+        assertEquals(ProposalState.Applied, kept.state)
+        assertNotNull(kept.note)
+    }
+
+    @Test
     fun `a card is applied as an instruction in the words that asked for it, and taken back`() = runBlocking {
         val change = Change(ChangeType.Minutes, taskId = sheet.id, minutes = 90)
         stores.tasks.update { it.copy(tasks = listOf(sheet)) }

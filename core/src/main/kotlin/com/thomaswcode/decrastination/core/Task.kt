@@ -62,13 +62,13 @@ data class SubStep(
     val title: String,
     val minutes: Int,
     val done: Boolean = false,
-    /** The vocabulary sections ("1.2") this step learns: left out of the plan where Anki deck tasks hold them. */
+    /** The vocabulary sections ("1.2") this step covers, so work in Anki deck tasks needn't count twice. */
     val ankiSections: List<String> = emptyList(),
     /** Not to be started before then: a block whose window opens on a date (an application that opens on 30 Oct). */
     val from: Long? = null,
-    /** Its own deadline, before the task's: one of several dated items in one email or planner item. */
+    /** An earlier deadline for a step, such as one item in an email or Power Planner task. */
     val dueAt: Long? = null,
-    /** Ticked off by hand in Tasks, not by keeping its slot or a photo check: done, but earning nothing. */
+    /** A manual tick, recorded separately from timer activity. */
     val byHand: Boolean = false,
     /**
      * The minutes timed on it: while it's to do, its own timer's, counted as that runs; once ticked by hand, those and the
@@ -80,14 +80,14 @@ data class SubStep(
     /**
      * Its id, made when it's first stored ([withIds]: the tasks' store gives one to each that hasn't)
      * and kept from then on, so a tick follows it through a re-lay or a reading that reorders
-     * ([carryMarks]); empty till then. Slots still name it by its place.
+     * ([carryMarks]). Empty till then.
      */
     val id: String = "",
     /** Where it came from: what tells the reading's steps from the rest. */
     val origin: StepOrigin = StepOrigin.Source,
     /**
      * It doesn't need the steps before it done first, as the reading or Felix marked it (D-109):
-     * separate questions, say, not a draft after its plan. A day's slots may lay it ahead of them.
+     * separate questions can be answered in either order.
      */
     val anyOrder: Boolean = false,
     /** Done in a lesson, as the reading found its text plainly says (D-196): not homework, so nothing to start before that lesson. */
@@ -233,18 +233,17 @@ data class TaskItem(
             Source.Gmail -> Enrichments.current(this)?.takeIf { it.deadlineQuoted && it.deadline == dueAt }?.deadline
                 // An invite's start is the sender's own time (DX-02).
                 ?: invite?.start?.takeIf { it == dueAt }
-            // A deck for homework has its assignments' deadline, not one of its own: their earliest real
-            // one, as read with them (the planner reads them through it), as its date may be a test
-            // date Claude read, a plan.
+            // A homework deck inherits the earliest real assignment deadline.
+            // A test date Claude inferred can be a soft deadline.
             Source.Anki if extra[AnkiRules.EXTRA_FOR] != null -> extra[AnkiRules.EXTRA_REAL]?.toLongOrNull()
-            // A week of weekly work's Sunday is a plan: it's never overdue, and the week closes as it stands (D-124).
+            // The Sunday of weekly work is a soft deadline. The week closes as it stands (D-124).
             Source.Own if weekly != null -> null
             // Your own task's date is yours; a source's, its own (one kept from before source values were kept has none).
             else -> if (sourceValues != null) sourceValues.dueAt else dueAt
         }
 
     /**
-     * The deadline in force is a real one ([realDeadline]). Otherwise it's a plan: it orders the work,
+     * Whether the deadline in force is real ([realDeadline]). A soft deadline orders the work,
      * it's never overdue, and once it has passed the real deadline behind it holds, or with none the
      * work is undated again.
      */
@@ -252,7 +251,7 @@ data class TaskItem(
 
     /**
      * The deadline in force at [now] (PL-14): [dueAt] where it's the real one or
-     * a plan still to come; a plan gone by gives way to the real deadline behind it; with none, null,
+     * a soft deadline still to come. An elapsed soft deadline gives way to the real one, or null,
      * and the work is undated again.
      */
     fun deadlineAt(now: Long): Long? = dueAt?.takeIf { it == realDeadline || it >= now } ?: realDeadline
@@ -261,16 +260,14 @@ data class TaskItem(
     fun hardAt(now: Long): Boolean = deadlineAt(now)?.let { it == realDeadline } == true
 
     /**
-     * Minutes of blocks you ticked off by hand in Tasks: done, but neither timed nor checked, so
-     * they earn no free time when the task completes and teach the calibration nothing. From the
-     * blocks themselves, so a block re-estimated since counts at its minutes now.
+     * Current estimated minutes of steps ticked by hand. Timer time is recorded separately.
      */
     val handMin: Int get() = subSteps.filter { it.done && it.byHand }.sumOf { it.minutes }
 
     /** Your estimate, else the enrichment's, else the source's or rules', else the kind's default. */
     val effortMin: Int get() = mine.minutes?.minutes ?: aiEffortMin ?: sourceEffortMin ?: kind.defaultEffortMin
 
-    /** The estimate as the app has it, without yours: what free time for finishing it goes by, at most. */
+    /** The estimate without your override, used to compare the app's estimate with your assessment. */
     val appEffortMin: Int get() = aiEffortMin ?: sourceEffortMin ?: kind.defaultEffortMin
 
     /**

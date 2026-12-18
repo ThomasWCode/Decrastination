@@ -24,13 +24,16 @@ import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.ResetData
+import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
+import com.thomaswcode.decrastination.sync.protocol.UndoProposal
 import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.SwitchesPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.PhotoRead
 import com.thomaswcode.decrastination.views.SettingsView
 import com.thomaswcode.decrastination.views.StorageView
+import com.thomaswcode.decrastination.views.SetupView
 import com.thomaswcode.decrastination.views.SwitchesChange
 import com.thomaswcode.decrastination.views.SwitchesView
 import java.io.File
@@ -40,6 +43,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -105,6 +109,22 @@ class Replica(
 
     val state: StateFlow<SyncState> get() = sync.state
 
+    /** Last authenticated report in this process. A local secret never stands in for an unknown server setting. */
+    private val reportedKeys = MutableStateFlow<ServiceKeys?>(null)
+    val keys: StateFlow<ServiceKeys?> get() = reportedKeys
+
+    suspend fun refreshKeys() = withContext(Dispatchers.IO) {
+        sending.withLock {
+            val current = sync.value
+            if (current.mode != SyncState.COMMANDS) return@withLock
+            val token = stores.secrets[Secret.DeviceToken] ?: return@withLock
+            val headers = mapOf("Authorization" to "Bearer $token", Protocol.HEADER to Protocol.VERSION.toString())
+            val answer = runCatching { http.get("${current.server}/api/views/setup", headers) }.getOrNull()?.takeIf { it.ok }
+            val found = answer?.let { runCatching { JSON.decodeFromString(SetupView.serializer(), it.body).keys }.getOrNull() }
+            if (sync.value.server == current.server && stores.secrets[Secret.DeviceToken] == token) reportedKeys.value = found
+        }
+    }
+
     /** Whether this phone is paired. */
     val paired: Boolean get() = stores.secrets.has(Secret.DeviceToken)
 
@@ -120,6 +140,7 @@ class Replica(
         if (!answer.ok) return if (answer.code == 403) "That code isn't right, or it's run out" else "The server said no (${answer.code})"
         val token = JSON.decodeFromString(DeviceToken.serializer(), answer.body)
         stores.secrets.put(Secret.DeviceToken, token.token)
+        reportedKeys.value = null
         sync.update { it.copy(deviceId = token.id, sent = emptyMap(), lastError = null, refused = emptyList(), parentCodeSent = null) }
         pairings++
         return null
@@ -131,6 +152,7 @@ class Replica(
      */
     suspend fun forget() {
         stores.secrets.put(Secret.DeviceToken, null)
+        reportedKeys.value = null
         sync.update { SyncState(server = it.server, pushId = it.pushId) }
         archiveSent = NOT_SENT
     }
@@ -174,9 +196,15 @@ class Replica(
         sync.update { it.copy(dropped = emptyList()) }
     }
 
+    /** A recovered draft stays on the phone until its owner explicitly lets it go. */
+    suspend fun dismissTaskDraft(id: String) {
+        stores.outbox.update { state -> state.copy(taskDrafts = state.taskDrafts.filterNot { it.id == id }) }
+    }
+
     /** The server's address, for a test on a PC. */
     suspend fun server(url: String) {
         sync.update { it.copy(server = url.trimEnd('/')) }
+        reportedKeys.value = null
     }
 
     /**
@@ -275,6 +303,7 @@ class Replica(
             if (!commands.replacing(over)) return recovery()
         } else if (stores.outbox.value.commands.isEmpty()) over() else return recovery()
         archiveSent = NOT_SENT
+        reportedKeys.value = null
         mirroringAgain()
         return true
     }
@@ -313,9 +342,12 @@ class Replica(
             put(Protocol.MIN_REVISION, sync.value.minimum.toString())
             stores.outbox.value.preparedReset?.takeIf { id -> batch.any { it.id == id } }?.let { put(Protocol.PREPARED_RESET, it) }
         }
-        val answer = http.post("$server/api/commands/checked", checked, body)
+        // An older server could ignore a form's base or delete an edited task from an Add card.
+        val tasks = batch.any { (it.action as? SaveOwnTask)?.base != null || it.action is UndoProposal }
+        val route = if (tasks) "checked-tasks" else "checked"
+        val answer = http.post("$server/api/commands/$route", checked, body)
         if (!answer.ok) return when (answer.code) {
-            404 -> failed("The server needs updating before it can check this phone's revision. Changes are still waiting.")
+            404 -> failed(if (tasks) "The server needs updating to check task edits. Changes are still waiting." else "The server needs updating before it can check this phone's revision. Changes are still waiting.")
             409 -> if (serverMode(headers) == SyncState.MIRROR) recovery() else failed(said(answer.body) ?: problem(answer.code))
             412 -> failed(GONE_BACK)
             else -> failed(problem(answer.code))
@@ -331,7 +363,9 @@ class Replica(
         // First save what's known of the server and whether every store is needed. A crash before removing the commands just
         // sends them again and the server answers from its receipts. No command made during the upload is let go with them.
         val dropped = outcomes.mapIndexedNotNull { index, outcome ->
-            if (outcome.state == Outcome.DROPPED) droppedLine(batch[index], outcome.why ?: "It couldn't be applied") else null
+            if (outcome.state == Outcome.DROPPED || (outcome.state == Outcome.REFUSED && batch[index].action is SaveOwnTask)) {
+                droppedLine(batch[index], outcome.why ?: "It couldn't be applied")
+            } else null
         }
         val revision = outcomes.maxOf { it.revision }
         val index = batch.indexOfFirst { it.action is ResetData }
@@ -349,9 +383,10 @@ class Replica(
         }
         stores.outbox.update { state ->
             check(state.commands.take(batch.size) == batch)
-            if (reset == null) state.copy(commands = state.commands.drop(batch.size))
-            else state.copy(
-                commands = state.commands.drop(batch.size), preparedReset = null,
+            val drafts = batch.filterIndexed { i, command -> command.action is SaveOwnTask && outcomes[i].state != Outcome.APPLIED }
+            val kept = state.copy(commands = state.commands.drop(batch.size), taskDrafts = state.taskDrafts + drafts)
+            if (reset == null) kept else kept.copy(
+                preparedReset = null,
                 resetResult = reset.said ?: reset.why ?: if (reset.state == Outcome.APPLIED) "The server accepted the reset." else "The server refused the reset.",
             )
         }
@@ -430,6 +465,7 @@ class Replica(
             }
             // A command made since this began: its turn first, and this pull's asked for again after it.
             if (commands == null) adopt() else if (!commands.replacing(adopt)) return true
+            if (server == sync.value.server && stores.secrets[Secret.DeviceToken] == token) reportedKeys.value = pulled.keys
             fresh?.let { runCatching { heard(it) }.onFailure { e -> Log.w(Log.TAG, "Hearing the chat failed: ${e::class.simpleName}") } }
             return true
         } catch (failed: IOException) {

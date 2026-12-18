@@ -85,6 +85,7 @@ class MailWork(
     private val calendar: () -> List<CalendarEvent>,
     /** What comes of what Felix asked for (D-182), said in the chat. */
     private val felix: Felix,
+    private val awaitWake: suspend () -> Unit = {},
 ) {
     /** What the jobs Felix set going come back to: the conversation. */
     interface Felix {
@@ -447,7 +448,10 @@ class MailWork(
 
     /** The drafts asked for with no job of theirs to finish, queued: what a stop between the asking and the queuing left. */
     suspend fun rearm() {
-        stores.needs.value.needs.filter { it.open && it.draft?.state == NeedDraft.State.Asked }.forEach { queueDraft(it.key) }
+        stores.needs.value.needs.filter { it.open && it.draft?.state == NeedDraft.State.Asked }.forEach {
+            awaitWake()
+            queueDraft(it.key)
+        }
     }
 
     /**
@@ -708,6 +712,7 @@ class MailWork(
     private fun later(what: String, work: suspend () -> Unit) {
         scope.launch {
             try {
+                awaitWake()
                 work()
             } catch (failed: IOException) {
                 Log.w(Log.TAG, "$what failed: ${failed::class.simpleName}")

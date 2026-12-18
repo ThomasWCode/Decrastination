@@ -339,6 +339,16 @@ class FelixHarness(
 
         override suspend fun finishOwnTask(taskId: String) = Unit
 
+        override suspend fun createOwnTask(sourceId: String, task: OwnTask): TaskItem? =
+            if (saveOwnTask(sourceId, task)) stores.tasks.value.tasks.single { it.id == TaskItem.id(Source.Own, sourceId) } else null
+
+        override suspend fun undoCreatedTask(taskId: String, created: String): Boolean {
+            val task = stores.tasks.value.tasks.firstOrNull { it.id == taskId } ?: return false
+            if (com.thomaswcode.decrastination.tasks.TaskEdit.fingerprint(task) != created || stores.session.value.timer?.taskId == taskId) return false
+            deleteOwnTask(taskId)
+            return true
+        }
+
         override suspend fun reopenOwnTask(taskId: String) = Unit
 
         override suspend fun deleteOwnTask(taskId: String) {

@@ -2,13 +2,16 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.FixedClock
 import java.io.File
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -136,6 +139,27 @@ class StorageWatchTest {
         assertEquals(0, watch.record().readings.last().b2Kept)
         assertEquals(2, watch.record().readings.size)
         assertTrue(said.none { "B2" in it })
+    }
+
+    @Test
+    fun `a failed atomic replace leaves the old record in memory and on disk until a retry succeeds`() {
+        val clock = FixedClock(at("2026-11-20T05:00:00Z"), zone)
+        val file = File(dir, "storage.json")
+        fun reopen() = StorageWatch(file, dir, null, clock) {}
+        reopen().noteB2(10)
+        val saved = reopen().record()
+        var blocked = Int.MAX_VALUE
+        val watch = StorageWatch(file, dir, null, clock, replace = { from, to ->
+            if (blocked-- > 0) throw AccessDeniedException(to.toString())
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }) {}
+        assertFailsWith<AccessDeniedException> { watch.noteB2(20) }
+        assertEquals(saved, watch.record())
+        assertEquals(saved, reopen().record())
+        blocked = 1
+        watch.noteB2(20)
+        assertEquals(listOf(10L, 20L), watch.record().b2Writes.map { it.bytes })
+        assertEquals(watch.record(), reopen().record())
     }
 
     @Test

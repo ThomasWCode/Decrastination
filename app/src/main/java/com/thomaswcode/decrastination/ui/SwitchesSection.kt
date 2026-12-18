@@ -71,6 +71,7 @@ internal fun SwitchesSection(graph: AppGraph) {
                 Quiet(SwitchesPage.BOX_NOTE)
                 SwitchRow(SwitchesPage.R2, v.r2) { change(SwitchesChange(r2 = it)) }
                 Quiet(SwitchesPage.R2_NOTE)
+                v.r2Status?.let { Quiet(it) }
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
                     OutlinedButton(onClick = { change(SwitchesChange.ALL_OFF) }, enabled = !busy && (v.claude || !v.asleep || v.r2)) { Text(SwitchesPage.ALL_OFF) }
                 }

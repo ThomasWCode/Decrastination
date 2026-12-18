@@ -25,6 +25,7 @@ fun SetupMark(graph: AppGraph, activity: Activity) {
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val gmail by graph.gmailFinishes.state.collectAsStateWithLifecycle()
     val sync by graph.replica.state.collectAsStateWithLifecycle()
+    val access = serviceAccess(graph, fetch = false)
     val outbox by graph.stores.outbox.state.collectAsStateWithLifecycle()
     // With the clock, so a change held too long, or a week adrift, shows with no store changing.
     val now by produceState(graph.clock.now()) {
@@ -38,7 +39,7 @@ fun SetupMark(graph: AppGraph, activity: Activity) {
     val attention = SetupPage.attention(
         tasks,
         gmailGivenUp = GmailWrites.givenUp(gmail.writes).isNotEmpty(),
-        keyProblem = model.aiUsage.keyProblem != null && settings.aiEnabled && settings.aiKeyActive,
+        keyProblem = access.problem(settings, model.aiUsage.keyProblem),
         unreadable = runtime.unreadable.isNotEmpty(),
         adrift = SetupPage.syncLine(sync, outbox.commands.firstOrNull()?.at, graph.replica.paired, now, graph.clock.zone()) != null,
     )

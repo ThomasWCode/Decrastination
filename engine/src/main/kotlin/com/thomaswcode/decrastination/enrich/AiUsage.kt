@@ -57,8 +57,8 @@ data class AiUsage(
     fun forCall(month: String): AiUsage = forMonth(maxOf(month, this.month))
 
     /**
-     * Whether one more call stays under [capUsd] even at its dearest ([Pricing.WORST_CALL_USD]), with
-     * [inFlight] calls sent and not back yet counted at theirs (AC-05); with no cap, always.
+     * Whether the remaining [capUsd] covers the estimate for this call and each [inFlight] call
+     * ([Pricing.WORST_CALL_USD], AC-05). With no cap, always.
      */
     fun allows(capUsd: Int?, inFlight: Int = 0): Boolean = capUsd == null || spentUsd + (inFlight + 1) * Pricing.WORST_CALL_USD <= capUsd
 

@@ -194,6 +194,7 @@ export interface SwitchesView {
   claude: boolean;
   asleep: boolean;
   r2: boolean;
+  r2Status?: string | null;
   running: Running[];
   finishing: boolean;
   ask: boolean;
@@ -322,6 +323,8 @@ export interface TaskAsk {
   minutes?: number | null;
   date?: string | null;
   step?: number | null;
+  expected?: string | null;
+  stepKey?: string | null;
 }
 
 /** What came of a [TaskAsk]. */
@@ -387,6 +390,7 @@ export interface OwnTask {
 export interface OwnTaskEdit {
   sourceId: string;
   task: OwnTask;
+  base?: string | null;
 }
 
 export interface TaskView {

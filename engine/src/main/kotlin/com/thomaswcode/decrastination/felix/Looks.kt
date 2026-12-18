@@ -191,7 +191,7 @@ class Looks(
      * whatever the hour (D-100); one gone by more than [Reminders.LATE_MS] (the phone off) marked late.
      * His words asked for its moment, with nothing said since, where it's on time; else, where he can be
      * asked, his words asked for afresh as work of its own ([remindNow], [FelixPorts.remindLater]), and it
-     * goes once they're kept: a call can take longer than an alarm's receiver or a plan's hooks are given,
+     * goes once they're kept: a call can take longer than an alarm's receiver is given,
      * so this makes none. Else yours as you set them, the app's ([FelixWords.reminder]). One whose task
      * closed before it came is let go first, said in a note of his in the app's words. At its alarm, at each
      * of his looks, and at a start. Whether one waits for his words so; [askLater] false where the caller asks for them
@@ -297,7 +297,7 @@ class Looks(
     /**
      * Your reminders whose moment has come and whose words are to be asked for afresh ([sweepReminders] leaves them
      * to this, as work of its own: `ReminderWorker`): his asked for each as of its moment, outside the sweep's lock,
-     * so a sweep from an alarm or a plan never waits on a call; kept on the reminder as asked for that moment, words
+     * so a sweep at an alarm, a look or startup never waits on a call. Kept on the reminder for that moment, words
      * or none, unless it changed meanwhile (a cancel, a move, a snooze); then the sweep, which sends them as they now
      * are. One whose call is held or fails, or comes back with none, goes in your words. Not while a command's open ([settled]).
      */

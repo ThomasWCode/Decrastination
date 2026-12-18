@@ -134,7 +134,7 @@ class Readings(
                         val first = called.value
                         // A check its answer failed (AI-01): put back once, as a call of its own (counted
                         // under the cap, held by a rest); the first's reading stands if that doesn't come back.
-                        val again = first.repair?.takeIf { calls < MAX_MODEL_CALLS }?.let { repair ->
+                        val again = first.repair?.takeIf { calls < MAX_MODEL_CALLS && ClaudeEnricher.repairRoom(task, job, it) != null }?.let { repair ->
                             when (val second = gateway.call(interactive = false, task = task, record = ModelCalls.OnRecord(ModelEffort.jobOf(job), task.title) { r: Enricher.Result -> r.usage to ModelCalls.outcome(r) }, cost = { r: Enricher.Result -> r.costUsd to r.refused }) { model.repair(task, job, now, repair) }) {
                                 is Called.Answered -> second.value.also { calls++ }
                                 is Called.Failed -> {

@@ -51,6 +51,7 @@ import com.thomaswcode.decrastination.sources.gmail.ImapGmailWriter
 import com.thomaswcode.decrastination.sources.gmail.MailDrafts
 import com.thomaswcode.decrastination.sources.gmail.MailReader
 import com.thomaswcode.decrastination.sync.Protocol
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.sync.SeedAnswer
 import com.thomaswcode.decrastination.sync.SeedBatch
 import com.thomaswcode.decrastination.sync.ServerVersion
@@ -97,7 +98,6 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.sql.SQLException
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.ConcurrentHashMap
@@ -105,6 +105,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
@@ -156,7 +157,7 @@ class ServerClock(private val db: Database) : WallClock {
 
 /**
  * The server's state and what it computes (docs/spec/server.md §The state), made here as `AppGraph` makes the
- * phone's. The same stores, on rows; the same plan, from them. In mirror mode (stage 1) the phone is the only writer: a
+ * phone's. The same stores are kept in rows. In mirror mode (stage 1) the phone is the only writer: a
  * whole store comes in, and nothing here changes one.
  */
 class ServerGraph(
@@ -190,6 +191,8 @@ class ServerGraph(
     mailDrafts: (SecretStore) -> MailDrafts = { GmailDrafts(it) },
     /** Only the recovery command sets this. Even after the switch, nothing runs until an ordinary start. */
     internal val recovering: Boolean = false,
+    /** A missing destination remains a failure unless the operator explicitly disabled B2. */
+    nightlyEnabled: Boolean = true,
 ) {
     /** The clock the phone's zone is told to. */
     val serverClock = ServerClock(db)
@@ -229,6 +232,7 @@ class ServerGraph(
 
     /** The box's switches (D-189): its sleep (Q211) and R2. Claude's is Settings'. */
     val switches = Switches(db, dataDir)
+    private val switching = Mutex()
 
     private val gateway = ModelGateway(stores.settings, { claudeKey }, stores.model, stores.tasks, clock, Alerts(), scope, keyInUse = { true }, asleep = { switches.asleep }) {}.apply { endpoint = claudeEndpoint }
 
@@ -254,11 +258,12 @@ class ServerGraph(
         stores, clock, scope, gateway,
         calendarTime = { calendarTime() },
         photosFolder = taskPhotos,
-        // Each nightly file B2 takes noted, as the key can't list what it holds (6.10.0).
-        nightly = nightly?.let { folder -> NotedFolder(folder) { bytes -> storage.noteB2(bytes) } },
+        // Storage totals include both scheduled backups and reset copies. Only a scheduled upload satisfies NightlyWatch.
+        nightly = nightly?.takeIf { nightlyEnabled }?.let { folder -> NotedFolder(folder) { bytes -> storage.noteB2(bytes) } },
         resetCopies = File(dataDir, "reset-copies"),
         version = version,
         settled = { read -> db.betweenCommands(read) },
+        awaitWake = switches::awaitWake,
         told = { notice -> pushFelix(notice) },
         afterCommands = { db.betweenCommands {} },
         // The phone's calendar as read: its events, and your answers about them, which only the phone can take.
@@ -329,11 +334,15 @@ class ServerGraph(
     /** The PC finished these jobs. Saving a draft can take a whole Gmail session, outside the switches' lock. */
     private val accepting = ConcurrentHashMap.newKeySet<String>()
 
+    /** The worker keeps its sealed reply until wake. A 404 would tell it to discard it. */
+    class DeferAnswer : Exception()
+
     /** Decide once, under the switches' lock, whether this answer or a request to stop came first. */
     suspend fun answered(id: String, worker: String, answer: WorkAnswer): Boolean {
         switching.withLock {
             if (mode != COMMANDS || answer.claim != null && answer.claim != queue.claim(worker)) return false
             val work = queue.taken(id, worker, includeStopping = true) ?: return queue.completedBy(id, worker)
+            if (switches.asleep && work.state != WorkQueue.STOPPING) throw DeferAnswer()
             if (work.state == WorkQueue.STOPPING) {
                 if (!answer.ended || answer.claim != queue.claim(worker)) return false
                 if (work.kind != PcWork.PC) return queue.releaseStopped(id, worker)
@@ -357,6 +366,7 @@ class ServerGraph(
         profile = { owners.conversation.profile().text },
         hasWorker = { devices.hasWorker() },
         workerSeen = { devices.workerSeen() },
+        awaitWake = switches::awaitWake,
         messages = { messages },
         calendar = { calendarTime().events },
         felix = object : MailWork.Felix {
@@ -370,8 +380,7 @@ class ServerGraph(
         },
     )
 
-    /** Whether a nightly file has somewhere to go. */
-    private val hasNightly = nightly != null
+    internal val nights = NightlyWatch(db, clock, nightlyEnabled, nightly != null, stores.runtime.value.lastBackupAt)
 
     private val commands = Commands(owners, clock)
 
@@ -400,31 +409,21 @@ class ServerGraph(
     }
 
     private fun startMaintenance() {
-        // A store's every write is kept for a while: at each start, and daily while it runs.
-        // A chat photo's file let go as soon as its message is done with it (6.8.0): answered (ticked), taken back, or the chat cleared;
-        // one that came ahead of its message waits the grace, as a task's does.
-        scope.launch(Dispatchers.IO) {
-            stores.chat.state.map { Photos.chatPhotos(it.messages) }.distinctUntilChanged().drop(1).collect {
-                runCatching { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }.onFailure { Log.w(Log.TAG, "The chat's photos couldn't be swept: ${it::class.simpleName}") }
-            }
-        }
         scope.launch(Dispatchers.IO) {
             while (true) {
-                try {
-                    tidy()
-                } catch (failed: SQLException) {
-                    Log.w(Log.TAG, "The history couldn't be tidied: ${failed::class.simpleName}")
-                }
-                // The tasks' photos no task holds let go, as the phone's are (D-148), but a day's: a phone's photo comes ahead of the
-                // command that keeps it, which a stop between the two can hold back till its next try.
-                runCatching { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }.onFailure { Log.w(Log.TAG, "The photos couldn't be swept: ${it::class.simpleName}") }
-                // The queue's finished jobs let go.
-                runCatching { mail.tidy() }.onFailure { Log.w(Log.TAG, "The queue couldn't be tidied: ${it::class.simpleName}") }
-                // Files kept a week (D-191).
-                runCatching { files.sweep() }.onFailure { Log.w(Log.TAG, "Files couldn't be swept: ${it::class.simpleName}") }
+                switching.withLock { maintain() }
                 delay(TIDY_EVERY_MS)
             }
         }
+    }
+
+    /** The host's retention rules apply in either mode, at start, daily and on wake. */
+    internal suspend fun maintain() {
+        if (recovering || switches.asleep) return
+        aside("Tidying history") { tidy() }
+        aside("Tidying photos") { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }
+        aside("Tidying the queue") { mail.tidy() }
+        aside("Tidying Files") { files.sweep() }
     }
 
     fun calendarTime(): EventJudge.Time = calendarRead.value.time()
@@ -519,21 +518,36 @@ class ServerGraph(
     private fun goneOver() {
         backend.writable = true
         mode = COMMANDS
-        owners.start()
-        changes.start()
+        watchStores()
         startQueue()
+    }
+
+    /** Watch only while awake and applying commands. The fresh subscriptions see the current stores at wake. */
+    private var watchers: Job? = null
+
+    private fun watchStores() {
+        if (switches.asleep || mode != COMMANDS || watchers != null) return
+        val job = SupervisorJob(scope.coroutineContext.job)
+        watchers = job
+        val watching = CoroutineScope(scope.coroutineContext + job)
+        owners.start(watching)
+        changes.start(watching)
+        watching.launch(Dispatchers.IO) {
+            stores.chat.state.map { Photos.chatPhotos(it.messages) }.distinctUntilChanged().drop(1).collect {
+                aside("Tidying chat photos") { owners.photos.sweepPhotos(keptBefore = clock.now() - PHOTO_GRACE_MS) }
+            }
+        }
     }
 
     /** The queue as a start finds it: what this server had taken itself waits again, and a draft asked for with no job gets one. */
     private fun startQueue() {
         scope.launch(Dispatchers.IO) {
-            try {
+            aside("Starting the queue") {
+                switches.awaitWake()
                 queue.releaseServers()
-                // Whether the PC's there now, not as the store was left: a stop may have been long.
-                mail.presence()
+                switching.withLock { if (!switches.asleep) mail.presence() }
+                // Rearming a draft can involve Gmail. It mustn't hold up a switch.
                 mail.rearm()
-            } catch (failed: Exception) {
-                Log.w(Log.TAG, "The queue couldn't be set going: ${failed::class.simpleName}")
             }
         }
     }
@@ -542,14 +556,14 @@ class ServerGraph(
      * The PC's worker [worker] saying it's there (D-177), and, unless it's [busy], the oldest job waiting, taken: none while the
      * server mirrors, as nothing's queued then.
      */
-    suspend fun polled(worker: String, busy: Boolean): WorkJob? {
-        if (mode != COMMANDS || switches.asleep) return null
+    suspend fun polled(worker: String, busy: Boolean): WorkJob? = switching.withLock {
+        if (mode != COMMANDS || switches.asleep) return@withLock null
         mail.presence()
         // The PC's jobs held for your yes first, so it's never given one you haven't said still runs (D-190).
         pc.gate()
         // Nothing for it while Claude's off or the box asleep (D-189): its jobs are Claude's too. Under the switches' lock, so a job
         // isn't given as a switch turns Claude off, after it asked what's running and before Claude's off.
-        return switching.withLock { if (busy || switches.asleep || !stores.settings.value.aiEnabled) null else mail.forPc(worker) }
+        if (busy || !stores.settings.value.aiEnabled) null else mail.forPc(worker)
     }
 
     /** A poll cannot confirm a stop. An older worker gives no job id, so tell it the oldest still waiting. */
@@ -595,11 +609,10 @@ class ServerGraph(
         // Let finish: the gateway's tasks so let, and the PC's job still running while Claude's off, as one cut off is given back.
         // A call cut off that's still out is neither: it's only on its way back.
         val finishing = gateway.finishingNow() || (!on && mail.runningOnPc().isNotEmpty())
-        return SwitchesView(claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = switches.r2, running = running, finishing = finishing, ask = ask)
+        val r2 = switches.r2
+        return SwitchesView(claude = stores.settings.value.aiEnabled, asleep = switches.asleep, r2 = r2, running = running, finishing = finishing, ask = ask,
+            r2Status = switches.status(clock.now(), r2, stream.progress))
     }
-
-    /** One change to the switches at a time. */
-    private val switching = Mutex()
 
     /**
      * A change to the switches (D-189, Q210). One that stops Claude (it switched off, or the box put to sleep while it's on) while
@@ -629,11 +642,24 @@ class ServerGraph(
         }
         if (restore != null) owners.preferences.change { restore.saved.applyTo(it) }
         else wanted?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
-        change.asleep?.takeIf { it != switches.asleep }?.let(switches::sleep)
+        change.asleep?.takeIf { it != switches.asleep }?.let { asleep ->
+            switches.sleep(asleep) { if (mode == COMMANDS) pc.sleepChanged(asleep) }
+            if (asleep) {
+                watchers?.cancelAndJoin()
+                watchers = null
+            } else {
+                maintain()
+                if (mode == COMMANDS) {
+                    aside("Checking PC requests after sleep") { pc.gate() }
+                    aside("Checking PC presence after sleep") { mail.presence() }
+                    watchStores()
+                }
+            }
+        }
         change.r2?.takeIf { it != switches.r2 }?.let(switches::r2)
         // On again, nothing's let finish: what runs runs as any task does. And your message that waited for it is answered now, on
         // its own time, not only at Try again or the chat opened again.
-        if (stores.settings.value.aiEnabled && !switches.asleep) {
+        if (mode == COMMANDS && stores.settings.value.aiEnabled && !switches.asleep) {
             gateway.stopping(finish = false)
             if (!on) {
                 scope.launch {
@@ -655,7 +681,7 @@ class ServerGraph(
         phones.changed(revision, by)
     }
 
-    /** Each minute, what's due, once the server applies commands, and the heartbeat from the start (docs/spec/server.md §Jobs). */
+    /** Jobs in commands mode, plus heartbeat and storage in mirror mode. Only the heartbeat runs asleep. */
     val jobs = ServerJobs(
         db, clock, running = { mode == COMMANDS },
         listOf(
@@ -672,18 +698,22 @@ class ServerGraph(
             ServerJob.every("chats", SOURCES_EVERY_MS) { mail.readChats() },
             // The queue (D-177): whether the PC's there, the school's mail queued for it, and what the server runs itself while it's away.
             ServerJob.every("work", MINUTE_MS) {
-                mail.presence()
-                mail.schoolDue()
-                pc.gate()
-                mail.runHere()
-                owners.conversation.answerFound()
+                switching.withLock {
+                    if (!switches.asleep) {
+                        mail.presence()
+                        mail.schoolDue()
+                        pc.gate()
+                    }
+                }
+                if (!switches.asleep) mail.runHere()
+                if (!switches.asleep) owners.conversation.answerFound()
             },
             ServerJob("morning", due = { last, now -> morningDue(last, now) }) {
                 morning({ owners.conversation.forgetExpired() }, { owners.ownTasks.rollWeeks() }, { owners.briefing.run() }, { owners.conversation.pruneFelix() }, look = { owners.lookRound.run() })
             },
             ServerJob("check-in", due = { last, now -> sundayDue(last, now, stores.settings.value.checkInMin) }) { owners.conversation.remindCheckIn() },
             ServerJob("review", due = { last, now -> sundayDue(last, now, stores.settings.value.checkInMin + Daily.REVIEW_AFTER_MIN) }) { owners.learning.review(ifDue = true) },
-            ServerJob("nightly", due = { last, now -> nightDue(last, now) }, retryMs = HOUR_MS) { nightly() },
+            ServerJob("nightly", due = { _, now -> nights.due(now) }, retryMs = HOUR_MS) { nightly() },
             // What the box, R2 and B2 hold, once a day (6.10.0): what can't be read is said in Settings, never failing the job.
             ServerJob.every("storage", DAY_MS, inMirror = true) { storage.read() },
             ServerJob.every("heartbeat", MINUTE_MS, inMirror = true, whileAsleep = true) { heartbeat() },
@@ -692,7 +722,7 @@ class ServerGraph(
     )
 
     /** Whether Litestream's still carrying the database off the box. */
-    private val stream = StreamWatch(http, streamMetrics)
+    private val stream = StreamWatch(http, streamMetrics, db)
 
     /** What the box, R2 and B2 hold, read daily, with an alert near each free allowance's end (6.10.0, D-161): to the phone, and the website's notices. */
     val storage: StorageWatch = StorageWatch(File(dataDir, "storage.json"), dataDir, storageR2, clock, messages = { messages.bytes }) { words -> phones.tellStorage(words) }
@@ -700,10 +730,6 @@ class ServerGraph(
     /** Whether it was, at the last beat: a change is said once. */
     @Volatile
     private var streamGoing = true
-
-    /** Whether R2 was switched off at the last beat (D-189). */
-    @Volatile
-    private var streamOff = false
 
     /**
      * The minute's heartbeat, only from a box that can still write: one whose disk is full answers its health check and does nothing
@@ -714,18 +740,17 @@ class ServerGraph(
      */
     internal fun heartbeat(now: Long = clock.now()) {
         db.setMeta(BEAT, now.toString())
-        // R2 switched off (D-189), its copy isn't missed; on again, Litestream's watched afresh, given its while to start.
-        val off = !switches.r2
-        if (off != streamOff) {
-            streamOff = off
-            if (!off) stream.restart(now)
-        }
-        val going = off || stream.going(now)
+        val going = stream.going(now, switches.r2, switches.observed(now))
         if (going != streamGoing) {
             streamGoing = going
-            if (going) Log.i(Log.TAG, "Litestream is uploading again") else Log.w(Log.TAG, "Litestream has uploaded nothing for ${StreamWatch.STOPPED_MS / MINUTE_MS} minutes")
+            if (going) Log.i(Log.TAG, "Litestream check recovered") else Log.w(Log.TAG, "Litestream stalled or its requested state is unconfirmed")
         }
-        heartbeatUrl?.let { http.get(if (going) it else "${it.trimEnd('/')}/fail", emptyMap()) }
+        val missed = mode == COMMANDS && !switches.asleep && nights.overdue(now)
+        if (missed != missedNight) {
+            missedNight = missed
+            if (missed) Log.w(Log.TAG, "Nightly backup overdue: ${nights.status}") else Log.i(Log.TAG, "Nightly backup alert cleared")
+        }
+        heartbeatUrl?.let { http.get(if (going && !missed) it else "${it.trimEnd('/')}/fail", emptyMap()) }
     }
 
     /**
@@ -773,12 +798,10 @@ class ServerGraph(
         return listOfNotNull(timer?.takeIf { it.running && passed(it.endsAt) }?.let { Pushes.TIMER to PushMessage(timerOverTitle(it), timerOverText(it), "/work", Pushes.TIMER) })
     }
 
+    private var missedNight = false
+
     /** Tonight's file, or a failure, so it's tried again rather than the night going without. */
-    internal suspend fun nightly() {
-        if (!hasNightly) return
-        val written = owners.backups.backupNow()
-        check(written == BackupService.Nightly.Written) { "The nightly file wasn't written: $written" }
-    }
+    internal suspend fun nightly() = nights.send { owners.backups.backupNow() }
 
     /** The mode set at once, for a test: what a restart does. */
     internal fun modeForATest(set: String) {
@@ -797,8 +820,7 @@ class ServerGraph(
     fun start(scope: CoroutineScope) {
         check(!recovering)
         if (mode == COMMANDS) {
-            owners.start()
-            changes.start()
+            watchStores()
             startQueue()
         }
         jobs.start(scope)
@@ -841,13 +863,6 @@ class ServerGraph(
     /** Whether Sunday's work at [minute] is due: its next time since it last ran, or, never run, since today began, so a first run says nothing of a Sunday gone by. */
     internal fun sundayDue(last: Long?, now: Long, minute: Int): Boolean = Daily.nextSunday(last ?: beforeToday(now), clock.zone(), minute) <= now
 
-    /** Whether tonight's backup has gone: once a day, after [NIGHTLY_HOUR]. */
-    private fun nightDue(last: Long?, now: Long): Boolean {
-        val zone = clock.zone()
-        val tonight = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().atTime(NIGHTLY_HOUR, 0).atZone(zone).toInstant().toEpochMilli()
-        return now >= tonight && (last == null || last < tonight)
-    }
-
     /** Your message that waits asked for again, at your Try again: on its own time, as a call can take a minute. */
     fun tryAgain() {
         scope.launch {
@@ -861,6 +876,8 @@ class ServerGraph(
 
     /** The credentials held, by name. Never their values. */
     fun credentials(): Set<String> = stores.secrets.present.value.map { it.name }.toSet()
+
+    fun serviceKeys(): ServiceKeys? = if (mode == COMMANDS) ServiceKeys.of(credentials(), !claudeKey.isNullOrBlank()) else null
 
     /** Credentials as the website's given them: those it may set, a blank one taken away. */
     suspend fun setCredentials(given: Map<String, String>) {
@@ -897,6 +914,7 @@ class ServerGraph(
      * WhatsApp that no backup ever came for.
      */
     fun tidy() {
+        if (switches.asleep || recovering) return
         val now = clock.now()
         backend.trimHistory(before = now - SqliteBackend.HISTORY_MS, thinBefore = now - SqliteBackend.HISTORY_WHOLE_MS)
         backend.trimCommands(now - SqliteBackend.COMMANDS_MS)
@@ -907,7 +925,7 @@ class ServerGraph(
     fun work(): WorkView = WorkViews.of(stores.tasks.value, stores.settings.value, clock.now(), clock.zone(), devices.lastSeen(), writable = mode == COMMANDS, readsPhotos = readsPhotos, calibration = stores.learning.value.calibration, needs = stores.needs.value)
 
     /** Whether a photo can be read into tasks here: tasks can be saved, Claude's on, and its key's on the box. */
-    private val readsPhotos: Boolean get() = mode == COMMANDS && stores.settings.value.aiEnabled && claudeKey != null
+    private val readsPhotos: Boolean get() = mode == COMMANDS && claudeOn
 
     /** Whether a photo is being read: one at a time, as on the phone, as each is a paid call. */
     private val readingPhoto = AtomicBoolean()
@@ -928,16 +946,13 @@ class ServerGraph(
         }
     }
 
-    /**
-     * [jpeg], a task's photo, kept by its [hash] for the server's reading of its task (D-148), written whole under a name of its own
-     * first, so a reading never finds half of one, and in the photos' folder, so the sweep takes one a crash leaves. Whether it was:
-     * not where the hash isn't the photo's.
-     */
+    /** A chat photo, kept only if the bytes match the hash. */
     fun keepChatPhoto(hash: String, jpeg: ByteArray): Boolean = owners.photos.keepChatPhoto(hash, jpeg)
 
     /** A chat photo's bytes (6.8.0), while its file's here. */
     fun chatPhoto(hash: String): ByteArray? = owners.photos.chatPhoto(hash)
 
+    /** Keep a task's [jpeg] by its [hash] (D-148). Verify the bytes first and publish the whole file atomically. */
     fun keepTaskPhoto(hash: String, jpeg: ByteArray): Boolean {
         if (Photos.hashOf(jpeg) != hash) return false
         taskPhotos.mkdirs()
@@ -983,6 +998,7 @@ class ServerGraph(
             owners.conversation.answeringSince.value, claudeOn,
             Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate(), now, clock.zone(), writable,
             finishing = GmailWrites.standing(stores.gmailWrites.value.writes),
+            timer = stores.session.value.timer,
             photoHere = { owners.photos.chatPhotoFile(it).isFile },
             fileHere = { files.kept(it) != null },
         )
@@ -990,7 +1006,8 @@ class ServerGraph(
 
     /** Whether Claude's on, by this box's key where it's asked here, and by the phone's while it's asked there. */
     private val claudeOn: Boolean
-        get() = if (mode == COMMANDS) gateway.claudeKey() != null else stores.settings.value.let { it.aiEnabled && it.aiKeyActive }
+        get() = stores.model.value.aiUsage.keyProblem == null &&
+            if (mode == COMMANDS) gateway.claudeKey() != null else stores.settings.value.let { it.aiEnabled && it.aiKeyActive }
 
     /** Stats for the [period] named, for the website. */
     fun stats(period: String?): StatsView {
@@ -1082,7 +1099,7 @@ class ServerGraph(
         val zone = clock.zone()
         val usage = stores.model.value.aiUsage.forMonth(AiUsage.monthOf(now, zone))
         val givenUp = if (mode == COMMANDS) GmailWrites.givenUp(stores.gmailWrites.value.writes) else emptyList()
-        return SetupViews.of(stores.tasks.value, unreadable(), stores::holds, stores.settings.value, usage, credentials(), claudeKey != null, now, zone, mode == COMMANDS, givenUp, runCatching { messages.held() }.getOrNull())
+        return SetupViews.of(stores.tasks.value, unreadable(), stores::holds, stores.settings.value, usage, credentials(), !claudeKey.isNullOrBlank(), now, zone, mode == COMMANDS, givenUp, runCatching { messages.held() }.getOrNull())
     }
 
     /** What couldn't be read at this start: the calendar's copy is a store of the server's own, beside the rest. */
@@ -1091,7 +1108,7 @@ class ServerGraph(
     /** What's said wherever you are on the website. */
     fun notices(): NoticesView {
         val settings = stores.settings.value
-        val keyProblem = stores.model.value.aiUsage.keyProblem != null && settings.aiEnabled && settings.aiKeyActive
+        val keyProblem = SetupPage.Access(mode == COMMANDS, serviceKeys()).problem(settings, stores.model.value.aiUsage.keyProblem)
         // Gmail's writes given up are this server's to say once it makes them.
         val gmailGivenUp = mode == COMMANDS && GmailWrites.givenUp(stores.gmailWrites.value.writes).isNotEmpty()
         return NoticesView(Outbox.unreadOf(stores.chat.value).size, SetupPage.attention(stores.tasks.value, gmailGivenUp = gmailGivenUp, keyProblem = keyProblem, unreadable = unreadable().isNotEmpty()), StorageRules.notice(storage.record()), spendNotice())
@@ -1164,7 +1181,6 @@ class ServerGraph(
         private const val HOUR_MS = 60 * MINUTE_MS
         private const val DAY_MS = 24 * HOUR_MS
         private const val SOURCES_EVERY_MS = 15 * MINUTE_MS
-        private const val NIGHTLY_HOUR = 3
 
         /** What the website can set: the sources' sign-ins, entered there (W-19). Claude's key is the box's, and the parent code's the phone's. */
         private val CREDENTIALS = setOf(Secret.PowerPlannerUsername, Secret.PowerPlannerPassword, Secret.GmailAddress, Secret.GmailAppPassword)

@@ -242,6 +242,23 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("job-2", self.server.jobs[0]["id"])
         self.assertEqual(worker.CUT_OFF, self.server.answers[0][1]["why"])
 
+    def test_sleep_defers_an_ordinary_reply_until_wake_without_running_the_job_again(self):
+        made = self.made()
+        made.run = lambda *_: (True, "ordinary result", "")
+        self.server.status = 503
+        made.work(dict(JOB, claim="first"))
+        self.assertEqual(worker.RETRY_SECONDS, made.step())
+        self.assertEqual([], self.server.answers)
+        self.server.status = 200
+        restarted = self.made()
+        restarted.step()
+        self.assertIsNone(restarted.job)
+        (job_id, saved), = self.server.answers
+        self.assertEqual("job-1", job_id)
+        self.assertEqual("first", saved["claim"])
+        self.assertEqual("ordinary result", saved["answer"])
+        self.assertFalse((worker.home() / "pending.bin").exists())
+
     def test_unreadable_local_answer_blocks_polling_and_is_never_discarded(self):
         pending = worker.home() / "pending.bin"
         made = self.made()

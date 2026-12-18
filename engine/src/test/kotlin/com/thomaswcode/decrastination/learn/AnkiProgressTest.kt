@@ -39,7 +39,7 @@ class AnkiProgressTest {
     )
 
     @Test
-    fun `a stretch with the counts fallen credits each deck task its cards and its share of the minutes`() {
+    fun `a stretch with falling counts estimates a share of the minutes for each deck`() {
         // Twelve minutes: every review done, five of 1.1's new cards seen (into learning), seven of 1.2's.
         val stretch = AnkiProgress.Stretch(
             reading("2026-10-12T17:00", true, Triple(1, 6, 20), Triple(1, 4, 10)),
@@ -51,7 +51,7 @@ class AnkiProgressTest {
     }
 
     @Test
-    fun `today's work done by the reading going out is finished, and a stretch with nothing studied credits nothing`() {
+    fun `leaving Anki records finished work and an empty visit adds no activity`() {
         val start = reading("2026-10-12T17:00", true, Triple(0, 6, 5), Triple(0, 0, 4))
         val finished = AnkiProgress.done(AnkiProgress.Stretch(start, reading("2026-10-12T17:10", false, Triple(0, 0, 0), Triple(0, 0, 0))), listOf(quota, homework), reviewsOnly = false)
         assertEquals(listOf(true, true), finished.map { it.finished })
@@ -81,6 +81,28 @@ class AnkiProgressTest {
             reading("2026-10-13T18:05", false, counts.first, counts.second),
         )
         assertEquals(listOf(Fixtures.at("2026-10-12T17:00"), Fixtures.at("2026-10-13T18:00")), AnkiProgress.stretches(readings, LONDON).map { it.from.at })
+    }
+
+    @Test
+    fun `two qualifying decks share a rate and only the last ten qualifying visits within fifty readings count`() {
+        val start = "2026-10-12T07:00"
+        val zero = Triple(0, 0, 0)
+        val readings = (0..25).flatMap { index ->
+            val one = if (index == 0) 10 else if (index <= 12) 5 else 1
+            val two = if (index == 0) 5 else 1
+            val entered = Fixtures.at(start) + index * 25 * 60_000L
+            val seconds = if (index == 0) 20 else index * 10
+            listOf(
+                reading(start, true, Triple(0, one, 0), Triple(0, two, 0)).copy(at = entered),
+                reading(start, false, zero, zero).copy(at = entered + seconds * (one + two) * 1_000L),
+            )
+        }
+        val mixed = AnkiProgress.secondsPerCard(AnkiProgress.stretches(readings.take(2), LONDON))
+        assertEquals(20.0 to 1, mixed[quotaDeck])
+        assertEquals(20.0 to 1, mixed[homeworkDeck])
+        val recent = AnkiProgress.secondsPerCard(AnkiProgress.stretches(readings.takeLast(AnkiProgress.KEEP), LONDON))
+        assertEquals(75.0 to 10, recent[quotaDeck])
+        assertEquals(null, recent[homeworkDeck])
     }
 
     @Test

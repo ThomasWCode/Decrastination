@@ -72,7 +72,7 @@ Under `%LOCALAPPDATA%\Decrastination\worker`:
 
 - `config.json`: the server's address, this device's id there, and the browser's id.
 - `token.bin`: the device's token, encrypted for this Windows account (DPAPI).
-- `pending.bin`: an explicit PC task's result or a stop acknowledgement while it waits for delivery. Windows encrypts it for this account. Only the same server and pairing can receive it. Resolve a pending result before changing the pairing.
+- `pending.bin` holds an explicit PC result, a stop acknowledgement or an ordinary reply deferred by a sleeping server. Windows encrypts it for this account. Only the same server and pairing can receive it. Resolve a pending result before changing the pairing.
 - `worker.log`: each job's kind, how long it took and how it went. Never a word of a prompt or an answer, and no token.
 - `kept/`: what a job on your PC overwrote with the file tools (Write, Edit, `fetch_file`), each copied just before (not what a Bash command overwrites; the job is told not to), in a folder of its own; one a week old is let go as the next such job starts.
 

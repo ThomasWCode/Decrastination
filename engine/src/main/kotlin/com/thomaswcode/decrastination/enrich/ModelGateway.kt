@@ -152,7 +152,7 @@ class ModelGateway(
     fun finishingNow(): Boolean = finishing.isNotEmpty()
 
     /**
-     * Claude switched off, or the box put to sleep (D-189), with what's running [finish]ed: its tasks' calls go on to their end. Cut
+     * Claude switched off with what's running [finish]ed: its tasks' calls can continue while awake. Cut
      * off, nothing more is sent: a call already sent comes back, as it's paid for, and the next is held as Claude's off.
      */
     fun stopping(finish: Boolean) {
@@ -284,7 +284,8 @@ class ModelGateway(
         // A task let finish as Claude was switched off (D-189) goes on as if it were on: its rests and the cap still hold it.
         val mine = currentCoroutineContext()[ModelTask]
         val held = calling.withLock {
-            val finishes = mine != null && mine in finishing && savedKey()?.isNotBlank() == true
+            // Let finish can outlive Claude's switch. Sleep still blocks any new paid request.
+            val finishes = !asleep() && mine != null && mine in finishing && savedKey()?.isNotBlank() == true
             val hold = (if (finishes) ModelHold.of(true, model.value.aiUsage, clock.now(), clock.zone(), settings.value.aiMonthlyCapUsd, interactive) else hold(interactive))
                 ?: ModelHold.Capped.takeIf {
                     !model.value.aiUsage.forMonth(AiUsage.monthOf(clock.now(), clock.zone())).allows(settings.value.aiMonthlyCapUsd, inFlight.get())

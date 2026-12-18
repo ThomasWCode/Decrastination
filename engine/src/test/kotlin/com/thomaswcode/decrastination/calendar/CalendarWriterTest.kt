@@ -60,7 +60,7 @@ import kotlinx.coroutines.withTimeout
 /**
  * The app's events in the calendar through the writer, on temporary stores, the calendar provider a calendar in memory
  * ([Calendar]): the deadlines' all-day events (D-174), those the plan wrote taken out with their copies (D-43), the watch,
- * your answers (D-44).
+ * historical event answers (D-44, superseded by D-193).
  */
 class CalendarWriterTest {
     private val dir: File = Files.createTempDirectory("calendar").toFile()

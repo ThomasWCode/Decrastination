@@ -51,6 +51,7 @@ function rowsOf(start: OwnTaskEdit | undefined, editing: boolean): Row[] {
 export function NewTask({ form, edit, from: read, making, close }: { form: OwnTaskFormView; edit?: OwnTaskEdit; from?: OwnTaskEdit; making?: (task: object) => Action; close: () => void }) {
   const given = edit ?? read;
   const [start] = useState(given?.task);
+  const [base] = useState(edit?.base ?? null);
   const wasEvent = form.kinds.find((choice) => choice.name === start?.kind)?.event;
   const [sourceId] = useState(() => given?.sourceId ?? crypto.randomUUID());
   const [title, setTitle] = useState(start?.title ?? "");
@@ -89,7 +90,7 @@ export function NewTask({ form, edit, from: read, making, close }: { form: OwnTa
       })),
       where: start?.where ?? "anywhere",
     };
-    void saying(making ? making(task) : { type: "SaveOwnTask", sourceId, task, fromForm: true, wasIndexes: steps.map((row) => row.wasIndex) }).then((why) => {
+    void saying(making ? making(task) : { type: "SaveOwnTask", sourceId, task, base, fromForm: true, wasIndexes: steps.map((row) => row.wasIndex) }).then((why) => {
       if (why === null) close();
       else setSaid(why);
     });

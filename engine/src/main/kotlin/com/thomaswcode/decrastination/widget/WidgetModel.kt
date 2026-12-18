@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.widget
 
+import com.thomaswcode.decrastination.block.Focus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
@@ -37,7 +38,19 @@ data class WidgetModel(
      * A task: its name, when it's due that day ("16:00", or the day's end), its minutes left, [urgent] where it's overdue; the step
      * its ▶ times ([step], null for the task) and, where the timer runs on it, [timing] and its pill in the minutes' place.
      */
-    data class Line(val text: String, val due: String, val minutes: String, val urgent: Boolean, val taskId: String, val step: Int?, val timing: Boolean = false, val timerPill: String? = null) : Row
+    data class Line(
+        val text: String,
+        val due: String,
+        val minutes: String,
+        val urgent: Boolean,
+        val taskId: String,
+        val step: Int?,
+        val timing: Boolean = false,
+        val timerPill: String? = null,
+        /** What this button would stop or replace. Null means Start while idle. */
+        val expected: String? = null,
+        val stepKey: String? = null,
+    ) : Row
 
     companion object {
         /** Teams data older than this is worth a warning: the widget syncs only when asked. */
@@ -79,15 +92,18 @@ data class WidgetModel(
                     heading = day
                 }
                 val running = timer?.takeIf { it.running && it.taskId == task.id }
+                val step = startStep(task)
                 rows += Line(
                     text = task.title,
                     due = if (task.lessonAhead(now)) IN_CLASS else at?.let { if (late) Format.at(it, now, zone) else Format.time(it, zone) }.orEmpty(),
                     minutes = Format.minutes(minutesLeft(task).coerceAtLeast(0)),
                     urgent = late,
                     taskId = task.id,
-                    step = startStep(task),
+                    step = step,
                     timing = running != null,
                     timerPill = running?.let { timerPill(it, now, zone) },
+                    expected = timer?.takeIf { it.running }?.sessionId,
+                    stepKey = Focus.timerStepKey(task, step),
                 )
             }
             val late = due.count { (t, at) -> overdue(t, at) }

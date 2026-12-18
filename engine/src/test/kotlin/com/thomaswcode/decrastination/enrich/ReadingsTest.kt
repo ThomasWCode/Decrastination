@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.enrich
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Enrichments
+import com.thomaswcode.decrastination.core.SourceValues
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Settings
@@ -13,6 +14,7 @@ import com.thomaswcode.decrastination.data.ChatMigration
 import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LessonMigration
+import com.thomaswcode.decrastination.data.TaskEditMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.AssistantMigration
 import com.thomaswcode.decrastination.data.NoQuietMigration
@@ -69,7 +71,7 @@ import okhttp3.mockwebserver.RecordedRequest
 class ReadingsTest {
     private val dir: File = Files.createTempDirectory("readings").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-19T16:00"), LONDON)
-    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS))
+    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS))
     private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS))
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
     private val model = JsonStore(File(dir, "model.json"), ModelState.serializer(), ::ModelState, migrations = listOf(NoPlanMigration.MODEL, SpeaksMigration.MODEL))
@@ -144,6 +146,44 @@ class ReadingsTest {
     }
 
     @Test
+    fun `manual reread uses the display title but a rename alone cannot bypass a remembered bad input`() = runBlocking {
+        key = "test-key"
+        settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
+        val renamed = essay.copy(title = "Draft the introduction", sourceValues = SourceValues(essay.kind, essay.dueAt, title = essay.title))
+        assertEquals(Enrichments.inputHash(essay), Enrichments.inputHash(renamed))
+        tasks.update { it.copy(tasks = listOf(renamed)) }
+        model.update { it.copy(enrichFailed = mapOf(essay.id to Enrichments.inputHash(essay))) }
+        assertEquals(Readings.ReadAgain.NoReading, readings.readAgain(essay.id))
+        assertEquals(0, server.requestCount)
+        tasks.update { it.copy(tasks = listOf(renamed.copy(detail = "Changed source details"))) }
+        server.enqueue(reading())
+        assertEquals(Readings.ReadAgain.Read, readings.readAgain(essay.id))
+        assertTrue(renamed.title in server.takeRequest().body.readUtf8())
+        assertEquals(ReadingPrompts.VERSION, task().enrichment?.promptVersion)
+    }
+
+    @Test
+    fun `a held or failed call leaves the older prompt version alone`() = runBlocking {
+        key = "test-key"
+        settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
+        tasks.update { it.copy(tasks = listOf(essay)) }
+        server.enqueue(reading())
+        readings.enrichNow()
+        val old = requireNotNull(task().enrichment).copy(promptVersion = ReadingPrompts.VERSION - 1)
+        tasks.update { it.copy(tasks = listOf(it.tasks.single().copy(enrichment = old))) }
+        key = null
+        assertEquals(Readings.ReadAgain.NotNow, readings.readAgain(essay.id))
+        assertEquals(old, task().enrichment)
+        key = "test-key"
+        server.enqueue(MockResponse().setResponseCode(400).setHeader("Content-Type", "application/json").setBody(
+            """{"type":"error","error":{"type":"invalid_request_error","message":"Rejected"}}""",
+        ))
+        readings.enrichNow()
+        assertEquals(2, server.requestCount)
+        assertEquals(old, task().enrichment)
+    }
+
+    @Test
     fun `two runs at once read an unchanged task once, the second finding it read`() = runBlocking {
         key = "test-key"
         settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
@@ -163,13 +203,34 @@ class ReadingsTest {
         assertEquals(ClaudeEnricher.MODEL, task().enrichment?.by)
     }
 
-    /** Claude's reading of the essay, as the API sends it: one step, nothing to ask. */
-    private fun reading(): MockResponse {
+    @Test
+    fun `one character too little for repairs leaves the run allowance and both records for real requests`() = runBlocking {
+        key = "test-key"
+        settings.update { it.copy(aiEnabled = true, aiKeyActive = true) }
+        val count = Readings.MAX_MODEL_CALLS
+        tasks.update { it.copy(tasks = List(count) { i -> essay.copy(id = "teams:$i", sourceId = "$i") }) }
+        val complaint = "The steps add up to 30 minutes, not the 200 effortMin gives"
+        val length = Pricing.MAX_INPUT_CHARS - ClaudeEnricher.MIN_REPAIR_ROOM - ReadingPrompts.repair(complaint).length
+        val job = Enrichments.Job.Assignment
+        assertEquals(ClaudeEnricher.MIN_REPAIR_ROOM, ClaudeEnricher.repairRoom(essay, job, Enricher.Repair("a".repeat(length), complaint)))
+        assertNull(ClaudeEnricher.repairRoom(essay, job, Enricher.Repair("a".repeat(length + 1), complaint)))
+        repeat(count) { server.enqueue(reading(length + 1)) }
+        readings.enrichNow()
+        assertEquals(count, server.requestCount)
+        assertTrue(tasks.value.tasks.all { it.enrichment?.dropped?.startsWith("the steps add up") == true })
+        assertEquals(count, model.value.aiUsage.calls)
+        assertEquals(count, model.value.days.single().calls)
+        assertEquals(count, model.value.calls.size)
+    }
+
+    /** Claude's reading of the essay. An oversized invalid answer tests the repair boundary. */
+    private fun reading(badLength: Int? = null): MockResponse {
         val text = """{"subSteps":[{"title":"Write the essay","minutes":30,"ankiSections":[],"from":null,"due":null,"where":"anywhere","anyOrder":false}],"effortMin":30,"ankiSections":[],"testDate":null,"question":null,"reason":"","summary":""}"""
+        val answer = if (badLength == null) text else text.replace("\"effortMin\":30", "\"effortMin\":200").dropLast(1).padEnd(badLength - 1) + "}"
         val body = JsonObject(
             mapOf(
                 "id" to JsonPrimitive("msg_test"), "type" to JsonPrimitive("message"), "role" to JsonPrimitive("assistant"), "model" to JsonPrimitive(ClaudeEnricher.MODEL),
-                "content" to JsonArray(listOf(JsonObject(mapOf("type" to JsonPrimitive("text"), "text" to JsonPrimitive(text))))),
+                "content" to JsonArray(listOf(JsonObject(mapOf("type" to JsonPrimitive("text"), "text" to JsonPrimitive(answer))))),
                 "stop_reason" to JsonPrimitive("end_turn"), "stop_sequence" to JsonNull,
                 "usage" to JsonObject(mapOf("input_tokens" to JsonPrimitive(1_200), "output_tokens" to JsonPrimitive(80))),
             ),

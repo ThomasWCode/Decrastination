@@ -160,7 +160,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
 
-                    // Who you are, as every call to Claude says it (AI-05).
+                    // The profile included in most Claude requests (AI-05).
                     ABOUT -> item {
                         NumberField("The September you went into Year 12", draft.yearGroupStart, SettingsLimits.YEAR_GROUP_START, "yearGroupStart", form) { draft = draft.copy(yearGroupStart = it) }
                         NumberField("Current German textbook", draft.ankiTextbook, SettingsLimits.TEXTBOOK, "ankiTextbook", form) { draft = draft.copy(ankiTextbook = it) }
@@ -185,7 +185,7 @@ class SettingsActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { contentDescription = "$code is" },
                             )
                         }
-                        Note("Sent to Claude with every call, with your school days and what's remembered.")
+                        Note(SetupPage.PROFILE_NOTE)
                         // How you write (D-179): what a reply drafted for you is written by.
                         OutlinedTextField(
                             value = draft.mailVoice,
@@ -275,10 +275,11 @@ class SettingsActivity : ComponentActivity() {
                         item {
                             val usage = model.aiUsage.forMonth(AiUsage.monthOf(graph.clock.now(), graph.clock.zone()))
                             Note(
-                                "On or off: Settings, ${SwitchesPage.TITLE}. On, it needs its API key, above; with no cap, it stops when the account's credit runs out. " +
+                                "Turn Claude on or off in Settings → ${SwitchesPage.TITLE}. " +
                                     "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
                             )
                             OptionalNumberField("Monthly cap ($, blank for none)", draft.aiMonthlyCapUsd, SettingsLimits.CAP_USD, "aiMonthlyCapUsd", form) { draft = draft.copy(aiMonthlyCapUsd = it) }
+                            Note(SetupPage.CAP_NOTE)
                         }
                         item {
                             Section("How hard it thinks")

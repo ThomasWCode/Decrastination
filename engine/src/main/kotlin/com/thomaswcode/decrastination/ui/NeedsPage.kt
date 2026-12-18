@@ -26,7 +26,7 @@ object NeedsPage {
 
     /** The setting a reply's draft is written by (D-179), and what's said under it. */
     const val VOICE = "How you write emails"
-    const val VOICE_NOTE = "A reply drafted for you is written by this. A draft is saved in your mail for you to edit: nothing is ever sent."
+    const val VOICE_NOTE = "Claude gets this sample when drafting an email for you. It saves the draft for you to edit and never sends it."
 
     /** How long one put away by hand is offered back. */
     const val BRING_BACK_MS = 7 * 24 * 3_600_000L

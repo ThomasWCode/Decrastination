@@ -370,6 +370,10 @@ class AppGraph private constructor(context: Context) : Owners {
         tasks, settings, stores.learning, log, stores.instructions, chat, school, memory, stores.felix, clock, scope, gateway, notifier, focus, felixPorts, outbox,
         owners = object : Conversation.Owners {
             override suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean = ownTasks.saveOwnTask(sourceId, task)
+
+            override suspend fun createOwnTask(sourceId: String, task: OwnTask): TaskItem? = ownTasks.checked(sourceId, task, base = null)
+
+            override suspend fun undoCreatedTask(taskId: String, created: String): Boolean = ownTasks.undoCreatedTask(taskId, created)
             override fun chatPhoto(hash: String): ByteArray? = photos.chatPhoto(hash)
             override fun hasChatPhoto(hash: String): Boolean = photos.chatPhotoFile(hash).isFile
             override suspend fun keepPhotoFromChat(taskId: String, hash: String, jpeg: ByteArray) { photos.keepFromChat(taskId, hash, jpeg) }
@@ -435,7 +439,7 @@ class AppGraph private constructor(context: Context) : Owners {
     suspend fun timerOver(): Boolean = commands.act(TimerOver)
 
     /** Your own tasks ([OwnTasks]): kept, finished, opened again, deleted, and trimmed to their record once long done. */
-    override val ownTasks: OwnTasks = OwnTasks(tasks, stores.instructions, chat, clock, scope) { settleCompletions() }
+    override val ownTasks: OwnTasks = OwnTasks(tasks, stores.instructions, chat, clock, scope, timing = { stores.session.value.timer?.taskId == it }) { settleCompletions() }
 
     /**
      * The phone and the server ([Replica]): this phone paired, and what's changed sent. What Felix said on the server, pulled, is

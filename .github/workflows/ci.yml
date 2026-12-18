@@ -36,7 +36,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Check the Python scripts compile
-        run: python3 -m py_compile scripts/*.py worker/*.py worker/tests/*.py
+        run: python3 -m py_compile scripts/*.py scripts/tests/*.py worker/*.py worker/tests/*.py
+
+      - name: Check recorded source shapes and the offline Claude stand-in
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          python3 scripts/test_claude_stub.py
 
       - name: Check calendar reads with a stand-in phone
         run: python3 scripts/test_phone_checks.py
@@ -46,6 +51,14 @@ jobs:
 
       - name: Isolated restore and bootstrap
         run: bash deploy/test-recovery.sh
+
+      - name: Replication during holds, restarts and recovery
+        run: bash deploy/test-replication.sh
+
+      - name: Check paired releases without publishing
+        run: |
+          bash deploy/test-release.sh
+          python3 deploy/test_pair_probe.py
 
       - name: Kotlin unit tests, lint and debug APK
         run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
@@ -115,9 +128,7 @@ jobs:
             web/dist/
           if-no-files-found: error
 
-  # The two images, built on every PR so a broken one shows before a merge, pushed from main (the box's timer
-  # pulls them) or from a branch by hand, tagged with its name, to try on the box first. Neither has a RUN step,
-  # so both architectures build here with no emulation.
+  # Only the web image promotes a pair. It carries the digest of the server that was published first.
   images:
     needs: [build, website]
     runs-on: ubuntu-latest
@@ -151,26 +162,35 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "tags=$version latest" >> "$GITHUB_OUTPUT"
           else
-            echo "tags=${GITHUB_REF_NAME//[^a-zA-Z0-9._-]/-}" >> "$GITHUB_OUTPUT"
+            echo "tags=branch-${GITHUB_REF_NAME//[^a-zA-Z0-9._-]/-}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: The names, lower case as GHCR wants them
+      - name: The release tags
         id: names
         run: |
-          for image in server web; do
-            list=""
-            for tag in ${{ steps.tags.outputs.tags }}; do list="$list,ghcr.io/thomaswcode/decrastination-$image:$tag"; done
-            echo "$image=${list#,}" >> "$GITHUB_OUTPUT"
-          done
+          name=ghcr.io/thomaswcode/decrastination-web
+          list="$name:sha-$GITHUB_SHA"
+          for tag in ${{ steps.tags.outputs.tags }}; do list="$list,$name:pair-$tag"; done
+          echo "web=$list" >> "$GITHUB_OUTPUT"
 
       - uses: docker/build-push-action@v7
+        id: server
         with:
           context: .
           file: deploy/server.Dockerfile
           platforms: linux/amd64,linux/arm64
           build-args: APP_VERSION=${{ steps.tags.outputs.version }}
           push: ${{ env.PUSH == 'true' }}
-          tags: ${{ steps.names.outputs.server }}
+          tags: ghcr.io/thomaswcode/decrastination-server:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+
+      - name: Require a published server digest before promoting the pair
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.server.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]'
 
       - uses: docker/build-push-action@v7
         with:
@@ -179,3 +199,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.names.outputs.web }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            io.decrastination.server=${{ steps.server.outputs.digest }}

@@ -7,13 +7,9 @@ stop_start() {
 }
 
 start_services() {
-  if [ -e data/r2-off ]; then
-    docker compose stop litestream
-    docker compose up -d --wait --wait-timeout 120 server web
-  else
-    docker compose up -d --wait --wait-timeout 120
-  fi
-  systemctl enable --now decrastination-update.timer
+  run_pair refresh
+  systemctl enable --now decrastination-replication.timer decrastination-update.timer
+  systemctl start decrastination-replication.service
   echo "Check the image pair, /api/health, the protocol, sync and a representative page."
 }
 
@@ -35,7 +31,7 @@ phase() {
 start() {
   local action="$1" stamp="${2:-}" first
   local -a restore=()
-  [ ! -e .hold ] || stop_start "Deployment held. Check .hold first."
+  [ ! -e .hold ] && [ ! -e .deploying ] || stop_start "Deployment held. Check .hold and .deploying first."
   if [ "$action" = recover ] && [ -f data/.recovering ] && [ "$(cat data/.recovering)" = restoring ]; then
     # A failed lookup can leave the guard alone. Keep it in place throughout the retry.
     first="$(find data -mindepth 1 ! -path data/.recovering -print -quit)"
@@ -59,7 +55,7 @@ start() {
     return
   elif [ "$action" = update ]; then
     [ -s data/decrastination.db ] || stop_start "No database. Use recover with the original key, or fresh for a new installation."
-    docker compose pull --quiet
+    choose_pair
     start_services
     return
   else
@@ -73,14 +69,18 @@ start() {
     grep -qE '^MASTER_KEY=.+' .env || stop_start "Set the original MASTER_KEY before recovery."
     if [ -n "$stamp" ]; then restore+=(-timestamp "$stamp"); fi
   fi
-  systemctl disable --now decrastination-update.timer
+  systemctl disable --now decrastination-update.timer decrastination-replication.timer
   (
+    # Wait for any last timer run before removing the stack and marking the replacement.
+    exec 8>.replication.lock
+    flock 8
     # Compose interpolates the server's key even for a Litestream-only restore. No server starts in this shell.
     if [ "$action" = fresh ]; then export MASTER_KEY=unused; fi
-    docker compose down
-    docker compose pull --quiet
+    docker compose --profile replication down
+    if [ ! -e data/.recovering ]; then choose_pair; fi
+    docker compose --profile replication pull --quiet litestream
     phase restoring
-    docker compose run --rm --no-deps litestream restore -config /etc/litestream.yml "${restore[@]}" /data/decrastination.db
+    docker compose --profile replication run --rm --no-deps litestream restore -config /etc/litestream.yml "${restore[@]}" /data/decrastination.db
   )
   if [ "$action" = fresh ] && [ ! -e data/decrastination.db ]; then
     if grep -q '^MASTER_KEY=$' .env; then

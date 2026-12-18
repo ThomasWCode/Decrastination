@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.WeeklyRule
+import com.thomaswcode.decrastination.data.TaskTimer
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -42,6 +43,19 @@ class OwnTasksTest {
     }
 
     private fun cardState() = h.stores.chat.value.messages.single().proposals.single().let { it.state to it.made }
+
+    @Test
+    fun `undo of task creation cannot interrupt its timer or delete a later edit`() = runBlocking {
+        val made = requireNotNull(h.ownTasks.checked("mine", OwnTask("Practice"), null))
+        val key = TaskEdit.fingerprint(made)
+        h.stores.session.update { it.copy(timer = TaskTimer(made.id, null, null, "Practice", 10, h.clock.now())) }
+        assertFalse(h.ownTasks.undoCreatedTask(made.id, key))
+        assertEquals(made, own())
+        h.stores.session.update { it.copy(timer = null) }
+        assertTrue(h.ownTasks.saveOwnTask("mine", OwnTask("Practice", notes = "An edit")))
+        assertFalse(h.ownTasks.undoCreatedTask(made.id, key))
+        assertEquals("An edit", own().detail)
+    }
 
     @Test
     fun `one of yours is kept, changed in place, finished as you say, opened again and deleted`() = runBlocking {
