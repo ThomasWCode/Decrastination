@@ -71,8 +71,16 @@ run_pair
 cmp original "$override"
 ! grep -q 'compose stop' calls || exit 1
 
-# A missing server, mismatched revision or a broken representative view must leave both running containers alone.
+# The images agree with each other on 1.2.3, but a 1.2.2 pin must not follow a misplaced tag.
 tagged="$new_web"
+printf 'IMAGE_TAG=1.2.2\n' > .env
+rejected choose_pair
+grep -q 'version does not match IMAGE_TAG' refusal
+cmp original "$override"
+[ "$(cat active-server)" = "$old_server" ] && [ "$(cat active-web)" = "$old_web" ]
+printf 'IMAGE_TAG=1.2.3\n' > .env
+
+# A missing server, mismatched revision or a broken representative view must leave both running containers alone.
 for broken in registry revision preview; do
   rejected choose_pair
   cmp original "$override"

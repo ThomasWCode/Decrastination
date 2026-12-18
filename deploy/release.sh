@@ -63,6 +63,9 @@ choose_pair() {
     version="$(label "$image" org.opencontainers.image.version)"
     revision="$(label "$image" org.opencontainers.image.revision)"
     verify_pins
+    if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$tag" != "$version" ]]; then
+      refuse_pair "Release version does not match IMAGE_TAG"
+    fi
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || refuse_pair "Missing revision"
   fi
 
