@@ -122,6 +122,10 @@ Make the test changes early where another stage depends on them. Do the final do
 
 **U02 · Watcher**. Removed seventeen unused declarations. U12 covers the two clock helpers and the old sync code. The phone still settles timers, checks reminders and updates the widget after two quiet seconds. The server still settles timers on task changes. `ChangeWatcherTest` catches an early run and checks ordering, failure handling and cancellation.
 
+**U03 · Android dependencies**. Compared compile and runtime classpaths for debug, release and debug unit tests. ZXing is absent from all six. No source uses `@Preview`. Compose preview still resolves through debug tooling and is absent from release. Both test classpaths still resolve MockWebServer through the engine fixtures. `ScreenReadsTest` uses the app's direct coroutine test dependency.
+
+**U02, U03 and U14 · Focused checks**. All 347 tests in 26 classes passed with no skips. The reports show 31 core, 162 engine, 91 server and 63 Android unit tests. Run the watcher check with `./gradlew :engine:test --tests '*ChangeWatcherTest'`.
+
 The original review compiled a subset of removals on a separate copy. Recheck references after the fixes. The counts below describe the original candidates. A new caller is a reason to keep the code.
 
 | Review IDs | Change | Acceptance test |
