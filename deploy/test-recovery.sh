@@ -76,10 +76,17 @@ grep -q '^MASTER_KEY=$' .env
 printf 'MASTER_KEY=synthetic\n' > .env
 refused recover
 isolated
+replica=available
+(start recover point)
+grep -q 'restore .* -timestamp point' calls
+[ "$(cat data/.recovering)" = restored ]
+isolated
 
 folder interrupted
 export DECRASTINATION_DIR="$PWD"
 replica=interrupted
+refused recover
+replica=available
 refused recover
 refused update
 refused prepare
@@ -90,7 +97,9 @@ isolated
 folder unexpected
 export DECRASTINATION_DIR="$PWD"
 replica=available
+printf 'MASTER_KEY=\n' > .env
 (start fresh)
+grep -q '^MASTER_KEY=$' .env
 refused update
 isolated
 
