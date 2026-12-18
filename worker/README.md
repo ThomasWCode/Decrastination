@@ -53,6 +53,8 @@ The tray and one-shot modes take the same Windows lock. Both poll every ten seco
 
 After a crash, restart the worker to send any waiting result. If a stop is still pending, run `python worker/worker.py status`. Check that the job and its children have ended and inspect their effects. Only then, with the tray worker closed, run `python worker/worker.py confirm-stopped --job <id>` using the exact ID shown. This checks for a pending stop and confirms it without running any work.
 
+If the tray says to check `pending.bin`, the worker has paused before taking more work. Quit it and keep both `pending.bin` and any `pending.bin.part` in a private backup. Retry under the original Windows account with the correct pairing. If that fails, check the job, its child processes and any changes it made. Check whether the chat already received its result. Only after settling that job, move the damaged files out of the worker folder and restart. Never rerun a PC task just to recover the reply.
+
 ## The tray icon
 
 | Colour | Means |

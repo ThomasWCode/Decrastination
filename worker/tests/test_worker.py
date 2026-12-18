@@ -242,6 +242,18 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("job-2", self.server.jobs[0]["id"])
         self.assertEqual(worker.CUT_OFF, self.server.answers[0][1]["why"])
 
+    def test_unreadable_local_answer_blocks_polling_and_is_never_discarded(self):
+        pending = worker.home() / "pending.bin"
+        made = self.made()
+        for contents in (b"broken", b"{}", b"[]", b'{"id":"job","pairing":"old","body":null}'):
+            data = worker._dpapi(contents, protect=True) if os.name == "nt" else contents
+            pending.write_bytes(data)
+            self.assertEqual(worker.RETRY_SECONDS, made.step())
+            self.assertIn("pending.bin", self.shown[-1][1])
+            self.assertEqual(data, pending.read_bytes())
+        self.assertEqual([], self.server.polls)
+        self.assertEqual([], self.server.answers)
+
     def test_after_a_restart_only_the_saved_pc_answer_is_retried_on_its_own_server(self):
         job = dict(JOB, kind=worker.PC_JOB, claim="first")
         made = self.made()

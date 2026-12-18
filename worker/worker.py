@@ -152,6 +152,10 @@ class PendingElsewhere(Exception):
     """A reply belongs to the previous pairing."""
 
 
+class PendingUnreadable(Exception):
+    """A local reply needs checking before this worker can take another job."""
+
+
 class Server:
     def __init__(self, url: str, token: str | None):
         self.url = url.rstrip("/")
@@ -293,16 +297,29 @@ class Server:
         path = home() / "pending.bin"
         # A stop after the flush and before the rename leaves the part. Never discard a damaged answer or claim more work over it.
         part = home() / "pending.bin.part"
-        if not path.exists() and part.is_file():
-            os.replace(part, path)
-        if not path.is_file():
-            return
-        data = path.read_bytes()
-        saved = json.loads(_dpapi(data, protect=False) if os.name == "nt" else data)
+        try:
+            try:
+                data = path.read_bytes()
+            except FileNotFoundError:
+                try:
+                    os.replace(part, path)
+                except FileNotFoundError:
+                    return
+                data = path.read_bytes()
+            saved = json.loads(_dpapi(data, protect=False) if os.name == "nt" else data)
+            if not isinstance(saved, dict) or not isinstance(saved.get("body"), dict):
+                raise PendingUnreadable()
+            if not all(isinstance(saved.get(field), str) and saved[field] for field in ("pairing", "id")):
+                raise PendingUnreadable()
+        except (OSError, ValueError) as error:
+            raise PendingUnreadable() from error
         if saved["pairing"] != self.pairing():
             raise PendingElsewhere()
         self.answer(saved["id"], saved["body"])
-        path.unlink()
+        try:
+            path.unlink()
+        except OSError as error:
+            raise PendingUnreadable() from error
 
 
 # --- A job, run with Claude Code ------------------------------------------------------------------------------------------
@@ -511,6 +528,10 @@ class Worker:
             # An answer can be lost. Honour only the stop that names this job.
             if self.busy() and self.server.stopping is not None and self.server.stopping == self.current:
                 self.cut.set()
+        except PendingUnreadable:
+            self.log.error("Check pending.bin and pending.bin.part before taking more work. See worker/README.md.")
+            self.show(OFFLINE, "Decrastination: check the saved PC answer in pending.bin. See worker/README.md.")
+            return RETRY_SECONDS
         except PendingElsewhere:
             self.show(OFFLINE, "Decrastination: restore the pairing for the pending answer")
             return RETRY_SECONDS

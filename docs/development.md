@@ -67,6 +67,7 @@ Run `python scripts/test_phone_checks.py` with Python 3.10 or newer and Bash. It
 **Installing**
 - Never uninstall Decrastination: its data and accessibility service go with it. Install over it with `adb install -r`.
 - Before every install, keep the installed APK and a copy of the app's data: `private/tools/keep_before.sh <apk-name> <backup-name>` (into `private/apk/` and `private/backup/`). `keep_data.sh <name>` keeps the data alone.
+- Before a sync upgrade, let the phone sync online. Check Setup for waiting changes and errors. An old commands file with a zero revision can be ambiguous after an offline restart. Keep the queue and both copies for reconciliation. Never clear a pending change just to resume syncing.
 - After an install, check: every accessibility service is still enabled and bound (`settings get secure enabled_accessibility_services`, `dumpsys accessibility`; `scripts/phone-check.sh` compares the list with its last run's), Decrastination's focus service connected (logcat), no crash (`FATAL EXCEPTION` in logcat), and none of the app's events, nor a stray copy of one, left in the calendar (`private/tools/ghostcheck.py`). A crash at connect makes Android drop the service from the enabled list silently while the app still takes it to be on. `scripts/phone-check.sh` makes these checks in one go, read-only, with the version, what's in front and the stores' sizes beside the last run's, and exits 1 when a check fails or couldn't be made (its header lists them).
 
 **Touching the phone**
