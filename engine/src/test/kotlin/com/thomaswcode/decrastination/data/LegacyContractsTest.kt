@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.data
 
+import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.tasks.TasksHarness
 import java.io.File
@@ -55,13 +56,18 @@ class LegacyContractsTest {
         val retired = listOf("ParentCodeSet", "UseParentCode", "ApplyChangeNow", "CancelChange", "SpendFreeTime", "RecordProtection")
         val old = retired.joinToString(",") { """{"id":"old-$it","at":5,"action":{"type":"$it"}}""" }
         val live = """{"id":"keep","at":6,"action":{"type":"SaveOwnTask","sourceId":"example","task":{"title":"Example task"}}}"""
-        File(dir, "outbox.json").writeText("""{"version":1,"commands":[$old,$live]}""")
-        val command = Stores(dir, Reverse).outbox.value.commands.single()
-        assertEquals("keep", command.id)
-        assertEquals(command, Stores(dir, Reverse).outbox.value.commands.single())
+        val finish = """{"id":"finish","at":7,"action":{"type":"FinishOwnTask","taskId":"own:other"}}"""
+        File(dir, "outbox.json").writeText("""{"version":1,"commands":[$old,$live,$finish]}""")
+        val commands = Stores(dir, Reverse).outbox.value.commands
+        assertEquals(listOf("keep", "finish"), commands.map { it.id })
+        assertEquals(commands, Stores(dir, Reverse).outbox.value.commands)
         TasksHarness().use { side ->
-            side.commands.apply(command)
-            assertEquals(6L, side.stores.tasks.value.tasks.single().firstSeenAt)
+            // An edit without its original task needs review. It must not prevent the next action replaying at its own time.
+            assertEquals(false, side.commands.apply(commands.first()))
+            assertTrue(side.stores.tasks.value.tasks.isEmpty())
+            assertTrue(side.ownTasks.saveOwnTask("other", OwnTask("Other task")))
+            side.commands.apply(commands.last())
+            assertEquals(7L, side.stores.tasks.value.tasks.single().doneAt)
         }
     }
 
