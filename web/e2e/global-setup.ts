@@ -13,7 +13,7 @@ export const ZONE = "Europe/London";
  * A made-up chat, about now: what's new, what waits, what he looked up and his cards, over the month the archive holds. All of it's
  * made up here, as the fixtures' times would be weeks old.
  */
-function chatFrom(fixture: string, now: number) {
+function chatFrom(shape: string, now: number) {
   const his = (id: string, hoursAgo: number, text: string, more: object = {}) => ({ id, from: "Claude", text, at: now - hoursAgo * HOUR, ...more });
   const yours = (id: string, hoursAgo: number, text: string, more: object = {}) => ({ id, from: "You", text, at: now - hoursAgo * HOUR, answeredAt: now - hoursAgo * HOUR, ...more });
   const question = (id: string, hoursAgo: number, which: string) =>
@@ -24,7 +24,7 @@ function chatFrom(fixture: string, now: number) {
       suggestedReplies: ["harder", "about right", "easier"],
     });
   const chat = {
-    ...JSON.parse(fixture),
+    ...JSON.parse(readFileSync(join(shape, "chat.json"), "utf-8")),
     readAt: now - 3 * HOUR,
     messages: [
       yours("seed-reply", 40, "An answer to something long ago", { replyTo: "seed-old-asked" }),
@@ -47,7 +47,7 @@ function chatFrom(fixture: string, now: number) {
   const at = now - 960 * HOUR;
   const month = new Date(at).toISOString().slice(0, 7);
   const archive = {
-    version: 12,
+    ...JSON.parse(readFileSync(join(shape, "chat-archive.json"), "utf-8")),
     messages: [
       { id: "seed-old-word", from: "Claude", text: "An old word of his", at: at, kind: "Morning", suggestedReplies: ["Yes"] },
       { id: "seed-old-asked", from: "Claude", text: "An old question of his", at: at + HOUR },
@@ -59,18 +59,17 @@ function chatFrom(fixture: string, now: number) {
   ];
 }
 
-/** Signs in, pairs a phone and sends the newest made-up stores, as the phone would, so the pages have something to show. */
-async function seeded(server: string, sessionFile: string, commands: boolean) {
-  const api = await request.newContext({ baseURL: server });
-  const signedIn = await api.post("/api/test/signin");
-  if (!signedIn.ok()) throw new Error(`Test sign-in failed: ${signedIn.status()}`);
-  const headers = { "X-Requested-With": "test" };
-  const { code } = await (await api.post("/api/devices/pair", { headers })).json();
-  const { token } = await (await api.post("/api/devices/claim", { data: { code, name: "Test phone" } })).json();
-  const root = join("..", "fixtures", "stores");
-  const newest = readdirSync(root).sort().at(-1);
+/** By day, then by the version's numbers, as in Fixtures.storeShapes. */
+export function newestShape(directories: string[]) {
+  const order = new Intl.Collator("en", { numeric: true });
+  const unexpected = directories.filter((name) => !/^\d{4}-\d{2}-\d{2}(-\d+(\.\d+)*)?$/.test(name));
+  if (unexpected.length) throw new Error(`Unexpected fixtures/stores/ folders: ${unexpected.join(", ")}`);
+  const newest = [...directories].sort(order.compare).at(-1);
   if (!newest) throw new Error("No fixtures/stores/<date>/");
-  const shape = join(root, newest);
+  return newest;
+}
+
+export function seedStores(shape: string) {
   const given = STORES.map((name) => {
     const text = readFileSync(join(shape, name), "utf-8");
     return { name, version: JSON.parse(text).version ?? 1, text };
@@ -92,13 +91,40 @@ async function seeded(server: string, sessionFile: string, commands: boolean) {
   if (!model) throw new Error("No model.json");
   const spent = JSON.parse(model.text);
   spent.unusual = { day: new Intl.DateTimeFormat("en-CA", { timeZone: ZONE }).format(new Date(now)), says: "Claude has cost a made-up lot today." };
-  const stores = [
+  return [
     ...given.filter((store) => store !== tasks && store !== needs && store !== model),
     { ...model, text: JSON.stringify(spent) },
     { ...tasks, text: JSON.stringify(held) },
     { ...needs, text: JSON.stringify(waiting) },
-    ...chatFrom(readFileSync(join(shape, "chat.json"), "utf-8"), now),
+    ...chatFrom(shape, now),
   ];
+}
+
+/** Check what the phone sends before the server can migrate it. Every archive month has the archive's shape. */
+export function checkVersions(stores: ReturnType<typeof seedStores>, versions: Record<string, number>) {
+  for (const store of stores) {
+    const name = store.name.startsWith("chat-archive-") ? "chat-archive.json" : store.name;
+    const expected = versions[name];
+    if (expected == null || store.version !== expected || (JSON.parse(store.text).version ?? 1) !== expected) {
+      throw new Error(`Wrong fixture version for ${store.name}: sent ${store.version}, server expects ${expected}`);
+    }
+  }
+}
+
+/** Signs in, pairs a phone and sends the newest made-up stores, as the phone would, so the pages have something to show. */
+async function seeded(server: string, sessionFile: string, commands: boolean) {
+  const api = await request.newContext({ baseURL: server });
+  const root = join("..", "fixtures", "stores");
+  const newest = newestShape(readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => entry.name));
+  const stores = seedStores(join(root, newest));
+  const version = await api.get("/api/version");
+  if (!version.ok()) throw new Error(`Reading store versions failed: ${version.status()}`);
+  checkVersions(stores, (await version.json()).stores);
+  const signedIn = await api.post("/api/test/signin");
+  if (!signedIn.ok()) throw new Error(`Test sign-in failed: ${signedIn.status()}`);
+  const headers = { "X-Requested-With": "test" };
+  const { code } = await (await api.post("/api/devices/pair", { headers })).json();
+  const { token } = await (await api.post("/api/devices/claim", { data: { code, name: "Test phone" } })).json();
   const seeded = await api.post("/api/stores/seed", {
     headers: { Authorization: `Bearer ${token}`, "X-Protocol": "1" },
     data: { zone: ZONE, build: "e2e", stores },
