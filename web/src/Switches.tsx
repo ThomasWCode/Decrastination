@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ASLEEP, api } from "./api";
-import type { SwitchesChange, SwitchesView } from "./types";
+import type { RestoreControls, SpendingControls, SwitchesChange, SwitchesView } from "./types";
 
 // The switches' words, the phone's (engine's ui/SwitchesPage.kt holds the same).
 const WORDS = {
@@ -17,7 +17,7 @@ const WORDS = {
   finishing: "Let finish: once they're done, nothing more is sent.",
   askTitle: "Claude's busy",
   askText:
-    "Cut off, nothing more of it is sent. A call already sent comes back, as it's paid for, and the PC's job stops at its next minute's check, to run again once Claude's on. Let finish, it goes on to its end, and nothing new starts.",
+    "Cut it off stops new calls. Calls already sent are paid for and can still return. Your PC checks every ten seconds while connected. Wait for it to confirm the stop. A task you requested may have made changes already. Its step history may be incomplete. It won't run again. Other jobs can retry once Claude is on. Let it finish allows current work to finish without starting anything new.",
   cut: "Cut it off",
   finish: "Let it finish",
   keep: "Don't switch",
@@ -25,6 +25,50 @@ const WORDS = {
 };
 
 const ALL_OFF: SwitchesChange = { claude: false, asleep: true, r2: false };
+
+function describe(controls: SpendingControls) {
+  return `Claude ${controls.claude ? "on" : "off"}, ${controls.capUsd == null ? "no monthly cap" : `monthly cap USD ${controls.capUsd}`}`;
+}
+
+/** Import keeps both controls. This separate choice goes through the switches, including any running work. */
+export function SpendingOffer({ offer, done }: { offer: RestoreControls; done: (words?: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState<string[] | null>(null);
+  const restore = (running?: "cut" | "finish") => {
+    setBusy(true);
+    void api.switch({ restore: offer, running }).then((answer) => {
+      if (answer.problem) done(answer.problem);
+      else if (answer.ask) setAsking(answer.running.map((one) => one.words));
+      else done("Restored the Claude switch and spending cap.");
+    }, () => done(WORDS.unreached)).finally(() => setBusy(false));
+  };
+  const title = asking ? WORDS.askTitle : "Restore Claude settings too?";
+  return (
+    <div className="asking" role="alertdialog" aria-label={title}>
+      <p className="title">{title}</p>
+      {asking ? (
+        <>
+          {asking.map((line) => <p key={line}>{line}</p>)}
+          <p>{WORDS.askText}</p>
+        </>
+      ) : (
+        <>
+          <p>Kept {describe(offer.current)}.</p>
+          <p>The backup has {describe(offer.saved)}.</p>
+        </>
+      )}
+      <div className="buttons">
+        {asking ? (
+          <>
+            <button className="button" disabled={busy} onClick={() => restore("cut")}>{WORDS.cut}</button>
+            <button className="quiet" disabled={busy} onClick={() => restore("finish")}>{WORDS.finish}</button>
+          </>
+        ) : <button className="button" disabled={busy} onClick={() => restore()}>Restore both</button>}
+        <button className="quiet" disabled={busy} onClick={() => done()}>{asking ? WORDS.keep : "Keep current"}</button>
+      </div>
+    </div>
+  );
+}
 
 /**
  * Claude, the box and R2, each on or off, or all off at once (D-189, Q210), at the server, which holds them. One that stops Claude

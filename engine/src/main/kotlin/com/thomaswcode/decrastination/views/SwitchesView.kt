@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.enrich.Running
+import com.thomaswcode.decrastination.data.RestoreControls
 import kotlinx.serialization.Serializable
 
 /**
@@ -17,6 +18,7 @@ data class SwitchesView(
     val running: List<Running> = emptyList(),
     val finishing: Boolean = false,
     val ask: Boolean = false,
+    val problem: String? = null,
 )
 
 /**
@@ -24,9 +26,15 @@ data class SwitchesView(
  * something's asking it is made only with [running]: [CUT], nothing more of it sent and the PC's job stopped; or [FINISH].
  */
 @Serializable
-data class SwitchesChange(val claude: Boolean? = null, val asleep: Boolean? = null, val r2: Boolean? = null, val running: String? = null) {
+data class SwitchesChange(
+    val claude: Boolean? = null,
+    val asleep: Boolean? = null,
+    val r2: Boolean? = null,
+    val running: String? = null,
+    val restore: RestoreControls? = null,
+) {
     companion object {
-        /** What's running cut off: nothing more of it is sent, and the PC's job is stopped and waits for Claude again. */
+        /** The PC must confirm the stop. Only ordinary work waits for Claude again. */
         const val CUT = "cut"
 
         /** What's running let finish: its calls go on to its end, and nothing new starts. */

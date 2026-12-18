@@ -41,6 +41,7 @@ data class SettingsView(
     val rules: List<ListLine>,
     val facts: List<ListLine>,
     val factsRoom: String? = null,
+    val maxRule: Int = Memories.MAX_TEXT,
     val credentials: List<CredentialGroup>,
     /** Whether anything can be changed here: the server applies commands. */
     val canChange: Boolean,

@@ -26,6 +26,7 @@ import com.thomaswcode.decrastination.core.WebSource
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.felix.ChatPrompts
+import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.FelixAnswers
 import com.thomaswcode.decrastination.felix.FelixWords
@@ -99,6 +100,7 @@ data class ChatView(
     /** What the form takes, for a card's task changed first. */
     val form: OwnTaskFormView? = null,
     val maxText: Int = ChatPrompts.MAX_TEXT,
+    val maxRewrite: Int = InstructionPrompts.MAX_TEXT,
     /** What a message's photos may be (6.8.0): how many, and the side each is shrunk to in the browser, as a check's pages are. */
     val maxPhotos: Int = ChatPhoto.MAX,
     val photoSide: Int = Photos.MAX_SIDE,

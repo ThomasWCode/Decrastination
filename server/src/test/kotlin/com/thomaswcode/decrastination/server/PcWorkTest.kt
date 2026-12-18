@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.PcStep
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.felix.PcJob
+import java.io.IOException
 import java.nio.file.Files
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -36,6 +37,7 @@ class PcWorkTest {
     private val said = mutableListOf<String>()
     private val records = mutableListOf<String>()
     private var history = emptyList<PcStep>()
+    private var failDelivery = false
 
     private val felix = object : PcWork.Felix {
         override suspend fun ask(ask: PcAsk): String {
@@ -50,6 +52,7 @@ class PcWorkTest {
         }
 
         override suspend fun done(text: String, files: List<ChatFile>, steps: List<PcStep>) {
+            if (failDelivery) throw IOException("interrupted")
             said += text
             history = steps
         }
@@ -183,6 +186,36 @@ class PcWorkTest {
             pc.answered(work, WorkAnswer(true, """{"steps":[$step]$flag}"""))
             assertEquals(index == 0, "may be incomplete" in said.last())
         }
+    }
+
+    @Test
+    fun `the worker still hears a timely answer when its poll arrives after expiry`() = runBlocking<Unit> {
+        job()
+        val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+        val ask = assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Tool", "one step")))
+        clock.time += PcAsk.STEP_MS - 1
+        felix.settle(ask, PcAsk.State.Allowed)
+        clock.time += 2
+        assertEquals("allowed", pc.asked("pc", ask))
+    }
+
+    @Test
+    fun `after a crash the pending result reaches chat once without executing again`() = runBlocking {
+        job()
+        val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+        failDelivery = true
+        val result = WorkAnswer(true, """{"said":"complete"}""")
+        assertTrue(runCatching { pc.answered(work, result) }.exceptionOrNull() is IOException)
+        assertEquals(listOf(work.id), queue.pendingResults())
+        assertNull(queue.takeForPc("pc", clock.now()))
+        failDelivery = false
+        val again = PcWork(queue, files, clock, { ChatState(messages = messages) }, felix, { there }, { "" }, { _, _, outcome -> records += outcome })
+        again.gate()
+        again.gate()
+        again.answered(work, result)
+        assertEquals(listOf("complete"), said)
+        assertEquals(listOf("done"), records)
+        assertTrue(queue.pendingResults().isEmpty())
     }
 
     @Test

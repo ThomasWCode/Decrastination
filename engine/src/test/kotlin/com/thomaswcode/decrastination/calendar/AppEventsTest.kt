@@ -31,7 +31,7 @@ class AppEventsTest {
     fun `a copy is one the app wrote, under its title at its times, and an event of yours in its words isn't`() {
         val end = five + 30 * 60_000L
         val words = "Gmail. Due Mon 19 Oct."
-        val versions = setOf(AppEvents.version(22, "Essay", five, end))
+        val versions = setOf(AppEvents.version(22, "Essay", words, five, end))
         assertTrue(AppEvents.isCopy(22, "Essay", words, five, end, versions))
         // Worded like one, but never written: yours, kept. Nor one at another time, of another name, or in another calendar.
         assertFalse(AppEvents.isCopy(22, "Dentist", words, five, end, versions))
@@ -39,20 +39,22 @@ class AppEventsTest {
         assertFalse(AppEvents.isCopy(7, "Essay", words, five, end, versions))
         // At a time the app wrote, but not in its words.
         assertFalse(AppEvents.isCopy(22, "Essay", "Bring the signed form", five, end, versions))
-        assertEquals(AppEvents.version(22, "Essay", five, end), AppEvents.version(22, "Essay", five, end))
+        assertFalse(AppEvents.isCopy(22, "Essay", "$words\nAdded note", five, end, versions))
+        // Recorded by the previous implementation for calendar 7, Work, 100 to 200. No description was hashed.
+        assertFalse(AppEvents.isCopy(7, "Work", "Teams. Due soon.", 100, 200, setOf(1751115619295141080L)))
     }
 
     @Test
     fun `an event of yours at an event's title and times before it's written is never remembered, so never taken for a copy`() {
         val end = five + 30 * 60_000L
-        val mine = Existing(9, "", five, end, "Essay", "Gmail. Mine, worded so.", marked = false)
-        val version = AppEvents.version(22, "Essay", five, end)
+        val mine = Existing(9, "", five, end, "Essay", want("a").description, marked = false)
+        val version = AppEvents.version(22, "Essay", mine.description, five, end)
         val yours = AppEvents.yours(22, listOf(want("a")), listOf(mine), versions = emptySet())
         assertEquals(setOf(version), yours)
         val remembered = AppEvents.remembered(emptyList(), listOf(version).filterNot { it in yours })
         assertFalse(AppEvents.isCopy(22, mine.title, mine.description, mine.start, mine.end, remembered.toSet()))
         // A copy of a version written before is still one, never yours.
-        val earlier = AppEvents.version(22, "Essay", half, half + 30 * 60_000L)
+        val earlier = AppEvents.version(22, "Essay", want("b").description, half, half + 30 * 60_000L)
         val copy = Existing(10, "", half, half + 30 * 60_000L, "Essay", "Teams. Spread over the 3 days to its deadline.", marked = false)
         assertEquals(emptySet(), AppEvents.yours(22, listOf(want("a"), want("b", start = half)), listOf(copy), setOf(earlier)))
     }

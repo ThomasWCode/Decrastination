@@ -99,10 +99,10 @@ class Stores(
     val calendar = store("calendar.json", CalendarState.serializer(), ::CalendarState, migrations = listOf(RuntimeSplit.CALENDAR, NoPlanMigration.CALENDAR, DeadlinesMigration.CALENDAR, NoQuietMigration.CALENDAR))
 
     /** This phone's pairing with the server, and what's been sent it. */
-    val sync = store("sync.json", SyncState.serializer(), ::SyncState, migrations = listOf(SyncState.V2, SyncState.V3, SyncState.V4, SyncState.V5, SyncState.V6))
+    val sync = store("sync.json", SyncState.serializer(), ::SyncState, migrations = listOf(SyncState.V2, SyncState.V3, SyncState.V4, SyncState.V5, SyncState.V6, SyncState.V7))
 
     /** The commands the server hasn't answered yet: none till the two keep in step by commands (docs/spec/sync.md). */
-    val outbox = store("outbox.json", OutboxState.serializer(), ::OutboxState, migrations = listOf(NoPlanMigration.OUTBOX, DeadlinesMigration.OUTBOX, NoQuietMigration.OUTBOX, LessonMigration.OUTBOX))
+    val outbox = store("outbox.json", OutboxState.serializer(), ::OutboxState, migrations = listOf(NoPlanMigration.OUTBOX, DeadlinesMigration.OUTBOX, NoQuietMigration.OUTBOX, LessonMigration.OUTBOX, OutboxState.V6))
 
     /** The writes to Gmail a finished email makes, journaled before they're made, and their receipts while their Undo stands. */
     val gmailWrites = store("gmail-writes.json", GmailWriteStore.serializer(), ::GmailWriteStore)

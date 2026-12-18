@@ -31,6 +31,48 @@ class StoresTest {
     private val dir: File = Files.createTempDirectory("stores").toFile()
 
     @Test
+    fun `an older zero revision in commands mode stops for reconciliation, and a first pull still checks its seed`() {
+        val file = File(dir, "sync.json")
+        file.writeText("""{"mode":"commands","revision":0,"version":6}""")
+        repeat(2) {
+            val state = Stores(dir, Reverse).sync.value
+            assertEquals(7, state.version)
+            assertTrue(state.reconcile)
+        }
+        file.writeText("""{"mode":"commands","revision":0,"firstPull":true,"seedRevision":20,"version":6}""")
+        val first = Stores(dir, Reverse).sync.value
+        assertFalse(first.reconcile)
+        assertEquals(20L, first.minimum)
+        file.writeText("""{"mode":"commands","revision":100,"version":6}""")
+        val known = Stores(dir, Reverse).sync.value
+        assertFalse(known.reconcile)
+        assertEquals(100L, known.minimum)
+    }
+
+    @Test
+    fun `a reset queued by an earlier build is unproven after migration and after a restart`() {
+        val file = File(dir, "outbox.json")
+        file.writeText("""{"version":5,"commands":[{"id":"old","at":123,"action":{"type":"ResetData","what":"Calibration"}}]}""")
+        repeat(2) {
+            val state = Stores(dir, Reverse).outbox.value
+            assertEquals(6, state.version)
+            assertEquals("old", state.reset?.id)
+            assertNull(state.preparedReset)
+        }
+    }
+
+    @Test
+    fun `unreadable records offer recovery for current data without retired protection or slots`() {
+        fun line(name: String) = JsonStore.Unreadable(name, "kept", false, 1).says
+        for (name in listOf("settings.json", "secrets.bin", "session.json", "calendar.json", "calendar-read.json", "messages.json")) {
+            assertFalse(listOf("armed", "authenticator", "slots", "answers about").any { it in line(name) }, name)
+            assertTrue("kept" in line(name))
+        }
+        assertTrue("timer" in line("session.json"))
+        assertTrue("pair" in line("secrets.bin"))
+    }
+
+    @Test
     fun `a store saves and loads its state`() = runTest {
         val file = File(dir, "settings.json")
         JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS)).update { it.copy(ankiTextbook = 2) }
@@ -213,7 +255,7 @@ class StoresTest {
         assertEquals(stores.all.size, stores.all.map { it.file }.toSet().size)
         // Every JSON store's shape is known to a backup, at the version its state says, each with a migration from every one before.
         assertEquals(made - "secrets.bin", stores.shapes.keys)
-        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 5, "chat.json" to 21, "chat-archive.json" to 20, "felix.json" to 5, "instructions.json" to 9, "learning.json" to 2, "log.json" to 7, "memory.json" to 2, "model.json" to 3, "needs.json" to 3, "outbox.json" to 5, "runtime.json" to 6, "session.json" to 6, "settings.json" to 10, "sync.json" to 6, "tasks.json" to 8), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
+        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 5, "chat.json" to 21, "chat-archive.json" to 20, "felix.json" to 5, "instructions.json" to 9, "learning.json" to 2, "log.json" to 7, "memory.json" to 2, "model.json" to 3, "needs.json" to 3, "outbox.json" to 6, "runtime.json" to 6, "session.json" to 6, "settings.json" to 10, "sync.json" to 7, "tasks.json" to 8), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
         assertTrue(stores.shapes.values.all { Migration.complete(it.version, it.migrations) })
         // And each is said in words when it can't be read, not by its file's name.
         for (file in made) assertTrue(!JsonStore.Unreadable(file, null, kept = false, at = 0).says.startsWith(file), file)

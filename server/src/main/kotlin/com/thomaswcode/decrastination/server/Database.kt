@@ -5,7 +5,10 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,6 +21,8 @@ import kotlinx.coroutines.withContext
  * back till it closes ([writing]).
  */
 class Database(path: String) : AutoCloseable {
+    /** A graph may still have work in flight after its caller returns, including a non-cancellable store write. */
+    internal val lifetime = SupervisorJob()
     private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:$path")
     private val lock = ReentrantLock()
 
@@ -331,6 +336,8 @@ class Database(path: String) : AutoCloseable {
     fun <T> transactionless(block: (Connection) -> T): T = lock.withLock { block(connection) }
 
     override fun close() {
+        // Let those writes finish before either connection goes away. They may still need the database lock.
+        runBlocking { lifetime.cancelAndJoin() }
         if (reader !== connection) reader.close()
         connection.close()
     }

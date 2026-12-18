@@ -45,6 +45,7 @@ import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.block.FocusService
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.Backups
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.enrich.AiUsage
@@ -114,6 +115,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
     }
     var backupNote by remember { mutableStateOf<String?>(null) }
     var restoreNote by remember { mutableStateOf<String?>(null) }
+    var preview by remember { mutableStateOf<RestoreControls?>(null) }
     val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
@@ -132,7 +134,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
                     // phone (a build that reads it could restore it), and said.
                     graph.backups.unrestorable(text)
                 }
-                "Saved: the settings, the log, what the app has learned, your calendar answers and your instructions in use. No passwords or keys." +
+                "Saved." +
                     (refused?.let { " Import would refuse it as it stands ($it)." } ?: "")
             }.getOrElse { "Couldn't save it: ${it.message}" }
         }
@@ -145,7 +147,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
                     val input = requireNotNull(activity.contentResolver.openInputStream(uri)) { "no file to read" }
                     input.use { Backups.read(it) }
                 }
-                if (bytes == null) BackupPage.TOO_BIG else graph.importBackup(bytes.decodeToString())
+                if (bytes == null) BackupPage.TOO_BIG else graph.importBackup(bytes.decodeToString()) { preview = it }
             }.getOrElse { "Couldn't read it: ${it.message}" }
         }
     }
@@ -205,7 +207,7 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
             SetupItem(
                 title = "Back up",
                 done = null,
-                detail = backupNote ?: BackupPage.BACK_UP,
+                detail = listOfNotNull(backupNote, BackupPage.BACK_UP).joinToString(" "),
                 action = "Export" to { exporter.launch("decrastination-backup.json") },
             )
             SetupItem(
@@ -214,6 +216,13 @@ fun SetupScreen(graph: AppGraph, activity: Activity, parts: Set<SetupPart> = Set
                 detail = restoreNote ?: BackupPage.RESTORE,
                 action = "Import" to { importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) },
             )
+        }
+    }
+
+    preview?.let { offer ->
+        SpendingDialog(graph, offer) { message ->
+            preview = null
+            if (message != null) restoreNote = message
         }
     }
 
@@ -304,14 +313,17 @@ private fun WebsiteItem(graph: AppGraph) {
     )
     // The oldest change waiting, once it's held up the rest for hours (the Day says so too): let go only at your word, its words first.
     val outbox by graph.stores.outbox.state.collectAsStateWithLifecycle()
-    val held = outbox.commands.firstOrNull()?.takeIf { paired && sync.mode == SyncState.COMMANDS && now - it.at >= SetupPage.HELD_MS }
+    val held = outbox.commands.firstOrNull()?.takeIf {
+        val unproven = outbox.reset?.id == it.id && outbox.preparedReset != it.id
+        paired && sync.mode == SyncState.COMMANDS && (unproven || now - it.at >= SetupPage.HELD_MS)
+    }
     var lettingGo by remember { mutableStateOf<Command?>(null) }
     if (held != null) {
         SetupItem(
             title = "A change waiting to reach the server",
             done = false,
             detail = "${graph.replica.named(held)}, and what's after it, since. " + (sync.lastError?.let { "The last try: $it. " } ?: "") +
-                "Let it go only if it can't go: it isn't done on the server, and what it did here goes at the next pull.",
+                "Check the server first. It may have applied this change without answering. Let it go only after reconciling both copies.",
             action = "Let it go" to { lettingGo = held },
         )
     }
@@ -319,7 +331,7 @@ private fun WebsiteItem(graph: AppGraph) {
         AlertDialog(
             onDismissRequest = { lettingGo = null },
             title = { Text("Let this change go?") },
-            text = { Text("${graph.replica.named(command)}. It isn't done on the server, and what it did on this phone goes at the next pull. What's after it is sent.") },
+            text = { Text("${graph.replica.named(command)}. The server may already have done this. Any change only on this phone can be lost at the next pull. What's after it stays queued.") },
             confirmButton = {
                 TextButton(onClick = {
                     lettingGo = null
@@ -332,14 +344,14 @@ private fun WebsiteItem(graph: AppGraph) {
     // A first pull refused (W-26): the server's copy taken at your word, a copy of everything here saved first to go back to; or
     // this phone back to mirroring, once the server is by its restore steps, so the switch can be made again.
     var takingServers by remember { mutableStateOf(false) }
-    if (paired && sync.mode == SyncState.COMMANDS && sync.firstPull && sync.lastError != null) {
+    if (paired && sync.mode == SyncState.COMMANDS && (sync.firstPull || sync.reconcile) && sync.lastError != null) {
         SetupItem(
             title = "The server's copy, not taken",
             done = false,
             detail = "${sync.lastError} Take it only if what's here can go: a copy of it all is saved first, which Settings → Backup restores. Or put the server back to mirroring by its restore steps, then this phone.",
             action = "Take the server's copy" to { takingServers = true },
         )
-        TextButton(onClick = { graph.scope.launch { graph.replica.mirrorAgain(); ReplicaWorker.now(graph.app) } }) { Text("Back to mirroring") }
+        TextButton(onClick = { graph.scope.launch { if (graph.replica.mirrorAgain()) ReplicaWorker.now(graph.app) } }) { Text("Back to mirroring") }
     }
     if (takingServers) {
         AlertDialog(

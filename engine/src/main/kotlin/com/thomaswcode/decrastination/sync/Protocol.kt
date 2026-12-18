@@ -18,6 +18,7 @@ object Protocol {
 
     /** The server must be at least this far along before applying a checked batch, even on a full pull. */
     const val MIN_REVISION = "X-Min-Revision"
+    const val PREPARED_RESET = "X-Prepared-Reset"
     const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024
 
     /** A store's text as a hash, as both ends count it. */

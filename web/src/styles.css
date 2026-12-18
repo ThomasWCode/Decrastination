@@ -506,6 +506,15 @@ button {
   font-weight: 700;
 }
 
+.revoked-stop {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.revoked-stop .button {
+  white-space: normal;
+}
+
 .code {
   font-size: 48px;
   font-weight: 700;

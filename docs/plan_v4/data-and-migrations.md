@@ -94,6 +94,8 @@ Each store's migrations are listed in `data/Stores.kt`; the shapes they came fro
 - **7.8.0** (`AssistantMigration`, D-195): `settings.json` to 10: Felix's line, where it's the default it had from 4.7.0 ("your best mate, the one who keeps you on it"), the default now ("your assistant, glad to help and on your side"); a line you typed kept (D-4). The fixture `fixtures/stores/2026-12-13-7.8.0/`.
 - **7.9.0** (`LessonMigration`, D-196): a step read as done in a lesson (`SubStep.inLesson`), your word over it (`Mine.inLesson`) and two changes of new types, `InLesson` and `Homework`. None in a file from before, so nothing is migrated; every store that holds a task or a change is raised: `tasks.json` to 8, `instructions.json` to 9, `chat.json` to 21, the archive's months to 20, `outbox.json` to 5. The fixture `fixtures/stores/2026-12-13-7.9.0/`.
 - **7.10.1** (`MailDatesMigration`, D-198): the dates a reading found in your mail (`NeedsState.dates`). None in a file from before, so nothing is migrated; `needs.json` is raised to 3. The fixture `fixtures/stores/2026-12-13-7.10.1/`, which by its name sorts before 7.9.0's: the tests take the shapes in order by day, then version as numbers (`Fixtures.storeShapes`).
+- **7.10.6** (`SyncState.V7`) keeps the revision while asking for a full pull. A commands file with a zero revision and no known switch or first pull waits for reconciliation. `sync.json` is version 7, only on the phone. The fixture is `fixtures/stores/2026-12-18-7.10.6/`.
+- **7.10.6** (`OutboxState.V6`) keeps a prepared reset's id with the command and remembers the last result. A pending reset from an older build has no proof of preparation and waits for reconciliation. The fixture is `fixtures/stores/2026-12-18-7.10.6/`.
 
 ## Rolling back
 

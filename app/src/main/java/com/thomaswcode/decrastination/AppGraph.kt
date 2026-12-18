@@ -25,6 +25,7 @@ import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.AndroidBackupFolder
 import com.thomaswcode.decrastination.data.BackupService
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.DeviceClock
 import com.thomaswcode.decrastination.data.JsonStore
@@ -77,6 +78,8 @@ import com.thomaswcode.decrastination.sync.GmailFinishes
 import com.thomaswcode.decrastination.sync.GmailWriteWorker
 import com.thomaswcode.decrastination.sync.Replica
 import com.thomaswcode.decrastination.sync.ReplicaWorker
+import com.thomaswcode.decrastination.views.SwitchesChange
+import com.thomaswcode.decrastination.views.SwitchesView
 import com.thomaswcode.decrastination.sync.Sync
 import com.thomaswcode.decrastination.sync.SyncWorker
 import com.thomaswcode.decrastination.sync.Syncer
@@ -445,6 +448,7 @@ class AppGraph private constructor(context: Context) : Owners {
         // Mirroring again, at a retry of the switch or at your word: Gmail's writes are this phone's again, and any waiting goes.
         mirroringAgain = { gmailFinishes.rearm() },
         chatPhoto = { hash -> photos.chatPhoto(hash) },
+        resetHere = ::resetHere,
     ) { fresh -> outbox.heard(clock.now(), fresh) }
 
     /** What this phone has of WhatsApp: its backups, their key, your contacts. */
@@ -677,25 +681,53 @@ class AppGraph private constructor(context: Context) : Owners {
      * Import here alone would go at the next pull, then pulled whole. What came of it, in words. Here, with no switch under way, as it holds the sources' lock while it reads the stores
      * ([switchOver]), and this writes them all.
      */
-    suspend fun importBackup(text: String): String {
-        syncer.quiet { if (sendsCommands()) null else backups.importBackup(text) }?.let { return it }
-        val asked = replica.importOnServer(text)
+    suspend fun importBackup(text: String, preview: (RestoreControls) -> Unit = {}): String {
+        syncer.quiet { if (sendsCommands()) null else backups.importBackup(text, preview) }?.let { return it }
+        val asked = replica.importOnServer(text, preview)
         if (asked.said?.startsWith(BackupService.RESTORED) == true) ReplicaWorker.now(app)
         return asked.said ?: BackupService.RESTORED
     }
 
     /** [name], a reset's copy kept in the app's own files, restored as [importBackup] restores a backup. */
-    suspend fun restoreResetCopy(name: String): String {
-        syncer.quiet { if (sendsCommands()) null else backups.restoreResetCopy(name) }?.let { return it }
+    suspend fun restoreResetCopy(name: String, preview: (RestoreControls) -> Unit = {}): String {
+        syncer.quiet { if (sendsCommands()) null else backups.restoreResetCopy(name, preview) }?.let { return it }
         val (text, why) = backups.resetCopy(name)
-        return if (text == null) why.orEmpty() else importBackup(text)
+        return if (text == null) why.orEmpty() else importBackup(text, preview)
     }
 
     /**
-     * [what] reset (LR-08): a command, mirroring or not, so the switch waits for one under way; once the phone sends them, the
-     * server's too, as its copy is what a pull brings.
+     * [what] reset (LR-08): a command so the switch waits for one under way. In commands mode the phone keeps its
+     * copy and waits for the server's decision before clearing anything.
      */
     suspend fun reset(what: Reset): String = commands.act(ResetData(what))
+
+    /** The switches decide whether running work needs a choice. While mirroring that work is on this phone. */
+    suspend fun restoreControls(offer: RestoreControls, running: String?): Pair<SwitchesView?, String?> {
+        val local = syncer.quiet {
+            if (sendsCommands()) return@quiet null
+            fun view() = SwitchesView(settings.value.aiEnabled, asleep = false, r2 = false, running = gateway.running(), finishing = gateway.finishingNow())
+            offer.problem(settings.value)?.let { return@quiet view().copy(problem = it) }
+            val before = view()
+            if (!offer.saved.claude && (before.claude || before.finishing)) {
+                if (running == null && (before.finishing || before.running.isNotEmpty())) return@quiet before.copy(ask = true)
+                if (before.claude || running == SwitchesChange.CUT) gateway.stopping(running == SwitchesChange.FINISH)
+            }
+            preferences.change { offer.saved.applyTo(it) }
+            if (offer.saved.claude) gateway.stopping(finish = false)
+            view()
+        }
+        if (local != null) return local to null
+        val answer = replica.switches(SwitchesChange(restore = offer, running = running))
+        if (answer.first?.ask == false) ReplicaWorker.now(app)
+        return answer
+    }
+
+    /** The server accepted a reset. Clear what is local to this phone while the pull replaces the shared stores. */
+    private suspend fun resetHere(what: Reset, at: Long) {
+        if (what == Reset.Messages || what == Reset.Everything) messages.resetByServer(at)
+        if (what == Reset.Chat || what == Reset.Everything) FelixNotifications.cancel(app)
+        stores.letGoOfCopies(what)
+    }
 
     /**
      * The switch to commands (D-141), at your word, from a PC (`sync-switch`): Gmail's worker stopped and waited for first, so no

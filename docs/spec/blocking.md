@@ -17,7 +17,7 @@ Nothing guards it or the settings: every settings change applies at once (`setti
 
 ## What's blocked
 
-`core/Blocklist.kt` holds the defaults; `Settings.blockedApps`, `blockedSites`, `checkedBrowsers` and `blockedBrowsers` hold the lists, edited in Settings → Blocking (the blocked apps first, then a search over the installed ones). The page is the phone's alone: the website doesn't show it. The defaults never hold calls, messages, study apps, maps and travel, banking, authenticators, AI assistants or health and support apps; any installed app can be added.
+`core/Blocklist.kt` holds the defaults; `Settings.blockedApps`, `blockedSites`, `checkedBrowsers` and `blockedBrowsers` hold the lists, edited in Settings → Blocking (the blocked apps first, then a search over launchable apps). The page is the phone's alone: the website doesn't show it. The defaults never hold calls, messages, study apps, maps and travel, banking, authenticators, AI assistants or health and support apps; the picker excludes Decrastination and lists browsers separately.
 - **Apps**: video and social apps (YouTube, TikTok's two builds, Netflix, BBC iPlayer, Twitch, Webtoon, Snapchat, Bluesky, Discord, LinkedIn).
 - **Sites**: the same services' sites. A site matches its subdomains, and an entry with a path matches its sub-paths (`Blocklist.blockedSite`).
 - **Browsers read for the sites**: Chrome and Brave, whose address bar (`<browser>:id/url_bar`) can be read.
@@ -28,8 +28,8 @@ Nothing guards it or the settings: every settings change applies at once (`setti
 ## A session's blocking
 
 D-175. While a timer runs (`Focus.blocking`: one running, past its zero too), the service covers what's on the lists with the block screen (`block/BlockedActivity.kt`):
-- **In front**: a blocked app, a browser blocked outright, or a checked browser whose address bar shows a blocked site, read as it changes, at most every 400 ms. A checked browser that hides its address is looked at again till it shows one.
-- **In the corner**: a picture-in-picture window of a blocked app, or of a browser on a blocked site, is brought forward and covered, at most every 2 s.
+- **In front**: a blocked app, a browser blocked outright, or a checked browser whose address bar shows a blocked site, read as it changes, at most every 400 ms. A hidden bar uses only a page seen during the current session. With no known page the service tries Back once per browser each session. Stopping clears remembered matches and pending checks. Idle browser events never read an address.
+- **In the corner**. The service first tries to dismiss a blocked picture-in-picture window. If it cannot, it brings the app forward to cover it. A browser with an unknown page comes forward for inspection. Relaunches are at least two seconds apart.
 - **Beside another app** (split screen, a pop-up window): covered too.
 - **As a session starts**, what's on screen is judged at once (`FocusService.lookAtScreen`).
 
@@ -52,7 +52,7 @@ D-112, D-175; [plan_v4/answers.md](../plan_v4/answers.md) §The timer. **Start**
 
 ## Never break the phone
 
-- Nothing is covered but in a session, and no app's pages are acted on: the service reads which app is in front, a checked browser's address bar and the chat open in WhatsApp, and starts the block screen over what's blocked. Ending a session is always allowed: from its notification, the block screen, the sheet or the widget.
+- Blocking only runs during a focus session. It can use Back to reveal a hidden address, dismiss a picture-in-picture window or bring an app forward. The service still notices the foreground app for other duties, including Anki. It reads the open WhatsApp chat only when Messages reading is on. Stop a session from its notification, block screen, sheet or widget.
 - The service must never crash as it connects: Android then drops it from the enabled list without a word.
 - A failure in one piece of its work is logged, never allowed to bring it down. A receiver's failure is logged too, not a crash, as a crash would take the service's connection with it (`TimerReceiver`).
 - Android can connect one instance twice, and can keep a stale connection after a crash: each connection is guarded, and a look that finds its connection gone ends it (`FocusService.tick`). Whether it really runs is its own connection's word in its process, else Android's list of bound services (`FocusService.isRunning`).

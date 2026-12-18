@@ -63,6 +63,7 @@ import com.thomaswcode.decrastination.sync.protocol.AnswerPcAsk
 import com.thomaswcode.decrastination.views.ChatViews
 import com.thomaswcode.decrastination.views.FileRow
 import com.thomaswcode.decrastination.views.FilesView
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -88,11 +89,14 @@ internal fun rememberChatFile(graph: AppGraph, say: (String) -> Unit): () -> Uni
 
 private fun send(graph: AppGraph, context: Context, uri: Uri, say: (String) -> Unit) {
     val key = uri.toString()
-    chatFilesSending.update { it + key }
-    graph.scope.launch {
-        val (file, why) = BoxFiles(context.applicationContext, graph).upload(uri)
-        chatFilesSending.update { it - key }
-        if (file != null) chatFiles.update { (it + file).take(MAX_CHAT_FILES) } else say("A file wasn't sent: ${why.orEmpty().replaceFirstChar { it.lowercase() }}")
+    graph.scope.launch(Dispatchers.Main.immediate) {
+        chatFilesSending.update { it + key }
+        try {
+            val (file, why) = BoxFiles(context.applicationContext, graph).upload(uri)
+            if (file != null) chatFiles.update { (it + file).take(MAX_CHAT_FILES) } else say("A file wasn't sent: ${why.orEmpty().replaceFirstChar { it.lowercase() }}")
+        } finally {
+            chatFilesSending.update { it - key }
+        }
     }
 }
 
@@ -117,13 +121,13 @@ internal fun DraftFiles(files: List<ChatFile>, sending: Int) {
 internal fun MessageFiles(graph: AppGraph, message: ChatMessage) {
     if (message.files.isEmpty()) return
     Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        message.files.forEach { file -> FileLine(graph, file.id, file.name, Format.bytes(file.size)) }
+        message.files.forEach { file -> FileLine(graph, file.id, file.name, file.size, Format.bytes(file.size)) }
     }
 }
 
 /** One file: its name and size, and Download, which asks whether it's to go from Files once it's here; then where it went, to open. */
 @Composable
-private fun FileLine(graph: AppGraph, id: String, name: String, size: String, after: () -> Unit = {}) {
+private fun FileLine(graph: AppGraph, id: String, name: String, bytes: Long, size: String, after: () -> Unit = {}) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var asking by remember { mutableStateOf(false) }
@@ -141,7 +145,7 @@ private fun FileLine(graph: AppGraph, id: String, name: String, size: String, af
             saved?.let { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(s.said, style = MaterialTheme.typography.bodySmall, color = if (s.uri == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary, modifier = Modifier.weight(1f))
-                    s.uri?.let { uri -> TextButton(onClick = { open(context, uri) }) { Text("Open") } }
+                    s.uri?.let { uri -> TextButton(onClick = { open(context, uri, s.type) }) { Text("Open") } }
                 }
             }
         }
@@ -162,9 +166,12 @@ private fun FileLine(graph: AppGraph, id: String, name: String, size: String, af
                     asking = false
                     busy = true
                     scope.launch {
-                        saved = BoxFiles(context.applicationContext, graph).download(id, name, delete)
-                        busy = false
-                        after()
+                        try {
+                            saved = BoxFiles(context.applicationContext, graph).download(id, name, bytes, delete)
+                            after()
+                        } finally {
+                            busy = false
+                        }
                     }
                 }) { Text("Download") }
             },
@@ -173,12 +180,14 @@ private fun FileLine(graph: AppGraph, id: String, name: String, size: String, af
     }
 }
 
-private fun open(context: Context, uri: Uri) {
-    val view = Intent(Intent.ACTION_VIEW).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+private fun open(context: Context, uri: Uri, type: String) {
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
         context.startActivity(view)
     } catch (_: ActivityNotFoundException) {
         // Nothing opens it: it's in Downloads all the same.
+    } catch (_: SecurityException) {
+        // A viewer can be present but unavailable to this app.
     }
 }
 
@@ -251,21 +260,25 @@ private fun Files(graph: AppGraph, activity: Activity) {
     val box = remember { BoxFiles(context.applicationContext, graph) }
     var view by remember { mutableStateOf<FilesView?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
+    var listError by remember { mutableStateOf<String?>(null) }
     var loads by remember { mutableStateOf(0) }
     var deleting by remember { mutableStateOf<FileRow?>(null) }
     var sending by remember { mutableStateOf(0) }
     LaunchedEffect(loads) {
         val (got, why) = box.list()
         view = got ?: view
-        said = why
+        listError = why
     }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        uris.forEach { uri ->
-            sending++
-            scope.launch {
-                val (_, why) = box.upload(uri)
-                sending--
-                if (why != null) said = "A file wasn't sent: ${why.replaceFirstChar { it.lowercase() }}"
+        if (uris.isNotEmpty()) scope.launch {
+            sending = uris.size
+            try {
+                for (uri in uris) {
+                    val (_, why) = box.upload(uri)
+                    if (why != null) said = "A file wasn't sent: ${why.replaceFirstChar { it.lowercase() }}"
+                }
+            } finally {
+                sending = 0
                 loads++
             }
         }
@@ -279,7 +292,11 @@ private fun Files(graph: AppGraph, activity: Activity) {
                         Text(view?.used.orEmpty(), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
                         OutlinedButton(enabled = sending == 0, onClick = { pick.launch(arrayOf("*/*")) }) { Text(if (sending > 0) "Sending…" else "Send a file") }
                     }
-                    said?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                    listError?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+                    said?.let {
+                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = { said = null }) { Text("Dismiss") }
+                    }
                 }
             }
             val files = view?.files.orEmpty()
@@ -287,7 +304,7 @@ private fun Files(graph: AppGraph, activity: Activity) {
             items(files, key = { it.id }) { file ->
                 ElevatedCard(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        FileLine(graph, file.id, file.name, "${file.size} · from ${file.from}, ${file.came} · ${file.goes}") { loads++ }
+                        FileLine(graph, file.id, file.name, file.bytes, "${file.size} · from ${file.from}, ${file.came} · ${file.goes}") { loads++ }
                         TextButton(onClick = { deleting = file }) { Text("Delete") }
                     }
                 }
@@ -298,12 +315,12 @@ private fun Files(graph: AppGraph, activity: Activity) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${file.name}?") },
-            text = { Text("It goes from Files, for the website too. A message naming it keeps its name.") },
+            text = { Text("It goes from Files, for the website too. A message naming it keeps its ID, name, size and type.") },
             confirmButton = {
                 TextButton(onClick = {
                     deleting = null
                     scope.launch {
-                        said = box.delete(file.id)
+                        box.delete(file.id)?.let { said = it }
                         loads++
                     }
                 }) { Text("Delete") }

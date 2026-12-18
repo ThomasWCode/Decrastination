@@ -39,6 +39,24 @@ class MessageStoreTest {
 
     private fun message(id: String, at: Long = noon, text: String = "Message $id") = WhatsAppMessage("1@g.us", id, false, "2@s.whatsapp.net", at, text = text)
 
+    @Test
+    fun `unsaved contact labels stay neutral across direct chats groups and live messages`() {
+        val id = "440000000001@s.whatsapp.net"
+        val direct = message("d").copy(chat = id, sender = "")
+        val group = message("g").copy(sender = id)
+        val name = "+440000000001"
+        store.take(MessageBatch(listOf(MessageDay(day, listOf(direct, group))), names = MessageNames(
+            listOf(WhatsAppChat(id, name), WhatsAppChat("1@g.us", "Group 1", true)), mapOf(id to name),
+        )))
+        store.hear(listOf(heard("just in").copy(sender = "+44 000 000 0001")))
+        val label = store.chats(0).first { it.chat == id }.now.name
+        assertTrue(label.startsWith("Unknown contact "))
+        assertEquals(listOf(id to label), store.named(label))
+        assertEquals(label, store.last(id, 1).single().chat)
+        assertEquals(listOf(label, label), store.last("1@g.us", 2).map { it.sender })
+        assertEquals(listOf("Group 1", "Group 1"), store.last("1@g.us", 2).map { it.chat })
+    }
+
     private fun heard(text: String, at: Long = noon, heardAt: Long = at) =
         HeardMessage(HeardRules.id("1@g.us", false, "", at, WhatsAppKind.Text, text), "1@g.us", "The group", true, at = at, heardAt = heardAt, text = text, by = HeardBy.Notification)
 

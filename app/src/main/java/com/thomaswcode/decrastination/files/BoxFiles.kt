@@ -8,6 +8,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import androidx.core.content.FileProvider
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.data.Secret
@@ -19,7 +20,10 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
@@ -32,7 +36,7 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 class BoxFiles(private val context: Context, private val graph: AppGraph) {
     /** A file saved: where it went, to open it from, and how it's said. */
-    data class Saved(val uri: Uri?, val said: String)
+    data class Saved(val uri: Uri?, val said: String, val type: String = "application/octet-stream")
 
     /** What's in Files, or why it couldn't be had. */
     suspend fun list(): Pair<FilesView?, String?> = withContext(Dispatchers.IO) {
@@ -50,6 +54,19 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
 
     /** [uri], a file you picked, sent to Files: the file as a message names it, or why it wasn't sent. */
     suspend fun upload(uri: Uri): Pair<ChatFile?, String?> = withContext(Dispatchers.IO) {
+        uploads.withPermit {
+            try {
+                send(uri)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failed: Exception) {
+                Log.w(AppGraph.TAG, "A file couldn't be sent to Files: ${failed::class.simpleName}")
+                null to "It couldn't be read or sent. Check access and try again."
+            }
+        }
+    }
+
+    private fun send(uri: Uri): Pair<ChatFile?, String?> {
         val resolver = context.contentResolver
         var name = "file"
         var size = -1L
@@ -66,32 +83,29 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
         val copy = if (size < 0) File.createTempFile("upload", null, context.cacheDir) else null
         try {
             if (copy != null) {
-                resolver.openInputStream(uri)?.use { input -> copy.outputStream().use { input.copyTo(it) } } ?: return@withContext null to "It couldn't be read."
-                size = copy.length()
+                size = resolver.openInputStream(uri)?.use { input -> copy.outputStream().use { SavedFiles.copy(input, it, MAX_FILE) } }
+                    ?: return null to "It couldn't be read."
             }
-            if (size > MAX_FILE) return@withContext null to "It's over 200 MB, the most Files keeps."
-            val input: InputStream = copy?.inputStream() ?: resolver.openInputStream(uri) ?: return@withContext null to "It couldn't be read."
-            input.use { data ->
-                val connection = open("/api/files?name=" + query(name), "POST") ?: return@withContext null to UNPAIRED
+            if (size > MAX_FILE) return null to "It's over 200 MB, the most Files keeps."
+            val input: InputStream = copy?.inputStream() ?: resolver.openInputStream(uri) ?: return null to "It couldn't be read."
+            return input.use { data ->
+                val connection = open("/api/files?name=" + query(name), "POST") ?: return null to UNPAIRED
                 connection.use { c ->
                     c.doOutput = true
                     c.setRequestProperty("Content-Type", type)
                     c.setFixedLengthStreamingMode(size)
                     c.outputStream.use { data.copyTo(it) }
-                    if (c.responseCode != 200) return@withContext null to problem(c)
+                    if (c.responseCode != 200) return null to problem(c)
                     JSON.decodeFromString(ChatFile.serializer(), c.inputStream.bufferedReader().readText()) to null
                 }
             }
-        } catch (failed: IOException) {
-            Log.w(AppGraph.TAG, "A file couldn't be sent to Files: ${failed::class.simpleName}")
-            null to UNREACHED
         } finally {
             copy?.delete()
         }
     }
 
     /** File [id], named [name], saved to the phone's Downloads; deleted from Files where [thenDelete], once it's all saved here and not before. */
-    suspend fun download(id: String, name: String, thenDelete: Boolean): Saved = withContext(Dispatchers.IO) {
+    suspend fun download(id: String, name: String, bytes: Long, thenDelete: Boolean): Saved = withContext(Dispatchers.IO) {
         val connection = try {
             open("/api/files/$id", "GET")
         } catch (failed: IOException) {
@@ -101,9 +115,12 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
             connection.use { c ->
                 if (c.responseCode != 200) return@withContext Saved(null, problem(c))
                 val type = c.contentType?.substringBefore(';')?.trim() ?: "application/octet-stream"
-                c.inputStream.use { save(name, type, it) }
+                if (bytes !in 0..MAX_FILE) throw IOException("Invalid file size")
+                c.inputStream.use { save(name, type, it, bytes) }
             }
-        } catch (failed: IOException) {
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
             Log.w(AppGraph.TAG, "A file couldn't be saved from Files: ${failed::class.simpleName}")
             return@withContext Saved(null, "It couldn't be saved: try again.")
         }
@@ -122,13 +139,13 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
     }
 
     /** [input] saved as [name] in Downloads: through MediaStore, pending till it's whole, so a download cut short leaves nothing there. */
-    private fun save(name: String, type: String, input: InputStream): Saved {
+    private fun save(name: String, type: String, input: InputStream, bytes: Long): Saved {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             // Older Android: the app's own Downloads, which needs no permission.
             val folder = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return Saved(null, "There's nowhere to save it.")
-            val file = File(folder, name)
-            file.outputStream().use { input.copyTo(it) }
-            return Saved(Uri.fromFile(file), "Saved in the app's Downloads.")
+            val file = SavedFiles.download(folder, name, input, bytes)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.photos", file)
+            return Saved(uri, "Saved in the app's Downloads as ${file.name}.", type)
         }
         val resolver = context.contentResolver
         val values = ContentValues().apply {
@@ -138,13 +155,16 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: return Saved(null, "There's nowhere to save it.")
         try {
-            resolver.openOutputStream(uri)?.use { input.copyTo(it) } ?: throw IOException("no stream")
-            resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-        } catch (failed: IOException) {
-            resolver.delete(uri, null, null)
+            SavedFiles.publish(input, bytes,
+                write = { resolver.openOutputStream(uri) },
+                publish = { resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) },
+                read = { resolver.openInputStream(uri) },
+            )
+        } catch (failed: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
             throw failed
         }
-        return Saved(uri, "Saved in Downloads.")
+        return Saved(uri, "Saved in Downloads.", type)
     }
 
     private fun open(path: String, method: String): HttpURLConnection? {
@@ -179,6 +199,9 @@ class BoxFiles(private val context: Context, private val graph: AppGraph) {
     private fun query(text: String): String = URLEncoder.encode(text, Charsets.UTF_8.name()).replace("+", "%20")
 
     companion object {
+        /** Chat and Files share the staging space, even when several documents are picked together. */
+        private val uploads = Semaphore(2)
+
         /** The most a file Files keeps can be, as the server holds to it. */
         const val MAX_FILE = 200L * 1024 * 1024
 

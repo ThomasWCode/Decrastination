@@ -40,9 +40,10 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -324,7 +325,7 @@ class ServerJobsTest {
         assertTrue(graph.stores.tasks.value.tasks.single { it.id == id }.isOpen)
         graph.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { task -> task.copy(subSteps = task.subSteps.map { it.copy(done = true) }) }) }
         withTimeout(5_000) { graph.stores.tasks.state.first { state -> state.tasks.single { it.id == id }.status == Status.Done } }
-        scope.cancel()
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     @Test
@@ -375,7 +376,7 @@ class ServerJobsTest {
         graph.stores.tasks.update { it.copy(tasks = listOf(TaskItem("own:a", Source.Own, "a", "A", kind = Kind.Homework, subSteps = listOf(SubStep("B", 30, done = true)), firstSeenAt = 0, lastSeenAt = 0))) }
         delay(200)
         assertTrue(graph.stores.tasks.value.tasks.single().isOpen)
-        scope.cancel()
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     @Test(timeout = STUCK_MS)

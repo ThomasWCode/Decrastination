@@ -56,10 +56,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             .setContentTitle("Reading your tasks")
             .setOngoing(true)
             .build()
-        return ForegroundInfo(NoticeId.Sync.id, notification)
+        return ForegroundInfo(progress.id, notification)
     }
 
     companion object {
+        internal val progress = NoticeId.Sync
         private const val PERIODIC = "sync-periodic"
         const val NOW = "sync-now"
         private const val KEY_SOURCES = "sources"

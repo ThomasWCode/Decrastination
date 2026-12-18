@@ -17,6 +17,7 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.data.CallRecord
+import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.enrich.Pricing
@@ -56,7 +57,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 /**
  * The mail's work on the server (docs/spec/needs.md, D-177 to D-179): Gmail read for what's waiting on you, the readings and
@@ -211,6 +216,120 @@ class MailWorkTest {
     }
 
     private val chatItem = """{"chats":[{"n":1,"item":true,"task":true,"what":"Bring the speaker on Friday","know":"","by":"2026-12-18","quote":"can you bring the speaker"}]}"""
+
+    /** A disposable, consistent copy of the replicated database, including the queue. */
+    private fun snapshot(name: String): String {
+        val copy = File(dir, "$name.db")
+        db.transactionless { c -> c.prepareStatement("VACUUM INTO ?").use { it.setString(1, copy.path); it.execute() } }
+        return copy.readBytes().decodeToString()
+    }
+
+    @Test
+    fun `chat work keeps only references in snapshots and reconstructs the text on claim`() = runBlocking {
+        val pc = worker()
+        val raw = "raw-marker-only-in-WhatsApp"
+        val quotation = "deliberate-quotation-in-chat"
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("quote", Speaker.You, quotation, now))) }
+        heard(raw, 5)
+        heard("can you bring the speaker", 4)
+        graph.mail.readChats()
+        val queued = snapshot("queued")
+        assertFalse(raw in queued)
+        assertFalse("A friend" in queued)
+        assertTrue(quotation in queued)
+        assertFalse(raw in assertNotNull(graph.backup()))
+        val job = assertNotNull(poll(pc))
+        assertTrue(raw in job.prompt)
+        assertFalse(raw in snapshot("running"))
+        assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(true, chatItem)))
+        val done = snapshot("completed")
+        assertFalse(raw in done)
+        assertTrue("Bring the speaker on Friday" in done)
+        assertTrue("can you bring the speaker" in done)
+        val backups = graph.owners.backups
+        backups.prepareReset(Reset.Chat)
+        val reset = assertNotNull(backups.resetCopy(backups.resetCopies().single()).first)
+        for (copy in listOf(reset, assertNotNull(graph.backup()))) {
+            assertFalse(raw in copy)
+            assertTrue(quotation in copy)
+            assertFalse("Bring the speaker on Friday" in copy)
+        }
+    }
+
+    @Test
+    fun `a chat gone before execution is never sent or marked judged and can return`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
+        heard("gone first", 5)
+        graph.mail.readChats()
+        graph.messages.clear()
+        graph.mail.runHere()
+        assertTrue(asked.isEmpty())
+        assertTrue(needs.judged.isEmpty())
+        assertTrue(graph.queue.pending(MailWork.CHATS).isEmpty())
+        heard("here now", 5)
+        graph.mail.readChats()
+        assertTrue("here now" in assertNotNull(graph.mail.forPc("reader")).prompt)
+    }
+
+    @Test
+    fun `busy chats have the same bounded input on either runner with neutral names and no lost references`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
+        val number = "+44 (000) 000-0001"
+        val input = (1..6).flatMap { n ->
+            val chat = if (n == 1) "440000000001@s.whatsapp.net" else "${n}@g.us"
+            val group = n != 1
+            (1..25).map { i ->
+                val at = now - 4 * 3_600_000 - n * 60_000 + i * 1_000
+                val words = "marker-$n-$i-".padEnd(500, 'y')
+                HeardMessage("row-$n-$i", chat, if (group) "Group $n" else number, group, false, if (group) number else "", at, at, text = words, by = HeardBy.Notification)
+            }
+        }
+        graph.messages.hear(input)
+        graph.mail.readChats()
+        val jobs = (1..3).map { assertNotNull(graph.mail.forPc("worker-$it")) }
+        assertNull(graph.mail.forPc("another"))
+        val label = graph.messages.chats(0).first().now.name
+        assertTrue(label.startsWith("Unknown contact "))
+        assertEquals(label, graph.messages.search(listOf("marker-2-1-"), 1).single().sender)
+        assertEquals(input.first().chat, graph.messages.named(label).single().first)
+        val reach = graph.mail.reach
+        for (look in listOf(LookUp.Recent, LookUp.Chat(label, null), LookUp.Chats("marker-2-1-"))) {
+            val found = reach.look(look)
+            assertTrue(label in found)
+            assertFalse(number in found)
+        }
+        for (job in jobs) {
+            assertTrue(job.prompt.length <= Pricing.MAX_INPUT_CHARS)
+            assertFalse(number in job.prompt)
+            assertTrue(label in job.prompt)
+            assertNotNull(job.claim)
+            graph.queue.release(job.id)
+        }
+        for (row in input) assertEquals(1, jobs.count { row.text in it.prompt })
+        answer = """{"chats":[{"n":1,"item":false},{"n":2,"item":false}]}"""
+        graph.mail.runHere()
+        val here = asked.map { body ->
+            val content = Json.parseToJsonElement(body).jsonObject.getValue("messages").jsonArray.single().jsonObject.getValue("content")
+            if (content is JsonArray) content.single().jsonObject.getValue("text").jsonPrimitive.content else content.jsonPrimitive.content
+        }
+        assertEquals(jobs.map { it.prompt }.sorted(), here.sorted())
+        assertEquals(6, needs.judged.size)
+    }
+
+    @Test
+    fun `a chat too large to read alone has a visible problem and no partial judgement`() = runBlocking {
+        val pc = worker()
+        graph.stores.tasks.update {
+            it.copy(tasks = listOf(TaskItem("own:1", Source.Own, "1", "X".repeat(Pricing.MAX_INPUT_CHARS), kind = Kind.Homework, firstSeenAt = 0, lastSeenAt = 0)))
+        }
+        heard("cannot fit", 5)
+        graph.mail.readChats()
+        assertTrue("too long" in needs.chats.note.orEmpty())
+        assertNull(poll(pc))
+        assertTrue(needs.judged.isEmpty())
+    }
 
     @Test
     fun `a chat left a few hours is read beside the calendar and the tasks, and an item of it made, told to Felix (D-183)`() = runBlocking {
@@ -547,18 +666,20 @@ class MailWorkTest {
         // While it's written they write again: the item's of the newer message, with no draft asked of it.
         mail.threads = listOf(thread(version = "m2"))
         graph.mail.readGmail()
-        val reading = assertNotNull(poll(pc))
-        assertTrue(graph.mail.answered(reading.id, pc.id, WorkAnswer(true, triage)))
+        val other = worker()
+        assertNull(poll(pc), "this worker still holds the draft")
+        val reading = assertNotNull(poll(other))
+        assertTrue(graph.mail.answered(reading.id, other.id, WorkAnswer(true, triage)))
         assertNull(needs.needs.single().draft)
         // Asked again, it's queued beside the old job; the old job's words aren't put into Gmail or onto the item.
         fromThePhone("c-2", AskDraft("gmail:1"))
-        val new = next(pc)
+        val new = next(other)
         assertTrue(old.id != new.id)
         assertTrue(graph.mail.answered(old.id, pc.id, WorkAnswer(true, """{"body":"An answer to what they first wrote."}""")))
         assertTrue(mail.drafts.isEmpty())
         assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
         // Nor does the old job's failing fail the new asking.
-        assertTrue(graph.mail.answered(new.id, pc.id, WorkAnswer(true, """{"body":"An answer to what they wrote last."}""")))
+        assertTrue(graph.mail.answered(new.id, other.id, WorkAnswer(true, """{"body":"An answer to what they wrote last."}""")))
         assertEquals(listOf("1" to "An answer to what they wrote last."), mail.drafts)
         assertEquals("An answer to what they wrote last.", needs.needs.single().draft?.text)
     }
@@ -580,8 +701,10 @@ class MailWorkTest {
         val job = next(pc)
         mail.threads = listOf(thread(version = "m2"))
         graph.mail.readGmail()
-        val reading = assertNotNull(poll(pc))
-        assertTrue(graph.mail.answered(reading.id, pc.id, WorkAnswer(true, triage)))
+        val other = worker()
+        assertNull(poll(pc), "this worker still holds the draft")
+        val reading = assertNotNull(poll(other))
+        assertTrue(graph.mail.answered(reading.id, other.id, WorkAnswer(true, triage)))
         assertTrue(graph.mail.answered(job.id, pc.id, WorkAnswer(false, why = "no")))
         assertNull(poll(pc), "failed once it waits again, but overtaken it's let go, not handed out")
         assertNull(needs.needs.single().draft)
@@ -592,8 +715,8 @@ class MailWorkTest {
         assertEquals(first.id, next(pc).id)
         mail.threads = listOf(thread(version = "m3"))
         graph.mail.readGmail()
-        val third = assertNotNull(poll(pc))
-        assertTrue(graph.mail.answered(third.id, pc.id, WorkAnswer(true, triage)))
+        val third = assertNotNull(poll(other))
+        assertTrue(graph.mail.answered(third.id, other.id, WorkAnswer(true, triage)))
         fromThePhone("c-5", AskDraft("gmail:1"))
         assertTrue(graph.mail.answered(first.id, pc.id, WorkAnswer(false, why = "no")))
         assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
@@ -912,14 +1035,16 @@ class MailWorkTest {
         assertNull(poll(pc))
         // While the PC writes it they write again, and a draft's asked of the newer message: the old job's words aren't that draft.
         fromThePhone("c-2a", ReadSchoolMail)
-        val reread = next(pc)
-        assertTrue(graph.mail.answered(reread.id, pc.id, WorkAnswer(true, read.replace("15:10", "16:40"))))
+        val other = worker()
+        assertNull(poll(pc), "this worker still holds the draft")
+        val reread = next(other)
+        assertTrue(graph.mail.answered(reread.id, other.id, WorkAnswer(true, read.replace("15:10", "16:40"))))
         assertNull(needs.needs.single().draft)
         fromThePhone("c-2b", AskDraft(need.key))
-        val draft = next(pc)
+        val draft = next(other)
         assertTrue(graph.mail.answered(stale.id, pc.id, WorkAnswer(true, """{"saved":true,"body":"An answer to what they first wrote.","why":""}""")))
         assertEquals(NeedDraft.State.Asked, needs.needs.single().draft?.state)
-        assertTrue(graph.mail.answered(draft.id, pc.id, WorkAnswer(true, """{"saved":true,"body":"Dear Sir,\n\nHere it is.","why":""}""")))
+        assertTrue(graph.mail.answered(draft.id, other.id, WorkAnswer(true, """{"saved":true,"body":"Dear Sir,\n\nHere it is.","why":""}""")))
         assertEquals(NeedDraft.State.Saved, needs.needs.single().draft?.state)
         assertEquals("Dear Sir,\n\nHere it is.", needs.needs.single().draft?.text)
         // Put away by hand: a command, as on the phone.

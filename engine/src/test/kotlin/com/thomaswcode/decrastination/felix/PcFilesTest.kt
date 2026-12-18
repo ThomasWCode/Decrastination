@@ -139,7 +139,7 @@ class PcFilesTest {
         val late = felix.conversation.askPc(PcAsk("job-1", PcAsk.Kind.Step, "rm late.txt", "Bash", until = felix.clock.now() + PcAsk.STEP_MS))
         felix.clock.time += PcAsk.STEP_MS
         assertFalse(felix.conversation.answerPcAsk(late, allow = true))
-        assertEquals(PcAsk.State.Waiting, stores.chat.value.messages.single { it.id == late }.ask!!.state)
+        assertEquals(PcAsk.State.Unanswered, stores.chat.value.messages.single { it.id == late }.ask!!.state)
         felix.clock.time -= PcAsk.STEP_MS
         assertTrue(felix.conversation.answerPcAsk(id, allow = true))
         assertFalse(felix.conversation.answerPcAsk(id, allow = false), "answered once")

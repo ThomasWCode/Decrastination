@@ -1,6 +1,8 @@
 package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.needs.NeedsPrompts
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -44,6 +46,31 @@ class WorkQueueTest {
         queue.done(triage, "used", 20)
         assertTrue(queue.pending("mail-triage").isEmpty())
         assertNull(queue.taken(triage, WorkQueue.SERVER))
+    }
+
+    @Test
+    fun `two simultaneous claims for one worker take only one job and a stop stays outstanding`() {
+        val first = queue.add("mail", payload(), needsPc = true, keys = emptyList(), now = 1)
+        queue.add("mail", payload(), needsPc = true, keys = emptyList(), now = 2)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val jobs = pool.invokeAll(List(2) { Callable { queue.takeForPc("worker", 3) } }).mapNotNull { it.get() }
+            assertEquals(first, jobs.single().id)
+            assertEquals(WorkQueue.TAKEN, jobs.single().state)
+            val claim = assertNotNull(queue.claim("worker"))
+            queue.stopOnPc()
+            val restarted = WorkQueue(db)
+            assertEquals(first, restarted.takenByPc(stopping = true).single().id)
+            assertNull(restarted.takeForPc("worker", 4))
+            assertNull(restarted.taken(first, "worker"))
+            assertTrue(restarted.overdue(20 * min).isEmpty())
+            assertFalse(restarted.releaseStopped(first, "other"))
+            assertTrue(restarted.releaseStopped(first, "worker"))
+            assertEquals(first, restarted.takeForPc("worker", 5)?.id)
+            assertFalse(claim == restarted.claim("worker"))
+        } finally {
+            pool.shutdownNow()
+        }
     }
 
     @Test

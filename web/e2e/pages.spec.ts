@@ -240,6 +240,10 @@ test("the Phone page gives a code and lists what's paired", async ({ page }) => 
 
 test("the Phone page gives the PC's worker a code of its own", async ({ page }) => {
   await page.goto("/phone");
+  await expect(page.getByText(/read, search and draft replies/)).toBeVisible();
+  await expect(page.locator("code", { hasText: "--chrome-device" })).toBeVisible();
+  await expect(page.locator("code", { hasText: "--clear-chrome-device" })).toBeVisible();
+  await expect(page.locator("code", { hasText: "worker.py status" })).toBeVisible();
   await page.getByRole("button", { name: "Show a PC code" }).click();
   await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
   await expect(page.getByTestId("pairing-code")).toBeHidden();

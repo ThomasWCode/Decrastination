@@ -247,6 +247,20 @@ class ServerBackupTest {
     }
 
     @Test
+    fun `a failed assessment says so and retries at the same revision`() = runBlocking<Unit> {
+        val revision = db.currentRevision()
+        db.transaction { c -> c.createStatement().use { it.execute("ALTER TABLE stores RENAME TO stores_held") } }
+        val failed = graph.backupView()
+        assertFalse(failed.canDownload)
+        assertTrue(assertNotNull(failed.fit).contains("try again", ignoreCase = true))
+        db.transaction { c -> c.createStatement().use { it.execute("ALTER TABLE stores_held RENAME TO stores") } }
+        assertEquals(revision, db.currentRevision())
+        val checked = graph.backupView()
+        assertTrue(checked.canDownload)
+        assertEquals(null, checked.fit)
+    }
+
+    @Test
     fun `the page says what a backup comes to, and what a reset left`() = runBlocking<Unit> {
         val first = graph.backupView()
         assertTrue(first.canDownload)

@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.server
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.EmptyTimetable
 import com.thomaswcode.decrastination.core.OwnTask
+import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.PpClass
 import com.thomaswcode.decrastination.core.PpSchedule
 import com.thomaswcode.decrastination.core.Rule
@@ -18,6 +19,7 @@ import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
 import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import com.thomaswcode.decrastination.sync.protocol.ClearChat
 import com.thomaswcode.decrastination.sync.protocol.Command
+import com.thomaswcode.decrastination.sync.protocol.AnswerPcAsk
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.FinishOwnTask
@@ -83,6 +85,22 @@ class CommandApplierTest {
     private fun own(title: String) = SaveOwnTask("s-$title", OwnTask(title = title))
 
     private suspend fun send(command: Command): Outcome = graph.applier.apply(CommandBatch(listOf(command)), "phone").single()
+
+    @Test
+    fun `a phone's earlier timestamp cannot authorise a step after the server deadline`() = runBlocking {
+        suspend fun ask(until: Long) = graph.owners.conversation.askPc(PcAsk("job", PcAsk.Kind.Step, "example", "Tool", until = until))
+        fun state(id: String) = graph.stores.chat.value.messages.single { it.id == id }.ask!!.state
+        val late = ask(at + 100)
+        val refused = send(Command("late", at, AnswerPcAsk(late, true)))
+        assertEquals(Outcome.REFUSED, refused.state)
+        assertEquals(PcAsk.State.Unanswered, state(late))
+        val timely = ask(graph.clock.now() + PcAsk.STEP_MS)
+        val allow = Command("in-time", at, AnswerPcAsk(timely, true))
+        assertEquals(Outcome.APPLIED, send(allow).state)
+        assertEquals(PcAsk.State.Allowed, state(timely))
+        assertEquals(Outcome.APPLIED, send(allow).state)
+        assertEquals(PcAsk.State.Allowed, state(timely))
+    }
 
     private fun rows() = db.read { c -> c.createStatement().use { s -> s.executeQuery("SELECT COUNT(*) FROM commands").use { it.next(); it.getInt(1) } } }
 

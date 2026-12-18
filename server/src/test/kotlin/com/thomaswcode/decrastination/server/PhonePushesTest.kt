@@ -30,7 +30,8 @@ import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
@@ -84,7 +85,7 @@ class PhonePushesTest {
 
     @AfterTest
     fun cleanUp() {
-        scope.cancel()
+        runBlocking { scope.coroutineContext.job.cancelAndJoin() }
         db.close()
         dir.deleteRecursively()
     }
@@ -273,6 +274,17 @@ class PhonePushesTest {
         } finally {
             again.close()
         }
+    }
+
+    @Test
+    fun `closing a database also finishes a graph's pending push before returning`() {
+        val sending = Database(":memory:").use { database ->
+            database.setMeta("mode", ServerGraph.COMMANDS)
+            val graph = ServerGraph(database, dir, Plain, "test", phoneSender = firebase)
+            graph.phones.changed(1L, Client.WEBSITE)
+            checkNotNull(graph.phones.sending).also { assertTrue(it.isActive) }
+        }
+        assertTrue(sending.isCompleted)
     }
 
     @Test

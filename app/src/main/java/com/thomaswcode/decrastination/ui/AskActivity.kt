@@ -208,7 +208,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * to it ([ChatScreenState], docs/spec/felix.md §The chat). Opened from his notification, it opens
  * at the message it was for; left once it's been seen (Q120: 3 seconds on screen, a message of yours
  * sent, or at once from his notification), what's in it is read ([Conversation.read]). The app's home
- * (D-121): the Plan button in its bar opens Day, and Back at its task's root sends the app to the back.
+ * (D-121): the Plan button opens Work or returns to the current tab. Back at the root sends the app to the back.
  * The box's words are the app's ([Conversation.draft]), so every chat screen shows the same ones.
  */
 class AskActivity : ComponentActivity() {
@@ -233,7 +233,7 @@ class AskActivity : ComponentActivity() {
 
     /**
      * Opened from the block screen ([EXTRA_BACK]): its bar keeps a Back arrow in place of the Plan button, and
-     * has neither Setup's mark nor Day's menu, as the block screen's own task mustn't hold Day or the app's pages.
+     * has neither Setup's mark nor Work's menu, as the block screen's own task mustn't hold the app's pages.
      */
     private var back = false
 
@@ -517,14 +517,14 @@ class AskActivity : ComponentActivity() {
                         if (back) {
                             IconButton(onClick = { finish() }) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back") }
                         } else {
-                            // The plan (UI-16): a Day underneath shown on the tab it had, all over it closed; with none, a Day over the chat.
+                            // Plan (UI-16) returns to the open Work or Stats tab. With neither open, Work opens over chat.
                             IconButton(onClick = {
                                 startActivity(Intent(this@AskActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                             }) { Icon(painterResource(R.drawable.ic_calendar), contentDescription = "Plan") }
                         }
                     },
                     actions = {
-                        // The home's bar (UI-18): Setup's mark, and Day's menu under the chat's own items. Not the
+                        // The home's bar (UI-18): Setup's mark, and Work's menu under the chat's own items. Not the
                         // block screen's chat ([back]): what they open would go into the block screen's task.
                         if (!back) SetupMark(graph, this@AskActivity)
                         Box {

@@ -41,6 +41,17 @@ class MemoryTest {
     }
 
     @Test
+    fun `a rule past its limit is refused without adding or deleting a prefix`() {
+        val prefix = "a".repeat(300)
+        val add = Given(text = prefix, kind = Given.RULE)
+        val tooLong = add.copy(text = prefix + "b")
+        val (kept, said) = Memories.apply(MemoryState(), listOf(tooLong, add, Given(topic = tooLong.text, kind = Given.RULE)), 1)
+        val why = "A standing instruction can have at most 300 characters"
+        assertEquals(listOf(why, "Felix will: $prefix", why), said)
+        assertEquals(listOf(Rule(prefix, 1)), kept.rules)
+    }
+
+    @Test
     fun `a rule longer than a fact's topic is forgotten by its whole words`() {
         val words = "don't send me anything about homework before I've had my tea and an hour to myself"
         assertTrue(words.length > Memories.MAX_TOPIC)

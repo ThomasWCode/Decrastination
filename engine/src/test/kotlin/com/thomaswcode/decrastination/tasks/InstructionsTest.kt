@@ -183,6 +183,22 @@ class InstructionsTest {
     }
 
     @Test
+    fun `a rewrite keeps every word or leaves the instruction as it was`() = runBlocking {
+        val unclear = understood("i").copy(state = InstructionStatus.Unclear, note = "Write this again")
+        write(unclear, understood("used").copy(state = InstructionStatus.Applied))
+        assertEquals("An instruction can have at most 1000 characters", h.instructions.rereadInstruction("i", "a".repeat(1001)))
+        assertNotNull(h.instructions.rereadInstruction("i", " "))
+        assertNotNull(h.instructions.rereadInstruction("gone", "other"))
+        assertNotNull(h.instructions.rereadInstruction("used", "other"))
+        assertEquals(unclear, state("i"))
+        for (length in listOf(999, 1000)) {
+            val text = "b".repeat(length)
+            assertNull(h.instructions.rereadInstruction("i", text))
+            assertEquals(text, state("i")!!.text)
+        }
+    }
+
+    @Test
     fun `your reply written again while it's read is read again shown the question it was given`() = runBlocking {
         TasksHarness(claude = true).use { c ->
             c.stores.tasks.update { it.copy(tasks = listOf(c.teams("sheet"))) }

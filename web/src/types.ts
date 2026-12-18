@@ -110,6 +110,9 @@ export interface OwnTaskFormView {
   maxNotes: number;
   maxSteps: number;
   defaultMinutes: number;
+  eventMinutes?: number;
+  minMinutes?: number;
+  maxMinutes?: number;
 }
 
 export interface DeviceLine {
@@ -119,6 +122,14 @@ export interface DeviceLine {
   lastSeenAt?: number | null;
   /** `phone`, or `worker` for the PC's. */
   kind: string;
+}
+
+export interface RevokedStop {
+  job: string;
+  worker: string;
+  name: string;
+  since: number;
+  retry: boolean;
 }
 
 export interface PairingCode {
@@ -179,6 +190,7 @@ export interface Running {
 
 /** The switches (D-189), as the server has them; [ask]: the change wasn't made, as something's running, and your word on it is asked. */
 export interface SwitchesView {
+  problem?: string | null;
   claude: boolean;
   asleep: boolean;
   r2: boolean;
@@ -189,6 +201,7 @@ export interface SwitchesView {
 
 /** A change to the switches: each given, set; one that stops Claude while something's running, with your word on it. */
 export interface SwitchesChange {
+  restore?: RestoreControls;
   claude?: boolean;
   asleep?: boolean;
   r2?: boolean;
@@ -209,6 +222,7 @@ export interface SettingsView {
   rules: ListLine[];
   facts: ListLine[];
   factsRoom?: string | null;
+  maxRule?: number;
   credentials: CredentialGroup[];
   canChange: boolean;
   efforts: string[];
@@ -242,7 +256,24 @@ export interface ResetChoice {
   button: ChatButton;
 }
 
+export interface SpendingControls {
+  claude: boolean;
+  capUsd: number | null;
+}
+
+export interface RestoreControls {
+  current: SpendingControls;
+  saved: SpendingControls;
+}
+
+export interface ImportResult {
+  said: string;
+  controls?: RestoreControls | null;
+}
+
 export interface BackupView {
+  resetNote?: string;
+  assessmentFailed?: boolean;
   backUp: string;
   restore: string;
   fit?: string | null;
@@ -374,6 +405,7 @@ export interface TaskView {
   notes: NoteLine[];
   actions: TaskAction[];
   notable: boolean;
+  maxNote?: number;
   edit?: OwnTaskEdit | null;
   where?: string | null;
 }
@@ -568,6 +600,7 @@ export interface ChatView {
   canChange: boolean;
   form?: OwnTaskFormView | null;
   maxText: number;
+  maxRewrite?: number;
   /** How many photos a message takes, and the side each is shrunk to (6.8.0). */
   maxPhotos: number;
   photoSide: number;

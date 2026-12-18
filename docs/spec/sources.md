@@ -11,7 +11,7 @@ A task's steps can be ticked by hand, any task's but Anki's, whose steps are its
 | Teams | the Teams Assignments widget's provider | an assignment not handed in | it leaves the widget's list |
 | Power Planner | its web API | an agenda item | 100 % complete, or gone from the agenda |
 | AnkiDroid | its content provider | today's quota, or a deck homework names | Anki's counts say so |
-| Gmail | IMAP, read, and one write: a finished email unstarred and archived (D-106) | a conversation with a starred message | no message in it is starred |
+| Gmail | IMAP reads tasks and candidates for Needs you. Finishing can unstar and archive (D-106). A requested draft goes into Drafts without sending (D-179). | a conversation with a starred message | no message in it is starred |
 | Yours | made in the app | what you give it | you say so, or every step is done |
 
 - Each source is a `TaskSource` (`sources/TaskSource.kt`). A read returns everything the source has now, or throws: a failure must never look like an empty list, as the merge takes a task missing from a read as done.
@@ -102,7 +102,7 @@ Anki is read again at once when AnkiDroid leaves the screen (NF-03, `block/AnkiW
 Your starred emails, each a task, over IMAP with a Google app password (`sources/gmail/`); the rest of the mail is read too, by the server, for what's waiting on you, which is never a task ([needs.md](needs.md), D-178): `imap.gmail.com:993`, TLS, the host checked against its certificate in the handshake, on the phone and on the server alike (`GmailConnection`). The address and app password are in the encrypted secrets file.
 
 - **Read, but for two writes.** `ImapClient` (`Imap.kt`) sends of itself only `LOGIN`, `LIST`, `EXAMINE`, `UID SEARCH`, `UID FETCH` (bodies with `BODY.PEEK`) and `LOGOUT`: a read marks nothing read, moves or sends nothing. Each command is logged at debug level, the login left out. The writes are `ImapWriter`'s: an email finished here (below), and a draft appended to Gmail's Drafts (D-179, [needs.md](needs.md) §Drafts), for which `ImapClient` can send a command that ends in a literal (`sendLiteral`: the literal goes only once the server answers `+`, and is logged by its length alone). IMAP sends no mail.
-- **All of it, for what's waiting on you** (7.2.0, `GmailInbox`, the server's alone): All Mail's messages of the last 21 days by their flags and labels, and the text only of a conversation that may be waiting on you; a starred one is left to the read below. `EmailRules.automated` tells a machine's mail, by its sender (a no-reply address, a known notification service) or its list headers, which is never read for it.
+- **All of it, for what's waiting on you** (7.2.0, `GmailInbox`, the server's alone): All Mail's messages of the last 21 days by their flags and labels, and the text only of a conversation that may be waiting on you; a starred one is left to the read below. `EmailRules.automated` tells a machine's mail, by its sender (a no-reply address, a known notification service) or its list headers. The text of automated mail is skipped unless its conversation is already listed. There it can change a judgement or contribute a date.
 - **Starred only** (DX-03, `StarredConversations.list`). All Mail is found by its special use (`\All`, else a name ending `/All Mail`), examined, and searched for `FLAGGED`, Gmail's star.
 - Then every message of those conversations is listed (`X-GM-THRID`, forty a search): starred or not, yours included, drafts aside. A draft is told by Gmail's `\Draft` label (`GmailThreads.messagesOf`: `NOT X-GM-LABELS "\\Draft"`, beside `NOT DRAFT`): in All Mail it carries no `\Draft` flag, so the flag alone would list it as a message of its conversation.
 - **One task per conversation**, keyed by its thread id, named by its newest message's subject. It's with the sender of the newest message that isn't yours; it's a note to self only when every message is yours (Gmail's `\Sent` label).
@@ -208,7 +208,7 @@ Every merge lays the rest over the source's values (`TaskItem.enriched`, `core/E
 
 - A Power Planner event (an exam, an appointment) is a task of kind Event at its time: all day where its end time says so (`:59`), else from its start to its end, or its class's lesson. Claude doesn't read it.
 - An appointment entered in Power Planner as a task stays a task: the Effort job gives only the time to prepare for it.
-- An event of your own is one of your tasks of kind Event, with a date and time and no minutes.
+- An event of your own has a date, a time and no work estimate. On the phone and website, *Duration* sets its calendar length in minutes. Leave it blank for an hour. Changing the kind keeps the work estimate and event duration separate.
 - An email's invite (DX-02) makes its email due at the event's start; the email stays something to do, what it needs of you by then. Where Claude's reading quotes a deadline from the email (a reply by Friday), that is when it's due.
 - *Add to calendar* on an invite's sheet fills in the calendar app's new event for you to save.
 - The phone's calendar isn't a source of tasks: Felix is told its events ([calendar.md](calendar.md)).

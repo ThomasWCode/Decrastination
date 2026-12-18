@@ -206,7 +206,8 @@ class CommandActivity : Activity() {
             "sync-switch" -> Log.i(TAG, "The switch: ${graph.switchOver()}")
             // A first pull refused (W-26): the server's copy taken all the same, or back to mirroring once the server is.
             "sync-take-servers-copy" -> Log.i(TAG, if (graph.takeServersCopy()) "A copy saved, and the server's copy is taken at the next sync" else "Nothing taken: a copy of what's here couldn't be saved first")
-            "sync-mirror-again" -> graph.replica.mirrorAgain().also { Log.i(TAG, "Mirroring again: everything's sent at the next sync") }
+            "sync-reconciled" -> Log.i(TAG, if (graph.replica.reconciled(intent.getStringExtra("id").orEmpty())) "The reconciled change has left the queue" else "Nothing released: check the oldest id and the server's mode")
+            "sync-mirror-again" -> Log.i(TAG, if (graph.replica.mirrorAgain()) "Mirroring again: everything's sent at the next sync" else "Not switched: check Setup")
             "sync-state" -> graph.replica.state.value.let { Log.i(TAG, "The server: ${it.server}; paired ${graph.replica.paired}, last sent ${it.lastSyncAt}, ${it.sent.size} stores, error ${it.lastError}, refused ${it.refused}, Firebase's id held ${it.pushId != null}") }
             // Firebase's part, from a PC: what's waiting sent, Firebase's id with it, then the server asked to tell this phone now. The message is logged as it's heard.
             "sync-push-test" -> {

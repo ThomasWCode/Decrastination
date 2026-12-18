@@ -67,7 +67,9 @@ adb shell am start -n com.thomaswcode.decrastination/.debug.Command --es cmd enr
 
 ## Backups
 
-Every night the app saves all it keeps to `Documents/Decrastination` on the phone as `decrastination-<date>.json`, the newest fortnight kept (one too big for Import to read back isn't written, nor older ones let go for it); Settings → Backup says when it last did, and Import reads one back. A Reset saves `reset-<date>-<time>.json` there first, never pruned (and, where the chat goes and that copy has no room for its earliest messages, `chat-archive-<date>-<time>.json` beside it). Keeping a copy of these files off the phone is yours to do; the server keeps its own copies ([`hosting.md`](docs/spec/hosting.md) §The copies).
+On Android 10 or later, nightly copies go to `Documents/Decrastination`. The phone keeps the newest fortnight of `decrastination-<date>.json` files and skips a backup it cannot restore. Settings → Backup lists the last successful copy and offers Import and Export. Keep exported files private. They contain personal tasks, Felix chat, archive messages and memories.
+
+Resetting WhatsApp messages saves no copy. Other resets keep `reset-<date>-<time>-<id>.json` without WhatsApp history. A chat archive that does not fit goes beside the reset copy when that chat is cleared. If Documents is unavailable, restore the app's own copy from Settings → Backup. The server keeps [its own copies](docs/spec/hosting.md#the-copies).
 
 ## Setting up the focus service
 

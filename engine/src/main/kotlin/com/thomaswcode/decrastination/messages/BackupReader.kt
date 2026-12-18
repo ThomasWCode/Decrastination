@@ -35,7 +35,7 @@ fun interface SqlFile {
 /**
  * What a backup holds, as the newest whole database with each night's changes laid over it: every message, the chats with their
  * names, who the people in groups are, when its newest message was sent, and when the last of its files was written ([at]).
- * [missing] is how many fewer rows it came to than the last file said, or more below nought: 0 where every change was understood.
+ * [missing] is the first difference between an increment's declared and actual row counts. Only a zero is safe to send.
  */
 class BackupContents(
     val messages: List<WhatsAppMessage>,
@@ -99,9 +99,13 @@ class BackupReader(
             File(unpacked.path + "-journal").delete()
         }
         var missing = 0
-        for (file in files.drop(1)) {
+        for ((index, file) in files.drop(1).withIndex()) {
+            val number = INCREMENT.matchEntire(file.name)?.groupValues?.get(1)?.toIntOrNull()
+            if (number != index + 1) throw BackupUnreadable("A night's changes are missing from WhatsApp's backup. It will be tried again.")
             val expected = increment(Crypt15.open(bytes(file), key), rows, subjects, chats)
             missing = expected - rows.size
+            // A later count can agree by accident after another edit or deletion. Keep the first known failure.
+            if (missing != 0) break
         }
         return contents(rows.values.filterNotNull(), chats, subjects, numbers, files.last().at, missing)
     }
@@ -121,7 +125,8 @@ class BackupReader(
                 for (message in conversation.messages(2)) rows[message.number(2) ?: continue] = message.message(1)?.let { row(chat, it) }
             }
         }
-        return added?.get("messages_count_on_backup")?.jsonPrimitive?.int ?: rows.size
+        return added?.get("messages_count_on_backup")?.jsonPrimitive?.int?.takeIf { it >= 0 }
+            ?: throw BackupUnreadable("A night's message count is missing from WhatsApp's backup. It will be tried again.")
     }
 
     /** A message of the history-sync kind ([info], a `WebMessageInfo`) as a row; null for one that's no message. */

@@ -350,7 +350,7 @@ fun TaskSheet(
                         }) { Text("Delete") }
                     }
                 }
-                TextButton(onClick = { sheet.noting = true }) { Text("Add a note") }
+                TextButton(onClick = { message = null; sheet.noting = true }) { Text("Add a note") }
             }
             if (!ticksHere) Steps(graph, activity, task, now, zone) { said = it }
             // What you've said about it, folded.
@@ -443,17 +443,34 @@ fun TaskSheet(
     // Your note on it: kept with it, told to Felix whenever it comes up.
     if (sheet.noting) {
         var words by rememberSaveable { mutableStateOf("") }
+        var saving by remember { mutableStateOf(false) }
+        val length = words.trim().length
+        val tooLong = length > TaskSheetModel.MAX_NOTE
         AlertDialog(
             onDismissRequest = { sheet.noting = false },
             title = { Text("A note on “${task.title}”") },
             text = {
                 OutlinedTextField(
-                    words, { words = it.take(TaskSheetModel.MAX_NOTE) },
+                    words, { words = it; message = null },
                     label = { Text("Kept with it, and told to ${graph.settings.value.felixName} whenever it comes up") },
+                    readOnly = saving,
+                    isError = tooLong || message != null,
+                    supportingText = { Text(message ?: "$length of ${TaskSheetModel.MAX_NOTE} characters") },
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
-            confirmButton = { TextButton(enabled = words.isNotBlank(), onClick = { scope.launch { sheet.note(task, words) } }) { Text("Keep") } },
+            confirmButton = {
+                TextButton(enabled = length > 0 && !tooLong && !saving, onClick = {
+                    saving = true
+                    scope.launch {
+                        try {
+                            sheet.note(task, words)
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }) { Text("Keep") }
+            },
             dismissButton = { TextButton(onClick = { sheet.noting = false }) { Text("Cancel") } },
         )
     }
@@ -474,7 +491,7 @@ fun TaskSheet(
         "not-a-task" -> AlertDialog(
             onDismissRequest = { confirming = null },
             title = { Text("Not a task?") },
-            text = { Text("“${task.title}” comes off the list, as an email that's only to read does. It's listed under Not tasks, and taken back in Ask Claude, under Your changes.") },
+            text = { Text("“${task.title}” comes off the list, as an email that's only to read does. Find it under “Hidden, as you said”. To undo this, open Your changes in the chat.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null

@@ -33,6 +33,16 @@ class WorkViewTest {
         WorkViews.of(TaskState(tasks.toList()), settings, now, LONDON, asOf, writable)
 
     @Test
+    fun `the form distinguishes an event's calendar length from a new work estimate`() {
+        val form = assertNotNull(view(writable = true).form)
+        assertEquals(40, form.defaultMinutes)
+        assertEquals(60, form.eventMinutes)
+        assertEquals(1..3600, form.minMinutes..form.maxMinutes)
+        assertTrue(form.kinds.single { it.name == "Event" }.event)
+        assertNull(view().form)
+    }
+
+    @Test
     fun `work that looks the same comes with what saying so sends, where it can be said`() {
         val teams = task("Essay on energy", "2026-10-14T12:00").copy(className = "12X/Ph1")
         val planner = task("Essay on energy", "2026-10-14T12:00", Source.PowerPlanner).copy(className = "12X/Ph1")

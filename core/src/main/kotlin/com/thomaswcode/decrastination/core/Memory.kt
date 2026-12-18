@@ -156,6 +156,11 @@ object Memories {
         var rules = state.rules
         val edits = mutableListOf<MemoryEdit>()
         for (g in given) {
+            // Cutting a standing instruction can reverse it, or delete another rule with the same prefix.
+            if (g.kind == Given.RULE && g.text.ifBlank { g.topic }.trim().length > MAX_TEXT) {
+                edits += MemoryEdit("A standing instruction can have at most $MAX_TEXT characters")
+                continue
+            }
             val topic = g.topic.trim().take(MAX_TOPIC)
             val text = g.text.trim().take(MAX_TEXT)
             // How long it holds: gone by refused, past a year cut to one.

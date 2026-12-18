@@ -3,6 +3,9 @@ package com.thomaswcode.decrastination.server
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.data.Backups
+import com.thomaswcode.decrastination.data.BackupService
+import com.thomaswcode.decrastination.data.ImportResult
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.messages.HeardBatch
 import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.messages.MessagesWire
@@ -13,6 +16,7 @@ import com.thomaswcode.decrastination.sync.PushId
 import com.thomaswcode.decrastination.sync.SeedBatch
 import com.thomaswcode.decrastination.sync.SwitchSeed
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
+import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.ui.BackupPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.CheckInAsk
@@ -111,11 +115,14 @@ private data class StoreOut(val name: String, val version: Int, val revision: Lo
 
 /** What the PC's worker says each minute: whether it's running a job already, so is given no other. */
 @Serializable
-private data class WorkerPoll(val busy: Boolean = false)
+private data class WorkerPoll(val busy: Boolean = false, val current: String? = null)
 
 /** What it's answered: a job to run, or none. */
 @Serializable
-private data class WorkerPolled(val job: WorkJob? = null, val stop: String? = null)
+private data class WorkerPolled(val job: WorkJob? = null, val stop: String? = null, val stopClaim: String? = null)
+
+@Serializable
+private data class StopCheck(val worker: String, val since: Long, val stoppedAndChecked: Boolean = false)
 
 /** Which credentials the server holds, by name: never a value. */
 @Serializable
@@ -422,6 +429,10 @@ private suspend fun ApplicationCall.commands(graph: ServerGraph, minimum: Long) 
     val batch = receive<CommandBatch>()
     // Receipt ids stay after the payload goes. Only take short ids, even from an older client.
     if (batch.commands.any { it.id.isBlank() || it.id.length > 128 }) return respond(HttpStatusCode.BadRequest, Problem("Invalid command id"))
+    // An earlier phone could queue a reset even when its local copy failed. Only a prepared reset can be taken.
+    if (client is Client.Phone && batch.commands.any { it.action is ResetData && it.id != request.header(Protocol.PREPARED_RESET) }) {
+        return respond(HttpStatusCode.Conflict, Problem("This reset needs checking on an updated phone before it can be sent."))
+    }
     try {
         respond(graph.applier.apply(batch, device, minimum, graph.clock.now() - SqliteBackend.COMMANDS_MS))
     } catch (_: CommandApplier.Behind) {
@@ -443,6 +454,19 @@ private fun Route.signedInRoutes(web: Web) {
         if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("What's paired is the website's to see"))
         call.respond(graph.devices.list())
     }
+    get("/devices/stops") {
+        if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("Check stopped jobs on the website"))
+        call.respond(graph.revokedStops())
+    }
+    post("/devices/stops/{job}") {
+        if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("Confirm a stop on the website"))
+        val check = call.receive<StopCheck>()
+        if (!check.stoppedAndChecked) return@post call.respond(HttpStatusCode.BadRequest, Problem("Check every process has stopped and inspect the effects first"))
+        if (!graph.confirmRevokedStop(call.parameters["job"].orEmpty(), check.worker, check.since)) {
+            return@post call.respond(HttpStatusCode.Conflict, Problem("This run is no longer waiting for confirmation"))
+        }
+        call.respond(HttpStatusCode.NoContent)
+    }
     delete("/devices/{id}") {
         if (call.client !is Client.Website) return@delete call.respond(HttpStatusCode.Forbidden, Problem("A device is revoked from the website"))
         graph.devices.revoke(call.parameters["id"].orEmpty())
@@ -463,10 +487,11 @@ private fun Route.signedInRoutes(web: Web) {
     // The PC's worker saying it's there, each minute, and taking a job if one waits and it's free (D-177): none while the server mirrors.
     post("/worker/poll") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker takes jobs"))
-        val busy = call.receive<WorkerPoll>().busy
-        val job = graph.polled(worker.id, busy)
-        // A job cut off as Claude was switched off (D-189): its worker stops it.
-        call.respond(WorkerPolled(job, graph.stopFor(worker.id, busy)))
+        val poll = call.receive<WorkerPoll>()
+        val stop = graph.stopFor(worker.id, poll.current)
+        // An unrelated result that can't be delivered must never hold up a stop.
+        val job = if (stop == null) graph.polled(worker.id, poll.busy || poll.current != null) else null
+        call.respond(WorkerPolled(job, stop, stop?.let { graph.queue.claim(worker.id) }))
     }
 
     // The switches (D-189): read and changed by a phone or the website, the box asleep too, as they're how it's woken (Q211).
@@ -622,18 +647,25 @@ private fun Route.signedInRoutes(web: Web) {
         call.respondText(backup, ContentType.Application.Json)
     }
     // The website's, and a phone's: an Import on the phone alone would go at its next pull.
-    post("/backup/import") {
+    // A new client never submits a backup to an older server that would change the spending controls immediately.
+    for (path in listOf("/backup/import", "/backup/import/keep-controls")) post(path) {
         if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
         // By what it says it is first, so nothing that size is read: nothing in front of this limits a body.
         val length = call.request.contentLength()
         if (length == null || length > Backups.MAX_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem(BackupPage.TOO_BIG))
         val by = (call.client as? Client.Phone)?.id ?: Client.WEBSITE
-        call.respond(Asked(true, graph.importBackup(call.receive<ByteArray>().decodeToString(), by)))
+        var preview: RestoreControls? = null
+        val said = graph.importBackup(call.receive<ByteArray>().decodeToString(), by) { preview = it }
+        if (path == "/backup/import") call.respond(Asked(true, said))
+        else call.respond(ImportResult(true, said, preview.takeIf { said.startsWith(BackupService.RESTORED) }))
     }
-    post("/backup/copy") {
+    for (path in listOf("/backup/copy", "/backup/copy/keep-controls")) post(path) {
         if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("A backup's taken in from the website"))
         if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
-        call.respond(Asked(true, graph.restoreCopy(call.receive<CopyAsk>().name)))
+        var preview: RestoreControls? = null
+        val said = graph.restoreCopy(call.receive<CopyAsk>().name) { preview = it }
+        if (path == "/backup/copy") call.respond(Asked(true, said))
+        else call.respond(ImportResult(true, said, preview.takeIf { said.startsWith(BackupService.RESTORED) }))
     }
     // The website's, and a phone's once it sends commands, as Claude's the server's to ask then (D-142).
     post("/photos/tasks") {

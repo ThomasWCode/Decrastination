@@ -19,7 +19,7 @@ class WhatsAppListener : NotificationListenerService() {
         super.onListenerConnected()
         Log.i(AppGraph.TAG, "WhatsApp's notifications are heard")
         // Those there already: posted while nothing listened.
-        runCatching { activeNotifications.orEmpty().forEach(::look) }.onFailure(::failed)
+        runCatching { if (AppGraph.get(this).messages.activeRead != null) activeNotifications.orEmpty().forEach(::look) }.onFailure(::failed)
     }
 
     override fun onNotificationPosted(posted: StatusBarNotification) {
@@ -28,9 +28,10 @@ class WhatsAppListener : NotificationListenerService() {
 
     private fun look(posted: StatusBarNotification) {
         if (posted.packageName != PhoneWhatsApp.WHATSAPP) return
-        val notice = seen(posted.tag, posted.notification) ?: return
         val graph = AppGraph.get(this)
-        graph.scope.launch { runCatching { graph.messages.heard(notice) }.onFailure(::failed) }
+        val session = graph.messages.activeRead ?: return
+        val notice = seen(posted.tag, posted.notification) ?: return
+        graph.scope.launch { runCatching { graph.messages.heard(notice, session) }.onFailure(::failed) }
     }
 
     /** The kind alone: its message could hold somebody's words. */

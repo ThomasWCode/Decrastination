@@ -5,6 +5,7 @@ import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatHistory
 import com.thomaswcode.decrastination.core.ChatState
+import com.thomaswcode.decrastination.core.Duplicates
 import com.thomaswcode.decrastination.core.FelixState
 import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.core.Instruction
@@ -15,14 +16,17 @@ import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
+import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.learn.Calibrator
 import java.io.File
+import java.nio.file.Files
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -34,7 +38,7 @@ import kotlinx.coroutines.withContext
  * Backups and resets (docs/spec/storage-and-backups.md, AR-07, LR-08): what the app keeps that the
  * sources can't give back, written as a backup ([exportBackup], the nightly [backupNow]) and read
  * back ([importBackup]), and a part of it reset, a copy kept first ([reset]). It writes the stores
- * through [Stores.replace], the one way round their owners; what isn't its own (the settings' wait,
+ * through [Stores.replace], the one way round their owners; what isn't its own (the settings,
  * your changes laid on the tasks, the alarms, the calendar) it asks for.
  */
 class BackupService(
@@ -46,7 +50,7 @@ class BackupService(
     private val copies: File,
     /** The app's version, which a backup names. */
     private val versionName: String,
-    /** A settings change, as Settings makes one: once armed, one that loosens blocking waits. */
+    /** A settings change, as Settings makes one. */
     private val changeSettings: suspend ((Settings) -> Settings) -> Unit,
     /** Held from checking an instruction to applying it ([Instructions]'s lock). */
     private val applying: Mutex,
@@ -68,7 +72,7 @@ class BackupService(
      * Where there is one, a reset's copy goes to [copies] first, not [folder], and is handed on to this: the server's [folder] can
      * only be written, can't be read back, and a send can take minutes that a reset mustn't wait.
      */
-    private val sendCopy: ((name: String, text: String) -> Unit)? = null,
+    private val sendCopy: ((files: List<Pair<String, String>>) -> Unit)? = null,
     /** WhatsApp's messages let go, wherever they're kept here (D-181). In no copy: WhatsApp's own backup holds them. */
     private val clearMessages: suspend () -> Unit = {},
 ) {
@@ -171,29 +175,47 @@ class BackupService(
 
     /**
      * Restores the backup [text] and says what happened. Nothing is restored from one that holds
-     * what the app never writes ([Backups.problem]). The settings go through [changeSettings], so
-     * once armed one that loosens blocking waits; the instructions as applying each here would go
-     * ([restoreInstructions]); the log, the calibration and the calendar answers armed or not. They
-     * were kept back while armed, as an edited file could teach the planner to plan less; but the
-     * plan is yours to change at once now (D-1), and free time is earned in a ledger no backup holds.
+     * what the app never writes ([Backups.problem]). The settings go through [changeSettings],
+     * the instructions through [restoreInstructions]. [preview] offers the switch and cap separately.
      * A backup of an older shape is brought to this build's first ([Backups.decode]).
      */
-    suspend fun importBackup(text: String): String {
+    suspend fun importBackup(text: String, preview: (RestoreControls) -> Unit = {}): String {
         val backup = Backups.decode(text, stores.shapes) ?: return "That isn't a Decrastination backup (or it's from a newer version)."
         Backups.problem(backup)?.let { return "Nothing was restored: $it." }
+        val existed = HashSet<String>()
+        val deleted = HashSet<Pair<String, String>>()
+        fun gone(task: TaskItem) = task.weekly?.let { (it.rule to it.week) in deleted } == true
+        var conflict = false
+        // The first write. Check progress and apply deletions together, before imported rules can create any new week.
+        stores.replace(stores.tasks) { state ->
+            val weeks = Backups.mergedWeeks(state.weeksDeleted, backup.weeksDeleted)
+            weeks.mapTo(deleted) { it.rule to it.week }
+            val timer = stores.session.value.timer?.taskId
+            conflict = (state.tasks + backup.ownTasks).any { gone(it) && (timer == it.id || !Backups.untouchedWeek(it)) }
+            if (conflict) return@replace state
+            state.tasks.mapTo(existed) { it.id }
+            val kept = state.tasks.filterNot(::gone)
+            state.copy(
+                tasks = if (kept.size == state.tasks.size) state.tasks else Duplicates.linksPresent(kept),
+                weeksDeleted = weeks, notSame = Backups.mergedNotSame(state.notSame, backup.notSame),
+            )
+        }
+        if (conflict) return "Nothing was restored. A deleted week conflicts with edits, a timer or recorded work. Check the week and the backup before restoring."
         changeSettings { Backups.importedSettings(it, backup) }
-        // Before the rules, so a week deleted isn't made again from them as they come back (D-124).
-        stores.replace(stores.tasks) { it.copy(weeksDeleted = Backups.mergedWeeks(it.weeksDeleted, backup.weeksDeleted), notSame = Backups.mergedNotSame(it.notSame, backup.notSame)) }
-        val (restored, unclear, asTheyWere) = restoreInstructions(backup.instructions)
+        val generated = HashSet<String>()
+        val (restored, unclear, asTheyWere) = restoreInstructions(backup.instructions, generated)
         // Your own tasks not here already: no source can give them back. The instructions' say is laid
         // over them afresh, from those in use here.
-        val ownAdded = Backups.restoredOwnTasks(backup.ownTasks, stores.tasks.value.tasks).map { it.id }.toSet()
+        var own = 0
         stores.replace(stores.tasks) { state ->
-            val back = Backups.restoredOwnTasks(backup.ownTasks, state.tasks)
+            state.weeksDeleted.mapTo(deleted) { it.rule to it.week }
+            val backed = backup.ownTasks.filterNot { gone(it) || it.id in existed }
+            val back = Backups.restoredOwnTasks(backed, state.tasks, generated)
+            own = back.size
             val ids = back.mapTo(HashSet()) { it.id }
             state.copy(tasks = state.tasks.filterNot { it.id in ids } + back)
         }
-        if (ownAdded.isNotEmpty()) layTaskOverrides()
+        if (own > 0) layTaskOverrides()
         // The backup's days off and half-days beside those here (PL-16).
         stores.replace(stores.school) { it.withAll(backup.school) }
         // The chat where this phone's is empty (a reset's copy brings it back, LR-08), with its earlier
@@ -244,7 +266,6 @@ class BackupService(
             .let { it.notes.size + it.reminders.size - felixBefore.notes.size - felixBefore.reminders.size }
         // The receipts of writes to Gmail it hasn't, by id: an act of the chat restored can undo its finish.
         stores.replace(stores.gmailWrites) { it.copy(writes = Backups.mergedWrites(it.writes, backup.gmailWrites)) }
-        val own = ownAdded.size
         val told = buildList {
             if (own > 0) add("$own task${if (own == 1) "" else "s"} of your own")
             if (chatBack > 0) add("the chat ($chatBack message${if (chatBack == 1) "" else "s"})")
@@ -256,7 +277,7 @@ class BackupService(
             if (unclear > 0) add("$unclear left unapplied under Your changes in Felix's chat, as ${if (unclear == 1) "it" else "they"} would have tasks wait for each other in a circle")
             if (asTheyWere > 0) add("$asTheyWere not in use back as ${if (asTheyWere == 1) "it was" else "they were"} under Your changes in Felix's chat")
         }.takeIf { it.isNotEmpty() }?.joinToString(", ", prefix = " ", postfix = ".") ?: ""
-        // This month's spend on Claude, armed or not: it can only rise, so the cap isn't given again.
+        // This month's spend can only rise, so the cap isn't given again.
         val month = AiUsage.monthOf(clock.now(), clock.zone())
         stores.replace(stores.model) { it.copy(aiUsage = Backups.mergeUsage(it.aiUsage, backup.aiUsage, month)) }
         // The reminders' alarms at the restored times, as a save in Settings sets them.
@@ -265,6 +286,9 @@ class BackupService(
         // One from before 1.8.0 under its rule now, as at a start, from the log as merged.
         val calibration = Calibrator.upgraded(backup.calibration, stores.log.value.completions) ?: backup.calibration
         stores.replace(stores.learning) { it.copy(calibration = calibration) }
+        val current = SpendingControls(stores.settings.value)
+        val saved = SpendingControls(backup.settings)
+        if (saved != current) preview(RestoreControls(current, saved))
         return "$RESTORED the settings, ${backup.log.completions.size} completions and what the app had learned.$told"
     }
 
@@ -283,12 +307,16 @@ class BackupService(
      * come back as they were. Says how many were applied, how many came back unclear for a circle,
      * and how many came back as they were.
      */
-    private suspend fun restoreInstructions(backed: List<Instruction>): Triple<Int, Int, Int> = applying.withLock {
+    private suspend fun restoreInstructions(backed: List<Instruction>, generated: MutableSet<String>): Triple<Int, Int, Int> = applying.withLock {
         val added = Backups.restoredInstructions(backed, stores.instructions.value.instructions)
         stores.replace(stores.instructions) { state -> state.copy(instructions = state.instructions + added.filter { a -> state.instructions.none { it.id == a.id } }) }
         val inUse = backed.filter { it.state == InstructionStatus.Applied }.mapTo(HashSet()) { it.id }
         val applied = added.count { it.state == InstructionStatus.Applied }
-        if (applied > 0) layInstructions()
+        if (applied > 0) {
+            val before = stores.tasks.value.tasks.mapTo(HashSet()) { it.id }
+            layInstructions()
+            for (task in stores.tasks.value.tasks) if (task.weekly != null && task.id !in before) generated += task.id
+        }
         Triple(applied, added.count { it.state == InstructionStatus.Unclear && it.id in inUse }, added.count { it.id !in inUse })
     }
 
@@ -297,22 +325,28 @@ class BackupService(
 
     /**
      * [what] reset (LR-08), with no parent code, a copy of all the app keeps saved first, as
-     * `reset-<date>-<time>.json` in Documents/Decrastination (or the app's own files where that
+     * `reset-<date>-<time>-<id>.json` in Documents/Decrastination (or the app's own files where that
      * can't be written). Where the chat goes and the copy has no room for its earliest messages
-     * ([Backups.fitted]), they're kept whole beside it as `chat-archive-<date>-<time>.json`: none is
+     * ([Backups.fitted]), they're kept whole beside it as `chat-archive-<date>-<time>-<id>.json`: none is
      * lost. What happened, in words.
      */
-    suspend fun reset(what: Reset): String = withContext(NonCancellable) {
+    suspend fun reset(what: Reset): String = reset(what, preparing = false)
+
+    /** Under the command gate, keep the recovery copy without clearing anything locally. A refusal queues nothing. */
+    suspend fun prepareReset(what: Reset): String {
+        if (stores.outbox.value.reset != null) return "$NOTHING_RESET: a reset is already waiting for the server."
+        return reset(what, preparing = true)
+    }
+
+    private suspend fun reset(what: Reset, preparing: Boolean): String = withContext(NonCancellable) {
         // No copy of these (Q203): WhatsApp has them, and its backup gives them back.
         if (what == Reset.Messages) {
+            if (preparing) return@withContext PENDING_RESET
             clearMessages()
             stores.letGoOfCopies(what)
             return@withContext "${what.title}: reset. WhatsApp still has them."
         }
         val now = clock.now()
-        // To the second: two resets the same day each keep their copy.
-        val stamp = Instant.ofEpochMilli(now).atZone(clock.zone()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.UK))
-        val name = "reset-$stamp.json"
         // Made, fitted and checked off the main thread a reset's asked from: the chat's archive read whole for it, and the
         // copy (up to 8 MB) encoded, then decoded as Import reads it. Every instruction in it, in use or not, so none a
         // reset of them takes is lost.
@@ -331,15 +365,10 @@ class BackupService(
         val (text, leftOut) = fitted
         val all = what == Reset.Everything
         // Nothing goes till its copy is somewhere it can be restored from.
-        val saved = keep(name, text) ?: return@withContext "Nothing was reset: a copy of it couldn't be saved first."
-        val archived = if ((all || what == Reset.Chat) && leftOut > 0) {
-            val archive = "chat-archive-$stamp.json"
-            keep(archive, JsonStore.json.encodeToString(ChatArchive.serializer(), whole.archive))
-                ?.let { " The chat's earliest $leftOut messages, past what a backup holds, are whole in ${it.where}." }
-                ?: return@withContext "Nothing was reset: the chat's earliest messages couldn't be saved first."
-        } else {
-            ""
-        }
+        val archive = whole.archive.takeIf { (all || what == Reset.Chat) && leftOut > 0 }
+        val saved = keep("reset", now, text, archive) ?: return@withContext "Nothing was reset: a copy of it couldn't be saved first."
+        val archived = saved.archive?.let { " The chat's earliest $leftOut messages, past what a backup holds, are whole in $it." }.orEmpty()
+        if (preparing) return@withContext PENDING_RESET
         // What the copy holds is what's reset; what came while it was made and saved (an answer of Felix's landing, a
         // completion, a note) is in no copy, so it's kept, not erased with the rest: the copy is the reset's undo.
         if (all || what == Reset.Stats) {
@@ -383,31 +412,54 @@ class BackupService(
      * The chat's earlier messages it can't hold are kept whole beside it. Whether it was saved.
      */
     suspend fun switchCopy(): Boolean = withContext(NonCancellable) {
-        val stamp = Instant.ofEpochMilli(clock.now()).atZone(clock.zone()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss", Locale.UK))
         val (whole, fitted) = withContext(Dispatchers.IO) { backupOf(every = true).let { it to Backups.fitted(it, backupCap) } }
         val (text, leftOut) = fitted
         if (tooBig(text) || unrestorable(text) != null) return@withContext false
-        if (keep("switch-$stamp.json", text) == null) return@withContext false
-        leftOut == 0 || keep("chat-archive-$stamp.json", JsonStore.json.encodeToString(ChatArchive.serializer(), whole.archive)) != null
+        keep("switch", clock.now(), text, whole.archive.takeIf { leftOut > 0 }) != null
     }
 
     /** Where [keep] put a file, in words: in Documents, or in the app's own files ([own]), which the file picker can't reach. */
-    private data class Kept(val where: String, val own: Boolean)
+    private data class Kept(val where: String, val own: Boolean, val archive: String?)
 
     /**
-     * [text] saved as [name] in Documents/Decrastination, or, where that can't be written or [sendCopy] says
-     * otherwise, in the app's own files, from which Settings → Backup restores a reset's copy itself
-     * ([resetCopies]). Null where it couldn't be saved.
+     * The archive first, the file Import reads last. A restore can never see a new primary file still waiting for its
+     * archive. The same random suffix identifies the pair even for two resets at the same time. Where Documents can't
+     * keep both, both go into the app's own files, from which Settings → Backup restores a reset's copy ([resetCopies]).
      */
-    private suspend fun keep(name: String, text: String): Kept? = runCatching {
-        if (sendCopy == null && folder.available && withContext(Dispatchers.IO) { folder.write(name, text) }) {
-            Kept("Documents/Decrastination/$name", own = false)
-        } else {
-            withContext(Dispatchers.IO) { File(copies.apply { mkdirs() }, name).writeText(text) }
-            sendCopy?.invoke(name, text)
-            Kept("the app's own files ($name)", own = true)
+    private suspend fun keep(kind: String, now: Long, text: String, archive: ChatArchive?): Kept? = withContext(Dispatchers.IO) {
+        val stamp = Instant.ofEpochMilli(now).atZone(clock.zone()).format(DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss-SSS", Locale.UK))
+        val suffix = "$stamp-${UUID.randomUUID()}.json"
+        val name = "$kind-$suffix"
+        val earlier = archive?.let { "chat-archive-$suffix" to JsonStore.json.encodeToString(ChatArchive.serializer(), it) }
+        val files = buildList {
+            if (earlier != null) add(earlier)
+            add(name to text)
         }
-    }.getOrNull()
+        if (sendCopy == null && folder.available && runCatching { files.all { (path, body) -> folder.write(path, body) } }.getOrDefault(false)) {
+            return@withContext Kept("Documents/Decrastination/$name", false, earlier?.first?.let { "Documents/Decrastination/$it" })
+        }
+        try {
+            copies.mkdirs()
+            for ((path, body) in files) {
+                val part = File.createTempFile("writing-", ".part", copies)
+                try {
+                    part.outputStream().use { out ->
+                        out.write(body.encodeToByteArray())
+                        out.fd.sync()
+                    }
+                    check(part.readText() == body)
+                    // The same directory, without REPLACE_EXISTING. Nothing is listed until the move succeeds.
+                    Files.move(part.toPath(), File(copies, path).toPath())
+                } finally {
+                    part.delete()
+                }
+            }
+        } catch (_: Exception) {
+            return@withContext null
+        }
+        sendCopy?.invoke(files)
+        Kept("the app's own files ($name)", true, earlier?.first?.let { "the app's own files ($it)" })
+    }
 
     /**
      * A reset's copies kept in the app's own files (LR-08), where Documents couldn't be written then, and the switch's ([switchCopy]):
@@ -417,14 +469,16 @@ class BackupService(
         copies.listFiles { f -> f.isFile && (f.name.startsWith("reset-") || f.name.startsWith("switch-")) && f.name.endsWith(".json") }.orEmpty().map { it.name }.sortedByDescending { it.substringAfter('-') }
 
     /** [name], one of [resetCopies], restored as Import restores a backup. What happened, in words. */
-    suspend fun restoreResetCopy(name: String): String {
+    suspend fun restoreResetCopy(name: String, preview: (RestoreControls) -> Unit = {}): String {
         val (text, why) = resetCopy(name)
-        return if (text == null) why.orEmpty() else importBackup(text)
+        return if (text == null) why.orEmpty() else importBackup(text, preview)
     }
 
     companion object {
         /** How [reset] starts what it says when it hasn't. */
         const val NOTHING_RESET = "Nothing was reset"
+
+        const val PENDING_RESET = "Waiting for the server to accept or refuse the reset. Nothing has been cleared here."
 
         /** How [importBackup] starts what it says when it's restored a backup. */
         const val RESTORED = "Restored"

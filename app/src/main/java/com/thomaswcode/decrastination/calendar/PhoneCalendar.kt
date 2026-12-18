@@ -28,13 +28,26 @@ class PhoneCalendar(private val context: Context) : CalendarProvider {
 
     override fun allowed(): Boolean = allowed(context)
 
-    override fun apply(calendarId: Long, zone: ZoneId, inserts: List<AppEvents.Desired>, updates: List<Pair<Long, AppEvents.Desired>>, deletes: List<Long>) {
+    override fun apply(calendarId: Long, zone: ZoneId, inserts: List<AppEvents.Desired>, updates: List<Pair<Long, AppEvents.Desired>>, deletes: List<Long>, copies: List<AppEvents.Existing>) {
         val ops = ArrayList<ContentProviderOperation>()
         inserts.forEach { ops += ContentProviderOperation.newInsert(Events.CONTENT_URI).withValues(values(calendarId, it, zone)).build() }
         updates.forEach { (id, want) ->
             ops += ContentProviderOperation.newUpdate(ContentUris.withAppendedId(Events.CONTENT_URI, id)).withValues(values(calendarId, want, zone)).build()
         }
-        deletes.forEach { ops += ContentProviderOperation.newDelete(ContentUris.withAppendedId(Events.CONTENT_URI, it)).build() }
+        deletes.forEach {
+            ops += ContentProviderOperation.newDelete(Events.CONTENT_URI).withSelection(
+                "${Events._ID} = ? AND ${Events.CALENDAR_ID} = ? AND ${Events.CUSTOM_APP_PACKAGE} = ?",
+                arrayOf(it.toString(), calendarId.toString(), context.packageName),
+            ).build()
+        }
+        // A note added between the query and this batch belongs to the owner.
+        copies.forEach {
+            ops += ContentProviderOperation.newDelete(Events.CONTENT_URI).withSelection(
+                "${Events._ID} = ? AND ${Events.CALENDAR_ID} = ? AND ${Events.CUSTOM_APP_PACKAGE} IS NULL AND ${Events.CUSTOM_APP_URI} IS NULL " +
+                    "AND ${Events.TITLE} = ? AND ${Events.DESCRIPTION} = ? AND ${Events.DTSTART} = ? AND ${Events.DTEND} = ?",
+                arrayOf(it.id.toString(), calendarId.toString(), it.title, it.description, it.start.toString(), it.end.toString()),
+            ).build()
+        }
         if (ops.isNotEmpty()) context.contentResolver.applyBatch(CalendarContract.AUTHORITY, ops)
     }
 
@@ -54,7 +67,7 @@ class PhoneCalendar(private val context: Context) : CalendarProvider {
 
     override fun unmarked(calendarId: Long): List<AppEvents.Existing> {
         val projection = arrayOf(Events._ID, Events.DTSTART, Events.DTEND, Events.TITLE, Events.DESCRIPTION)
-        val selection = "${Events.CALENDAR_ID} = ? AND ${Events.CUSTOM_APP_PACKAGE} IS NULL AND ${Events.DELETED} = 0"
+        val selection = "${Events.CALENDAR_ID} = ? AND ${Events.CUSTOM_APP_PACKAGE} IS NULL AND ${Events.CUSTOM_APP_URI} IS NULL AND ${Events.DELETED} = 0"
         val found = mutableListOf<AppEvents.Existing>()
         context.contentResolver.query(Events.CONTENT_URI, projection, selection, arrayOf(calendarId.toString()), null)?.use { c ->
             while (c.moveToNext()) {

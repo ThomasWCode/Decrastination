@@ -4,6 +4,7 @@ import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.Ids
+import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
@@ -59,7 +60,7 @@ object TaskAsks {
     fun decide(task: TaskItem, ask: TaskAsk, zone: ZoneId): Decided {
         val day = ask.date?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
         return when (ask.kind) {
-            TaskAsk.DUE -> ask.at?.let { at ->
+            TaskAsk.DUE -> ask.at?.takeIf(InstructionRules::quickDate)?.let { at ->
                 val (change, text) = dueChange(task, Instant.ofEpochMilli(at).atZone(zone).toLocalDateTime(), zone)
                 made(task, change, text)
             } ?: Decided(why = "That needs a date and a time")
@@ -67,7 +68,9 @@ object TaskAsks {
                 val (change, text) = minutesChange(task, minutes)
                 made(task, change, text)
             } ?: OwnTaskRules.minutesFor(task).let { Decided(why = "Its minutes must be from ${it.first} to ${it.last}") }
-            TaskAsk.START -> day?.let {
+            TaskAsk.START -> day?.takeIf { date ->
+                InstructionRules.quickDate(runCatching { date.atStartOfDay(zone).toInstant().toEpochMilli() }.getOrNull())
+            }?.let {
                 val (change, text) = ownChange(task, OwnChange.StartFrom, it, zone)
                 made(task, change, text)
             } ?: Decided(why = "That needs a date")

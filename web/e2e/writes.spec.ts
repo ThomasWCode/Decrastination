@@ -59,6 +59,105 @@ test("an event needs its time, and takes no steps", async ({ page }) => {
   await expect(form.getByRole("status")).toContainText("An event needs its date and time");
 });
 
+for (const timezoneId of ["Europe/London", "America/New_York"]) {
+  test.describe(timezoneId, () => {
+    test.use({ timezoneId });
+    test("a rename keeps the exact start instant until the time is edited", async ({ page, request }) => {
+      const sourceId = crypto.randomUUID();
+      const title = `Start in ${timezoneId}`;
+      const when = tomorrow();
+      when.setUTCHours(15, 30, 37, 123);
+      const startFrom = when.getTime();
+      const dueAt = startFrom + 86_400_000;
+      const action = { type: "SaveOwnTask", sourceId, fromForm: true, task: { title, kind: "Homework", startFrom, dueAt, minutes: 45 } };
+      const response = await request.post("/api/commands", {
+        headers: { "X-Requested-With": "test" },
+        data: { commands: [{ id: crypto.randomUUID(), at: Date.now(), action }] },
+      });
+      expect((await response.json())[0].state).toBe("applied");
+      await page.goto("/work");
+      const sheet = await sheetOf(page, title);
+      const edit = sheet.getByRole("button", { name: "Edit", exact: true });
+      await edit.click();
+      const form = sheet.getByRole("form", { name: "Edit task" });
+      const save = form.getByRole("button", { name: "Save" });
+      await form.getByLabel("What").fill(`${title} again`);
+      const renamed = page.waitForRequest("**/api/commands");
+      await save.click();
+      expect((await renamed).postDataJSON().commands[0].action.task).toMatchObject({ startFrom, dueAt });
+      await expect(sheet.getByRole("heading", { name: `${title} again` })).toBeVisible();
+      await edit.click();
+      const start = form.getByLabel("Can't start before");
+      const changed = `${dated(tomorrow())}T16:15`;
+      await start.fill(changed);
+      const time = await page.evaluate((words) => new Date(words).getTime(), changed);
+      const moved = page.waitForRequest("**/api/commands");
+      await save.click();
+      expect((await moved).postDataJSON().commands[0].action.task.startFrom).toBe(time);
+      await expect(form).toBeHidden();
+    });
+  });
+}
+
+for (const estimate of [null, "78"]) {
+  test(`a new event ignores ${estimate ? "a typed estimate" : "the initial estimate"} and hidden steps`, async ({ page }) => {
+    await page.goto("/work");
+    await page.getByRole("button", { name: "New task" }).click();
+    const form = page.getByRole("form", { name: "New task" });
+    await form.getByLabel("What").fill(`An event ${estimate ?? "without work"}`);
+    if (estimate) {
+      await form.getByLabel("Minutes").fill(estimate);
+      await form.getByRole("button", { name: "Add a step" }).click();
+    }
+    await form.getByLabel("Kind").selectOption({ label: "Event" });
+    await form.getByLabel("When").fill(`${dated(tomorrow())}T16:30`);
+    const sent = page.waitForRequest("**/api/commands");
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    expect((await sent).postDataJSON().commands[0].action.task).toMatchObject({ minutes: 0, steps: [] });
+    await expect(form).toBeHidden();
+  });
+}
+
+test("an event has a separate duration to set, keep through a rename and clear", async ({ page }) => {
+  await page.goto("/work");
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = page.getByRole("form", { name: "New task" });
+  const title = "Morning rehearsal";
+  await form.getByLabel("What").fill(title);
+  await form.getByLabel("Minutes").fill("25");
+  const kind = form.getByLabel("Kind");
+  await kind.selectOption({ label: "Event" });
+  await form.getByLabel("When").fill(`${dated(tomorrow())}T09:00`);
+  const duration = form.getByLabel("Duration");
+  await expect(duration).toHaveValue("");
+  await expect(duration).toHaveAttribute("placeholder", "60");
+  await duration.fill("3601");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(duration).toHaveValue("3601");
+  await duration.fill("90");
+  await kind.selectOption({ label: "Homework" });
+  await expect(form.getByLabel("Minutes")).toHaveValue("25");
+  await kind.selectOption({ label: "Event" });
+  await expect(duration).toHaveValue("90");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  const sheet = await sheetOf(page, title);
+  const edit = sheet.getByRole("button", { name: "Edit", exact: true });
+  const editing = sheet.getByRole("form", { name: "Edit task" });
+  await edit.click();
+  await expect(editing.getByLabel("Duration")).toHaveValue("90");
+  await editing.getByLabel("What").fill("Long rehearsal");
+  await editing.getByRole("button", { name: "Save" }).click();
+  await expect(sheet.getByRole("heading", { name: "Long rehearsal" })).toBeVisible();
+  await edit.click();
+  await expect(editing.getByLabel("Duration")).toHaveValue("90");
+  await editing.getByLabel("Duration").clear();
+  const cleared = page.waitForRequest("**/api/commands");
+  await editing.getByRole("button", { name: "Save" }).click();
+  expect((await cleared).postDataJSON().commands[0].action.task.minutes).toBe(0);
+  await expect(editing).toBeHidden();
+});
+
 test("All of it done finishes your own, and Not done opens it again", async ({ page }) => {
   await newTask(page, "Practise scales", "20");
   const sheet = await sheetOf(page, "Practise scales");
@@ -245,6 +344,72 @@ test("the record comes down as a file", async ({ page }) => {
   const download = page.waitForEvent("download");
   await page.getByRole("link", { name: "Export the record as CSV" }).click();
   expect((await download).suggestedFilename()).toBe("decrastination-record.zip");
+});
+
+test("a note stays intact beyond 300 characters and when there are ten already", async ({ page, request }) => {
+  await newTask(page, "Task with several notes");
+  const sheet = await sheetOf(page, "Task with several notes");
+  const field = sheet.getByLabel("A note on it");
+  const keep = sheet.getByRole("button", { name: "Keep", exact: true });
+  const tooLong = `  ${"x".repeat(301)}  `;
+  await field.fill(tooLong);
+  await expect(keep).toBeDisabled();
+  await expect(sheet.getByRole("alert")).toContainText("300");
+  await expect(field).toHaveValue(tooLong);
+  const sent = page.waitForRequest("**/api/commands");
+  for (const length of [299, 300]) {
+    await field.fill("x".repeat(length));
+    await keep.click();
+    await expect(field).toHaveValue("");
+  }
+  const { taskId } = (await sent).postDataJSON().commands[0].action;
+  const commands = [tooLong, ...Array.from({ length: 8 }, (_, i) => `Another note ${i}`)].map((text) => ({
+    id: crypto.randomUUID(), at: Date.now(), action: { type: "AddNote", taskId, text },
+  }));
+  const reply = await request.post("/api/commands", { headers: { "X-Requested-With": "test" }, data: { commands } });
+  const outcomes = await reply.json();
+  expect(outcomes[0]).toMatchObject({ state: "refused", why: "A note can have at most 300 characters" });
+  expect(outcomes.slice(1).map((o: { state: string }) => o.state)).toEqual(Array(8).fill("applied"));
+  const last = "  An eleventh note  ";
+  await field.fill(last);
+  await keep.click();
+  await expect(sheet.getByRole("status")).toContainText("10 notes already");
+  await expect(field).toHaveValue(last);
+});
+
+test("a note survives a lost response and its retry keeps a later draft", async ({ page }) => {
+  await newTask(page, "Task with an interrupted note");
+  const sheet = await sheetOf(page, "Task with an interrupted note");
+  const field = sheet.getByLabel("A note on it");
+  const keep = sheet.getByRole("button", { name: "Keep", exact: true });
+  const words = "   Exact original note   ";
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const sent: string[] = [];
+  await page.route("**/api/commands", async (route) => {
+    const command = route.request().postDataJSON().commands[0];
+    if (command.action.type !== "AddNote") return route.fallback();
+    sent.push(command.id);
+    const response = await route.fetch();
+    if (sent.length === 1) return route.abort();
+    await wait;
+    await route.fulfill({ response });
+  });
+  await field.fill(words);
+  await keep.click();
+  await expect(sheet.getByRole("status")).toContainText("Try again");
+  await expect(field).toHaveValue(words);
+  await keep.click();
+  await expect(keep).toBeDisabled();
+  await field.fill("  A later draft  ");
+  release();
+  await expect(keep).toBeEnabled();
+  await expect(field).toHaveValue("  A later draft  ");
+  expect(sent).toEqual([sent[0], sent[0]]);
+  await expect(sheet.getByRole("listitem").filter({ hasText: words.trim() })).toHaveCount(1);
+  await page.route("**/api/views/task/*", (route) => route.fulfill({ status: 404 }));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(sheet.getByLabel(/Copy your draft/)).toHaveValue("  A later draft  ");
 });
 
 test("a note is kept on a task, and deleted", async ({ page }) => {
@@ -525,6 +690,62 @@ test("a standing instruction for Felix is added, and deleted", async ({ page }) 
   await expect(line).toBeVisible();
   await line.getByRole("button", { name: /^Delete/ }).click();
   await expect(line).toBeHidden();
+});
+
+test("a standing instruction stays in the form when the limit is reached", async ({ page, request }) => {
+  const settings = await (await request.get("/api/views/settings")).json();
+  const given = Array.from({ length: 21 - settings.rules.length }, (_, index) => ({ kind: "rule", text: `Made-up rule number ${index + 1}` }));
+  const remember = async (items: object[]) => {
+    const action = { type: "Remember", given: items };
+    const answer = await request.post("/api/commands", {
+      headers: { "X-Requested-With": "test" },
+      data: { commands: [{ id: crypto.randomUUID(), at: Date.now(), action }] },
+    });
+    return (await answer.json())[0];
+  };
+  try {
+    const mixed = await remember(given);
+    expect(mixed.state).toBe("applied");
+    expect(mixed.said).toContain(`Felix will: Made-up rule number ${given.length - 1}`);
+    expect(mixed.said).toContain(`Too many standing instructions to add “Made-up rule number ${given.length}”`);
+    await settingsPage(page, /^Felix/);
+    const form = page.getByRole("form", { name: "A standing instruction" });
+    const box = form.getByLabel("A standing instruction for Felix");
+    const add = form.getByRole("button", { name: "Add", exact: true });
+    await box.fill("x".repeat(301));
+    await expect(box).toHaveValue("x".repeat(301));
+    await expect(add).toBeDisabled();
+    const draft = "  Give me a shorter summary  ";
+    await box.fill(draft);
+    await add.click();
+    await expect(page.getByText(/Too many standing instructions/)).toBeVisible();
+    await expect(box).toHaveValue(draft);
+    expect((await (await request.get("/api/views/settings")).json()).rules).toHaveLength(20);
+  } finally {
+    await remember(given.map(({ text }) => ({ kind: "rule", topic: text, text: "" })));
+  }
+});
+
+test("a standing instruction in progress survives a late success for another one", async ({ page }) => {
+  await settingsPage(page, /^Felix/);
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/commands", async (route) => {
+    const { id } = route.request().postDataJSON().commands[0];
+    await wait;
+    await route.fulfill({ json: [{ id, state: "applied" }] });
+  });
+  const form = page.getByRole("form", { name: "A standing instruction" });
+  const box = form.getByLabel("A standing instruction for Felix");
+  const add = form.getByRole("button", { name: "Add", exact: true });
+  await box.fill("The first instruction");
+  await add.click();
+  await expect(add).toBeDisabled();
+  const newer = "  Keep this one too  ";
+  await box.fill(newer);
+  release();
+  await expect(add).toBeEnabled();
+  await expect(box).toHaveValue(newer);
 });
 
 test("a sign-in is held, and what it is isn't shown", async ({ page }) => {
@@ -822,6 +1043,33 @@ test("a backup comes down and goes back in, saying what came of it", async ({ pa
   await expect(page.getByRole("status")).toContainText("Restored the settings");
 });
 
+test("a backup keeps Claude controls until confirmed and asks about work before switching", async ({ page }) => {
+  const controls = { current: { claude: true, capUsd: 3 }, saved: { claude: false, capUsd: null } };
+  const switches: unknown[] = [];
+  await page.route("**/api/backup/import/keep-controls", (route) => route.fulfill({ json: { done: true, said: "Restored", controls } }));
+  await page.route("**/api/switches", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    switches.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ask: switches.length === 1, running: [{ words: "Review in progress" }] } });
+  });
+  await page.goto("/backup");
+  const file = { name: "made-up.json", mimeType: "application/json", buffer: Buffer.from("{}") };
+  await page.getByLabel("Import a backup").setInputFiles(file);
+  const preview = page.getByRole("alertdialog", { name: "Restore Claude settings too?" });
+  await expect(preview).toContainText("Claude on, monthly cap USD 3");
+  await expect(preview).toContainText("Claude off, no monthly cap");
+  await preview.getByRole("button", { name: "Keep current" }).click();
+  expect(switches).toEqual([]);
+  await page.getByLabel("Import a backup").setInputFiles(file);
+  await preview.getByRole("button", { name: "Restore both" }).click();
+  const asking = page.getByRole("alertdialog", { name: "Claude's busy" });
+  await expect(asking).toContainText("Review in progress");
+  expect(switches).toEqual([{ restore: controls }]);
+  await asking.getByRole("button", { name: "Let it finish" }).click();
+  await expect(page.getByRole("status")).toHaveText("Restored the Claude switch and spending cap.");
+  expect(switches).toEqual([{ restore: controls }, { restore: controls, running: "finish" }]);
+});
+
 test("a file that isn't a backup says so", async ({ page }) => {
   await page.goto("/backup");
   await page.getByLabel("Import a backup").setInputFiles({ name: "made-up.json", mimeType: "application/json", buffer: Buffer.from("not a backup") });
@@ -829,7 +1077,7 @@ test("a file that isn't a backup says so", async ({ page }) => {
 });
 
 test("a file past what Import reads says so", async ({ page }) => {
-  await page.route("**/api/backup/import", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));
+  await page.route("**/api/backup/import/keep-controls", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));
   await page.goto("/backup");
   await page.getByLabel("Import a backup").setInputFiles({ name: "made-up.json", mimeType: "application/json", buffer: Buffer.from("{}") });
   await expect(page.getByRole("status")).toHaveText("That file is too big to be a backup.");

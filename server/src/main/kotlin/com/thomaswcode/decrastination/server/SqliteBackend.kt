@@ -123,6 +123,16 @@ class SqliteBackend(private val db: Database, private val clock: () -> Long = Sy
     override fun letGoOfCopies(of: (String) -> Boolean) {
         db.writing(COPIES) {
             db.transaction { c ->
+                // A completed PC reply awaiting chat delivery is another copy. A clear must not let it reappear later.
+                if (of("chat.json")) {
+                    c.prepareStatement("UPDATE work SET state = ?, payload = '', keys = '', outcome = 'cleared', done_at = ? WHERE kind = ? AND state = ?").use {
+                        it.setString(1, WorkQueue.DONE)
+                        it.setLong(2, clock())
+                        it.setString(3, PcWork.PC)
+                        it.setString(4, WorkQueue.DELIVERING)
+                        it.executeUpdate()
+                    }
+                }
                 val names = c.prepareStatement("SELECT DISTINCT name FROM store_history").use { q ->
                     q.executeQuery().use { r -> buildList { while (r.next()) add(r.getString(1)) } }
                 }

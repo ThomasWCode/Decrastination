@@ -18,6 +18,10 @@ export function local(at: number | null | undefined): string {
   return `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T${pad(when.getHours())}:${pad(when.getMinutes())}`;
 }
 
+function unchangedOrMoment(field: string, original?: number | null): number | null {
+  return field === local(original) ? (original ?? null) : moment(field);
+}
+
 interface Row {
   title: string;
   minutes: string;
@@ -46,14 +50,16 @@ function rowsOf(start: OwnTaskEdit | undefined, editing: boolean): Row[] {
  */
 export function NewTask({ form, edit, from: read, making, close }: { form: OwnTaskFormView; edit?: OwnTaskEdit; from?: OwnTaskEdit; making?: (task: object) => Action; close: () => void }) {
   const given = edit ?? read;
-  const start = given?.task;
+  const [start] = useState(given?.task);
+  const wasEvent = form.kinds.find((choice) => choice.name === start?.kind)?.event;
   const [sourceId] = useState(() => given?.sourceId ?? crypto.randomUUID());
   const [title, setTitle] = useState(start?.title ?? "");
   const [kind, setKind] = useState(start?.kind ?? form.kinds[0]?.name ?? "");
   const [subject, setSubject] = useState(start?.className ?? "");
-  const [minutes, setMinutes] = useState(String(start?.minutes ?? form.defaultMinutes));
+  const [minutes, setMinutes] = useState(String(wasEvent ? form.defaultMinutes : (start?.minutes ?? form.defaultMinutes)));
+  const [duration, setDuration] = useState(wasEvent && start?.minutes ? String(start.minutes) : "");
   const [due, setDue] = useState(local(start?.dueAt));
-  const [from, setFrom] = useState(local(start?.startFrom).slice(0, 10));
+  const [from, setFrom] = useState(local(start?.startFrom));
   const [notes, setNotes] = useState(start?.notes ?? "");
   const [rows, setRows] = useState(() => rowsOf(given, edit !== undefined));
   const [said, setSaid] = useState<string | null>(null);
@@ -70,9 +76,10 @@ export function NewTask({ form, edit, from: read, making, close }: { form: OwnTa
       notes,
       kind,
       className: subject.trim() || null,
-      dueAt: moment(due),
-      startFrom: event ? null : moment(from ? `${from}T00:00` : ""),
-      minutes: steps.length > 0 ? steps.reduce((all, row) => all + Number(row.minutes), 0) : Number(minutes),
+      // Keep seconds and the right side of a repeated hour where only the other fields changed.
+      dueAt: unchangedOrMoment(due, start?.dueAt),
+      startFrom: event ? null : unchangedOrMoment(from, start?.startFrom),
+      minutes: event ? Number(duration) : steps.length > 0 ? steps.reduce((all, row) => all + Number(row.minutes), 0) : Number(minutes),
       steps: steps.map((row, index) => ({
         ...row.was,
         title: row.title.trim(),
@@ -119,11 +126,16 @@ export function NewTask({ form, edit, from: read, making, close }: { form: OwnTa
         {event ? "When" : "Due"}
         <input value={due} onChange={(event) => setDue(event.target.value)} type="datetime-local" />
       </label>
-      {event ? null : (
+      {event ? (
+        <label>
+          Duration (minutes)
+          <input value={duration} onChange={(event) => setDuration(event.target.value)} type="number" min={form.minMinutes} max={form.maxMinutes} placeholder={form.eventMinutes?.toString()} />
+        </label>
+      ) : (
         <>
           <label>
             Can't start before
-            <input value={from} onChange={(event) => setFrom(event.target.value)} type="date" />
+            <input value={from} onChange={(event) => setFrom(event.target.value)} type="datetime-local" />
           </label>
           {steps.length === 0 ? (
             <label>

@@ -3,6 +3,7 @@ import { api, asking, saying } from "./api";
 import type { Go } from "./App";
 import { useLive } from "./live";
 import { moment, NewTask } from "./NewTask";
+import { useDraftCommand } from "./useDraftCommand";
 import type { Action, OwnTaskFormView, TaskAction, TaskAsk, TaskField } from "./types";
 
 /** What a button came to, for the line under them, and what takes it back. */
@@ -92,6 +93,7 @@ export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFo
   const [said, setSaid] = useState<Said | null>(null);
   const [asked, setAsked] = useState<TaskAction | null>(null);
   const [note, setNote] = useState("");
+  const draft = useDraftCommand(note, task?.maxNote);
   const [editing, setEditing] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -141,10 +143,13 @@ export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFo
   };
   const ifSure = (button: TaskAction) => (button.confirm ? setAsked(button) : press(button));
   const keepNote = () => {
-    const words = note.trim();
-    if (!words) return;
-    setNote("");
-    act({ type: "AddNote", taskId: id, text: words });
+    if (busy || !draft.ready) return;
+    going(
+      draft.save({ type: "AddNote", taskId: id, text: note.trim() }).then((why) => {
+        if (why === null) setNote((current) => current === note ? "" : current);
+        return { text: why, bad: why !== null };
+      }),
+    );
   };
 
   return (
@@ -253,17 +258,24 @@ export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFo
                 >
                   <label>
                     A note on it
-                    <input value={note} onChange={(event) => setNote(event.target.value)} />
+                    <input value={note} onChange={(event) => setNote(event.target.value)} aria-invalid={draft.tooLong} aria-describedby="note-limit" />
                   </label>
-                  <button className="button" disabled={!note.trim()}>
+                  <button className="button" disabled={busy || !draft.ready}>
                     Keep
                   </button>
+                  <small id="note-limit" role={draft.tooLong ? "alert" : undefined} className={draft.tooLong ? "problem" : undefined}>{draft.limit}</small>
                 </form>
               ) : null}
             </section>
           ) : null}
         </>
       )}
+      {(failed || !task?.notable) && note ? (
+        <label>
+          This task can't take a note now. Copy your draft before closing it.
+          <input value={note} readOnly />
+        </label>
+      ) : null}
     </aside>
   );
 }

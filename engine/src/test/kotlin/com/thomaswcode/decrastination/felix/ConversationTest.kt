@@ -36,6 +36,7 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.sync.protocol.Remember
 import java.util.concurrent.TimeUnit
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -182,6 +183,26 @@ class ConversationTest {
         conversation.forgetExpired(now + 2 * hour)
         assertEquals(listOf("football"), stores.memory.value.facts.map { it.topic })
         assertTrue(stores.chat.value.messages.isEmpty())
+    }
+
+    @Test
+    fun `standing instruction commands say which edits were kept and when none could be`() = runBlocking {
+        fun rule(number: Int) = Given(text = "rule $number", kind = Given.RULE)
+        stores.memory.update { MemoryState(rules = (1..19).map { Rule("rule $it", now) }) }
+        val mixed = Remember(listOf(rule(20), rule(21)))
+        val edits = conversation.remember(mixed.given)
+        assertEquals(20, stores.memory.value.rules.size)
+        assertEquals("rule 20", stores.memory.value.rules.last().text)
+        assertNull(mixed.refused(edits))
+        assertEquals("Felix will: rule 20\nToo many standing instructions to add “rule 21”: drop one first", mixed.said(edits))
+        val refused = Remember(listOf(rule(21)))
+        val why = conversation.remember(refused.given)
+        assertEquals("Too many standing instructions to add “rule 21”: drop one first", refused.refused(why))
+        assertEquals(refused.said(why), refused.refused(why))
+        val update = Remember(listOf(rule(1).copy(until = "2099-01-01")))
+        assertNull(update.refused(conversation.remember(update.given)))
+        assertNotNull(stores.memory.value.rules.single { it.text == "rule 1" }.until)
+        assertEquals(20, stores.memory.value.rules.size)
     }
 
     @Test

@@ -27,7 +27,7 @@ class FelixWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun getForegroundInfo(): ForegroundInfo = ForegroundInfo(
         NoticeId.FelixWork.id,
         Notify.builder(applicationContext, Channels.SYNC)
-            .setContentTitle("Looking at the plan")
+            .setContentTitle("Checking your tasks")
             .setOngoing(true)
             .build(),
     )
