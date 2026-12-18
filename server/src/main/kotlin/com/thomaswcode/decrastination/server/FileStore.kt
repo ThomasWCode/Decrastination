@@ -20,7 +20,12 @@ import kotlinx.serialization.json.Json
  * holds one. Each is kept a week ([KEPT_MS]), or till it's deleted; past [MAX_TOTAL] in all the oldest go first. Each file is `<id>`, what
  * it is `<id>.json` beside it, written before the file's moved into place, so a file is never there without its name.
  */
-class FileStore(private val dir: File, private val clock: WallClock, private val readText: (File) -> String = { it.readText() }) {
+class FileStore(
+    private val dir: File,
+    private val clock: WallClock,
+    private val sizeOf: (File) -> Long = { Files.size(it.toPath()) },
+    private val readText: (File) -> String = { it.readText() },
+) {
     /** A file as Files lists it: its [id], [name], [size] in bytes, [type], when it came ([at]) and from where ([from]: you, your PC, an email). */
     @Serializable
     data class Kept(val id: String, val name: String, val size: Long, val type: String, val at: Long, val from: String) {
@@ -139,6 +144,8 @@ class FileStore(private val dir: File, private val clock: WallClock, private val
     @Synchronized
     private fun trim(keep: String?) {
         val all = contents()
+        // An unreadable body counts against new uploads at its maximum possible size. Never evict for an estimate.
+        if (all.warning != null) return
         var total = all.bytes
         for (oldest in all.files.asReversed()) {
             if (total <= MAX_TOTAL) break
@@ -149,7 +156,7 @@ class FileStore(private val dir: File, private val clock: WallClock, private val
 
     private fun read(id: String): Entry {
         val size = try {
-            Files.size(File(dir, id).toPath())
+            sizeOf(File(dir, id))
         } catch (_: NoSuchFileException) {
             return Entry(id, 0, problem = Problem.Missing)
         } catch (_: IOException) {

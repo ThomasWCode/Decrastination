@@ -798,7 +798,7 @@ class ApiTest {
         val phone = paired()
         graph.commandsForATest()
         db.setMeta("revision", "61")
-        suspend fun post(minimum: String?, at: Long = System.currentTimeMillis(), id: String = "first") = plain().post("/api/commands/checked") {
+        suspend fun post(minimum: String?, at: Long = System.currentTimeMillis(), id: String = "first", route: String = "/api/commands/checked") = plain().post(route) {
             bearerAuth(phone.token)
             header(Protocol.HEADER, Protocol.VERSION.toString())
             if (minimum != null) header("X-Min-Revision", minimum)
@@ -810,6 +810,7 @@ class ApiTest {
         assertEquals(HttpStatusCode.BadRequest, post("61", id = "x".repeat(129)).status)
         assertEquals(HttpStatusCode.PreconditionFailed, post("100").status)
         assertEquals(HttpStatusCode.Conflict, post("61", 1L, "unknown").status)
+        assertEquals(HttpStatusCode.Conflict, post(null, 1L, "unknown", "/api/commands").status)
         assertTrue(graph.stores.tasks.value.tasks.isEmpty())
         assertEquals(61L, db.currentRevision())
         assertEquals(HttpStatusCode.OK, post("61").status)

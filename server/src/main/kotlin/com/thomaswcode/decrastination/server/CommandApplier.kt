@@ -86,7 +86,7 @@ class CommandApplier(
             // Inside, not ahead of it: a retry racing its first send waits here, and finds what came of it.
             recorded(command.id)?.let { return@commandOr Result.success(it) }
             // A much older id could already have been pruned before permanent receipts. Don't guess at its effects.
-            if (sent.at < unknownBefore) return@commandOr Result.failure(Unknown())
+            if (command.at < unknownBefore) return@commandOr Result.failure(Unknown())
             backend.cause = command.id
             var undo: Action? = null
             var said: String? = null

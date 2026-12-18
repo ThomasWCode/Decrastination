@@ -83,6 +83,22 @@ class FileStoreTest {
     }
 
     @Test
+    fun `unknown lengths can block an upload but cannot evict a verified file`() {
+        val saved = put("first.txt", "one")
+        val others = List(11) { put("other.txt", "two") }
+        val retry = FileStore(dir, clock, sizeOf = { file ->
+            if (file.name != saved.id) throw IOException("unavailable")
+            file.length()
+        })
+        assertTrue(retry.total() > FileStore.MAX_TOTAL)
+        retry.sweep()
+        assertFailsWith<FileStore.Refused> { retry.put("new", null, FileStore.FROM_YOU, 1, "x".byteInputStream()) }
+        assertEquals(saved, files.kept(saved.id))
+        assertTrue(others.all { files.kept(it.id) == it })
+        assertNull(files.contents().warning)
+    }
+
+    @Test
     fun `a mismatched id cannot redirect expiry at another file`() {
         val first = put("first.txt", "one")
         clock.time += FileStore.KEPT_MS

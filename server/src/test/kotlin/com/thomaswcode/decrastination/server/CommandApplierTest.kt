@@ -421,9 +421,9 @@ class CommandApplierTest {
     @Test
     fun `a website's moment is the server's, whatever the browser says`() = runBlocking {
         val before = System.currentTimeMillis()
-        for ((id, moment) in listOf("early" to at, "late" to System.currentTimeMillis() + 86_400_000L)) {
+        for ((id, moment) in listOf("early" to 1L, "late" to System.currentTimeMillis() + 86_400_000L)) {
             val command = Command(id, moment, SaveOwnTask(id, OwnTask(title = id)))
-            graph.applier.apply(CommandBatch(listOf(command)), Client.WEBSITE)
+            graph.applier.apply(CommandBatch(listOf(command)), Client.WEBSITE, unknownBefore = before - SqliteBackend.COMMANDS_MS)
             assertTrue(graph.stores.tasks.value.tasks.single { it.title == id }.firstSeenAt in before..System.currentTimeMillis(), id)
         }
     }
