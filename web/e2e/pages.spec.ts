@@ -242,11 +242,21 @@ test("a task's sheet takes the keyboard as it opens, and gives it back to the ta
   await expect(title).toBeFocused();
 });
 
+// Keep the list independent of App.tsx so both an untested page and a missing link show up.
+const paths = ["/", "/work", "/files", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"];
+
+test("the layout checks cover every page in the bar", async ({ page }) => {
+  await page.goto("/");
+  const links = page.getByRole("navigation", { name: "Pages" }).getByRole("link");
+  await expect(links).toHaveCount(paths.length);
+  expect(await links.evaluateAll((items) => items.map((link) => link.getAttribute("href")))).toEqual(paths);
+});
+
 // The window scrolls neither sideways nor past its end: each page scrolls inside itself, under the bar.
 for (const width of [1024, 1366]) {
   test(`no page is wider or taller than a ${width}-pixel window`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
-    for (const path of ["/", "/work", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"]) {
+    for (const path of paths) {
       await page.goto(path);
       await expect(page.locator("main")).toBeVisible();
       await page.waitForLoadState("networkidle");

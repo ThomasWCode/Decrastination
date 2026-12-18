@@ -90,7 +90,7 @@ class ServerJobsTest {
     }
 
     @Test
-    fun `a box still mirroring runs the heartbeat and nothing else, as a stopped one is worth hearing of before the switch too`() = runBlocking {
+    fun `a box still mirroring runs the heartbeat and storage check alone`() = runBlocking {
         val url = "https://beat.example/made-up"
         val asked = Collections.synchronizedList(mutableListOf<String>())
         val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = url, http = Http { to, _, _ -> asked += to; HttpResponse(200, "") })
