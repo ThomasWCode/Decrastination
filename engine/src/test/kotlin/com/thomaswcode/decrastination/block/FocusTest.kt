@@ -60,6 +60,17 @@ import kotlinx.coroutines.test.runTest
 
 /** What's blocked, steps ticked, completions recorded and the timer on a task or a step (D-112), on temporary stores. */
 class FocusTest {
+
+    @Test
+    fun `a checked browser can instead be covered outright`() = runTest {
+        val browser = settings.value.checkedBrowsers.first()
+        assertTrue(focus.isCheckedBrowser(browser))
+        assertNull(focus.target(browser))
+        settings.update { it.copy(checkedBrowsers = it.checkedBrowsers - browser, blockedBrowsers = it.blockedBrowsers + browser) }
+        assertFalse(focus.isCheckedBrowser(browser))
+        assertIs<Focus.Target.Browser>(focus.target(browser))
+    }
+
     private val dir: File = Files.createTempDirectory("focus").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-10T12:00"), LONDON)
     private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS))
@@ -94,8 +105,7 @@ class FocusTest {
         assertNull(focus.target(chrome))
         assertNotNull(focus.siteTarget(chrome, "https://www.youtube.com/watch?v=1"))
         assertNull(focus.siteTarget(chrome, "https://en.wikipedia.org/wiki/Moment"))
-        // A checked browser whose address can't be read is uncovered till it's blocked outright.
-        assertEquals(listOf(chrome), focus.uncovered(setOf(chrome)))
+        assertTrue(focus.isCheckedBrowser(chrome))
     }
 
     @Test

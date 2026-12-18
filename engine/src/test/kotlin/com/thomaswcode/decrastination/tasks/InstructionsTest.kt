@@ -7,6 +7,7 @@ import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.HalfDay
 import com.thomaswcode.decrastination.core.Instruction
+import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.NoSchool
 import com.thomaswcode.decrastination.core.OwnStep
@@ -66,7 +67,7 @@ class InstructionsTest {
         assertEquals(InstructionStatus.Applied, kept.state)
         assertTrue(kept.quick)
         assertEquals(120, task("teams:essay").mine.minutes?.minutes)
-        assertTrue(h.instructions.quickInForce("teams:essay", ChangeType.Minutes))
+        assertTrue(InstructionRules.quickInForce(h.instructions.value.applied, "teams:essay", ChangeType.Minutes))
         // Laid over everything it changes: the calendar read again, the widget drawn.
         assertTrue(h.redraws.get() > 0)
         // A second of the same kind takes the first's place.
@@ -77,7 +78,7 @@ class InstructionsTest {
         h.instructions.takeBackQuick("teams:essay", ChangeType.Minutes)
         assertEquals(emptyList(), h.instructions.value.instructions)
         assertNull(task("teams:essay").mine.minutes?.minutes)
-        assertFalse(h.instructions.quickInForce("teams:essay", ChangeType.Minutes))
+        assertFalse(InstructionRules.quickInForce(h.instructions.value.applied, "teams:essay", ChangeType.Minutes))
     }
 
     @Test

@@ -92,7 +92,7 @@ class Database(path: String) : AutoCloseable {
      * [block], which can suspend and change thread on the way, all of it committed or, if it throws, none of it. Everything
      * written while it runs is part of it, whichever thread writes it.
      */
-    suspend fun <T> command(block: suspend () -> T): T = commanding.withLock { attempt(block) }
+    internal suspend fun <T> command(block: suspend () -> T): T = commanding.withLock { attempt(block) }
 
     /**
      * A [command] that [recover] answers for if it fails, a transaction of its own, with no other let in between the two and no

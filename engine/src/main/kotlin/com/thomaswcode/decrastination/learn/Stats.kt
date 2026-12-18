@@ -197,11 +197,8 @@ object Stats {
     /** A line of what's been learned (LR-06), and the kind or class it's of where it can be forgotten. */
     data class CalibrationRow(val line: String, val forget: String? = null)
 
-    /** The calibration in words, a line a value: what the app now assumes about your work. */
-    fun calibrationLines(calibration: Calibration): List<String> = calibrationRows(calibration).map { it.line }
-
     /**
-     * [calibrationLines] as rows (LR-06), each class's figure (and one still coming) with its key, so
+     * Each calibration as a row (LR-06), each class's figure (and one still coming) with its key, so
      * it can be forgotten ([Calibration.forgotten]), starting afresh from its kind's. The assessments and pace changes
      * still in the log can be newer than the last calculation.
      */

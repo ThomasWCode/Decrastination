@@ -18,6 +18,24 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class StatsTest {
+
+    @Test
+    fun `calibration rows keep the label and forget action on the same entry`() {
+        val calibration = Calibration(
+            multipliers = mapOf("Homework|Class" to 1.34, "Homework|" to 1.1),
+            timed = mapOf("Homework|Class" to 4, "Homework|" to 6, "Homework|Next" to 2),
+        )
+        val rows = Stats.calibrationRows(calibration)
+        assertEquals(
+            listOf(
+                "Homework: takes 1.1× the estimate (from 6 timed pieces)" to null,
+                "Homework, Class: takes 1.34× the estimate (from 4 timed pieces)" to "Homework|Class",
+                "Homework, Next: 2 timed pieces so far; its own figure counts from 3" to "Homework|Next",
+            ),
+            rows.map { it.line to it.forget },
+        )
+    }
+
     private val now = Fixtures.at("2026-10-09T20:00")
 
     private fun completion(id: String, done: String, due: String?) = CompletionRecord(
@@ -108,9 +126,9 @@ class StatsTest {
                 "Revision: takes 0.9× the estimate",
                 "Homework, German: 2 timed pieces so far; its own figure counts from 3",
             ),
-            Stats.calibrationLines(calibration),
+            Stats.calibrationRows(calibration).map { it.line },
         )
-        assertEquals(emptyList(), Stats.calibrationLines(Calibration()))
+        assertEquals(emptyList(), Stats.calibrationRows(Calibration()))
         // A class's figure, and one coming, can be forgotten (LR-06); a kind's can't.
         assertEquals(listOf(null, "Homework|Physics", null, "Homework|German"), Stats.calibrationRows(calibration).map { it.forget })
     }

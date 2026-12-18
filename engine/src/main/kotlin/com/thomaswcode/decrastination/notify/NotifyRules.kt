@@ -14,7 +14,4 @@ object NotifyRules {
     /** Whether one on [channel] goes now, with [sentToday] of the ceilinged gone today. */
     fun goesNow(channel: String, sentToday: Int): Boolean =
         channel !in CEILINGED || sentToday < CEILING
-
-    /** [counts] with one more on [date]: only today's is kept. */
-    fun counted(counts: Map<String, Int>, date: String): Map<String, Int> = mapOf(date to (counts[date] ?: 0) + 1)
 }

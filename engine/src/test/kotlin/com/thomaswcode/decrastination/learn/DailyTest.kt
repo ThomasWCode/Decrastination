@@ -36,6 +36,19 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 
 class DailyTest {
+
+    @Test
+    fun `the check-in nearest the exact midpoint belongs to the earlier week until one millisecond later`() {
+        val minute = 19 * 60 + 30
+        val first = Fixtures.at("2026-10-04T19:30")
+        val second = Fixtures.at("2026-10-11T19:30")
+        val midpoint = first + (second - first) / 2
+        assertEquals(first, Daily.lastCheckIn(second - 1, LONDON, minute))
+        assertEquals(second, Daily.lastCheckIn(second, LONDON, minute))
+        assertEquals("2026-09-28", Daily.checkInWeek(midpoint, LONDON, minute))
+        assertEquals("2026-10-05", Daily.checkInWeek(midpoint + 1, LONDON, minute))
+    }
+
     private val settings = Settings()
 
     @Test
@@ -105,8 +118,8 @@ class DailyTest {
         assertEquals(Fixtures.at("2026-10-18T19:30"), Daily.nextSunday(Fixtures.at("2026-10-11T19:30"), LONDON, settings.checkInMin))
         assertEquals(Fixtures.at("2026-10-11T21:00"), Daily.nextSunday(Fixtures.at("2026-10-09T17:00"), LONDON, settings.checkInMin + Daily.REVIEW_AFTER_MIN))
         assertEquals("2026-10-05", Daily.weekOf(Fixtures.at("2026-10-11T19:30"), LONDON))
-        // The day's check-in time, which a review must come after to count as the week's.
-        assertEquals(Fixtures.at("2026-10-11T19:30"), Daily.checkInOn(Fixtures.at("2026-10-11T21:00"), LONDON, settings.checkInMin))
+        // The check-in selected when the review runs.
+        assertEquals(Fixtures.at("2026-10-11T19:30"), Daily.lastCheckIn(Fixtures.at("2026-10-11T21:00"), LONDON, settings.checkInMin))
     }
 
     @Test

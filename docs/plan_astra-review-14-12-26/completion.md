@@ -118,6 +118,8 @@ Make the test changes early where another stage depends on them. Do the final do
 
 ## 12. Remove dead code in small, reversible changes
 
+**U14 · Current behaviour**. Nine new tests caught nine deliberate regressions and passed after each change was undone. They cover widget contrast, picker minutes, notification rollover, weekly work, check-in selection, calibration rows, task edits, quick Undo and browser blocking. The old memory-format tests, service observations, database rollback checks and shutdown hooks stay in place.
+
 The original review compiled a subset of removals on a separate copy. Recheck references after the fixes. The counts below describe the original candidates. A new caller is a reason to keep the code.
 
 | Review IDs | Change | Acceptance test |

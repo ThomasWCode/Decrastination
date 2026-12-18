@@ -67,7 +67,7 @@ class FileStore(
     fun file(id: String): File? = kept(id)?.let { File(dir, it.id) }
 
     /** How many bytes are kept in all. */
-    fun total(): Long = contents().bytes
+    internal fun total(): Long = contents().bytes
 
     /**
      * [input] kept as [name], of [type] where it's known (else guessed from its name), from [from]: its [length] said beforehand, and

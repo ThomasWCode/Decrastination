@@ -32,6 +32,19 @@ import kotlin.test.assertTrue
 
 /** A task's sheet as the website gets it (W-14): what can be done comes ready made, and in mirror mode nothing can. */
 class TaskViewTest {
+
+    @Test
+    fun `a later instruction removes the quick undo until it is taken back`() {
+        val source = task()
+        val change = Change(ChangeType.DueBy, taskId = source.id, time = now)
+        val quick = Instruction("first", "A date", About(taskId = source.id), now, InstructionStatus.Applied, changes = listOf(change), quick = true)
+        val later = quick.copy(id = "later", at = now + 1, quick = false)
+        fun undo(vararg instructions: Instruction) = view(source, applied = instructions.toList()).fields.single { it.kind == TaskAsk.DUE }.undo
+        assertEquals(TakeBackQuick(source.id, ChangeType.DueBy), undo(quick)?.action)
+        assertNull(undo(quick, later))
+        assertNull(undo())
+    }
+
     private val now = Fixtures.at("2026-10-12T17:00")
 
     private fun task(id: String = "a", due: String? = "2026-10-20T12:00", source: Source = Source.Teams, status: Status = Status.Open, steps: List<SubStep> = emptyList(), kind: Kind = Kind.Homework) = TaskItem(

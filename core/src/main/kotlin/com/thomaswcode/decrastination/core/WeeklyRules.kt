@@ -29,10 +29,7 @@ data class WeeklyRule(
  * [drafted] the shape it was made in ([WeeklyRules.shape]), which tells a week still as it was made from one changed since.
  */
 @Serializable
-data class WeeklyMark(val rule: String, val week: String, val setAt: Long = 0, val drafted: String = "") {
-    /** The week's Sunday, its due day. */
-    val lastDay: LocalDate get() = LocalDate.parse(week).plusDays(6)
-}
+data class WeeklyMark(val rule: String, val week: String, val setAt: Long = 0, val drafted: String = "")
 
 /** The tasks and the weeks you've deleted, as [WeeklyRules.roll] leaves them. */
 data class Rolled(val tasks: List<TaskItem>, val weeksDeleted: List<WeeklyMark>)
@@ -61,9 +58,6 @@ object WeeklyRules {
 
     /** The Monday of the week [at] is in. */
     fun mondayOf(at: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(at).atZone(zone).toLocalDate().with(DayOfWeek.MONDAY)
-
-    /** [task]'s week is over by [today]: it's closed as it is ([roll]). */
-    fun over(task: TaskItem, today: LocalDate): Boolean = task.weekly?.let { it.lastDay < today } == true
 
     /** What [draft] comes to, to tell a week still as it was made from one you or Felix changed since (D-4). */
     fun shape(draft: OwnTask): String = listOf(

@@ -51,7 +51,7 @@ class CalendarWriter(
      * kept on the list till that's done (no permission, or a failure, tries again at the next start or change). The
      * fingerprints stay (D-43), though once a calendar's let go nothing looks there for a copy again.
      */
-    suspend fun clearOldCalendars() = writing.withLock { clearOld() }
+    internal suspend fun clearOldCalendars() = writing.withLock { clearOld() }
 
     /** [clearOldCalendars], under [writing]. */
     private suspend fun clearOld() {

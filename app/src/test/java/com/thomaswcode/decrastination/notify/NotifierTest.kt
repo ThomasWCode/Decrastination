@@ -36,6 +36,23 @@ import kotlinx.coroutines.runBlocking
 
 /** The routine notifications' ceiling and held list (LR-07), through the notifier, on a tray that keeps a list. */
 class NotifierTest {
+
+    @Test
+    fun `a new day has room again and replaces the count from yesterday`() {
+        full()
+        notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY, "Yesterday"))
+        settle()
+        assertTrue(tray.posted.isEmpty())
+        clock.time = Fixtures.at("2026-10-15T00:00")
+        notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY, "Today"), tag = "today")
+        settle()
+        assertEquals(listOf("today"), tray.posted.map { it.second })
+        assertEquals(mapOf("2026-10-15" to 1), runtime.value.notifiedToday)
+        repeat(2) { notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY), tag = "next-$it") }
+        settle()
+        assertEquals(mapOf("2026-10-15" to 3), runtime.value.notifiedToday)
+    }
+
     private val dir: File = Files.createTempDirectory("notifier").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-14T18:00"), Fixtures.LONDON)
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))

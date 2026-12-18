@@ -3,18 +3,38 @@ package com.thomaswcode.decrastination.core
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.enrich.InstructionAnswers
+import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import com.thomaswcode.decrastination.ui.DueGroup
 import com.thomaswcode.decrastination.ui.Groups
+import com.thomaswcode.decrastination.views.TaskAsks
 import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class OwnTaskRulesTest {
+
+    @Test
+    fun `sheet edits validate the whole draft and retain the original editing base`() {
+        val original = own(steps = listOf(OwnStep("Draft", 60), OwnStep("Check", 30)))
+        fun made(change: Change) = TaskAsks.made(original, change, "Edit")
+        fun edit(change: Change): SaveOwnTask = assertIs<SaveOwnTask>(made(change).actions.single())
+        val length = edit(Change(ChangeType.Minutes, taskId = original.id, minutes = 180))
+        assertEquals(listOf(120, 60), length.task.steps.map { it.minutes })
+        assertEquals(TaskEdit.fingerprint(original), length.base)
+        val due = Fixtures.at("2026-10-18T12:00")
+        assertEquals(due, edit(Change(ChangeType.DueBy, taskId = original.id, time = due)).task.dueAt)
+        val earlier = Fixtures.at("2026-10-14T15:30")
+        assertEquals(earlier, edit(Change(ChangeType.StartFrom, taskId = original.id, time = earlier)).task.startFrom)
+        val invalid = made(Change(ChangeType.StartFrom, taskId = original.id, time = due))
+        assertTrue(invalid.actions.isEmpty())
+        assertEquals("It can't start after it's due", invalid.why)
+    }
+
     // Monday 12 Oct 2026, 17:00.
     private val now = Fixtures.at("2026-10-12T17:00")
 
@@ -77,20 +97,26 @@ class OwnTaskRulesTest {
 
     @Test
     fun `an instruction's date, start or minutes is made on one of your own, minutes scaling its steps`() {
+        fun applied(task: TaskItem, change: Change): TaskItem {
+            val draft = checkNotNull(OwnTaskRules.draftWithAll(task, listOf(change)))
+            assertNull(OwnTaskRules.problem(draft))
+            return OwnTaskRules.edited(task, draft)
+        }
         val stepped = own(steps = listOf(OwnStep("Draft", 60), OwnStep("Redraft", 30)))
-        val due = OwnTaskRules.changed(stepped, Change(ChangeType.DueBy, taskId = stepped.id, time = Fixtures.at("2026-10-18T12:00")))
+        val due = applied(stepped, Change(ChangeType.DueBy, taskId = stepped.id, time = Fixtures.at("2026-10-18T12:00")))
         assertEquals(Fixtures.at("2026-10-18T12:00"), due.dueAt)
         assertEquals(Fixtures.at("2026-10-18T12:00"), due.sourceValues?.dueAt)
-        val longer = OwnTaskRules.changed(stepped, Change(ChangeType.Minutes, taskId = stepped.id, minutes = 180))
+        val longer = applied(stepped, Change(ChangeType.Minutes, taskId = stepped.id, minutes = 180))
         assertEquals(listOf(120, 60), longer.subSteps.map { it.minutes })
         assertEquals(180, longer.effortMin)
         // Minutes that don't divide evenly still come to exactly yours.
         val three = own(steps = listOf(OwnStep("a", 10), OwnStep("b", 10), OwnStep("c", 10)))
-        assertEquals(100, OwnTaskRules.changed(three, Change(ChangeType.Minutes, taskId = three.id, minutes = 100)).effortMin)
-        val started = OwnTaskRules.changed(stepped, Change(ChangeType.StartFrom, taskId = stepped.id, time = Fixtures.at("2026-10-14T00:00")))
+        assertEquals(100, applied(three, Change(ChangeType.Minutes, taskId = three.id, minutes = 100)).effortMin)
+        val started = applied(stepped, Change(ChangeType.StartFrom, taskId = stepped.id, time = Fixtures.at("2026-10-14T00:00")))
         assertEquals(Fixtures.at("2026-10-14T00:00"), started.notBefore)
         // Starting after it's due isn't made: the task is as it was.
-        assertSame(stepped, OwnTaskRules.changed(stepped, Change(ChangeType.StartFrom, taskId = stepped.id, time = Fixtures.at("2026-10-30T00:00"))))
+        val late = Change(ChangeType.StartFrom, taskId = stepped.id, time = Fixtures.at("2026-10-30T00:00"))
+        assertEquals(emptyList(), OwnTaskRules.madeOn(listOf(stepped), listOf(late)))
     }
 
     @Test
@@ -143,7 +169,7 @@ class OwnTaskRulesTest {
         val two = listOf(Change(ChangeType.Minutes, taskId = three.id, minutes = 2))
         assertEquals("It would leave “UCAS statement” as it can't be: its 3 steps need at least a minute each", OwnTaskRules.problemWith(listOf(three), two))
         assertEquals(emptyList(), OwnTaskRules.madeOn(listOf(three), two))
-        assertSame(three, OwnTaskRules.changed(three, two.single()))
+        assertNull(OwnTaskRules.draftWithAll(three, two))
     }
 
     @Test

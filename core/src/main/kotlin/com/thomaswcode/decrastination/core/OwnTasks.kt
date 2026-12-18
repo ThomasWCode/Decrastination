@@ -192,14 +192,6 @@ object OwnTaskRules {
     val MADE_ON_IT = setOf(ChangeType.DueBy, ChangeType.StartFrom, ChangeType.Minutes, ChangeType.Steps, ChangeType.Rename)
 
     /**
-     * [change] (a due date, a start, minutes, its steps or its name: [MADE_ON_IT]) made on your own [task] itself, as
-     * the form would make it: with no source behind it there's nothing for an override to come back
-     * to, and the form can change it again. Minutes for one with steps scale them to match. [task]
-     * as it was, if the change would leave it what the form wouldn't take.
-     */
-    fun changed(task: TaskItem, change: Change): TaskItem = draftWith(task, change)?.takeIf { problem(it) == null }?.let { edited(task, it) } ?: task
-
-    /**
      * [task] as the form would have it with [change] made ([MADE_ON_IT]; a null time clears it), to
      * check ([problem]) and save; null for a change of another kind.
      */

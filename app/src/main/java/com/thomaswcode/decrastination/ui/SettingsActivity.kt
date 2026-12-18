@@ -499,15 +499,6 @@ private fun TimeField(label: String, minuteOfDay: Int, key: String, onChange: (I
     if (picking) TimeDialog(label, minuteOfDay, onClose = { picking = false }) { onChange(it); picking = false }
 }
 
-/** "16:45" or "1645" as minutes after midnight. */
-internal fun parseTime(text: String): Int? {
-    val digits = text.trim().replace(":", "").replace(".", "")
-    if (digits.length !in 3..4 || digits.any { !it.isDigit() }) return null
-    val hours = digits.dropLast(2).toInt()
-    val minutes = digits.takeLast(2).toInt()
-    return if (hours in 0..23 && minutes in 0..59) hours * 60 + minutes else null
-}
-
 /** The model's recent calls (AC-07), newest first: a line each, a tap opening all it used, with Copy. */
 @Composable
 private fun RecentCalls(calls: List<CallRecord>, zone: ZoneId) {

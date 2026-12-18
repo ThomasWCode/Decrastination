@@ -304,7 +304,7 @@ class WorkQueue(
     }
 
     /** How many jobs wait that only the PC can run. */
-    fun waitingForPc(): Int = count("needs_pc = 1 AND state = '$WAITING'", null)
+    internal fun waitingForPc(): Int = count("needs_pc = 1 AND state = '$WAITING'", null)
 
     /** The jobs finished before [before] let go. */
     fun tidy(before: Long) {
