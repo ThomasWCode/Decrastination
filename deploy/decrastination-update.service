@@ -6,4 +6,5 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 ExecStart=/opt/decrastination/decrastination-update.sh
-TimeoutStartSec=10min
+# Allow for both pulls, preview, changeover and final health checks within one invocation.
+TimeoutStartSec=15min
