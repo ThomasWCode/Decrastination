@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.data.BackupNames
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.CalendarRead
+import com.thomaswcode.decrastination.data.ChatArchiveStore
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
@@ -444,7 +445,7 @@ class ServerGraph(
         backend.cause = "seed:$device"
         db.transaction {
             for (store in batch.stores) {
-                val known = if (Archives.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
+                val known = if (ChatArchiveStore.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
                 if (known == null || store.version > known || (recovering && !Recovery.safeMonth(store, backend))) {
                     refused += store.name
                     continue
@@ -455,7 +456,7 @@ class ServerGraph(
             }
         }
         written.forEach { byName[it]?.reload() }
-        if (written.any(Archives::isMonth)) stores.chatArchive.forget()
+        if (written.any { ChatArchiveStore.isMonth(it) }) stores.chatArchive.forget()
         val revision = db.currentRevision()
         if (written.isNotEmpty()) _revisions.tryEmit(revision)
         SeedAnswer(revision, refused, version, backend.hashes())
@@ -479,7 +480,7 @@ class ServerGraph(
         if (mode == COMMANDS) return@withLock Switched.Refused("The server takes commands already")
         if (recovering && !Recovery.whole(asked.seed, backend)) return@withLock Switched.Refused("Check the phone's stores and archive before switching")
         val newer = asked.seed.stores.filter { store ->
-            val known = if (Archives.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
+            val known = if (ChatArchiveStore.isMonth(store.name)) stores.chatArchive.version else versions[store.name]
             known == null || store.version > known
         }
         if (newer.isNotEmpty()) return@withLock Switched.Refused("The server can't read this app's ${newer.joinToString { it.name }}: deploy it first")
@@ -502,7 +503,7 @@ class ServerGraph(
             }
         }
         written.forEach { byName[it]?.reload() }
-        if (written.any(Archives::isMonth)) stores.chatArchive.forget()
+        if (written.any { ChatArchiveStore.isMonth(it) }) stores.chatArchive.forget()
         if (recovering) mode = COMMANDS else goneOver()
         if (written.isNotEmpty()) _revisions.tryEmit(answer.revision)
         Switched.Over(answer)
@@ -1217,13 +1218,6 @@ class ServerGraph(
 /** The switch as it was made: the final seed's id, and what it was answered. */
 @Serializable
 internal data class SwitchRecord(val id: String, val answer: SeedAnswer)
-
-/** A month's store of the chat's archive, by its name. */
-object Archives {
-    private val MONTH = Regex("""chat-archive-\+?\d{4,}-\d{2}\.json""")
-
-    fun isMonth(name: String): Boolean = MONTH.matches(name)
-}
 
 /** A store's row. */
 data class StoreRow(val name: String, val version: Int, val revision: Long, val text: String)

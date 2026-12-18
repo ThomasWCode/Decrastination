@@ -60,7 +60,7 @@ class ChatArchiveStore(private val backend: StoreBackend, private val clock: () 
     var onProblem: ((JsonStore.Unreadable) -> Unit)? = null
 
     /** Its months' files, oldest first, by their names: none read. */
-    private fun files(): List<String> = backend.names().filter { MONTH_FILE.matches(it) }
+    private fun files(): List<String> = backend.names().filter { isMonth(it) }
         .sortedWith(compareBy({ yearOf(it) }, { it.substringAfterLast('-') }))
 
     /** The year in month [file]'s name: by number, so a year past 9999 (written with its sign) comes after the rest. */
@@ -189,7 +189,7 @@ class ChatArchiveStore(private val backend: StoreBackend, private val clock: () 
                 // What's held of each month read goes with its file, so none of it can be written back.
                 months.clear()
                 files().forEach(::letGo)
-                backend.letGoOfCopies { it == NAME || MONTH_FILE.matches(it) }
+                backend.letGoOfCopies { it == NAME || isMonth(it) }
             }
         }
         _changes.update { it + 1 }
@@ -291,13 +291,13 @@ class ChatArchiveStore(private val backend: StoreBackend, private val clock: () 
          * ([Stores.letGoOfOldShapes]), or with the months by a clear (D-94).
          */
         fun isOldShape(file: String): Boolean = file.substringAfterLast(".v").toIntOrNull() != null &&
-            file.substringBeforeLast(".v").let { it == NAME || MONTH_FILE.matches(it) }
+            file.substringBeforeLast(".v").let { it == NAME || isMonth(it) }
 
         /** Whether [file] is a month's file of the archive, as [fileOf] names it. */
         fun isMonth(file: String): Boolean = MONTH_FILE.matches(file)
 
         /** A copy kept of the archive: an older shape's ([isOldShape]), or one of a file of it that couldn't be read (`.unreadable-<when>`, [JsonStore]). */
-        fun isCopy(file: String): Boolean = isOldShape(file) || file.substringBefore(".unreadable-").let { it != file && (it == NAME || MONTH_FILE.matches(it)) }
+        fun isCopy(file: String): Boolean = isOldShape(file) || file.substringBefore(".unreadable-").let { it != file && (it == NAME || isMonth(it)) }
 
         /** The file of [message]'s month, by its time in UTC: the same on any phone, in any zone. */
         fun fileOf(message: ChatMessage): String = "chat-archive-${Instant.ofEpochMilli(message.at).atOffset(ZoneOffset.UTC).format(MONTH)}.json"

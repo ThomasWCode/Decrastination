@@ -63,6 +63,27 @@ class RecoveryTest {
     }
 
     @Test
+    fun `an extended year is a live month but its recovery copies cannot be seeded or cleared`() = runBlocking {
+        Database(path).use { db ->
+            Recovery.prepare(db)
+            val graph = ServerGraph(db, dir, cipher, "test", recovering = true)
+            val month = "chat-archive-+10000-03.json"
+            val copies = listOf("$month.v11", "$month.unreadable-1234")
+            val stores = (copies + month).map { StoreText(it, ChatArchive().version, json.encodeToString(ChatArchive())) }
+            val answer = graph.seed(SeedBatch("Europe/London", "test", stores), "phone")
+            assertEquals(copies, answer!!.refused)
+            assertTrue(graph.backend.holds(month))
+            for (copy in copies) {
+                assertFalse(graph.backend.holds(copy))
+                graph.backend.keep(copy, 1, "saved copy")
+                assertFailsWith<IllegalStateException> { Recovery.confirmClear(db, copy) }
+            }
+            Recovery.confirmClear(db, month)
+            for (copy in copies) assertEquals("saved copy", graph.backend.read(copy))
+        }
+    }
+
+    @Test
     fun `an empty month may be absent but a missing older conversation needs explicit reconciliation`() = runBlocking {
         Database(path).use { db ->
             Recovery.prepare(db)

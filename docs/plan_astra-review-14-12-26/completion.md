@@ -133,6 +133,10 @@ The original review compiled a subset of removals on a separate copy. Recheck re
 
 **U07 · Website presentation**. Browser tests open This week and a linked task at 375 pixels in both themes. They check the shared style of an editable field and task notes. The photo cases exercise both chat attachments and creating tasks from a photo.
 
+**U08 and U09.** The fake Claude Code run checks both worker paths with limits of 1, 3 and 40 turns. They pass 3, 3 and 40. `MailWorkTest` checks the default at dispatch. `WorkQueueTest` follows a claim, release, stop and timeout. SQL still routes PC-only work. `PcWorkTest` and `PcRecoveryTest` check that a retry delivers the result without running the task again.
+
+**U10.** `ChatArchiveStore.isMonth` identifies live months for migration, cleanup, sync and recovery. `ChatArchiveStoreTest` covers a whole archive from an older backup, separate exports, plain and extended years and recovery files. `RecoveryTest` checks which files a seed and a confirmed clear can change.
+
 <a id="13"></a>
 
 ## 13. Prove recovery and close the register

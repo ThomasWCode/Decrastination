@@ -80,7 +80,7 @@ object TasksMigration {
 
     /** The instructions Felix's cards made, by id: the chat's, and its archive's months'. */
     private fun felixIn(dir: File): Set<String> =
-        made((listOf(File(dir, "chat.json")) + dir.listFiles { f -> f.isFile && f.name.startsWith("chat-archive-") && f.name.endsWith(".json") }.orEmpty()).mapNotNull(::read))
+        made((listOf(File(dir, "chat.json")) + dir.listFiles { f -> f.isFile && ChatArchiveStore.isMonth(f.name) }.orEmpty()).mapNotNull(::read))
 
     /** The instructions [chats]' cards made, by id. */
     private fun made(chats: List<JsonObject>): Set<String> = chats.flatMap { chat ->
