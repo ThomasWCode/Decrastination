@@ -428,7 +428,7 @@ class ServerJobsTest {
                 graph.switch(SwitchesChange(asleep = true))
             }
         } finally {
-            scope.cancel()
+            scope.coroutineContext.job.cancelAndJoin()
             graph.stopForATest()
         }
     }
