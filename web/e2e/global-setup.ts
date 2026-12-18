@@ -62,7 +62,9 @@ function chatFrom(shape: string, now: number) {
 /** By day, then by the version's numbers, as in Fixtures.storeShapes. */
 export function newestShape(directories: string[]) {
   const order = new Intl.Collator("en", { numeric: true });
-  const newest = directories.filter((name) => /^\d{4}-\d{2}-\d{2}(-\d+(\.\d+)*)?$/.test(name)).sort(order.compare).at(-1);
+  const unexpected = directories.filter((name) => !/^\d{4}-\d{2}-\d{2}(-\d+(\.\d+)*)?$/.test(name));
+  if (unexpected.length) throw new Error(`Unexpected fixtures/stores/ folders: ${unexpected.join(", ")}`);
+  const newest = [...directories].sort(order.compare).at(-1);
   if (!newest) throw new Error("No fixtures/stores/<date>/");
   return newest;
 }

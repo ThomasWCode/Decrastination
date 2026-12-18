@@ -15,7 +15,7 @@ Each row has one primary stage. Run its failure case before changing the code an
 
 **Browser baseline evidence**
 
-- **docs/D01**. The name sort picked 7.9.0 and Needs v2. The old setup supplied archive v12. `e2e/fixtures.spec.ts` verifies that 7.10.1 wins on the same day, with Needs v3 and archive v20 before migration. Both projects check the seed against the server's current store versions. `StoresDecodeTest` keeps 7.9.0 as a migration case.
+- **docs/D01**. The name sort picked 7.9.0 and Needs v2. The old setup supplied archive v12. `e2e/fixtures.spec.ts` verifies that 7.10.1 wins on the same day, with Needs v3 and archive v20 before migration. Global setup rejects unexpected folder names and checks each seed against its server's current store versions before sending it. `StoresDecodeTest` keeps 7.9.0 as a migration case.
 - **docs/D02**. The separate check reproduced 21 locator errors and 24 missing Node declarations. `npm run build` in `web/` passes both strict projects and runs in CI.
 
 <a id="1"></a>
