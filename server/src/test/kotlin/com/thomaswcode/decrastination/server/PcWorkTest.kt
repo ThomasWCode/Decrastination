@@ -135,7 +135,7 @@ class PcWorkTest {
     }
 
     @Test
-    fun `an approval shows everything or is refused before a card is made`() = runBlocking {
+    fun `an approval shows everything or is refused before a card is made`() = runBlocking<Unit> {
         job()
         val work = assertNotNull(queue.takeForPc("pc", clock.now()))
         val tool = "a".repeat(40)
