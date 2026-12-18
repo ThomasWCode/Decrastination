@@ -82,7 +82,7 @@ class ReplicaTest {
             threads += Thread.currentThread()
             failure?.let { return it(url) }
             if (url.endsWith("/claim")) return HttpResponse(200, """{"id":"device-1","token":"secret-token"}""")
-            if (url.endsWith("/api/backup/import")) return HttpResponse(200, Json.encodeToString(Asked.serializer(), Asked(true, "Restored.")))
+            if (url.endsWith("/api/backup/import/keep-controls")) return HttpResponse(200, Json.encodeToString(Asked.serializer(), Asked(true, "Restored.")))
             if (url.endsWith("/api/chat/try-again")) return HttpResponse(204, "")
             if (url.endsWith("/read-again")) {
                 readAgains += url.substringAfter("/api/")

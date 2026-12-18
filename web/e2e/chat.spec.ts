@@ -42,6 +42,61 @@ test("a look that's lasted reads it, and the mark's gone at the next visit", asy
   await expect(page.getByText("New messages")).toBeHidden();
 });
 
+test("a rewrite shows its own limit and retains every character after a refusal", async ({ page }) => {
+  await page.route("**/api/views/chat*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.toCheck = [{ id: "unclear", about: "A task", words: "Earlier words", rewrite: true, buttons: [], lines: [] }];
+    await route.fulfill({ response, json: view });
+  });
+  const sent: string[] = [];
+  await page.route("**/api/commands", async (route) => {
+    const { id, action } = route.request().postDataJSON().commands[0];
+    if (action.type !== "RereadInstruction") return route.fallback();
+    sent.push(action.text);
+    await route.fulfill({ json: [{ id, state: sent.length === 1 ? "refused" : "applied", why: "Can't rewrite this now" }] });
+  });
+  await page.goto("/");
+  const row = page.getByTestId("your-change").filter({ hasText: "Earlier words" });
+  await row.getByRole("button", { name: "Write again" }).click();
+  const field = row.getByLabel("In your words");
+  const send = row.getByRole("button", { name: "Send to Claude" });
+  await field.fill("x".repeat(1001));
+  await expect(send).toBeDisabled();
+  await expect(row.getByRole("alert")).toContainText("1000");
+  await expect(field).toHaveValue("x".repeat(1001));
+  const draft = `  ${"y".repeat(999)}  `;
+  await field.fill(draft);
+  await send.click();
+  await expect(row.getByRole("status")).toHaveText("Can't rewrite this now");
+  await expect(field).toHaveValue(draft);
+  await field.fill("z".repeat(1000));
+  await send.click();
+  await expect(field).toBeHidden();
+  expect(sent.map((text) => text.trim().length)).toEqual([999, 1000]);
+});
+
+test("a rewrite is still available to copy if another client removes the instruction", async ({ page }) => {
+  let gone = false;
+  await page.route("**/api/views/chat*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    view.toCheck = gone ? [] : [{ id: "gone", about: "A task", words: "Edit these words", rewrite: true, buttons: [], lines: [] }];
+    await route.fulfill({ response, json: view });
+  });
+  await page.goto("/");
+  const row = page.getByTestId("your-change").filter({ hasText: "Edit these words" });
+  await row.getByRole("button", { name: "Write again" }).click();
+  const text = "  New words\nwith a second line  ";
+  await row.getByLabel("In your words").fill(text);
+  gone = true;
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  const copy = page.getByLabel(/Copy your draft/);
+  await expect(copy).toHaveValue(text);
+  await page.getByRole("button", { name: "Close draft" }).click();
+  await expect(copy).toBeHidden();
+});
+
 test("Enter that confirms what an input method's composing sends nothing", async ({ page }) => {
   await page.goto("/");
   const box = page.getByRole("textbox", { name: /^Tell / });

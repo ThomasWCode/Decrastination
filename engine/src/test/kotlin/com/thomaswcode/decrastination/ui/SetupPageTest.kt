@@ -22,6 +22,16 @@ class SetupPageTest {
     private val going = SyncState(mode = SyncState.COMMANDS, lastSyncAt = now)
 
     @Test
+    fun `setup distinguishes starred tasks from inbox checks and explains selected message copies`() {
+        for (saved in listOf(true, false)) {
+            val line = SetupPage.gmail(SourceStatus(), saved, finishes = true, givenUp = emptyList()).detail
+            assertTrue("Star an email" in line && "Needs you" in line && "draft" in line)
+            assertTrue("never sends mail" in line && "unstars and archives" in line)
+        }
+        assertTrue("Claude" in MessagesPage.NOTE && "short quotes" in MessagesPage.NOTE && "omit the history" in MessagesPage.NOTE)
+    }
+
+    @Test
     fun `the Day says nothing while mirroring, unpaired, or in step`() {
         assertNull(SetupPage.syncLine(going.copy(mode = SyncState.MIRROR, lastSyncAt = now - 30 * DAY), now - 5 * HOUR, true, now, zone))
         assertNull(SetupPage.syncLine(going, now - 5 * HOUR, false, now, zone))

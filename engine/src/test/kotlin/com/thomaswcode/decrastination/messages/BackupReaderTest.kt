@@ -34,7 +34,10 @@ class BackupReaderTest {
     }
 
     private fun read(vararg files: ByteArray): BackupContents {
-        val named = files.mapIndexed { i, bytes -> BackupFile("file-$i", bytes.size.toLong(), 1_000L * (i + 1)) to bytes }
+        val named = files.mapIndexed { i, bytes ->
+            val name = if (i == 0) "msgstore.db.crypt15" else "msgstore-increment-$i.db.crypt15"
+            BackupFile(name, bytes.size.toLong(), 1_000L * (i + 1)) to bytes
+        }
         return reader.read(named.map { it.first }, { file -> named.first { it.first == file }.second }, MadeUpBackup.KEY)
     }
 

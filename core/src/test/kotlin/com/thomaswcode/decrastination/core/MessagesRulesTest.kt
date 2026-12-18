@@ -49,9 +49,11 @@ class MessagesRulesTest {
         val held = listOf(DayMark(1, 50, "a"), DayMark(2, 50, "b"), DayMark(3, 4, "c"))
         // WhatsApp set up afresh: today's messages, part of yesterday's, and nothing from before.
         val fresh = listOf(DayMark(2, 10, "b2"), DayMark(3, 6, "c2"), DayMark(4, 3, "d"))
-        assertEquals(WhatsAppDays.Plan(listOf(3, 4), shrunk = true), WhatsAppDays.plan(fresh, held))
+        assertEquals(WhatsAppDays.Plan(listOf(2, 3, 4), shrunk = true), WhatsAppDays.plan(fresh, held))
+        assertTrue(WhatsAppDays.plan(listOf(DayMark(1, 51, "a2")), held).shrunk)
         // Half or more: your own deleting, taken as it is.
         assertFalse(WhatsAppDays.plan(listOf(DayMark(1, 52, "a2")), held).shrunk)
+        assertFalse(WhatsAppDays.plan(listOf(DayMark(1, 53, "a2")), held).shrunk)
         assertEquals(listOf(1L, 2, 3), WhatsAppDays.plan(listOf(DayMark(1, 52, "a2")), held).send)
     }
 

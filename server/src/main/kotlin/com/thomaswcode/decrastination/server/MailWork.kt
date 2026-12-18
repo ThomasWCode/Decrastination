@@ -57,7 +57,7 @@ import kotlinx.serialization.json.longOrNull
 
 /** What the PC's worker says of a job it ran: its answer's text where it [ok], else [why]; and how long it took. */
 @Serializable
-data class WorkAnswer(val ok: Boolean, val answer: String = "", val seconds: Int = 0, val why: String = "")
+data class WorkAnswer(val ok: Boolean, val answer: String = "", val seconds: Int = 0, val why: String = "", val ended: Boolean = false, val claim: String? = null)
 
 /**
  * The mail's work on the server (docs/spec/needs.md, D-177 to D-179): Gmail's inbox read for what's waiting on you, the
@@ -173,15 +173,68 @@ class MailWork(
         if (gateway.claudeKey() == null && !hasWorker()) return
         val pending = queue.pending(CHATS)
         val (events, tasks) = beside(now, zone)
-        held.filter { it.now.key in wanted && it.now.key !in pending }.chunked(CHAT_BATCH).forEach { batch ->
-            val refs = batch.map { ThreadRef(it.now.key, it.now.newest.toString(), it.now.name.ifBlank { "A chat" }, "", it.now.theirs) }
-            val texts = batch.map { one -> messages().last(one.chat, CHAT_MESSAGES).let { said -> NeedsPrompts.ChatText(one.now.name.ifBlank { "a number with no name" }, said.any { it.group }, said) } }
+        val refs = mutableListOf<ThreadRef>()
+        val texts = mutableListOf<NeedsPrompts.ChatText>()
+        fun enqueue() {
+            if (refs.isEmpty()) return
+            // The queue is replicated. Keep the hashed keys and times in it, never the messages or the rendered prompt.
             queue.add(
                 CHATS,
-                WorkPayload(NeedsPrompts.CHATS, profile(), NeedsPrompts.chats(texts, events, tasks, now, zone), schema(NeedsPrompts.CHATS_SCHEMA), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
-                needsPc = false, keys = batch.map { it.now.key }, now = now,
+                WorkPayload("", prompt = "", schema = JsonObject(emptyMap()), about = mapOf(THREADS to json.encodeToString(ListSerializer(ThreadRef.serializer()), refs))),
+                needsPc = false, keys = refs.map { it.key }, now = now,
             )
+            refs.clear()
+            texts.clear()
         }
+        fun fits(next: NeedsPrompts.ChatText) = NeedsPrompts.chats(texts + next, events, tasks, now, zone).length <= Pricing.MAX_INPUT_CHARS
+        var tooLong = false
+        for (one in held) {
+            if (one.now.key !in wanted || one.now.key in pending) continue
+            val text = chatText(one) ?: continue
+            if (texts.isNotEmpty() && (texts.size == CHAT_BATCH || !fits(text))) enqueue()
+            if (texts.isEmpty() && !fits(text)) {
+                tooLong = true
+                continue
+            }
+            texts += text
+            refs += ThreadRef(one.now.key, one.now.newest.toString(), "", "", one.now.theirs)
+        }
+        enqueue()
+        if (tooLong) needs.readFailed(Place.WhatsApp, "A chat with the calendar and tasks is too long to read in full. It will be tried again.")
+    }
+
+    private fun chatText(one: MessageStore.ChatHeld): NeedsPrompts.ChatText? {
+        val said = messages().last(one.chat, CHAT_MESSAGES)
+        if (said.lastOrNull()?.at != one.now.newest) return null
+        return NeedsPrompts.ChatText(one.now.name.ifBlank { "a number with no name" }, said.any { it.group }, said)
+    }
+
+    /** Prepare either runner's input only in memory. A changed source or a batch that no longer fits needs a fresh read. */
+    private fun forReading(work: Work): WorkPayload? {
+        if (work.kind != CHATS) return work.payload
+        return try {
+            chatPayload(work)
+        } catch (failed: Exception) {
+            // No runner took delivery. A transient read failure mustn't strand a claim until the server restarts.
+            queue.release(work.id)
+            throw failed
+        }
+    }
+
+    private fun chatPayload(work: Work): WorkPayload? {
+        val refs = threads(work)
+        if (refs.isEmpty()) return null
+        val held = messages().chats(clock.now() - ChatNeeds.AGED_MS).associateBy { it.now.key }
+        val texts = refs.map { ref ->
+            val one = held[ref.key] ?: return null
+            if (one.now.newest.toString() != ref.version || one.now.theirs != ref.receivedAt) return null
+            chatText(one) ?: return null
+        }
+        val zone = clock.zone()
+        val (events, tasks) = beside(work.createdAt, zone)
+        val prompt = NeedsPrompts.chats(texts, events, tasks, work.createdAt, zone)
+        if (prompt.length > Pricing.MAX_INPUT_CHARS) return null
+        return WorkPayload(NeedsPrompts.CHATS, profile(), prompt, schema(NeedsPrompts.CHATS_SCHEMA))
     }
 
     /** What a reading's shown beside what it reads, for what's worth knowing (D-183, D-197): the fortnight's calendar and the open tasks, a line each. */
@@ -199,8 +252,11 @@ class MailWork(
 
     /** Those of [asked], chats a reading was asked of, with nothing said in them since: a newer message is read by itself, once it's been left a while. */
     private fun chatsAsAsked(asked: List<MailThread>): List<MailThread> {
-        val now = messages().chats(since = clock.now() - ChatNeeds.AGED_MS).associate { it.now.key to it.now.newest }
-        return asked.filter { ref -> now[ref.key]?.let { ChatNeeds.same(ref.version, it) } == true }
+        val now = messages().chats(since = clock.now() - ChatNeeds.AGED_MS).associate { it.now.key to it.now }
+        return asked.mapNotNull { ref ->
+            val chat = now[ref.key]?.takeIf { ChatNeeds.same(ref.version, it.newest) } ?: return@mapNotNull null
+            ref.copy(who = chat.name.ifBlank { "A chat" })
+        }
     }
 
     /** The Gmail conversations that are tasks already, by their keys: never listed beside their task. */
@@ -298,7 +354,7 @@ class MailWork(
         /** What was last said in the chat [look] names, or on its day and a little either side. */
         private fun chat(look: LookUp.Chat, zone: ZoneId): String {
             val chats = messages().named(look.name)
-            val (id, name) = chats.firstOrNull() ?: return ReachText.chat(look.name, null, emptyList(), emptyList(), zone)
+            val (id, name) = chats.firstOrNull() ?: return ReachText.chat(messages().label(look.name), null, emptyList(), emptyList(), zone)
             val found = look.day.let { day ->
                 if (day == null) messages().last(id, CHAT_READ)
                 else messages().last(id, CHAT_READ, before = day.plusDays(1).atStartOfDay(zone).plusHours(6).toInstant().toEpochMilli(), from = day.atStartOfDay(zone).toInstant().toEpochMilli())
@@ -452,24 +508,20 @@ class MailWork(
     /** What the PC's running now, as the switches say it (D-189): its job, in words, and since when. */
     fun runningOnPc(): List<Running> = queue.takenByPc().map { Running("Your PC: ${KIND_WORDS[it.kind] ?: "a job"}", it.at) }
 
-    /**
-     * What the PC's running, cut off as Claude's switched off (D-189): each job given back, to wait till Claude's on again, and its worker
-     * and the job it's to stop, for the worker's next poll to be told.
-     */
-    fun cutPc(): List<Pair<String, String>> = queue.takenByPc().filter { it.kind != PcWork.PC }.map { taken ->
-        queue.release(taken.id)
-        taken.by to taken.id
+    fun stoppingOnPc(): List<Running> = queue.takenByPc(stopping = true).map {
+        Running("Stopping on your PC: ${KIND_WORDS[it.kind] ?: "a job"}. Waiting for confirmation.", it.at)
     }
 
     /** The oldest job waiting, for the PC's worker [worker] to run: what to run, never what it's about. A draft's overtaken is let go, never run. */
     fun forPc(worker: String): WorkJob? {
         while (true) {
             val work = queue.takeForPc(worker, clock.now()) ?: return null
-            if (overtaken(work)) {
+            val payload = forReading(work)
+            if (payload == null || overtaken(work)) {
                 queue.done(work.id, OVERTAKEN, clock.now())
                 continue
             }
-            return WorkJob(work.id, work.kind, work.payload.system, work.payload.second, work.payload.prompt, work.payload.schema, work.payload.chrome, work.payload.maxTurns, work.payload.minutes)
+            return WorkJob(work.id, work.kind, payload.system, payload.second, payload.prompt, payload.schema, payload.chrome, payload.maxTurns, payload.minutes, queue.claim(worker))
         }
     }
 
@@ -528,6 +580,7 @@ class MailWork(
     }
 
     private suspend fun run(work: Work) {
+        val payload = forReading(work) ?: return queue.done(work.id, OVERTAKEN, clock.now())
         val job = if (work.kind == DRAFT) ModelEffort.Job.Draft else ModelEffort.Job.Mail
         val client = gateway.client(job) ?: return queue.release(work.id)
         val reader = WorkReader(client)
@@ -536,7 +589,7 @@ class MailWork(
                 interactive = false,
                 record = ModelCalls.OnRecord(job, TITLES[work.kind]) { r: WorkReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.text == null) },
                 cost = { r: WorkReader.Result -> r.costUsd to r.refused },
-            ) { reader.ask(job, work.payload.system, work.payload.second, work.payload.prompt, plain(work.payload.schema)) }
+            ) { reader.ask(job, payload.system, payload.second, payload.prompt, plain(payload.schema)) }
         } catch (cancelled: CancellationException) {
             queue.release(work.id)
             throw cancelled

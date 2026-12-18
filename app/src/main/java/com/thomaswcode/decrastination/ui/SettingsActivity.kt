@@ -59,9 +59,11 @@ import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TeamsAutoSync
 import com.thomaswcode.decrastination.core.SettingsLimits
 import com.thomaswcode.decrastination.data.BackupFolder
+import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.Crashes
 import com.thomaswcode.decrastination.data.Reset
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.learn.AnkiProgress
@@ -385,7 +387,7 @@ private const val RESET = "reset"
 private const val STORAGE = "storage"
 private const val SWITCHES = "switches"
 
-/** Its pages, every control of the old Setup and Settings pages on one of them (UI-18). */
+/** Settings pages (UI-18). Setup also has its own shortcuts, including accessibility settings. */
 private val PAGES = listOf(
     Page(ABOUT, "About you", "Your year, your subjects, and what Claude should know"),
     Page(SCHOOL, "School", "Days with no school, and half-days"),
@@ -564,10 +566,12 @@ private fun LastCrash(activity: Activity) {
 @Composable
 private fun ResetPage(graph: AppGraph) {
     val scope = rememberCoroutineScope()
+    val outbox by graph.stores.outbox.state.collectAsStateWithLifecycle()
+    val pending = outbox.reset
     var asking by remember { mutableStateOf<Reset?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     Column {
-        Note("A copy of everything the app keeps but WhatsApp's messages is saved to Documents/Decrastination before each, to import from Backup.")
+        Note(BackupPage.RESET)
         Reset.entries.forEach { r ->
             // The page's margin, as its note has (start only: the button's own padding is its end's).
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -575,10 +579,15 @@ private fun ResetPage(graph: AppGraph) {
                     Text(r.title, style = MaterialTheme.typography.bodyLarge)
                     Text(r.takes.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = { asking = r }) { Text("Reset") }
+                TextButton(enabled = pending == null, onClick = { asking = r }) { Text("Reset") }
             }
         }
-        said?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(horizontal = 16.dp)) }
+        val status = when {
+            pending != null && pending.id != outbox.preparedReset -> "An earlier reset needs checking in Setup. It will not be sent automatically."
+            pending != null -> BackupService.PENDING_RESET
+            else -> said ?: outbox.resetResult
+        }
+        status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(horizontal = 16.dp)) }
     }
     asking?.let { r ->
         AlertDialog(
@@ -588,7 +597,7 @@ private fun ResetPage(graph: AppGraph) {
             confirmButton = {
                 TextButton(onClick = {
                     asking = null
-                    scope.launch { said = graph.reset(r) }
+                    scope.launch { said = graph.reset(r).takeUnless { it == BackupService.PENDING_RESET } }
                 }) { Text("Reset") }
             },
             dismissButton = { TextButton(onClick = { asking = null }) { Text("Keep it") } },
@@ -604,15 +613,16 @@ private fun ResetPage(graph: AppGraph) {
 @Composable
 private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
     val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<RestoreControls?>(null) }
     val copies = remember { graph.backups.resetCopies() }
     var said by remember { mutableStateOf<String?>(null) }
     // How many of the chat's earliest messages it leaves out, whether it's more than Import reads even so, and what Import would refuse in it.
-    val fit by produceState(Triple(0, false, null as String?)) {
+    var retry by remember { mutableStateOf(false) }
+    val fit by produceState<Triple<Int, Boolean, String?>?>(Triple(0, false, null), retry) {
         value = withContext(Dispatchers.IO) {
-            runCatching { graph.backups.encoded().let { (text, leftOut) -> Triple(leftOut, graph.backups.tooBig(text), graph.backups.unrestorable(text)) } }.getOrDefault(Triple(0, false, null))
+            runCatching { graph.backups.encoded().let { (text, leftOut) -> Triple(leftOut, graph.backups.tooBig(text), graph.backups.unrestorable(text)) } }.getOrNull()
         }
     }
-    val (leftOut, tooBig, refused) = fit
     Column {
         Section("Nightly backup")
         if (!BackupFolder.available) {
@@ -620,7 +630,13 @@ private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
         } else {
             Note("Every night, all the app keeps goes to Documents/Decrastination on the phone, the last two weeks of them kept. Import opens one through the file picker. A copy off the phone is yours to make: a sync app mirroring the folder, or Export.")
             Note("Last backup: " + (last?.let { Format.ago(it, now) } ?: "not yet"))
-            BackupPage.fit(leftOut, tooBig, refused)?.let { Note(it) }
+            val checked = fit
+            if (checked == null) {
+                Note("The backup couldn't be checked.")
+                TextButton(onClick = { retry = !retry }) { Text("Try again") }
+            } else {
+                BackupPage.fit(checked.first, checked.second, checked.third)?.let { Note(it) }
+            }
         }
         if (copies.isNotEmpty()) {
             Section("Copies saved before a reset or the switch")
@@ -628,10 +644,16 @@ private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
             copies.forEach { name ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { scope.launch { said = runCatching { graph.restoreResetCopy(name) }.getOrElse { "Couldn't restore it: ${it.message}" } } }) { Text("Restore") }
+                    TextButton(onClick = { scope.launch { said = runCatching { graph.restoreResetCopy(name) { preview = it } }.getOrElse { "Couldn't restore it: ${it.message}" } } }) { Text("Restore") }
                 }
             }
             said?.let { Note(it) }
+        }
+    }
+    preview?.let { offer ->
+        SpendingDialog(graph, offer) { message ->
+            preview = null
+            if (message != null) said = message
         }
     }
 }

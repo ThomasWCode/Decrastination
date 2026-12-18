@@ -24,11 +24,11 @@ data class WorkPayload(
 )
 
 /** A job waiting, or taken; or held, for your yes (D-190). */
-class Work(val id: String, val kind: String, val payload: WorkPayload, val needsPc: Boolean, val createdAt: Long, val attempts: Int, val state: String = WorkQueue.WAITING)
+class Work(val id: String, val kind: String, val payload: WorkPayload, val needsPc: Boolean, val createdAt: Long, val attempts: Int, val state: String)
 
 /** A job as the PC's worker is given it: what to run, never what it's about. */
 @Serializable
-data class WorkJob(val id: String, val kind: String, val system: String, val second: String, val prompt: String, val schema: JsonObject, val chrome: Boolean, val maxTurns: Int, val minutes: Int)
+data class WorkJob(val id: String, val kind: String, val system: String, val second: String, val prompt: String, val schema: JsonObject, val chrome: Boolean, val maxTurns: Int, val minutes: Int, val claim: String? = null)
 
 /**
  * The queue of jobs (docs/spec/server.md §The queue, D-177): what needs thought, run by the PC's worker while it's there, under
@@ -62,7 +62,7 @@ class WorkQueue(
 
     /** What the jobs of [kind] still to finish are about, held ones too: nothing of these is queued again. */
     fun pending(kind: String): Set<String> = db.transactionless { c ->
-        c.prepareStatement("SELECT keys FROM work WHERE kind = ? AND state IN ('$WAITING', '$TAKEN', '$HELD')").use { q ->
+        c.prepareStatement("SELECT keys FROM work WHERE kind = ? AND state IN ('$WAITING', '$TAKEN', '$HELD', '$STOPPING', '$DELIVERING')").use { q ->
             q.setString(1, kind)
             q.executeQuery().use { r -> buildSet { while (r.next()) addAll(r.getString(1).split('\n').filter { it.isNotEmpty() }) } }
         }
@@ -90,17 +90,26 @@ class WorkQueue(
     }
 
     /** Whether a job of [kind] is still to finish. */
-    fun any(kind: String): Boolean = count("kind = ? AND state IN ('$WAITING', '$TAKEN')", kind) > 0
+    fun any(kind: String): Boolean = count("kind = ? AND state IN ('$WAITING', '$TAKEN', '$STOPPING')", kind) > 0
 
     /** The oldest job waiting, taken by the PC's worker [worker]: any kind, as it can run them all. */
-    fun takeForPc(worker: String, now: Long): Work? = take("1 = 1", worker, now)
+    fun takeForPc(worker: String, now: Long): Work? = db.transaction { c ->
+        c.prepareStatement("SELECT 1 FROM work WHERE taken_by = ? AND state IN ('$TAKEN', '$STOPPING') LIMIT 1").use { q ->
+            q.setString(1, worker)
+            q.executeQuery().use { if (it.next()) return@transaction null }
+        }
+        take("1 = 1", worker, now)?.also { db.setMeta("claim:$worker", UUID.randomUUID().toString()) }
+    }
+
+    /** A retry of an ordinary job has the same id but a different claim. */
+    fun claim(worker: String): String? = db.meta("claim:$worker")
 
     /** The oldest job waiting that the server can run itself, queued by [queuedBy], taken by it. */
     fun takeForServer(now: Long, queuedBy: Long = now): Work? = take("needs_pc = 0 AND created_at <= $queuedBy", SERVER, now)
 
     private fun take(where: String, by: String, now: Long): Work? = db.transaction { c ->
         val work = c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE state = '$WAITING' AND $where ORDER BY created_at, id LIMIT 1").use { q ->
-            q.executeQuery().use { r -> if (r.next()) Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6)) else null }
+            q.executeQuery().use { r -> if (r.next()) Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), TAKEN) else null }
         } ?: return@transaction null
         c.prepareStatement("UPDATE work SET state = '$TAKEN', taken_by = ?, taken_at = ? WHERE id = ?").use {
             it.setString(1, by)
@@ -112,11 +121,12 @@ class WorkQueue(
     }
 
     /** Job [id] as [by] took it, if it's still theirs: an answer for one given back or given up is nobody's. */
-    fun taken(id: String, by: String): Work? = db.transactionless { c ->
-        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE id = ? AND state = '$TAKEN' AND taken_by = ?").use { q ->
+    fun taken(id: String, by: String, includeStopping: Boolean = false): Work? = db.transactionless { c ->
+        c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts, state FROM work WHERE id = ? AND state IN ('$TAKEN', ?) AND taken_by = ?").use { q ->
             q.setString(1, id)
-            q.setString(2, by)
-            q.executeQuery().use { r -> if (r.next()) Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6)) else null }
+            q.setString(2, if (includeStopping) STOPPING else TAKEN)
+            q.setString(3, by)
+            q.executeQuery().use { r -> if (r.next()) Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), r.getString(7)) else null }
         }
     }
 
@@ -158,7 +168,9 @@ class WorkQueue(
      * The jobs the PC took and hasn't answered within their minutes and a few more (its lid closed, its run stopped), each
      * failed once ([failed]): those given up, for what they were for to be told.
      */
-    fun overdue(now: Long): List<Work> = pastTime(now).filter { it.kind !in once }.filter { failed(it.id, "The PC didn't answer in time", now) }
+    fun overdue(now: Long): List<Work> = db.transaction {
+        pastTime(now).filter { it.kind !in once }.filter { failed(it.id, "The PC didn't answer in time", now) }
+    }
 
     /** The jobs of [kind] the PC took and hasn't answered within their minutes and a few more: for whoever runs them to settle, as [once] kinds aren't by [overdue]. */
     fun late(kind: String, now: Long): List<Work> = pastTime(now).filter { it.kind == kind }
@@ -170,7 +182,7 @@ class WorkQueue(
                 q.executeQuery().use { r ->
                     buildList {
                         while (r.next()) {
-                            val work = Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6))
+                            val work = Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), TAKEN)
                             if (r.getLong(7) < now - (work.payload.minutes + GRACE_MIN) * MINUTE_MS) add(work)
                         }
                     }
@@ -188,9 +200,67 @@ class WorkQueue(
     data class Taken(val id: String, val kind: String, val by: String, val at: Long)
 
     /** The jobs a PC's worker has taken and not yet answered (D-189), the oldest first. */
-    fun takenByPc(): List<Taken> = db.transactionless { c ->
-        c.prepareStatement("SELECT id, kind, taken_by, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER' ORDER BY taken_at").use { q ->
+    fun takenByPc(stopping: Boolean = false): List<Taken> = db.transactionless { c ->
+        c.prepareStatement("SELECT id, kind, taken_by, taken_at FROM work WHERE state = ? AND taken_by != '$SERVER' ORDER BY taken_at").use { q ->
+            q.setString(1, if (stopping) STOPPING else TAKEN)
             q.executeQuery().use { r -> buildList { while (r.next()) add(Taken(r.getString(1), r.getString(2), r.getString(3), r.getLong(4))) } }
+        }
+    }
+
+    /** Neither released nor finished until the worker confirms that the process has ended. Survives a restart. */
+    fun stopOnPc(accepting: Set<String> = emptySet()) {
+        db.transaction { c ->
+            c.prepareStatement("UPDATE work SET state = '$STOPPING' WHERE id = ? AND state = '$TAKEN'").use { q ->
+                for (job in takenByPc()) {
+                    if (job.id in accepting) continue
+                    q.setString(1, job.id)
+                    q.executeUpdate()
+                }
+            }
+        }
+    }
+
+    fun releaseStopped(id: String, worker: String): Boolean = db.transaction { c ->
+        c.prepareStatement("UPDATE work SET state = '$WAITING', taken_by = NULL, taken_at = NULL WHERE id = ? AND taken_by = ? AND state = '$STOPPING' AND kind != ?").use {
+            it.setString(1, id)
+            it.setString(2, worker)
+            it.setString(3, PcWork.PC)
+            it.executeUpdate() == 1
+        }
+    }
+
+    /** One commit ends execution and replaces the prompt with the bounded result. Only its delivery can be retried. */
+    fun completed(work: Work, result: String): Boolean = db.transaction { c ->
+        check(work.kind == PcWork.PC && work.state in setOf(TAKEN, STOPPING))
+        c.prepareStatement("UPDATE work SET state = '$DELIVERING', payload = ? WHERE id = ? AND state = ?").use {
+            it.setString(1, result)
+            it.setString(2, work.id)
+            it.setString(3, work.state)
+            it.executeUpdate() == 1
+        }
+    }
+
+    fun pendingResults(): List<String> = db.transactionless { c ->
+        c.createStatement().use { statement ->
+            statement.executeQuery("SELECT id FROM work WHERE state = '$DELIVERING' ORDER BY taken_at").use { rows ->
+                buildList { while (rows.next()) add(rows.getString(1)) }
+            }
+        }
+    }
+
+    fun completedBy(id: String, worker: String): Boolean = db.transactionless { c ->
+        c.prepareStatement("SELECT 1 FROM work WHERE id = ? AND kind = ? AND taken_by = ? AND state IN ('$DELIVERING', '$DONE')").use { q ->
+            q.setString(1, id)
+            q.setString(2, PcWork.PC)
+            q.setString(3, worker)
+            q.executeQuery().use { it.next() }
+        }
+    }
+
+    fun result(id: String): String? = db.transactionless { c ->
+        c.prepareStatement("SELECT payload FROM work WHERE id = ? AND state = '$DELIVERING'").use { q ->
+            q.setString(1, id)
+            q.executeQuery().use { if (it.next()) it.getString(1) else null }
         }
     }
 
@@ -199,7 +269,7 @@ class WorkQueue(
         c.prepareStatement("SELECT id, kind, payload, needs_pc, created_at, attempts FROM work WHERE kind = ? AND state = '$WAITING' AND created_at < ?").use { q ->
             q.setString(1, kind)
             q.setLong(2, before)
-            q.executeQuery().use { r -> buildList { while (r.next()) add(Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6))) } }
+            q.executeQuery().use { r -> buildList { while (r.next()) add(Work(r.getString(1), r.getString(2), json.decodeFromString(WorkPayload.serializer(), r.getString(3)), r.getInt(4) == 1, r.getLong(5), r.getInt(6), WAITING)) } }
         }
     }
 
@@ -240,6 +310,8 @@ class WorkQueue(
         const val SERVER = "server"
         const val WAITING = "waiting"
         const val TAKEN = "taken"
+        const val STOPPING = "stopping"
+        const val DELIVERING = "delivering"
         const val DONE = "done"
         const val FAILED = "failed"
 

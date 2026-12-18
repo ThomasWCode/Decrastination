@@ -1,16 +1,16 @@
 # The calendar
 
 How your calendar is read (`sync/Sync.kt`'s `refreshCalendar`, `learn/CalendarReader.kt`, `learn/CalendarTime.kt`, `learn/EventJudge.kt`), the calendars picked in Settings → Calendar, the deadlines' all-day events (`calendar/DeadlineEvents.kt`), and how the events earlier releases wrote are taken out (`calendar/CalendarWriter.kt`, `calendar/AppEvents.kt`, through `CalendarProvider`: `calendar/PhoneCalendar.kt` on the phone).
-The app writes only each dated task's deadline to the calendar, as three all-day events (D-174), and your own events at their times (D-187); none of the plan's (D-170).
+The app writes upcoming deadline reminders, one event for work done in its lesson and timed events of your own. It leaves events from other sources alone.
 
 ## Reading your calendar
 
-`Sync.refreshCalendar` reads the phone's calendar (`READ_CALENDAR`) from a day back to the end of the 90th day on (`CalendarTime.readUntil`, DX-14).
+`Sync.refreshCalendar` reads the phone's calendar (`READ_CALENDAR`) from 24 hours ago to the end of the 90th day on (`CalendarTime.readUntil`, DX-14).
 - Only the calendars ticked in Settings → Calendar (`Settings.calendarsExcluded`, DX-13), never the one picked for the app's events; events you've declined are left out.
 - Each event's location and description (its first 500 characters) are read too (DX-12), and its colour.
 - It's read at the app's start, when the calendar changes (once quiet 5 seconds) or the calendars picked do, after a sync that changed anything, and at the morning briefing, among others (a time-zone or clock change, the calendar permission granted in Setup or Settings' Calendar page). A failed read keeps the events last read, and from when to when that read ran.
 
-What's made of it: **Felix and the chat** are told its events, the chat the fortnight's and further out where he asks ([felix.md](felix.md)), and the instruction reader the events as read, so an instruction can be about one. Nothing else: an event takes none of your time, nothing is asked of it, and Felix isn't kept quiet by one (D-193).
+Felix uses the calendar in chat, for the morning look round and to interpret instructions about events. Chat starts with the fortnight ahead and can request later events ([felix.md](felix.md)). Triage can include the coming fortnight alongside open tasks when assessing messages. Events no longer reserve work time, trigger questions about availability or silence Felix (D-193).
 
 Once the phone sends commands, the server is told what it read (`ObserveCalendar`, `CalendarRead`), as the calendar is the phone's alone to read, and tells Felix of it there ([sync.md](sync.md)).
 
@@ -48,10 +48,10 @@ A backup restored keeps this phone's calendar choices, as their ids are this pho
 ## Copies left by a calendar's sync
 
 A calendar's sync, run while the app changed an event it was still sending, can bring the event back as a new one without the app's package and URI.
-`AppEvents.isCopy` finds one only by both:
-- the app's words in its description (`AppEvents.looksWritten`: a source's name first, "A break outside." or "A busy time of yours: no work then."); and
-- a title and times the app wrote to that calendar, as a fingerprint (`AppEvents.version`: the calendar's id, title, start and end, hashed).
+`AppEvents.isCopy` requires both of the following.
+- The description uses the app's wording, such as a source name followed by a full stop (`AppEvents.looksWritten`).
+- An exact match for the calendar ID, title, complete description, start and end in a fingerprint recorded when the app wrote the event (`AppEvents.version`).
 
 The fingerprints are kept in `calendar.json` (`CalendarState.written`), the last 2,000 the app wrote (`AppEvents.MAX_VERSIONS`).
 They stay once a calendar's cleared, but copies are looked for only while it's still to clear, and in the deadlines' calendar at each write: a copy a sync brought back elsewhere after that is left.
-An event of yours is deleted only if it has both the app's words and the very title and times of an earlier write to that calendar.
+Earlier fingerprints without the description cannot prove a match. An added note, an identical event already present before the write, or several identical unmarked rows prevent automatic removal. The provider checks the row again before deleting it. A single exact duplicate made after the original write is still indistinguishable from a sync copy.

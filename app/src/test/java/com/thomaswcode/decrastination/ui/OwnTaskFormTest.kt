@@ -4,8 +4,10 @@ import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnStep
 import com.thomaswcode.decrastination.core.OwnTask
+import com.thomaswcode.decrastination.core.OwnTaskRules
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 
 /** The form's steps as its rows have them (UI-15). */
 class OwnTaskFormTest {
@@ -14,6 +16,39 @@ class OwnTaskFormTest {
         title = "Personal statement", kind = Kind.Admin, minutes = 480,
         steps = listOf(OwnStep("First draft", 240, dueAt = draft, id = "a1"), OwnStep("Ask for a reference", 240, id = "b2", anyOrder = true)),
     )
+
+    @Test
+    fun `a blank event duration ignores the default or typed estimate and hidden steps`() {
+        val work = OwnTask("Event", startFrom = draft)
+        val event = work.copy(kind = Kind.Event, dueAt = draft)
+        assertEquals("", eventDuration(work))
+        for (hours in listOf("0", "2")) {
+            val saved = event.withFormTimes(hours, "40", listOf(StepRow("", "30")), eventDuration(work))!!
+            assertEquals(0, saved.minutes)
+            assertEquals(emptyList(), saved.steps)
+            assertNull(saved.startFrom)
+            val kept = OwnTaskRules.create(saved, "event", draft)
+            assertNull(kept.extra[OwnTaskRules.EXTRA_LENGTH])
+            assertEquals("", eventDuration(OwnTaskRules.draftOf(kept)))
+        }
+        assertEquals(160, work.withFormTimes("2", "40", emptyList(), "90")!!.minutes)
+    }
+
+    @Test
+    fun `an event keeps its own duration through edits until cleared`() {
+        val event = OwnTask("Rehearsal", kind = Kind.Event, dueAt = draft, minutes = 0)
+        val saved = event.withFormTimes("0", "40", emptyList(), "90")!!
+        val kept = OwnTaskRules.create(saved, "event", draft)
+        val edit = OwnTaskRules.draftOf(kept).copy(title = "Long rehearsal")
+        assertEquals("90", eventDuration(edit))
+        val renamed = edit.withFormTimes("0", "40", emptyList(), eventDuration(edit))!!
+        assertEquals("90", OwnTaskRules.edited(kept, renamed).extra[OwnTaskRules.EXTRA_LENGTH])
+        val cleared = edit.withFormTimes("0", "40", emptyList(), "")!!
+        assertNull(OwnTaskRules.edited(kept, cleared).extra[OwnTaskRules.EXTRA_LENGTH])
+        for (invalid in listOf("0", "-1", "1.5", "3601", "12345678901")) {
+            assertNull(edit.withFormTimes("0", "40", emptyList(), invalid))
+        }
+    }
 
     @Test
     fun `a task Felix proposed keeps its steps' own dates and marks through the form`() {

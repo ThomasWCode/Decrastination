@@ -304,7 +304,13 @@ class ServerOwners(
         cancelFelix = {},
         settled = settled,
         restoredFrom = "the Backup page",
-        sendCopy = { name, text -> nightly?.let { folder -> scope.launch(Dispatchers.IO) { folder.write(name, text) } } },
+        sendCopy = { files ->
+            nightly?.let { folder ->
+                scope.launch(Dispatchers.IO) {
+                    for ((name, text) in files) if (!folder.write(name, text)) break
+                }
+            }
+        },
         clearMessages = clearMessages,
     )
 

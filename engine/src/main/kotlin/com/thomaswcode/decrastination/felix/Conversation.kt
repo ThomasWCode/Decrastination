@@ -780,18 +780,24 @@ class Conversation(
     /** Ask [id] settled as [state] while it still waits (your answer, none in time, its job over): answered, so it leaves the notifications. Whether it was. */
     suspend fun settlePcAsk(id: String, state: PcAsk.State, yours: Boolean = false): Boolean {
         var settled = false
-        val now = clock.now()
+        var accepted = false
         chat.update { s ->
+            val now = clock.liveNow()
             s.copy(
                 messages = s.messages.map { m ->
                     val ask = m.ask
-                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting || (yours && !ask.waiting(now))) m
-                    else m.copy(ask = ask.copy(state = state, answeredAt = now), answeredAt = now).also { settled = true }
+                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting) m
+                    else {
+                        settled = true
+                        accepted = !yours || ask.waiting(now)
+                        val result = if (accepted) state else PcAsk.State.Unanswered
+                        m.copy(ask = ask.copy(state = result, answeredAt = now), answeredAt = now)
+                    }
                 },
             )
         }
         if (settled) outbox.delivered()
-        return settled
+        return accepted
     }
 
     /** What a job on your PC did (D-190): [text] in his words as the PC wrote them, the [files] it sent you and its [steps]. */
@@ -1482,8 +1488,9 @@ class Conversation(
      * a task not there, or [com.thomaswcode.decrastination.core.Notes.PER_TASK] on it already.
      */
     suspend fun addNote(taskId: String, text: String): String? {
-        val words = text.trim().take(Notes.MAX_TEXT)
+        val words = text.trim()
         if (words.isEmpty()) return "A note needs some words"
+        if (words.length > Notes.MAX_TEXT) return "A note can have at most ${Notes.MAX_TEXT} characters"
         if (tasks.value.tasks.none { it.id == taskId }) return "That task isn't there now"
         var full = false
         felix.update { s ->

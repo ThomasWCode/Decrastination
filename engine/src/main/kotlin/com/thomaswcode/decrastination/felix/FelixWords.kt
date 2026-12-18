@@ -125,7 +125,7 @@ object FelixWords {
     fun pcFailed(why: String): String = "The job on your PC didn't finish: ${why.trim().trimEnd('.')}."
 
     /** A job on your PC cut off as Claude was switched off (D-189). */
-    const val PC_CUT = "The job on your PC was stopped, as Claude was switched off. Ask again once it's back on if you still want it."
+    const val PC_CUT = "Your PC confirmed the job has stopped. It won't run again. Some changes may already have happened and the step history may be incomplete."
 
     /** What a job on your PC said where it gave no words of its own. */
     const val PC_DONE = "Done on your PC."

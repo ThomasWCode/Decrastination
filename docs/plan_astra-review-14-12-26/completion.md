@@ -6,12 +6,16 @@
 
 ## 7. Change only what the owner selected
 
+**W08, W12 · Task times**. The browser tests rename a task in two time zones, then change its start. They also switch between work and an event, rename an event and clear its duration. `OwnTaskFormTest` checks the phone's drafts and `CalendarWriterTest` checks their calendar lengths.
+
 | Review IDs | Change | Acceptance test |
 |---|---|---|
 | W09, A11, B14 | Send explicit Start or Stop from the widget. Match the displayed session atomically at the owner, including website Stop. Share eligibility and duration rules between `Focus`, `TaskSheet` and `TaskView`. | Replay stale Start and Stop after a remote change, including a new session on the same task. Two 30-minute steps with a 120-minute override show and time 60 each. Hidden work cannot start, but an active timer can stop. |
 | W08, W12 | Preserve the original instant unless the start changes. Separate an unspecified event duration from a work estimate. Default to one hour under D-187. | Rename across zones, switch kind after typing minutes and edit an event with an explicit length. Both clients keep the intended time and duration. |
 | W10, B19 | Track submitted and dirty values separately. Expose and enforce line count and per-line length in the shared settings view. | Delay a save, edit the same field and another one. The reply leaves both newer values dirty. Test one long line and too many short lines separately. |
 | B24, A13, docs/D16 | Verify overlapping foreground workers on older Android and reserve distinct notification IDs where required. Align form, restore, timer, widget, blocking and navigation wording with manual focus and deadlines. Use stage 2's recovery text. | Exercise both completion orders before Android 12. Check launcher description, hidden tasks, Undo, Files, onboarding, browser selection, Back and picture-in-picture against the current screens. |
+
+**B24, A13 and docs/D16.** Source and replica workers use different notification IDs. `NoticeIdTest` models both completion orders. Check the pre-Android 12 display separately. Both import screens use the shared spending controls explanation. The hidden task confirmation points to Your changes in chat.
 
 **W10, B19 · Settings**. The browser tests delay a settings or sign-in reply and edit the same field and another. They also change a value back before a fresh view arrives. `SettingsViewTest` checks each list's two limits. Playwright checks the first invalid line and both boundaries without truncating the draft.
 
@@ -25,7 +29,7 @@
 | W05, W14, W20 | Propagate logout to other tabs, clear private views and drafts on logout or 401, and recheck on return. Allow sign-out while asleep. Expire phone and worker codes by the supplied deadline. | Use two tabs, a hidden tab, an expired session and a push subscription. No stale content or live-looking expired code. Sign-out leaves the server asleep. |
 | W13, W17, B17, W18, B18 | Render explanations and questions independently of photo results. Make mirror ratings read-only, including after a mode change. Label Stats bars as completed tasks in visual and accessible text. | Try empty and fully rejected suggestions, rated and unrated rows, a timer-only day and a completion-only day. |
 | W15, W16, W19 | Wrap narrow navigation, make the Work URL authoritative and restore visible focus to attachment controls. | At 320, 375 and 768 px check every page with both warnings. Test keyboard traversal in both themes and close, reopen, reload, Back and Forward for two tasks. |
-| B20 | Explain which worker jobs need a browser. Show the selected browser, preserve it on omission when pairing again and provide an explicit clear option. Follow D-199. | Fresh pairing, repeat pairing and clearing each leave the documented capability. Use a stand-in without opening a real account. |
+| B20 | Explain which worker jobs need a browser. Show the selected browser, preserve it on omission when pairing again and provide an explicit clear option. Follow D-199. | `test_worker.py` checks fresh pairing, replacement, repeat pairing, explicit clearing and status with a stand-in server. The server receives no browser ID. The Phone page explains the options. A saved choice does not establish that Chrome is running or school mail is signed in. |
 
 **7.10.5 · Browser checks**
 
@@ -50,6 +54,8 @@ Split deployment, scheduler and switch changes so failures can be isolated. Keep
 | O04, O07, W11, docs/D21 | Enforce the replication choice on boot and independently of deployment holds. Report requested and observed status, alert on divergence and refresh switches on tab return and periodically. Record last proven progress across counter resets. Describe delays and coverage gaps accurately. | Hold updates, fail a stop and reboot. Reset the metric and then omit it. Only new progress clears the stall. A second client's switch and job completion appear without stale replies overwriting local changes. |
 | B25 | **Decision before changing sleep semantics.** List permitted actions in asleep and mirror modes separately. Recommend pausing routine writes during sleep under D-189. Keep wake, sign-out, heartbeat and pending stop acknowledgements available. Agree how expiry catches up. | With a short-lived file and pending PC request, inspect watchers, tidy, presence, expiry and wake. No new paid work while asleep. An expired approval cannot become valid on wake. |
 | O08 | Check for existing independent monitoring first. If absent, propose a low-frequency public homepage and harmless status check with a confirmed alert destination. | Take down only the disposable frontend. Show an alert while the server heartbeat remains healthy, then prove recovery. Keep credentials and content out of probes. |
+
+**O08.** The owner wants alerts for a stopped box or server and declined an independent website monitor. The running service has its heartbeat configured and recorded a recent beat. See [monitoring](../spec/hosting.md#monitoring). A web-only outage can still go unnoticed. The provider’s delivery settings and recipient were not verified.
 
 **W11 · Switches**. The browser tests change R2, Claude and sleep from another client. A delayed read finishes after a local change. A stand-in job finishes while the page stays open. These tests cover the displayed settings. Deployment and replication need their own checks.
 

@@ -11,6 +11,7 @@ import com.thomaswcode.decrastination.core.Uptime
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.BackupNames
 import com.thomaswcode.decrastination.data.BackupService
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
@@ -314,6 +315,9 @@ class ServerGraph(
         pcThere = { mail.pcThere() },
         profile = { owners.conversation.profile().text },
         record = { title, seconds, outcome -> gateway.pcJob(title, seconds, outcome) },
+        commit = { action ->
+            check(applier.alone("PC result", PhonePushes.SERVER, false) { action(); true })
+        },
     )
 
     /** Files as the phone's screen and the website's page show them (D-191). */
@@ -322,23 +326,28 @@ class ServerGraph(
         kept.warning?.let { view.copy(about = "${view.about} $it") } ?: view
     }
 
-    /** The jobs whose answers are being taken in: one at a time each, as the worker sends one again when it's slow to be answered. */
-    private val answering: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** The PC finished these jobs. Saving a draft can take a whole Gmail session, outside the switches' lock. */
+    private val accepting = ConcurrentHashMap.newKeySet<String>()
 
-    /**
-     * Worker [worker]'s [answer] for job [id], taken in: a job on your PC's by [pc] (D-190), the rest by [mail]. Whether it was theirs to
-     * answer.
-     */
+    /** Decide once, under the switches' lock, whether this answer or a request to stop came first. */
     suspend fun answered(id: String, worker: String, answer: WorkAnswer): Boolean {
-        val work = queue.taken(id, worker)
-        if (work?.kind != PcWork.PC) return mail.answered(id, worker, answer)
-        if (!answering.add(id)) return false
+        switching.withLock {
+            if (mode != COMMANDS || answer.claim != null && answer.claim != queue.claim(worker)) return false
+            val work = queue.taken(id, worker, includeStopping = true) ?: return queue.completedBy(id, worker)
+            if (work.state == WorkQueue.STOPPING) {
+                if (!answer.ended || answer.claim != queue.claim(worker)) return false
+                if (work.kind != PcWork.PC) return queue.releaseStopped(id, worker)
+            }
+            if (work.kind == PcWork.PC) {
+                pc.answered(work, answer, awake = !switches.asleep)
+                return true
+            }
+            if (!accepting.add(id)) return false
+        }
         try {
-            if (queue.taken(id, worker) == null) return false
-            pc.answered(work, answer)
-            return true
+            return mail.answered(id, worker, answer)
         } finally {
-            answering.remove(id)
+            accepting.remove(id)
         }
     }
 
@@ -534,7 +543,7 @@ class ServerGraph(
      * server mirrors, as nothing's queued then.
      */
     suspend fun polled(worker: String, busy: Boolean): WorkJob? {
-        if (mode != COMMANDS) return null
+        if (mode != COMMANDS || switches.asleep) return null
         mail.presence()
         // The PC's jobs held for your yes first, so it's never given one you haven't said still runs (D-190).
         pc.gate()
@@ -543,18 +552,13 @@ class ServerGraph(
         return switching.withLock { if (busy || switches.asleep || !stores.settings.value.aiEnabled) null else mail.forPc(worker) }
     }
 
-    /** The job each PC's worker is to stop at its next poll, cut off as Claude was switched off (D-189). */
-    private val stops = ConcurrentHashMap<String, String>()
-
-    /**
-     * The job [worker] is to stop now, if one was cut off (D-189): said at each poll while it's [busy], as an answer can be lost on
-     * its way, and let go once it says it's free, its run stopped or ended.
-     */
-    fun stopFor(worker: String, busy: Boolean): String? = if (busy) stops[worker] else stops.remove(worker).let { null }
+    /** A poll cannot confirm a stop. An older worker gives no job id, so tell it the oldest still waiting. */
+    fun stopFor(worker: String, current: String?): String? =
+        queue.takenByPc(stopping = true).firstOrNull { it.by == worker && (current == null || it.id == current) }?.id
 
     /** The switches as they stand (D-189), with what's asking Claude now: the server's calls and tasks, and the PC's job. */
     fun switchesView(ask: Boolean = false): SwitchesView {
-        val running = (gateway.running() + mail.runningOnPc()).sortedBy { it.since }
+        val running = (gateway.running() + mail.runningOnPc() + mail.stoppingOnPc()).sortedBy { it.since }
         val on = stores.settings.value.aiEnabled && !switches.asleep
         // Let finish: the gateway's tasks so let, and the PC's job still running while Claude's off, as one cut off is given back.
         // A call cut off that's still out is neither: it's only on its way back.
@@ -568,22 +572,31 @@ class ServerGraph(
     /**
      * A change to the switches (D-189, Q210). One that stops Claude (it switched off, or the box put to sleep while it's on) while
      * something's asking it is made only with your word on that ([SwitchesChange.running]), else it's asked ([SwitchesView.ask]):
-     * cut off, nothing more of it is sent and the PC's job is stopped, to run again once Claude's on; or let finish.
+     * cut off, the PC's job told to stop, or let finish. Only ordinary work can be given out again after a confirmed stop.
      */
     suspend fun switch(change: SwitchesChange): SwitchesView = switching.withLock {
+        val restore = change.restore
+        if (restore != null) {
+            if (change.claude != null || change.asleep != null || change.r2 != null || change.running !in listOf(null, SwitchesChange.CUT, SwitchesChange.FINISH)) {
+                return@withLock switchesView().copy(problem = "Restore the Claude controls separately.")
+            }
+            restore.problem(stores.settings.value)?.let { return@withLock switchesView().copy(problem = it) }
+        }
+        val wanted = restore?.saved?.claude ?: change.claude
         val on = stores.settings.value.aiEnabled && !switches.asleep
         val now = switchesView()
         // Claude stopped while something asks it, or asked to again while what was let finish still runs: so a let-finish can
         // still be cut off.
-        val stopsClaude = (on || now.finishing) && (change.claude == false || change.asleep == true)
+        val stopsClaude = (on || now.finishing) && (wanted == false || change.asleep == true)
         if (stopsClaude) {
             if (change.running == null && (now.finishing || now.running.isNotEmpty())) return@withLock switchesView(ask = true)
             val finish = change.running == SwitchesChange.FINISH
             // Let finish again with Claude off already: what was let finish stays so, and nothing that's come since joins it.
             if (on || !finish) gateway.stopping(finish)
-            if (!finish) (mail.cutPc() + pc.cut()).forEach { (worker, job) -> stops[worker] = job }
+            if (!finish) queue.stopOnPc(accepting)
         }
-        change.claude?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
+        if (restore != null) owners.preferences.change { restore.saved.applyTo(it) }
+        else wanted?.takeIf { it != stores.settings.value.aiEnabled }?.let { claude -> owners.preferences.change { it.copy(aiEnabled = claude) } }
         change.asleep?.takeIf { it != switches.asleep }?.let(switches::sleep)
         change.r2?.takeIf { it != switches.r2 }?.let(switches::r2)
         // On again, nothing's let finish: what runs runs as any task does. And your message that waited for it is answered now, on
@@ -985,8 +998,12 @@ class ServerGraph(
 
     /** The Backup page, by what a backup of things as they stand comes to: on a thread of its own, as the chat's archive is read whole for it. */
     suspend fun backupView(): BackupView = withContext(Dispatchers.IO) {
-        val (leftOut, tooBig, refused) = fitNow()
-        BackupViews.of(leftOut, tooBig, refused, stores.runtime.value.lastBackupAt, owners.backups.resetCopies(), stores.instructions.value.applied, clock.now(), mode == COMMANDS)
+        val fit = fitNow()
+        val view = BackupViews.of(
+            fit?.first ?: 0, fit?.second ?: false, fit?.third, stores.runtime.value.lastBackupAt, owners.backups.resetCopies(),
+            stores.instructions.value.applied, clock.now(), mode == COMMANDS,
+        )
+        if (fit == null) view.copy(canDownload = false, fit = "The backup couldn't be checked. Try again or wait a minute.", assessmentFailed = true) else view
     }
 
     /** What a backup came to, and at which revision. */
@@ -994,11 +1011,18 @@ class ServerGraph(
     private var backupFit: Pair<Long, Triple<Int, Boolean, String?>>? = null
 
     /** What a backup comes to: asked for at each change and each minute the page is open, and it takes a whole backup to say, so once a revision. */
-    private fun fitNow(): Triple<Int, Boolean, String?> {
+    private fun fitNow(): Triple<Int, Boolean, String?>? {
         val revision = db.currentRevision()
         backupFit?.takeIf { it.first == revision }?.let { return it.second }
         val backups = owners.backups
-        val fit = runCatching { backups.encoded().let { (text, leftOut) -> Triple(leftOut, backups.tooBig(text), backups.unrestorable(text)) } }.getOrDefault(Triple(0, false, null))
+        val fit = try {
+            val (text, leftOut) = backups.encoded()
+            Triple(leftOut, backups.tooBig(text), backups.unrestorable(text))
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            return null
+        }
         backupFit = revision to fit
         return fit
     }
@@ -1013,10 +1037,12 @@ class ServerGraph(
     fun backupName(): String = BackupNames.nightlyName(Instant.ofEpochMilli(clock.now()).atZone(clock.zone()).toLocalDate().toString())
 
     /** The backup [text] taken in as the phone's Import takes it, but whole: all of it or none, one revision, no command between, [by] who sent it. What came of it, in words. */
-    suspend fun importBackup(text: String, by: String = Client.WEBSITE): String = applier.alone("import", by, NOT_RESTORED) { owners.backups.importBackup(text) }
+    suspend fun importBackup(text: String, by: String = Client.WEBSITE, preview: (RestoreControls) -> Unit = {}): String =
+        applier.alone("import", by, NOT_RESTORED) { owners.backups.importBackup(text, preview) }
 
     /** The reset's copy [name] taken in the same way. */
-    suspend fun restoreCopy(name: String): String = applier.alone("import", Client.WEBSITE, NOT_RESTORED) { owners.backups.restoreResetCopy(name) }
+    suspend fun restoreCopy(name: String, preview: (RestoreControls) -> Unit = {}): String =
+        applier.alone("import", Client.WEBSITE, NOT_RESTORED) { owners.backups.restoreResetCopy(name, preview) }
 
     /** Setup for the website. */
     fun setup(): SetupView {

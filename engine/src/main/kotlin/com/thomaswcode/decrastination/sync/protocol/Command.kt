@@ -95,6 +95,9 @@ sealed interface Action {
 /** An action's answer, typed, for the screen that asked it. */
 interface Answers<out R> {
     suspend fun run(owners: Owners): R
+
+    /** A reset on a phone sending commands saves its copy before entering the queue. Only the server applies it. */
+    suspend fun prepare(owners: Owners): R = run(owners)
 }
 
 /** The owners an action can reach: a graph's own. */
@@ -152,7 +155,9 @@ class Commands(
     /** What's waiting in the outbox, to be sent, read with no command let in. */
     suspend fun sending(): List<Command> = gate.withLock { outbox?.value?.commands.orEmpty() }
 
-    suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action) { action.run(owners) }
+    suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action) { prepare ->
+        if (prepare) action.prepare(owners) else action.run(owners)
+    }
 
     /**
      * [action], what it answers left aside: one decided on elsewhere, whichever it is. One made while another's being applied (an
@@ -164,10 +169,10 @@ class Commands(
             applying.after += action
             return
         }
-        made(action) { action.run(owners) }
+        if (action is ResetData) act(action) else made(action) { action.run(owners) }
     }
 
-    private suspend fun <R> made(action: Action, run: suspend () -> R): R {
+    private suspend fun <R> made(action: Action, run: suspend (prepare: Boolean) -> R): R {
         val command = Command(Ids.next(), clock.now(), action)
         if (outbox == null || !queuing()) {
             // Counted while it runs, as it takes no gate: the switch waits for none to be under way ([switching]). Counted before the
@@ -181,7 +186,7 @@ class Commands(
                 return made(action, run)
             }
             try {
-                return withContext(Unqueued()) { replaying(command) { run() } }
+                return withContext(Unqueued()) { replaying(command) { run(false) } }
             } finally {
                 running.decrementAndGet()
             }
@@ -190,10 +195,19 @@ class Commands(
         val after = Applying()
         try {
             return gate.withLock {
+                // A deliberate return to mirroring may have held this gate while the command waited.
+                if (!queuing()) return@withLock withContext(Unqueued()) { replaying(command) { run(false) } }
+                if (action is ResetData) return@withLock withContext(NonCancellable) {
+                    val result = run(true)
+                    if (action.refused(result) == null) {
+                        outbox.update { it.copy(commands = it.commands + command, preparedReset = command.id, resetResult = null) }
+                    }
+                    result
+                }
                 // On the disk first, so it's sent whatever stops this process: the server's copy then brings what it made (`Replica`).
                 outbox.update { it.copy(commands = it.commands + command) }
                 try {
-                    withContext(after) { replaying(command) { run() } }
+                    withContext(after) { replaying(command) { run(false) } }
                 } catch (failed: Throwable) {
                     withContext(NonCancellable) { unfinished() }
                     throw failed

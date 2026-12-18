@@ -9,6 +9,7 @@ import { photoHash } from "./photos";
 import { shrunk } from "./PhotoTasks";
 import type { About, Action, ChangeRow, ChatAskView, ChatButton, ChatCard, ChatChip, ChatFile, ChatFileView, ChatPhotoView, ChatQuote, ChatRow, ChatView, OwnTaskFormView } from "./types";
 import { Visit } from "./visit";
+import { useDraftCommand } from "./useDraftCommand";
 
 /** How close to the top of the list scrolling back loads the archive's next page, and to the foot counts as being there. */
 const NEAR_TOP = 120;
@@ -441,8 +442,14 @@ function Typing({ view }: { view: ChatView }) {
 }
 
 /** One of your changes (docs/spec/felix.md §Your changes): Claude's reading of it, and what's to do with it. */
-function Change({ row, max, form }: { row: ChangeRow; max: number; form: OwnTaskFormView | null }) {
-  const [words, setWords] = useState<string | null>(null);
+function Change({ row, max, form, words, setWords }: {
+  row: ChangeRow;
+  max: number | undefined;
+  form: OwnTaskFormView | null;
+  words: string | null;
+  setWords: (next: string | null, submitted?: string) => void;
+}) {
+  const draft = useDraftCommand(words ?? "", max);
   const [said, setSaid] = useState<string | null>(null);
   return (
     <li className="chat-change" data-testid="your-change">
@@ -463,18 +470,21 @@ function Change({ row, max, form }: { row: ChangeRow; max: number; form: OwnTask
           aria-label="Write it again"
           onSubmit={(event) => {
             event.preventDefault();
-            void saying({ type: "RereadInstruction", id: row.id, text: words }).then((why) => {
+            if (!draft.ready || !row.rewrite) return;
+            setSaid(null);
+            void draft.save({ type: "RereadInstruction", id: row.id, text: words.trim() }).then((why) => {
               setSaid(why);
-              if (why === null) setWords(null);
+              if (why === null) setWords(null, words);
             });
           }}
         >
           <label>
             In your words
-            <textarea value={words} onChange={(event) => setWords(event.target.value)} maxLength={max} rows={3} autoFocus />
+            <textarea value={words} onChange={(event) => setWords(event.target.value)} aria-invalid={draft.tooLong} aria-describedby={`rewrite-limit-${row.id}`} rows={3} autoFocus />
           </label>
+          <small id={`rewrite-limit-${row.id}`} role={draft.tooLong ? "alert" : undefined} className={draft.tooLong ? "problem" : undefined}>{draft.limit}</small>
           <div className="chat-buttons">
-            <button className="button" disabled={!words.trim()}>
+            <button className="button" disabled={!row.rewrite || !draft.ready}>
               Send to Claude
             </button>
             <button type="button" className="quiet" onClick={() => setWords(null)}>
@@ -495,7 +505,20 @@ function Change({ row, max, form }: { row: ChangeRow; max: number; form: OwnTask
 }
 
 function Changes({ view }: { view: ChatView }) {
-  const change = (row: ChangeRow) => <Change key={row.id} row={row} max={view.maxText} form={view.form ?? null} />;
+  // A live view can move an instruction out of To check before the reply to its rewrite arrives.
+  const [drafts, setDrafts] = useState(new Map<string, string>());
+  const edit = (id: string, next: string | null, submitted?: string) => setDrafts((current) => {
+    if (submitted !== undefined && current.get(id) !== submitted) return current;
+    const changed = new Map(current);
+    if (next === null) changed.delete(id);
+    else changed.set(id, next);
+    return changed;
+  });
+  const change = (row: ChangeRow) => (
+    <Change key={row.id} row={row} max={view.maxRewrite} form={view.form ?? null}
+      words={drafts.get(row.id) ?? null} setWords={(next, submitted) => edit(row.id, next, submitted)} />
+  );
+  const missing = [...drafts].filter(([id]) => !view.toCheck.some((row) => row.id === id) && !view.inUse.some((row) => row.id === id));
   return (
     <aside className="chat-changes" aria-label="Your changes">
       <h2>
@@ -507,9 +530,18 @@ function Changes({ view }: { view: ChatView }) {
           <ul>{view.toCheck.map(change)}</ul>
         </>
       ) : null}
+      {missing.map(([id, text]) => (
+        <div key={id} className="chat-change">
+          <label>
+            This instruction is gone. Copy your draft before closing it.
+            <textarea value={text} readOnly />
+          </label>
+          <button className="quiet" onClick={() => edit(id, null)}>Close draft</button>
+        </div>
+      ))}
       {view.inUse.length > 0 ? (
         // Folded while there's something to check, as that's what wants you.
-        <details open={view.toCheck.length === 0}>
+        <details open={view.toCheck.length === 0 || view.inUse.some((row) => drafts.has(row.id))}>
           <summary>
             <h3>
               In use <span className="count">{view.inUse.length}</span>

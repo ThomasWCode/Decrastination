@@ -1,4 +1,4 @@
-import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
+import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, ImportResult, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
 
 /** A request the server answered with a refusal. */
 export class ApiError extends Error {
@@ -153,21 +153,20 @@ export async function telling(action: Action): Promise<string | null> {
 }
 
 /** The backup [file] taken in, in what the server says of it: [tooBig] for one past what it reads, as nothing that size is sent back to say so. */
-export async function importing(file: Blob, tooBig: string): Promise<string> {
+export async function importing(file: Blob, tooBig: string): Promise<ImportResult> {
   try {
-    const answer = await read<Asked>("/api/backup/import", { method: "POST", headers: { ...CHANGING, "Content-Type": "application/octet-stream" }, body: file });
-    return answer.said ?? UNREACHED;
+    return await read<ImportResult>("/api/backup/import/keep-controls", { method: "POST", headers: { ...CHANGING, "Content-Type": "application/octet-stream" }, body: file });
   } catch (failure) {
-    return failure instanceof ApiError && failure.status === 413 ? tooBig : UNREACHED;
+    return { said: failure instanceof ApiError && failure.status === 413 ? tooBig : UNREACHED };
   }
 }
 
 /** The reset's copy [name] taken in, in what the server says of it. */
-export async function restoring(name: string): Promise<string> {
+export async function restoring(name: string): Promise<ImportResult> {
   try {
-    return (await read<Asked>("/api/backup/copy", posting({ name }))).said ?? UNREACHED;
+    return await read<ImportResult>("/api/backup/copy/keep-controls", posting({ name }));
   } catch {
-    return UNREACHED;
+    return { said: UNREACHED };
   }
 }
 

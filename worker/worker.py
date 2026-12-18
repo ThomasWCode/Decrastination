@@ -7,24 +7,27 @@ would its own. A job that drives the browser (the school's mail) is the PC's alo
 icon in the taskbar's tray says when a job is running, so the lid isn't closed on it.
 
     python worker/worker.py pair --server https://your.server    type the code the website's Phone page shows for the PC
+        --chrome-device <id>                                    choose this PC's browser for reading, searching and drafting school mail
+        --clear-chrome-device                                   remove the choice. Omit both options to keep the current choice.
     python worker/worker.py run                                  the loop, with the tray icon (pythonw for no console)
-    python worker/worker.py once                                 one poll, and its job if there is one: for a check
+    python worker/worker.py once                                 one job at most, polling for a stop until it ends
     python worker/worker.py status                               what's paired, and whether the server answers
-    python worker/worker.py selftest                             one small job run here, never sent: is Claude Code usable?
+    python worker/worker.py selftest                             run the configured Claude Code runner live, without sending the result to the server
     python worker/worker.py autostart | no-autostart             started at sign-in (this account's Run key), or not
     python worker/worker.py hook                                 what Claude Code calls before each step of a job on your PC
 
 Needs Python 3.10+, Claude Code signed in (`claude`, then /login) and, for the tray icon, `pip install pystray pillow`; without
 those two it runs with no icon. The school's mail also needs the Claude in Chrome extension and Outlook signed in in Chrome.
 
-Nothing a job holds is written here: the log has each job's kind, how long it took and how it went, never a word of a prompt
-or an answer, and no token. The token is kept encrypted for this Windows account (DPAPI).
+The log has each job's kind, how long it took and how it went, never a word of a prompt or an answer, and no token. The token
+and a PC result still to send are kept encrypted for this Windows account (DPAPI).
 """
 
 from __future__ import annotations
 
 import argparse
 import ctypes
+import hashlib
 import http.client
 import json
 import logging
@@ -39,6 +42,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import contextmanager
 from pathlib import Path
 
 import pc
@@ -144,12 +148,17 @@ class Unpaired(Exception):
     """The server no longer knows this worker's token: revoked on the Phone page, so pair again."""
 
 
+class PendingElsewhere(Exception):
+    """A reply belongs to the previous pairing."""
+
+
 class Server:
     def __init__(self, url: str, token: str | None):
         self.url = url.rstrip("/")
         self.token = token
         # The job the server last said to stop (D-189), if any.
         self.stopping: str | None = None
+        self.stop_claim: str | None = None
 
     def _post(self, path: str, body: dict, timeout: float = 30) -> tuple[int, bytes]:
         request = urllib.request.Request(self.url + path, data=json.dumps(body).encode(), method="POST")
@@ -162,7 +171,7 @@ class Server:
         except urllib.error.HTTPError as refused:
             with refused:
                 return refused.code, refused.read()
-        except (urllib.error.URLError, OSError, TimeoutError) as failed:
+        except (urllib.error.URLError, OSError, TimeoutError, http.client.HTTPException) as failed:
             raise Unreachable(type(failed).__name__) from None
 
     def claim(self, code: str, name: str) -> dict:
@@ -171,10 +180,10 @@ class Server:
             raise Unreachable(f"the server refused the code ({status}): is it the PC's code, and under five minutes old?")
         return json.loads(body)
 
-    def poll(self, busy: bool) -> dict | None:
+    def poll(self, busy: bool, current: str | None = None) -> dict | None:
         """Says the worker's there; the job to run, if it's free and one waits. The job it's to stop, cut off as Claude was
         switched off (D-189), is kept in `stopping`."""
-        status, body = self._post("/api/worker/poll", {"busy": busy})
+        status, body = self._post("/api/worker/poll", {"busy": busy, **({"current": current} if current else {})})
         if status in (401, 403):
             raise Unpaired()
         if status != 200:
@@ -182,6 +191,7 @@ class Server:
         try:
             answer = json.loads(body)
             self.stopping = answer.get("stop")
+            self.stop_claim = answer.get("stopClaim")
             return answer.get("job")
         except (ValueError, AttributeError):
             raise Unreachable("not the server's answer") from None
@@ -252,14 +262,47 @@ class Server:
                 os.close(handle)
             part.unlink(missing_ok=True)
 
-    def answer(self, job_id: str, ok: bool, answer: str, seconds: int, why: str) -> bool:
-        """The job's answer sent: whether the server took it (a job given back for running late is no longer this worker's)."""
-        status, _ = self._post(f"/api/worker/jobs/{job_id}", {"ok": ok, "answer": answer, "seconds": seconds, "why": why}, timeout=60)
+    def answer(self, job_id: str, body: dict) -> bool:
+        """An answer sent only after the process ended. A cut is acknowledged here too."""
+        status, _ = self._post(f"/api/worker/jobs/{job_id}", body, timeout=60)
         if status in (401, 403):
             raise Unpaired()
         if status not in (204, 404):
             raise Unreachable(f"HTTP {status}")
         return status == 204
+
+    def pairing(self) -> str:
+        """A saved reply can only go back to the same box, under the same pairing."""
+        return hashlib.sha256(json.dumps([self.url, self.token]).encode()).hexdigest()
+
+    def remember(self, job_id: str, body: dict) -> None:
+        """Keep the reply before sending. A crash after the send retries the same id and never the job."""
+        data = json.dumps({"pairing": self.pairing(), "id": job_id, "body": body}).encode()
+        if os.name == "nt":
+            data = _dpapi(data, protect=True)
+        part = home() / "pending.bin.part"
+        with part.open("wb") as out:
+            if os.name != "nt":
+                part.chmod(0o600)
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(part, home() / "pending.bin")
+
+    def retry(self) -> None:
+        path = home() / "pending.bin"
+        # A stop after the flush and before the rename leaves the part. Never discard a damaged answer or claim more work over it.
+        part = home() / "pending.bin.part"
+        if not path.exists() and part.is_file():
+            os.replace(part, path)
+        if not path.is_file():
+            return
+        data = path.read_bytes()
+        saved = json.loads(_dpapi(data, protect=False) if os.name == "nt" else data)
+        if saved["pairing"] != self.pairing():
+            raise PendingElsewhere()
+        self.answer(saved["id"], saved["body"])
+        path.unlink()
 
 
 # --- A job, run with Claude Code ------------------------------------------------------------------------------------------
@@ -279,21 +322,29 @@ def claude_command(config: dict) -> list[str]:
 CUT_OFF = "it was cut off"
 
 
+class StopUnconfirmed(Exception):
+    """The runner ended but its child processes may still be active."""
+
+
 def stopped(process: subprocess.Popen) -> str:
     """Stop the tree and collect what the process wrote before it stopped, including any steps it reported."""
+    confirmed = True
     if os.name == "nt" and process.poll() is None:
         try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)  # type: ignore[attr-defined]
+            killed = subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True, timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)  # type: ignore[attr-defined]
+            confirmed = killed.returncode == 0
         except (OSError, subprocess.TimeoutExpired):
-            pass
+            confirmed = False
     if process.poll() is None:
         process.kill()
     try:
         stdout, _ = process.communicate(timeout=10)
+        if not confirmed:
+            raise StopUnconfirmed()
         return stdout or ""
     except subprocess.TimeoutExpired:
         process.wait()
-        return ""
+        raise StopUnconfirmed() from None
 
 
 NO_BROWSER = "no browser is chosen for the PC's worker"
@@ -373,21 +424,23 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
             )
         except OSError:
             return False, "", "Claude Code couldn't be started"
-        deadline = time.monotonic() + int(job.get("minutes", 5)) * 60
-        given = prompt
-        while True:
+        with process:
             try:
-                # Looked in on each second, for a cut and its time; what it printed meanwhile is kept by each try.
-                stdout, _ = process.communicate(input=given, timeout=1)
-                break
-            except subprocess.TimeoutExpired:
-                given = None
-                if cut is not None and cut.is_set():
+                deadline = time.monotonic() + int(job.get("minutes", 5)) * 60
+                given = prompt
+                while True:
+                    try:
+                        stdout, _ = process.communicate(input=given, timeout=1)
+                        break
+                    except subprocess.TimeoutExpired:
+                        given = None
+                        if cut is not None and cut.is_set():
+                            return False, "", CUT_OFF
+                        if time.monotonic() > deadline:
+                            return False, "", "it ran out of time"
+            finally:
+                if process.poll() is None:
                     stopped(process)
-                    return False, "", CUT_OFF
-                if time.monotonic() > deadline:
-                    stopped(process)
-                    return False, "", "it ran out of time"
     return read_result(process.returncode, stdout)
 
 
@@ -444,18 +497,24 @@ class Worker:
     def busy(self) -> bool:
         return self.job is not None and self.job.is_alive()
 
-    def step(self) -> float:
+    def step(self, busy_only: bool = False) -> float:
         """One poll, and a job begun if one's given: how long to wait before the next."""
         if self.paused and not self.busy():
             # Paused, it isn't there: saying so would have the server wait for it.
             self.show(PAUSED, "Decrastination: paused")
             return POLL_SECONDS
         try:
-            job = self.server.poll(busy=self.busy())
-            # The job under way cut off, as Claude was switched off (D-189): stopped now, and given back on the server already.
+            busy = self.busy()
+            if not busy and not busy_only:
+                self.server.retry()
+            job = self.server.poll(busy=busy or busy_only, current=self.current if busy else None)
+            # An answer can be lost. Honour only the stop that names this job.
             if self.busy() and self.server.stopping is not None and self.server.stopping == self.current:
                 self.cut.set()
-        except Unreachable:
+        except PendingElsewhere:
+            self.show(OFFLINE, "Decrastination: restore the pairing for the pending answer")
+            return RETRY_SECONDS
+        except (Unreachable, OSError, ValueError, KeyError):
             if not self.busy():
                 self.show(OFFLINE, "Decrastination: can't reach the server")
             return RETRY_SECONDS
@@ -463,7 +522,7 @@ class Worker:
             self.show(UNPAIRED, "Decrastination: this PC isn't paired any more")
             self.stop.set()
             return 0
-        if job and not self.busy():
+        if job and not busy_only and not self.busy():
             self.current, self.cut = job.get("id"), threading.Event()
             self.job = threading.Thread(target=self.work, args=(job,), daemon=True)
             self.job.start()
@@ -480,16 +539,41 @@ class Worker:
         with awake():
             try:
                 ok, answer, why = self.run(job, self.config, self.cut)
+            except StopUnconfirmed:
+                self.log.error("The process tree could not be confirmed stopped. Check it before confirming the stop.")
+                self.show(OFFLINE, "Decrastination: check the PC job and its child processes")
+                self.stop.set()
+                return
             except Exception as failed:  # A job must never take the loop down with it.
                 ok, answer, why = False, "", "the worker failed: " + type(failed).__name__
         seconds = int(time.monotonic() - started)
         taken = None
-        # Cut off, it's the server's again: there's nothing to answer.
-        for _ in range(0 if why == CUT_OFF else 3):
+        body = {"ok": ok, "answer": answer, "seconds": seconds, "why": why, "ended": True}
+        if job.get("claim"):
+            body["claim"] = job["claim"]
+        keep = kind == PC_JOB or why == CUT_OFF
+        if keep:
+            # The box accepts at most 2 MiB, including JSON escaping. Bound the reply before saving it for retries.
+            if kind == PC_JOB and len(json.dumps(body)) > 2 * 1024 * 1024:
+                result = json.loads(answer)
+                result["shortened"] = True
+                result["said"] = result.get("said", "")[:2000]
+                result["files"] = result.get("files", [])[:pc.MAX_STEPS]
+                body["answer"] = json.dumps(result)
+                while result.get("steps") and len(json.dumps(body)) > 2 * 1024 * 1024:
+                    result["steps"] = result["steps"][:len(result["steps"]) // 2]
+                    body["answer"] = json.dumps(result)
             try:
-                taken = self.server.answer(job["id"], ok, answer, seconds, why)
+                self.server.remember(job["id"], body)
+            except OSError:
+                self.log.error("Couldn't keep the pending answer. Trying to send it now.")
+        for _ in range(3):
+            try:
+                taken = self.server.answer(job["id"], body)
+                if keep:
+                    (home() / "pending.bin").unlink(missing_ok=True)
                 break
-            except Unreachable:
+            except (Unreachable, OSError):
                 self.sleep(RETRY_SECONDS)
             except Unpaired:
                 break
@@ -497,6 +581,13 @@ class Worker:
         self.show(IDLE, "Decrastination: nothing running")
         # Straight on to the next, if one waits, rather than a minute from now.
         self.wake.set()
+
+    def once(self) -> None:
+        self.step()
+        while self.busy():
+            self.job.join(timeout=BUSY_POLL_SECONDS)
+            if self.busy():
+                self.step(busy_only=True)
 
     def loop(self) -> None:
         while not self.stop.is_set():
@@ -597,14 +688,30 @@ def paired() -> tuple[Server, dict]:
     return Server(config["server"], token), config
 
 
+@contextmanager
 def single_instance():
     """One worker at a time for this account: a second would take jobs the first is there for."""
     if os.name != "nt":
-        return None
-    handle = ctypes.windll.kernel32.CreateMutexW(None, False, "Local\\DecrastinationWorker")  # type: ignore[attr-defined]
-    if ctypes.windll.kernel32.GetLastError() == 183:  # type: ignore[attr-defined]
-        sys.exit("The worker is already running (look in the taskbar's tray).")
-    return handle
+        yield
+        return
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateMutexW.restype = ctypes.c_void_p
+    handle = kernel.CreateMutexW(None, False, r"Local\DecrastinationWorker")
+    if not handle:
+        sys.exit("The worker couldn't get its lock.")
+    try:
+        if ctypes.get_last_error() == 183:
+            sys.exit("The worker is already running (look in the taskbar's tray).")
+        yield
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(handle))
+
+
+def chosen_browser(config: dict) -> str:
+    """The local choice, shown at pairing and on request. A saved choice says nothing about whether Chrome is open."""
+    if config.get("chrome_device"):
+        return f"Browser chosen for school mail: {config['chrome_device']}"
+    return "No browser chosen. Reading, searching and drafting school mail need --chrome-device."
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -613,9 +720,13 @@ def main(argv: list[str] | None = None) -> int:
     pair = commands.add_parser("pair", help="pair this PC with the server, by the code the website's Phone page shows for the PC")
     pair.add_argument("--server", help="the server's address, https://…")
     pair.add_argument("--code", help="the six-digit code (asked for if not given)")
-    pair.add_argument("--chrome-device", help="the Claude in Chrome deviceId of this PC's browser, for the school's mail")
-    for name, text in (("run", "the loop, with the tray icon"), ("once", "one poll, and its job if there is one"), ("status", "what's paired, and whether the server answers"),
-                       ("selftest", "one small job run here, never sent"), ("autostart", "start at sign-in"), ("no-autostart", "don't start at sign-in"),
+    browser = pair.add_mutually_exclusive_group()
+    browser.add_argument("--chrome-device", help="choose this PC's Claude in Chrome deviceId for school mail, omitted to keep any existing choice")
+    browser.add_argument("--clear-chrome-device", action="store_true", help="remove the choice and disable school mail jobs")
+    confirm = commands.add_parser("confirm-stopped", help="confirm a stopped job only after checking its process and effects")
+    confirm.add_argument("--job", required=True, help="the exact job id from status")
+    for name, text in (("run", "the loop, with the tray icon"), ("once", "one job at most, polling while it runs"), ("status", "what's paired, and whether the server answers"),
+                       ("selftest", "live Claude Code check without sending the result to the server"), ("autostart", "start at sign-in"), ("no-autostart", "don't start at sign-in"),
                        ("hook", "what Claude Code calls before each step of a job on your PC")):
         commands.add_parser(name, help=text)
     args = parser.parse_args(argv)
@@ -624,23 +735,33 @@ def main(argv: list[str] | None = None) -> int:
         return pc.hook_main(home())
 
     if args.command == "pair":
+        if (home() / "pending.bin").exists() or (home() / "pending.bin.part").exists():
+            sys.exit("Restart the worker to send its pending answer before changing the pairing.")
         config = load_config()
+        if args.chrome_device is not None and not args.chrome_device.strip():
+            pair.error("Give this PC's browser ID or use --clear-chrome-device.")
         server = args.server or config.get("server") or input("The server's address (https://…): ").strip()
         code = args.code or input("The code on the website's Phone page, under Pair the PC: ").strip()
         answer = Server(server, None).claim(code, "PC")
         save_token(answer["token"])
         config.update({"server": server.rstrip("/"), "device": answer["id"]})
-        if args.chrome_device:
-            config["chrome_device"] = args.chrome_device
+        if args.clear_chrome_device:
+            config.pop("chrome_device", None)
+        elif args.chrome_device:
+            config["chrome_device"] = args.chrome_device.strip()
         save_config(config)
+        print(chosen_browser(config))
         print("Paired. Start it with: python worker/worker.py run")
         return 0
 
     if args.command == "status":
         server, config = paired()
+        print(chosen_browser(config))
         try:
             server.poll(busy=True)
             print(f"Paired with {config['server']}; the server answers.")
+            if server.stopping:
+                print(f"Check the actual process before confirming a stop for job {server.stopping}.")
         except Unpaired:
             print("The server no longer knows this PC: pair it again.")
             return 1
@@ -679,15 +800,26 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     server, config = paired()
-    if args.command == "once":
-        worker = Worker(server, config, show=lambda state, text: print(text, flush=True))
-        worker.step()
-        if worker.job:
-            worker.job.join()
-        return 0
-
-    lock = single_instance()  # noqa: F841 (held till the process ends)
-    run_with_tray(Worker(server, config))
+    with single_instance():
+        if args.command == "confirm-stopped":
+            server.retry()
+            server.poll(busy=True, current=args.job)
+            if server.stopping != args.job:
+                sys.exit("No pending stop for that job.")
+            if not server.answer(args.job, {"ok": False, "why": CUT_OFF, "ended": True, "claim": server.stop_claim}):
+                sys.exit("That stop wasn't accepted. Check status.")
+            return 0
+        worker = Worker(server, config)
+        try:
+            if args.command == "once":
+                worker.show = lambda state, text: print(text, flush=True)
+                worker.once()
+            else:
+                run_with_tray(worker)
+        finally:
+            if worker.busy():
+                worker.cut.set()
+                worker.job.join()
     return 0
 
 

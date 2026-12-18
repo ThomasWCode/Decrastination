@@ -3,6 +3,7 @@ import { BrowserPush } from "./BrowserPush";
 import { api, saying } from "./api";
 import { useLive } from "./live";
 import { Switches } from "./Switches";
+import { useDraftCommand } from "./useDraftCommand";
 import type { Action, CredentialGroup, ListLine, SettingField, SettingsPage, SettingsView, StorageView } from "./types";
 
 type Value = unknown;
@@ -293,11 +294,15 @@ function School({ view }: { view: SettingsView }) {
 
 function Remembered({ view }: { view: SettingsView }) {
   const [rule, setRule] = useState("");
+  const draft = useDraftCommand(rule, view.maxRule);
   const [said, setSaid] = useState<string | null>(null);
   const add = () => {
-    const text = rule.trim();
-    setRule("");
-    void saying({ type: "Remember", given: [{ text, kind: "rule" }] }).then(setSaid);
+    if (!draft.ready) return;
+    setSaid(null);
+    void draft.save({ type: "Remember", given: [{ text: rule.trim(), kind: "rule" }] }).then((why) => {
+      setSaid(why);
+      if (why === null) setRule((current) => current === rule ? "" : current);
+    });
   };
   return (
     <section>
@@ -317,12 +322,18 @@ function Remembered({ view }: { view: SettingsView }) {
         >
           <label className="long">
             A standing instruction for Felix
-            <input value={rule} maxLength={300} onChange={(event) => setRule(event.target.value)} />
+            <input value={rule} onChange={(event) => setRule(event.target.value)} aria-invalid={draft.tooLong} aria-describedby="rule-limit" />
           </label>
-          <button className="button" disabled={!rule.trim()}>
+          <button className="button" disabled={!draft.ready}>
             Add
           </button>
+          <small id="rule-limit" role={draft.tooLong ? "alert" : undefined} className={draft.tooLong ? "problem" : undefined}>{draft.limit}</small>
         </form>
+      ) : rule ? (
+        <label>
+          You can't add a standing instruction now. Copy your draft before leaving.
+          <input value={rule} readOnly />
+        </label>
       ) : null}
       {said ? (
         <p className="problem" role="status">

@@ -10,6 +10,7 @@ import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Note
+import com.thomaswcode.decrastination.core.Notes
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Settings
@@ -66,6 +67,7 @@ data class TaskView(
     val actions: List<TaskAction>,
     /** Whether a note can be added: an open task's. */
     val notable: Boolean,
+    val maxNote: Int = Notes.MAX_TEXT,
     /** One of your own, to the form. */
     val edit: OwnTaskEdit? = null,
     /** Where yours can be done (PL-15), as it's said beside its switch. */
@@ -128,7 +130,7 @@ object TaskViews {
             if (own && task.status == Status.Done) add(TaskAction("Not done", ReopenOwnTask(task.id)))
             if (changeable && task.mine.notATask == null) {
                 val (change, text) = ownChange(task, OwnChange.NotATask, today, zone)
-                add(TaskAction("Not a task", AddOwnChange(Ids.next(), text, about, change), confirm = "Not a task?", detail = "“${task.title}” comes off the list, as an email that's only to read does. It's listed under Not tasks, and taken back in Ask Claude, under Your changes."))
+                add(TaskAction("Not a task", AddOwnChange(Ids.next(), text, about, change), confirm = "Not a task?", detail = "“${task.title}” comes off the list, as an email that's only to read does. Find it under “Hidden, as you said”. To undo this, open Your changes in the chat."))
             }
             if (own && changeable) add(if (home(task)) TaskAction("Anywhere", ask = TaskAsk(TaskAsk.ANYWHERE)) else TaskAction("Home only", ask = TaskAsk(TaskAsk.HOME)))
             if (own) add(TaskAction("Delete", DeleteOwnTask(task.id), confirm = "Delete “${task.title}”?", detail = "It goes from the list."))

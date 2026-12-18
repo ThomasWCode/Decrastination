@@ -15,6 +15,7 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     ReplyWork(1004),
     FelixWork(1005),
     ReminderWork(1006),
+    ReplicaWork(1007),
 
     /** Free time being spent, and its last minute (IMP-P2-011): each one's *Back to work*. */
     FreeTime(2003, 2003..2003),

@@ -35,21 +35,27 @@ object AppEvents {
     fun looksWritten(description: String): Boolean =
         description == OUTSIDE || description == BUSY || Source.entries.any { description.startsWith(it.label + ". ") }
 
-    /** One version of an event as the app writes it to [calendarId], as a fingerprint of its title and times. */
-    fun version(calendarId: Long, title: String, start: Long, end: Long): Long {
-        val digest = MessageDigest.getInstance("SHA-256").digest("$calendarId\n$title\n$start\n$end".toByteArray(Charsets.UTF_8))
+    /** Include all the words, even a note after a line break. Earlier title-only hashes cannot identify a copy. */
+    fun version(calendarId: Long, title: String, description: String, start: Long, end: Long): Long {
+        val fields = "event\n$calendarId\n$start\n$end\n${title.length}:$title$description"
+        val digest = MessageDigest.getInstance("SHA-256").digest(fields.toByteArray(Charsets.UTF_8))
         return ByteBuffer.wrap(digest, 0, 8).long
     }
 
     /**
      * Whether an event of [calendarId] that has none of the app's marks is a copy of one of its own:
-     * in its words ([looksWritten]), and under a title and at times the app wrote there ([versions],
+     * in its words ([looksWritten]), with the exact title, description and times it wrote there ([versions],
      * as [version]). The calendar's sync, run while the app changed an event it was still
      * sending, brought it back as a new event, the app's marks left off; such a copy is deleted. Its
      * words alone aren't enough: an event of yours worded like one is never deleted.
      */
     fun isCopy(calendarId: Long, title: String, description: String, start: Long, end: Long, versions: Set<Long>): Boolean =
-        looksWritten(description) && version(calendarId, title, start, end) in versions
+        looksWritten(description) && version(calendarId, title, description, start, end) in versions
+
+    /** Multiple indistinguishable unmarked rows could include a personal copy. Leave them all for review. */
+    fun copies(calendarId: Long, unmarked: List<Existing>, versions: Set<Long>): List<Existing> =
+        unmarked.filter { !it.marked && isCopy(calendarId, it.title, it.description, it.start, it.end, versions) }
+            .groupBy { version(calendarId, it.title, it.description, it.start, it.end) }.values.mapNotNull { it.singleOrNull() }
 
     /**
      * Of [desired]'s versions, those an event of yours already has in [calendarId] ([unmarked]: none
@@ -58,8 +64,8 @@ object AppEvents {
      * ([remembered]) while it's there, so no write takes it for one.
      */
     fun yours(calendarId: Long, desired: List<Desired>, unmarked: List<Existing>, versions: Set<Long>): Set<Long> {
-        val wanted = desired.map { version(calendarId, it.title, it.start, it.end) }.toSet()
-        return unmarked.filter { !it.marked && looksWritten(it.description) }.map { version(calendarId, it.title, it.start, it.end) }
+        val wanted = desired.map { version(calendarId, it.title, it.description, it.start, it.end) }.toSet()
+        return unmarked.filter { !it.marked && looksWritten(it.description) }.map { version(calendarId, it.title, it.description, it.start, it.end) }
             .filter { it in wanted && it !in versions }.toSet()
     }
 

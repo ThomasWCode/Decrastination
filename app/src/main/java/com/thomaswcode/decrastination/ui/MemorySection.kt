@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -41,6 +42,9 @@ fun MemorySection(graph: AppGraph) {
     // What's run out let go of as the list opens, so it never shows what he no longer uses.
     LaunchedEffect(Unit) { graph.conversation.forgetExpired() }
     var rule by rememberSaveable { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    val length = rule.trim().length
+    val tooLong = length > Memories.MAX_TEXT
     // What adding one did ("Felix will: …", or why it wasn't added).
     var said by rememberSaveable { mutableStateOf<String?>(null) }
     val small = MaterialTheme.typography.bodySmall
@@ -64,15 +68,26 @@ fun MemorySection(graph: AppGraph) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = rule,
-                onValueChange = { rule = it.take(300) },
+                onValueChange = { rule = it },
                 label = { Text("A standing instruction for Felix") },
+                isError = tooLong,
+                supportingText = { Text("$length of ${Memories.MAX_TEXT} characters") },
                 singleLine = true,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(enabled = rule.isNotBlank(), onClick = {
-                val text = rule.trim()
-                rule = ""
-                scope.launch { said = graph.act(Remember(listOf(Given(text = text, kind = Given.RULE)))).joinToString("\n") { it.line }.ifEmpty { null } }
+            TextButton(enabled = length > 0 && !tooLong && !saving, onClick = {
+                val submitted = rule
+                val action = Remember(listOf(Given(text = submitted.trim(), kind = Given.RULE)))
+                saving = true
+                scope.launch {
+                    try {
+                        val edits = graph.act(action)
+                        said = action.said(edits)
+                        if (action.refused(edits) == null && rule == submitted) rule = ""
+                    } finally {
+                        saving = false
+                    }
+                }
             }) { Text("Add") }
         }
         said?.let { Text(it, style = small, color = quiet) }

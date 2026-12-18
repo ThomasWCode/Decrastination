@@ -16,6 +16,6 @@ object Home {
         else -> Start.Leave
     }
 
-    /** Back on Day, Work or Stats with nothing under it opens the chat in its place (Q116). */
+    /** Back on Work or Stats with nothing under it opens the chat in its place (Q116). */
     fun backOpensChat(root: Boolean): Boolean = root
 }

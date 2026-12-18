@@ -16,7 +16,9 @@ import com.thomaswcode.decrastination.ports.Log
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -57,18 +59,35 @@ class Messages(
 
     val state: StateFlow<MessagesState> get() = messages.state
 
+    // In memory only. A reset can leave the switch on, or disable and enable can run before a listener wakes up.
+    private val controls = Mutex()
+    private val reads = MutableStateFlow(if (messages.value.reading) Any() else null)
+    val readSession = reads.asStateFlow()
+    val activeRead: Any? get() = reads.value
+
+    private suspend fun changeReading(change: (MessagesState) -> MessagesState) = controls.withLock {
+        reads.value = null
+        try {
+            messages.update(change)
+        } finally {
+            if (messages.value.reading) reads.value = Any()
+        }
+    }
+
     /** One read or send at a time. */
     private val one = Mutex()
 
     /** WhatsApp read, or not: off, none of the three reads, and nothing of it stays here; what the server holds stays till it's reset. */
     suspend fun read(on: Boolean) {
-        messages.update { if (on) it.copy(reading = true, problem = null) else MessagesState(reading = false, clearing = it.clearing) }
+        changeReading {
+            if (on) it.copy(reading = true, problem = null) else MessagesState(reading = false, clearing = it.clearing)
+        }
     }
 
     /** A notification of WhatsApp's: its messages heard. */
-    suspend fun heard(notice: NoticeSeen) {
+    suspend fun heard(notice: NoticeSeen, session: Any? = activeRead) {
         val state = messages.value
-        if (!state.reading) return
+        if (!state.reading || session == null || session !== reads.value) return
         val now = clock.now()
         val title = HeardRules.name(COUNTED.replace(notice.title, ""))
         val known = HeardRules.chatOf(state.chats, notice.tag, title)
@@ -84,25 +103,29 @@ class Messages(
                 HeardMessage(HeardRules.id(chat, mine, sender, at, WhatsAppKind.Text, text), chat, known?.name ?: title, group, mine, sender, at, now, text = text, by = HeardBy.Notification)
             },
             now,
+            session,
         )
     }
 
     /** A chat open on the screen: what's new of what it shows heard, as far as its day can be known ([ScreenRules]). */
-    suspend fun heard(screen: ScreenChat) {
+    suspend fun heard(screen: ScreenChat, session: Any? = activeRead) {
         val state = messages.value
-        if (!state.reading) return
+        if (!state.reading || session == null || session !== reads.value) return
         val now = clock.now()
         val known = HeardRules.chatOf(state.chats, null, HeardRules.name(screen.name))
         // What a backup holds isn't heard again as you scroll back through it.
-        keep(ScreenRules.heard(screen, known, state.heard, now, clock.zone(), since = state.backup?.newest?.minus(HeardRules.MARGIN_MS) ?: 0), now)
+        val covered = state.backup?.takeUnless { it.shrunk }?.newest
+        keep(ScreenRules.heard(screen, known, state.heard, now, clock.zone(), since = covered?.minus(HeardRules.MARGIN_MS) ?: 0), now, session)
     }
 
-    private suspend fun keep(heard: List<HeardMessage>, now: Long) {
+    private suspend fun keep(heard: List<HeardMessage>, now: Long, session: Any) {
         if (heard.isEmpty()) return
         val before = messages.value.heard
         // One the last backup stood for isn't heard again: WhatsApp posts a chat's unread messages afresh with each new one.
         // Whether it's read is looked at again as it's kept: switched off since it was heard, it isn't.
-        val after = messages.update { state -> if (state.reading) state.copy(heard = HeardRules.added(state.heard, heard.filter { it.id !in state.covered }, now)) else state }.heard
+        val after = messages.update { state ->
+            if (state.reading && session === reads.value) state.copy(heard = HeardRules.added(state.heard, heard.filter { it.id !in state.covered }, now)) else state
+        }.heard
         if (after != before) ports.sendSoon()
     }
 
@@ -166,27 +189,33 @@ class Messages(
         if (folder.none { it.name.endsWith(".crypt15") }) return "WhatsApp's folder has no end-to-end encrypted backup in it"
         val files = BackupReader.current(folder, clock.now())
         val seen = messages.value.backup
+        if (seen != null && files.isNotEmpty() && seen.files.firstOrNull() == files.first() && seen.files.any { prior -> files.none { it.name == prior.name } }) {
+            return "A night's changes are missing from WhatsApp's backup. It will be tried again."
+        }
         if (files.isEmpty() || (!again && files == seen?.files && held.mark == seen.mark)) return null
         val backup = ports.reader.read(files, ports::read, key)
         if (backup.messages.isEmpty()) return "WhatsApp's backup holds no messages"
-        if (backup.missing != 0) Log.w(Log.TAG, "WhatsApp's backup says ${backup.missing} more rows than were made of it")
+        if (backup.missing != 0) return "WhatsApp's backup has an inconsistent message count. It will be tried again."
         val days = backup.messages.groupBy { WhatsAppDays.of(it.at) }
         val plan = WhatsAppDays.plan(days.map { (day, of) -> WhatsAppDays.mark(day, of) }, wire.days())
         for (part in parts(plan.send, days)) {
             // Switched off part-way, at your word: no more is sent.
             if (!messages.value.reading) return null
-            wire.send(MessageBatch(part))
+            wire.send(MessageBatch(part), merge = plan.shrunk)
         }
         if (!messages.value.reading) return null
-        val last = wire.send(MessageBatch(names = MessageNames(backup.chats, backup.people), through = BackupThrough(backup.newest, backup.at)))
+        val through = if (plan.shrunk) null else BackupThrough(backup.newest, backup.at)
+        val last = wire.send(MessageBatch(names = MessageNames(backup.chats, backup.people), through = through), merge = plan.shrunk)
         messages.update { s ->
             if (!s.reading) return@update s
-            val (covered, left) = s.heard.map { HeardRules.placed(it, backup.chats) }.distinctBy { it.id }.partition { HeardRules.covered(it.at, it.heardAt, backup.newest, backup.at) }
+            val (covered, left) = s.heard.map { HeardRules.placed(it, backup.chats) }.distinctBy { it.id }.partition {
+                through != null && HeardRules.covered(it.at, it.heardAt, through.newest, through.at)
+            }
             s.copy(
                 heard = left,
                 // What an earlier backup stood for this one does too: a chat can stay unread over several.
                 covered = (s.covered + covered.map { it.id }).distinct().takeLast(HeardRules.MAX_KEPT),
-                chats = backup.known,
+                chats = if (plan.shrunk) (backup.known + s.chats).distinctBy { it.chat } else backup.known,
                 backup = BackupSeen(files, backup.newest, backup.messages.size, backup.at, last.mark, plan.shrunk),
                 held = last,
             )
@@ -240,11 +269,16 @@ class Messages(
 
     /**
      * Everything of WhatsApp's let go (a reset): here at once, what's been heard and what the last backup named, and on the server at the
-     * next [step], within the minute where it can be reached. A phone that sends commands has the server clear it by the reset's own
-     * command too; one mirroring sends none. Whether it's read stays as you set it.
+     * next [step], within the minute where it can be reached. Used while mirroring. Whether it's read stays as you set it.
      */
     suspend fun clear() {
-        messages.update { MessagesState(reading = it.reading, clearing = true) }
+        changeReading { MessagesState(reading = it.reading, clearing = true) }
+        ports.sendSoon()
+    }
+
+    /** A reset the server has already applied. Keep what was heard after the request. Never ask the server to clear twice. */
+    suspend fun resetByServer(at: Long) = one.withLock {
+        changeReading { state -> MessagesState(reading = state.reading, heard = state.heard.filter { it.heardAt > at }) }
         ports.sendSoon()
     }
 

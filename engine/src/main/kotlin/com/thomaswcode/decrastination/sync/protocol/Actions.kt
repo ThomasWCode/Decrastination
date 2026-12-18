@@ -7,6 +7,7 @@ import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.core.ChatPhoto
 import com.thomaswcode.decrastination.core.Given
 import com.thomaswcode.decrastination.core.HalfDay
+import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.MemoryEdit
 import com.thomaswcode.decrastination.core.NoSchool
@@ -78,7 +79,10 @@ data class DeleteOwnTask(val taskId: String) : Action, Answers<Unit> {
 data class AddOwnChange(val id: String, val text: String, val about: About, val change: Change) : Action, Answers<Unit> {
     override suspend fun run(owners: Owners) = owners.instructions.addOwnChange(id, text, about, change)
 
-    override fun stale(owners: Owners) = owners.gone(about.taskId)
+    override fun stale(owners: Owners) = owners.gone(about.taskId) ?: when (change.type) {
+        ChangeType.DueBy, ChangeType.StartFrom -> "That needs a date".takeUnless { InstructionRules.quickDate(change.time) }
+        else -> null
+    }
 }
 
 @Serializable
@@ -103,8 +107,10 @@ data class DeleteInstruction(val id: String) : Action, Answers<Unit> {
 
 @Serializable
 @SerialName("RereadInstruction")
-data class RereadInstruction(val id: String, val text: String) : Action, Answers<Unit> {
+data class RereadInstruction(val id: String, val text: String) : Action, Answers<String?> {
     override suspend fun run(owners: Owners) = owners.instructions.rereadInstruction(id, text)
+
+    override fun refused(answer: Any?) = answer as? String
 }
 
 @Serializable
@@ -204,6 +210,7 @@ data class SendMessage(val text: String, val about: About = About(), val id: Str
 @SerialName("AnswerPcAsk")
 data class AnswerPcAsk(val id: String, val allow: Boolean) : Action, Answers<Boolean> {
     override suspend fun run(owners: Owners): Boolean = owners.conversation.answerPcAsk(id, allow)
+    override fun refused(answer: Any?) = "That request is no longer waiting".takeIf { answer == false }
 }
 
 @Serializable
@@ -303,6 +310,15 @@ data object EndCheckInFlow : Action, Answers<Unit> {
 @SerialName("Remember")
 data class Remember(val given: List<Given>) : Action, Answers<List<MemoryEdit>> {
     override suspend fun run(owners: Owners): List<MemoryEdit> = owners.conversation.remember(given)
+
+    override fun said(answer: Any?) = edits(answer).joinToString("\n") { it.line }.ifEmpty { null }
+
+    // A line with no change explains a refusal. In a mixed batch, say what happened to each item.
+    override fun refused(answer: Any?): String? = said(answer)?.takeIf {
+        edits(answer).none { it.factBefore != null || it.factAfter != null || it.ruleBefore != null || it.ruleAfter != null }
+    }
+
+    private fun edits(answer: Any?) = (answer as? List<*>)?.filterIsInstance<MemoryEdit>().orEmpty()
 }
 
 @Serializable
@@ -394,6 +410,8 @@ data class ForgetCalibration(val key: String) : Action, Answers<Unit> {
 @SerialName("ResetData")
 data class ResetData(val what: Reset) : Action, Answers<String> {
     override suspend fun run(owners: Owners): String = owners.backups.reset(what)
+
+    override suspend fun prepare(owners: Owners): String = owners.backups.prepareReset(what)
 
     override fun refused(answer: Any?) = (answer as? String)?.takeIf { it.startsWith(BackupService.NOTHING_RESET) }
 

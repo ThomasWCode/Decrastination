@@ -166,11 +166,12 @@ class CalendarWriterTest {
         writer.writeDeadlines()
         val today = calendar.events.first { it.title == "DUE TODAY: Essay" }
         calendar.add(null, Desired("", today.title, today.description, today.start, today.end))
+        val edited = calendar.add(null, Desired("", today.title, today.description + "\nA note", today.start, today.end))
         val yours = calendar.add(null, Desired("", "DUE TODAY: My own", today.description, today.start, today.end))
         tasks.value = TaskState(listOf(task("a", "2026-10-21T23:59", title = "Essay on energy")))
         writer.writeDeadlines()
         assertEquals(listOf("DUE 2 DAYS: Essay on energy on 2026-10-19", "DUE TODAY: Essay on energy on 2026-10-21", "DUE TOMORROW: Essay on energy on 2026-10-20"), deadlines())
-        assertEquals(listOf(yours), calendar.events.filter { it.uri == null }.map { it.id }, "the copy gone, yours left")
+        assertEquals(listOf(edited, yours), calendar.events.filter { it.uri == null }.map { it.id }, "the copy gone, yours left")
     }
 
     @Test
@@ -185,7 +186,7 @@ class CalendarWriterTest {
         tasks.value = TaskState(listOf(task("a", "2026-10-21T23:59", title = "Essay on energy")))
         writer.writeDeadlines()
         assertEquals(listOf(yours), calendar.events.filter { it.uri == null }.map { it.id })
-        assertTrue(AppEvents.version(7, "DUE TODAY: Essay", day, day + 86_400_000L) !in versions.value.written)
+        assertTrue(AppEvents.version(7, "DUE TODAY: Essay", "Teams. Due Wed 21 Oct.", day, day + 86_400_000L) !in versions.value.written)
     }
 
     @Test
@@ -226,7 +227,7 @@ class CalendarWriterTest {
 
     @Test
     fun `a calendar still to clear is cleared of the app's events and their copies, tried again till it is, the fingerprints kept`() = runBlocking {
-        val version = AppEvents.version(7, event.title, event.start, event.end)
+        val version = AppEvents.version(7, event.title, event.description, event.start, event.end)
         versions.update { it.copy(written = listOf(version), calendarsToClear = listOf(7)) }
         calendar.add(event.uri, event)
         val copy = calendar.add(null, event)
@@ -246,8 +247,23 @@ class CalendarWriterTest {
     }
 
     @Test
+    fun `indistinguishable copies and a note added during cleanup survive`() = runBlocking {
+        val version = AppEvents.version(7, event.title, event.description, event.start, event.end)
+        versions.update { it.copy(written = listOf(version), calendarsToClear = listOf(7)) }
+        val first = calendar.add(null, event)
+        val second = calendar.add(null, event)
+        writer.clearOldCalendars()
+        assertEquals(listOf(first, second), calendar.events.map { it.id })
+        calendar.events.removeAt(1)
+        calendar.beforeApply = { calendar.events[0] = calendar.events[0].copy(description = event.description + " Note") }
+        versions.update { it.copy(calendarsToClear = listOf(7)) }
+        writer.clearOldCalendars()
+        assertEquals(event.description + " Note", calendar.events.single().description)
+    }
+
+    @Test
     fun `a calendar put on the list again has a copy brought back since taken out at its next change`() = runBlocking {
-        versions.update { it.copy(written = listOf(AppEvents.version(7, event.title, event.start, event.end)), calendarsToClear = listOf(7)) }
+        versions.update { it.copy(written = listOf(AppEvents.version(7, event.title, event.description, event.start, event.end)), calendarsToClear = listOf(7)) }
         writer.watchCalendar()
         writer.start()
         until("the first clear") { versions.value.calendarsToClear.isEmpty() }
@@ -300,10 +316,16 @@ class CalendarWriterTest {
             events.filter { it.calendarId == calendarId && it.uri == null && AppEvents.looksWritten(it.description) }
                 .map { Existing(it.id, "", it.start, it.end, it.title, it.description, marked = false) }
 
-        override fun apply(calendarId: Long, zone: ZoneId, inserts: List<Desired>, updates: List<Pair<Long, Desired>>, deletes: List<Long>) {
+        var beforeApply: () -> Unit = {}
+
+        override fun apply(calendarId: Long, zone: ZoneId, inserts: List<Desired>, updates: List<Pair<Long, Desired>>, deletes: List<Long>, copies: List<Existing>) {
+            beforeApply()
             inserts.forEach { add(it.uri, it, calendarId) }
             updates.forEach { (id, want) -> events.replaceAll { e -> if (e.id == id) e.copy(uri = want.uri, start = want.start, end = want.end, title = want.title, description = want.description, allDay = want.allDay) else e } }
-            events.removeAll { it.id in deletes }
+            events.removeAll { row ->
+                row.calendarId == calendarId && if (row.uri != null) row.id in deletes else
+                    Existing(row.id, "", row.start, row.end, row.title, row.description, marked = false) in copies
+            }
         }
 
         override fun deleteOwn(calendarId: Long) {

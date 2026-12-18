@@ -6,6 +6,7 @@ import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.PcJobs
 import com.thomaswcode.decrastination.core.PcStep
 import com.thomaswcode.decrastination.core.WallClock
+import com.thomaswcode.decrastination.felix.ChatPrompts
 import com.thomaswcode.decrastination.felix.FelixWords
 import com.thomaswcode.decrastination.felix.PcJob
 import com.thomaswcode.decrastination.needs.PcPrompts
@@ -42,6 +43,8 @@ class PcWork(
     private val profile: () -> String,
     /** A job the PC ran, on the record of calls at no cost: its title, how long, how it went. */
     private val record: suspend (String, Int, String) -> Unit,
+    /** In production the delivery, call record and queue change share one command transaction. */
+    private val commit: suspend (suspend () -> Unit) -> Unit = { it() },
 ) {
     /** What a job on the PC comes back to: the chat. */
     interface Felix {
@@ -86,6 +89,7 @@ class PcWork(
      * out at your yes and let go at your no; one two days old is let go, and you're told.
      */
     suspend fun gate() = gating.withLock {
+        queue.pendingResults().forEach { deliver(it) }
         val now = clock.now()
         val zone = clock.zone()
         val runs = chat().messages.mapNotNull { m -> m.ask?.takeIf { it.kind == PcAsk.Kind.Run }?.let { m.id to it } }
@@ -137,8 +141,11 @@ class PcWork(
         val ask = message?.ask ?: return UNANSWERED
         if (queue.taken(ask.job, worker) == null) return UNANSWERED
         if (ask.state == PcAsk.State.Waiting && clock.now() >= ask.until) {
-            felix.settle(id, PcAsk.State.Unanswered)
-            return UNANSWERED
+            if (felix.settle(id, PcAsk.State.Unanswered)) return UNANSWERED
+            // An in-time answer may have won while this poll waited for the chat lock.
+            if (queue.taken(ask.job, worker) == null) return UNANSWERED
+            val final = chat().messages.firstOrNull { it.id == id }?.ask ?: return UNANSWERED
+            return final.state.takeUnless { it == PcAsk.State.Waiting }?.name?.lowercase() ?: UNANSWERED
         }
         return ask.state.name.lowercase()
     }
@@ -148,7 +155,7 @@ class PcWork(
     private data class Done(val said: String = "", val steps: List<PcStep> = emptyList(), val files: List<String> = emptyList(), val shortened: Boolean? = null)
 
     /** [answer], [work]'s from the PC, taken in: said in the chat with its files and steps, whatever came of it, and the job over. */
-    suspend fun answered(work: Work, answer: WorkAnswer) {
+    suspend fun answered(work: Work, answer: WorkAnswer, awake: Boolean = true) {
         val done = runCatching { json.decodeFromString(Done.serializer(), answer.answer) }.getOrNull() ?: Done()
         val said = done.said.trim()
         val text = if (answer.ok && said.isNotEmpty()) said else if (answer.ok) FelixWords.PC_DONE else FelixWords.pcFailed(answer.why.ifBlank { "it stopped" }) + if (said.isNotEmpty()) "\n\n$said" else ""
@@ -161,22 +168,33 @@ class PcWork(
             }) -> FelixWords.PC_UNCERTAIN_HISTORY
             else -> ""
         }
-        over(work, history + text, done.files, done.steps, if (answer.ok) "done" else "failed", answer.seconds)
+        val stopped = work.state == WorkQueue.STOPPING && !answer.ok
+        val outcome = if (stopped) "cut off" else if (answer.ok) "done" else "failed"
+        val report = if (stopped) FelixWords.PC_CUT + if (said.isEmpty()) "" else "\n\n$said" else text
+        over(work, history + report, done.files, done.steps, outcome, answer.seconds, awake)
     }
 
-    /** The PC's jobs running, cut off as Claude's switched off (D-189): each over, not to run again; its worker and job, to be told to stop. */
-    suspend fun cut(): List<Pair<String, String>> = queue.takenByPc().filter { it.kind == PC }.map { taken ->
-        queue.taken(taken.id, taken.by)?.let { over(it, FelixWords.PC_CUT, emptyList(), emptyList(), "cut off", ((clock.now() - taken.at) / 1000).toInt()) }
-        taken.by to taken.id
+    @Serializable
+    private data class Result(val text: String, val files: List<String>, val steps: List<PcStep>, val outcome: String, val seconds: Int)
+
+    /** A crash after this write can retry delivery by id. No process may claim the job again. */
+    private suspend fun over(work: Work, text: String, sent: List<String>, steps: List<PcStep>, outcome: String, seconds: Int, awake: Boolean = true) {
+        val result = Result(
+            text.prefix(ChatPrompts.MAX_TEXT), sent.filter { it.length == 20 }.distinct().take(MAX_STEPS),
+            steps.take(MAX_STEPS).map { it.copy(tool = it.tool.prefix(MAX_TOOL), what = it.what.prefix(MAX_WHAT)) },
+            outcome, seconds.coerceIn(0, MINUTES * 60 * 2),
+        )
+        if (queue.completed(work, json.encodeToString(Result.serializer(), result)) && awake) deliver(work.id)
     }
 
-    /** [work] over: what it asked still waiting let go, [text] said with the [sent] files still kept and its [steps], on the record. */
-    private suspend fun over(work: Work, text: String, sent: List<String>, steps: List<PcStep>, outcome: String, seconds: Int) {
-        queue.done(work.id, outcome, clock.now())
-        chat().messages.filter { it.ask?.job == work.id && it.ask?.state == PcAsk.State.Waiting }.forEach { felix.settle(it.id, PcAsk.State.Unanswered) }
-        val kept = sent.distinct().mapNotNull { files.kept(it)?.file }
-        felix.done(text, kept, steps.take(MAX_STEPS).map { it.copy(tool = it.tool.prefix(MAX_TOOL), what = it.what.prefix(MAX_WHAT)) })
-        record(TITLE, seconds.coerceIn(0, MINUTES * 60 * 2), outcome)
+    /** Check the id inside the transaction too. A retry may meet a scheduled delivery. */
+    private suspend fun deliver(id: String) = commit {
+        val result = queue.result(id)?.let { json.decodeFromString(Result.serializer(), it) } ?: return@commit
+        chat().messages.filter { it.ask?.job == id && it.ask?.state == PcAsk.State.Waiting }.forEach { felix.settle(it.id, PcAsk.State.Unanswered) }
+        val kept = result.files.mapNotNull { files.kept(it)?.file }
+        felix.done(result.text, kept, result.steps)
+        record(TITLE, result.seconds, result.outcome)
+        queue.done(id, result.outcome, clock.now())
     }
 
     private fun String.prefix(limit: Int) = take(limit).dropLastWhile { it.isHighSurrogate() }

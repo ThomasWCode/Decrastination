@@ -16,6 +16,9 @@ import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.ImportResult
+import com.thomaswcode.decrastination.data.RestoreControls
+import com.thomaswcode.decrastination.data.SpendingControls
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.messages.HeardBatch
@@ -379,6 +382,33 @@ class ApiTest {
     }
 
     @Test
+    fun `import keeps running work until the switch confirms both controls`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        graph.stores.settings.update { it.copy(aiMonthlyCapUsd = 4) }
+        val source = assertNotNull(Backups.decode(assertNotNull(graph.backup()), graph.stores.shapes))
+        val text = Backups.encode(source.copy(settings = source.settings.copy(aiEnabled = false, aiMonthlyCapUsd = null)))
+        val response = plain().post("/api/backup/import/keep-controls") {
+            header(HttpHeaders.Cookie, cookie)
+            header("X-Requested-With", "test")
+            contentType(ContentType.Application.OctetStream)
+            setBody(text.encodeToByteArray())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val preview = assertNotNull(json.decodeFromString<ImportResult>(response.bodyAsText()).controls)
+        assertEquals(SpendingControls(true, 4), preview.current)
+        assertEquals(SpendingControls(false, null), preview.saved)
+        val restore = json.encodeToString(RestoreControls.serializer(), preview)
+        assertTrue(switch("""{"restore":$restore}""", cookie).ask)
+        assertEquals(preview.current, SpendingControls(graph.stores.settings.value))
+        assertFalse(switch("""{"restore":$restore,"running":"finish"}""", cookie).ask)
+        assertEquals(preview.saved, SpendingControls(graph.stores.settings.value))
+        assertNull(stopOf(poll(pc, busy = true)))
+        assertEquals(HttpStatusCode.NoContent, answered(pc, id))
+        assertNotNull(switch("""{"restore":$restore}""", cookie).problem, "stale preview")
+    }
+
+    @Test
     fun `Claude switched off while the PC's job runs asks first, and let finish its answer's taken (D-189)`() = server {
         val (pc, id) = pcAtWork()
         val cookie = signIn()
@@ -419,24 +449,34 @@ class ApiTest {
     }
 
     @Test
-    fun `cutting off a retryable job repeats the stop while its worker is busy and offers it again once Claude is on (D-189)`() = server {
+    fun `a cut waits for the matching acknowledgement before ordinary work can run again (D-189)`() = server {
         val (pc, id) = pcAtWork()
         val cookie = signIn()
         val cut = switch("""{"claude":false,"running":"cut"}""", cookie)
         assertFalse(cut.claude)
-        assertTrue(cut.running.isEmpty())
+        assertTrue(cut.running.single().words.startsWith("Stopping"))
+        assertFalse(cut.finishing)
         val told = poll(pc, busy = true)
         assertEquals(id, stopOf(told))
         assertNull(jobOf(told))
-        // Said again while it's busy, as an answer can be lost; let go once it's free. An answer it sends after isn't taken, as the
-        // job's the server's again.
+        // A lost reply, idle poll and an old worker's answer are no proof it stopped.
         assertEquals(id, stopOf(poll(pc, busy = true)))
-        assertNull(stopOf(poll(pc)))
-        assertNull(stopOf(poll(pc, busy = true)))
+        assertEquals(id, stopOf(poll(pc)))
+        assertEquals(id, stopOf(poll(pc, busy = true)))
         assertEquals(HttpStatusCode.NotFound, answered(pc, id))
-        // On again, it runs again.
         assertTrue(switch("""{"claude":true}""", cookie).claude)
+        assertNull(jobOf(poll(pc)))
+        suspend fun ended(claim: String) = plain().post("/api/worker/jobs/$id") {
+            bearerAuth(pc.token)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(WorkAnswer(false, ended = true, claim = claim)))
+        }.status
+        assertEquals(HttpStatusCode.NotFound, ended("stale"))
+        val claim = assertNotNull(graph.queue.claim(pc.id))
+        assertEquals(HttpStatusCode.NoContent, ended(claim))
+        assertNull(stopOf(poll(pc, busy = true)))
         assertEquals(id, assertNotNull(jobOf(poll(pc))).getValue("id").jsonPrimitive.content)
+        assertEquals(HttpStatusCode.NotFound, ended(claim), "the previous claim can't settle this one")
     }
 
     @Test
@@ -791,6 +831,27 @@ class ApiTest {
         assertEquals(HttpStatusCode.OK, upload(jpeg, website).status, "it's read, with no key saying so")
         // A phone's too, once it sends commands, as Claude's the server's to ask then (D-142).
         assertEquals(HttpStatusCode.OK, upload(jpeg, byPhone).status)
+    }
+
+    @Test
+    fun `a phone must identify a prepared reset on both command routes`() = server {
+        val phone = paired()
+        graph.commandsForATest()
+        suspend fun post(route: String, prepared: String?, protocol: Int) = plain().post(route) {
+            bearerAuth(phone.token)
+            header(Protocol.HEADER, protocol.toString())
+            header(Protocol.MIN_REVISION, "0")
+            if (prepared != null) header(Protocol.PREPARED_RESET, prepared)
+            contentType(ContentType.Application.Json)
+            setBody("""{"commands":[{"id":"one","at":${System.currentTimeMillis()},"action":{"type":"ResetData","what":"Calibration"}}]}""")
+        }
+        for (route in listOf("/api/commands", "/api/commands/checked")) {
+            assertEquals(HttpStatusCode.Conflict, post(route, null, Protocol.VERSION - 1).status)
+            assertEquals(HttpStatusCode.Conflict, post(route, "other", Protocol.VERSION).status)
+        }
+        assertEquals(0L, db.currentRevision())
+        assertEquals(HttpStatusCode.OK, post("/api/commands/checked", "one", Protocol.VERSION).status)
+        assertTrue(db.currentRevision() > 0)
     }
 
     @Test

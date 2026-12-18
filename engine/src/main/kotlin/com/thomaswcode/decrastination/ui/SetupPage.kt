@@ -83,7 +83,8 @@ object SetupPage {
         saved && status.works,
         // The star is the decision (DX-03): said where the account is set up.
         sourceDetail(status, if (saved) "Saved." else "Not saved. Nothing is ever sent, deleted or marked read.") +
-            " The app reads your starred emails only, each with its whole conversation. Star an email in Gmail to make it a task; unstar it when it's done, or finish its work here" +
+            " Star an email to make its conversation a task. The server also checks recent inbox conversations for Needs you and can save a draft when you ask. It never sends mail." +
+            " Unstar a finished task in Gmail or finish it here" +
             (if (finishes) ", which unstars and archives it in Gmail (Settings → Sources)." else ".") +
             givenUp.joinToString("") { " " + GmailWrites.failure(it) + " Its sheet's It's sorted clears this." },
     )

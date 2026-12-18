@@ -1,0 +1,23 @@
+{
+  "commands": [
+    {
+      "id": "command-1",
+      "at": 1793000000000,
+      "action": {
+        "type": "FinishOwnTask",
+        "taskId": "own:essay"
+      }
+    },
+    {
+      "id": "reset-1",
+      "at": 1793000000001,
+      "action": {
+        "type": "ResetData",
+        "what": "Calibration"
+      }
+    }
+  ],
+  "preparedReset": "reset-1",
+  "resetResult": "The reset was accepted.",
+  "version": 6
+}

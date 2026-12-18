@@ -24,8 +24,10 @@ object SwitchesPage {
     const val FINISHING = "Let finish: once they're done, nothing more is sent."
 
     const val ASK_TITLE = "Claude's busy"
-    const val ASK_TEXT = "Cut off, nothing more of it is sent. A call already sent comes back, as it's paid for, and the PC's job stops at its " +
-        "next minute's check, to run again once Claude's on. Let finish, it goes on to its end, and nothing new starts."
+    const val ASK_TEXT = "Cut it off stops new calls. Calls already sent are paid for and can still return. " +
+        "Your PC checks every ten seconds while connected. Wait for it to confirm the stop. " +
+        "A task you requested may have made changes already. Its step history may be incomplete. It won't run again. " +
+        "Other jobs can retry once Claude is on. Let it finish allows current work to finish without starting anything new."
     const val CUT = "Cut it off"
     const val FINISH = "Let it finish"
     const val KEEP = "Don't switch"

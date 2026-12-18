@@ -35,6 +35,8 @@ data class BackupView(
     /** What's said of a file too big to take. */
     val tooBig: String,
     val canChange: Boolean,
+    val assessmentFailed: Boolean = false,
+    val resetNote: String = BackupPage.RESET,
 )
 
 /** A reset's copy to restore, by its name. */

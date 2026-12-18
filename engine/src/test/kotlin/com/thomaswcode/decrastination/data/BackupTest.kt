@@ -260,6 +260,9 @@ class BackupTest {
         // Bookkeeping the app never writes: refused. What instructions laid over one isn't restored.
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.yours(minutes = -1)))))
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(workedMin = -5)))))
+        assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(workedMin = Int.MAX_VALUE)))))
+        assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(stepsWorkedMin = -1)))))
+        assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.yours(minutes = 3601)))))
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(sourceProgress = 1.0)))))
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(sourceValues = mine.sourceValues!!.copy(availableFrom = now + 86_400_000L))))))
         // What only a source gives: an Anki deck's cards a day (0 would divide by nothing), a derived count, extras.
@@ -273,7 +276,9 @@ class BackupTest {
         assertNotNull(Backups.problem(backup().copy(ownTasks = listOf(mine.copy(status = Status.Missed)))))
         // A week made from a rule as the rules came back, with nothing done, gives way to the backup's; one worked on here doesn't.
         val backed = WeeklyRules.make(WeeklyRule("g", "Guitar practice", 180, setAt = now), LocalDate.parse("2026-10-05"), now, ZoneId.of("UTC")).copy(workedMin = 60)
-        assertEquals(listOf(60), Backups.restoredOwnTasks(listOf(backed), listOf(backed.copy(workedMin = 0))).map { it.workedMin })
+        val fresh = backed.copy(workedMin = 0)
+        assertEquals(emptyList(), Backups.restoredOwnTasks(listOf(backed), listOf(fresh)))
+        assertEquals(listOf(60), Backups.restoredOwnTasks(listOf(backed), listOf(fresh), generated = setOf(fresh.id)).map { it.workedMin })
         assertEquals(emptyList(), Backups.restoredOwnTasks(listOf(backed), listOf(backed.copy(workedMin = 30))))
         // The weeks deleted go with it, from either side, and only Mondays.
         val skipped = WeeklyMark("g", "2026-10-12")

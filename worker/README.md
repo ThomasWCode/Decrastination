@@ -1,6 +1,6 @@
 # The PC's worker
 
-`worker.py` runs the server's heavy work on the PC while the PC is on (D-177; [docs/spec/server.md](../docs/spec/server.md) §The queue). Each minute it tells the server it's there and takes the oldest job waiting; it runs the job with Claude Code, headless, under the subscription this PC is signed in to, and sends the answer back. With the PC off, the server runs the same jobs itself. Two jobs are the PC's alone, as only its browser is signed in to school mail: reading it, and writing a reply into it as a draft ([docs/spec/needs.md](../docs/spec/needs.md)). Nothing is ever sent. A third is the PC's alone too: what you ask Felix to do on this PC (D-190, [docs/spec/felix.md](../docs/spec/felix.md) §Your PC), run as you (below, *A job on your PC*).
+`worker.py` runs the server's heavy work on the PC while the PC is on (D-177; [docs/spec/server.md](../docs/spec/server.md) §The queue). Each minute it tells the server it's there and takes the oldest job waiting; it runs the job with Claude Code, headless, under the subscription this PC is signed in to, and sends the answer back. With the PC off, the server runs the same jobs itself. The PC's own browser reads school mail, searches it and writes drafts ([docs/spec/needs.md](../docs/spec/needs.md)). The worker never sends these drafts. One other job is the PC's alone: what you ask Felix to do on this PC (D-190, [docs/spec/felix.md](../docs/spec/felix.md) §Your PC), run as you (below, *A job on your PC*).
 
 It holds no prompt: a job carries the words it's run from. Its only rules are a job on your PC's checks (`pc.py`).
 
@@ -18,14 +18,20 @@ It holds no prompt: a job carries the words it's run from. Its only rules are a 
 
 ## Pairing
 
-1. On the website, open the Phone page and press *Show a PC code* under *Pair the PC*. The code works once, for five minutes.
+1. If the worker is running, wait for its current job to finish and stop it. On the website, open the Phone page and press *Show a PC code* under *Pair the PC*. The code works once, for five minutes.
 2. On the PC:
 
    ```
    python worker/worker.py pair --server https://your.server --chrome-device <id>
    ```
 
-   and type the code. `--chrome-device` is the Claude in Chrome id of this PC's browser, which school mail's jobs pick it by. Leave it out and no job that needs the browser runs: another browser signed in to the same Claude account is somebody else's, so none is ever found by being the only one connected (D-199).
+   Replace `<id>` with this PC's Claude in Chrome browser ID. Type the pairing code when asked. Reading, searching and drafting replies in school mail require that browser, open and signed in to Outlook. The worker never picks a different connected browser (D-199).
+
+   - Omit `--chrome-device` to pair a new worker without a browser. On repeat pairing, omitting it keeps the saved choice.
+   - Use `--clear-chrome-device` instead to remove the saved choice when pairing. School mail jobs then stay unavailable.
+   - The worker shows the saved choice after pairing and with `python worker/worker.py status`. This is the local setting. It does not prove Chrome is connected.
+
+3. Start the worker again after pairing.
 
 A worker's token opens the queue's routes (`/api/worker/`) and nothing else. Revoke it on the Phone page.
 
@@ -34,14 +40,18 @@ A worker's token opens the queue's routes (`/api/worker/`) and nothing else. Rev
 ```
 pythonw worker/worker.py run          the loop, with the tray icon and no console
 python worker/worker.py status        what it's paired with, and whether the server answers
-python worker/worker.py once          one poll, and its job if there is one
-python worker/worker.py selftest      one small job run here and sent nowhere: is Claude Code usable?
+python worker/worker.py once          at most one job, polling until it finishes
+python worker/worker.py selftest      a live Claude Code check, with no result sent to the box
 python worker/worker.py autostart     start it at sign-in (this account's Run key, no administrator needed)
 python worker/worker.py no-autostart  take that away
 python worker/worker.py hook          what Claude Code calls before each step of a job on your PC: never run by hand
 ```
 
-One worker runs at a time for a Windows account.
+For the six worker routes and the jobs they carry see [the queue](../docs/spec/server.md#the-queue). `selftest` uses the configured Claude Code runner, which can make a real call under your subscription. Use the stand-in tests below for an offline check.
+
+The tray and one-shot modes take the same Windows lock. Both poll every ten seconds while busy. A lost connection can delay a stop. The worker acknowledges it only once the process ends. An explicit PC task never runs again automatically. It can leave changes behind, and some of its steps may be missing.
+
+After a crash, restart the worker to send any waiting result. If a stop is still pending, run `python worker/worker.py status`. Check that the job and its children have ended and inspect their effects. Only then, with the tray worker closed, run `python worker/worker.py confirm-stopped --job <id>` using the exact ID shown. This checks for a pending stop and confirms it without running any work.
 
 ## The tray icon
 
@@ -60,6 +70,7 @@ Under `%LOCALAPPDATA%\Decrastination\worker`:
 
 - `config.json`: the server's address, this device's id there, and the browser's id.
 - `token.bin`: the device's token, encrypted for this Windows account (DPAPI).
+- `pending.bin`: an explicit PC task's result or a stop acknowledgement while it waits for delivery. Windows encrypts it for this account. Only the same server and pairing can receive it. Resolve a pending result before changing the pairing.
 - `worker.log`: each job's kind, how long it took and how it went. Never a word of a prompt or an answer, and no token.
 - `kept/`: what a job on your PC overwrote with the file tools (Write, Edit, `fetch_file`), each copied just before (not what a Bash command overwrites; the job is told not to), in a folder of its own; one a week old is let go as the next such job starts.
 

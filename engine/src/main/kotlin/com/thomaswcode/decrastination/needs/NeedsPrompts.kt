@@ -15,7 +15,7 @@ import java.util.Locale
 
 /**
  * The words of the mail's jobs (docs/spec/needs.md, D-177 to D-179): the reading for what's waiting on you, a reply's draft,
- * and the two only the PC can do, the school's mail read and a draft written into it. A job is run from these whoever runs it,
+ * and reading, searching and saving drafts in school mail through the PC's browser. A job is run from these whoever runs it,
  * the PC's worker under Claude Code or the server through the API, so what comes of it doesn't hang on whether the PC was on.
  */
 object NeedsPrompts {

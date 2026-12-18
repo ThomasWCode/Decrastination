@@ -70,8 +70,8 @@ class CalendarWriter(
         if (!provider.allowed()) return false
         return runCatching {
             provider.deleteOwn(calendarId)
-            val copies = provider.unmarked(calendarId).filter { AppEvents.isCopy(calendarId, it.title, it.description, it.start, it.end, versions) }.map { it.id }
-            if (copies.isNotEmpty()) provider.apply(calendarId, clock.zone(), emptyList(), emptyList(), copies)
+            val copies = AppEvents.copies(calendarId, provider.unmarked(calendarId), versions)
+            if (copies.isNotEmpty()) provider.apply(calendarId, clock.zone(), emptyList(), emptyList(), emptyList(), copies)
         }.onFailure { Log.w(Log.TAG, "Clearing the calendar failed", it) }.isSuccess
     }
 
@@ -106,13 +106,13 @@ class CalendarWriter(
         val wrote = try {
             withContext(Dispatchers.IO) {
                 val unmarked = provider.unmarked(id)
-                val copies = unmarked.filter { AppEvents.isCopy(id, it.title, it.description, it.start, it.end, versions) }.map { it.id }
+                val copies = AppEvents.copies(id, unmarked, versions)
                 // An event of yours with a wanted one's very title and times, there before the app wrote that version: the
                 // version isn't remembered while it's there, so no later write takes it for a copy (D-43).
                 val yours = AppEvents.yours(id, desired.map { it.desired }, unmarked, versions)
                 val diff = DeadlineEvents.diff(desired, provider.existing(id), Instant.ofEpochMilli(now).atZone(zone).toLocalDate(), now)
-                provider.apply(id, zone, diff.inserts, diff.updates, diff.deletes + copies)
-                (diff.inserts + diff.updates.map { it.second }).map { AppEvents.version(id, it.title, it.start, it.end) }.filterNot { it in yours }
+                provider.apply(id, zone, diff.inserts, diff.updates, diff.deletes, copies)
+                (diff.inserts + diff.updates.map { it.second }).map { AppEvents.version(id, it.title, it.description, it.start, it.end) }.filterNot { it in yours }
             }
         } catch (e: Throwable) {
             // Not written: the calendar's read again at the next write.

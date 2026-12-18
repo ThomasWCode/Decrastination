@@ -8,6 +8,7 @@ import android.os.Build
 import android.provider.MediaStore
 import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.annotation.RequiresApi
+import com.thomaswcode.decrastination.files.SavedFiles
 
 /**
  * The phone's `Documents/Decrastination` folder (LR-08, AR-07), through MediaStore: no folder to pick,
@@ -22,37 +23,42 @@ object BackupFolder {
     val available: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
 
     /**
-     * [name] there with [text]: written over in place if the app made it already (a second insert of a
-     * name MediaStore would call "… (1).json"), else made, pending till it's whole. Whether it was.
+     * [name] there with [text]. A repeat of the nightly backup leaves the old copy until the new one is verified.
+     * A reset's or a switch's copy must have a name of its own.
      */
     @RequiresApi(Build.VERSION_CODES.Q)
     fun write(resolver: ContentResolver, name: String, text: String): Boolean = runCatching { put(resolver, name, text) }.getOrDefault(false)
 
     @RequiresApi(Build.VERSION_CODES.Q)
+    @Synchronized
     private fun put(resolver: ContentResolver, name: String, text: String): Boolean {
         val bytes = text.toByteArray(Charsets.UTF_8)
         val there = list(resolver).firstOrNull { it.first == name }?.second
-        if (there != null) {
-            resolver.openOutputStream(there, "wt")?.use { it.write(bytes) } ?: return false
-            // Whole now, should a write before have left it pending.
-            resolver.update(there, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
-        } else {
-            val values = ContentValues().apply {
-                put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-                put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
-                put(MediaStore.MediaColumns.RELATIVE_PATH, PATH)
-                put(MediaStore.MediaColumns.IS_PENDING, 1)
-            }
-            val uri = resolver.insert(collection(), values) ?: return false
-            val written = runCatching { resolver.openOutputStream(uri, "w")?.use { it.write(bytes) } != null }.getOrDefault(false)
-            if (!written) {
-                // Half made: let go, so no hidden copy keeps the name.
-                runCatching { resolver.delete(uri, null, null) }
-                return false
-            }
-            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        if (there != null && !name.startsWith("decrastination-")) return false
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, "application/json")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, PATH)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        return true
+        val uri = resolver.insert(collection(), values) ?: return false
+        try {
+            SavedFiles.publish(bytes.inputStream(), bytes.size.toLong(),
+                write = { resolver.openOutputStream(uri, "w") },
+                publish = { resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null) },
+                read = { resolver.openInputStream(uri) },
+            )
+        } catch (failed: Exception) {
+            delete(resolver, uri)
+            return false
+        }
+        // MediaStore gives a second copy a numbered name. Keep the verified bytes even if renaming fails.
+        if (there != null) {
+            if (there == uri || !delete(resolver, there)) return false
+            val rename = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
+            if (resolver.update(uri, rename, null, null) != 1) return false
+        }
+        return list(resolver).any { it.first == name && it.second == uri }
     }
 
     /** The files the app made there, oldest first: each one's name and where it is. */

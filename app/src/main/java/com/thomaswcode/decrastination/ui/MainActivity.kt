@@ -183,8 +183,7 @@ class MainActivity : ComponentActivity() {
         private val TABS = listOf("Work", "Stats")
 
         /**
-         * The menu (UI-18), on Work's bar and under the chat's own items: the week, the reviews (LR-01), and
-         * Settings, which has every page Setup had. Setup itself is the attention mark's.
+         * The menu (UI-18) on Work's bar and under the chat's own items. The attention mark opens Setup.
          */
         internal val MENU = listOfNotNull(
             "This week" to CheckInActivity::class.java,

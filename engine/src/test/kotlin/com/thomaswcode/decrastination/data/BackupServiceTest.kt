@@ -17,12 +17,23 @@ import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
+import com.thomaswcode.decrastination.core.OwnStep
+import com.thomaswcode.decrastination.core.OwnTask
+import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Speaker
+import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.core.WeeklyRule
+import com.thomaswcode.decrastination.core.WeeklyRules
+import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
+import com.thomaswcode.decrastination.tasks.TasksHarness
+import com.thomaswcode.decrastination.views.TaskAsk
+import com.thomaswcode.decrastination.views.TaskAsks
 import java.io.File
 import java.nio.file.Files
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -58,12 +69,13 @@ class BackupServiceTest {
         var laid = 0
         var scheduled = 0
         var cancelled = 0
+        var onLay: suspend () -> Unit = {}
         val service = BackupService(
             stores, clock, folder, File(dir, "backups"), "test",
             // Unarmed, as a change made here at once.
             changeSettings = { change -> stores.replace(stores.settings, change) },
             applying = Mutex(),
-            layInstructions = { laid++ },
+            layInstructions = { laid++; onLay() },
             layTaskOverrides = { laid++ },
             schedule = { scheduled++ },
             cancelFelix = { cancelled++ },
@@ -82,6 +94,176 @@ class BackupServiceTest {
         )
     }
 
+    private val rule = WeeklyRule("weekly-rule", "Weekly practice", 140, setAt = clock.time)
+    private val week = WeeklyRules.mondayOf(clock.time, clock.zone())
+    private val made = WeeklyRules.make(rule, week, clock.time, clock.zone())
+
+    @Test
+    fun `only a week generated during this import gives way to the backed up task`() = runTest {
+        val saved = Phone(full = false)
+        saved.stores.tasks.update { it.copy(tasks = listOf(made.copy(workedMin = 10))) }
+        saved.stores.instructions.update { it.copy(instructions = listOf(
+            Instruction("weekly", "practice", at = clock.time, state = InstructionStatus.Applied, changes = listOf(Change(ChangeType.Weekly, weekly = rule)), appliedAt = clock.time),
+        )) }
+        val backup = saved.service.exportBackup()
+        val phone = Phone(full = false)
+        phone.onLay = {
+            phone.stores.tasks.update { state ->
+                val roll = WeeklyRules.roll(state.tasks, state.weeksDeleted, listOf(rule), clock.time, clock.zone())
+                state.copy(tasks = roll.tasks, weeksDeleted = roll.weeksDeleted)
+            }
+        }
+        assertTrue(phone.service.importBackup(backup).startsWith("Restored"))
+        assertEquals(10, phone.stores.tasks.value.tasks.single().workedMin)
+        val newer = made.copy(title = "Changed title", detail = "New notes")
+        phone.stores.tasks.update { it.copy(tasks = listOf(newer)) }
+        repeat(2) {
+            assertTrue(phone.service.importBackup(backup).startsWith("Restored"))
+            assertEquals(newer, phone.stores.tasks.value.tasks.single())
+        }
+    }
+
+    @Test
+    fun `a deleted week stays gone in either direction until next week even after repeated import`() = runTest {
+        for (here in listOf(true, false)) {
+            val phone = Phone(full = false)
+            val saved = Phone(full = false)
+            (if (here) phone else saved).stores.tasks.update { it.copy(weeksDeleted = listOf(made.weekly!!)) }
+            (if (here) saved else phone).stores.tasks.update { it.copy(tasks = listOf(made)) }
+            val backup = saved.service.exportBackup()
+            repeat(2) {
+                assertTrue(phone.service.importBackup(backup).startsWith("Restored"))
+                val state = phone.stores.tasks.value
+                assertTrue(state.tasks.isEmpty())
+                val roll = WeeklyRules.roll(state.tasks, state.weeksDeleted, listOf(rule), clock.time, clock.zone())
+                assertTrue(roll.tasks.isEmpty())
+            }
+            val next = clock.time + 7 * 86_400_000L
+            val after = WeeklyRules.roll(emptyList(), phone.stores.tasks.value.weeksDeleted, listOf(rule), next, clock.zone())
+            val again = WeeklyRules.roll(after.tasks, after.weeksDeleted, listOf(rule), next, clock.zone())
+            assertEquals(week.plusWeeks(1).toString(), again.tasks.single().weekly?.week)
+        }
+    }
+
+    @Test
+    fun `a weekly deletion conflicting with edits or work refuses import before changing anything`() = runTest {
+        for (here in listOf(true, false)) for (current in listOf(made.copy(workedMin = 5), made.copy(detail = "Edited"))) {
+            val phone = Phone(full = false)
+            val saved = Phone(full = false)
+            (if (here) phone else saved).stores.tasks.update { it.copy(weeksDeleted = listOf(made.weekly!!)) }
+            (if (here) saved else phone).stores.tasks.update { it.copy(tasks = listOf(current)) }
+            val before = phone.states()
+            val why = phone.service.importBackup(saved.service.exportBackup())
+            assertTrue("deleted week" in why, why)
+            assertEquals(before, phone.states())
+        }
+    }
+
+    @Test
+    fun `import and reset copies keep the current Claude switch and cap in both directions`() = runTest {
+        for (on in listOf(true, false)) {
+            val phone = Phone(full = false)
+            phone.folder.available = false
+            val saved = Settings(aiEnabled = on, aiMonthlyCapUsd = if (on) null else 8)
+            phone.stores.settings.update { saved }
+            val text = phone.service.exportBackup()
+            phone.service.reset(Reset.Calibration)
+            val active = Settings(aiEnabled = !on, aiMonthlyCapUsd = if (on) 4 else null)
+            phone.stores.settings.update { active }
+            var preview: RestoreControls? = null
+            assertTrue(phone.service.importBackup(text) { preview = it }.startsWith("Restored"))
+            assertEquals(RestoreControls(SpendingControls(active), SpendingControls(saved)), preview)
+            assertEquals(active.aiEnabled, phone.stores.settings.value.aiEnabled)
+            assertEquals(active.aiMonthlyCapUsd, phone.stores.settings.value.aiMonthlyCapUsd)
+            val offer = assertNotNull(preview)
+            assertNull(offer.problem(active))
+            assertNotNull(offer.problem(saved))
+            assertNotNull(offer.copy(saved = SpendingControls(on, -1)).problem(active))
+            assertEquals(saved, offer.saved.applyTo(active))
+            preview = null
+            assertTrue(phone.service.restoreResetCopy(phone.service.resetCopies().single()) { preview = it }.startsWith("Restored"))
+            assertEquals(RestoreControls(SpendingControls(active), SpendingControls(saved)), preview)
+            assertEquals(active.aiEnabled, phone.stores.settings.value.aiEnabled)
+            assertEquals(active.aiMonthlyCapUsd, phone.stores.settings.value.aiMonthlyCapUsd)
+        }
+    }
+
+    @Test
+    fun `a stop after reset preparation leaves only the private copy before enqueue`() = runTest {
+        val phone = Phone(full = false)
+        phone.folder.available = false
+        val message = ChatMessage("before", Speaker.Felix, "Before", clock.time)
+        phone.stores.chat.update { it.copy(messages = listOf(message)) }
+        assertEquals(BackupService.PENDING_RESET, phone.service.prepareReset(Reset.Chat))
+        val again = Stores(phone.dir, Reverse)
+        assertTrue(again.outbox.value.commands.isEmpty())
+        assertEquals(listOf(message), again.chat.value.messages)
+        assertEquals(1, phone.service.resetCopies().size)
+    }
+
+    @Test
+    fun `manual dates beyond 400 days still back up and restore`() = runTest {
+        for (days in listOf(400, 401)) {
+            val phone = Phone(full = false)
+            val source = TaskItem("teams:a", Source.Teams, "a", title = "Work", kind = Kind.Homework, firstSeenAt = clock.time, lastSeenAt = clock.time)
+            val due = clock.time + days * 86_400_000L
+            val asks = listOf(TaskAsk(TaskAsk.DUE, at = due), TaskAsk(TaskAsk.START, date = Instant.ofEpochMilli(due).atZone(clock.zone()).toLocalDate().toString()))
+            val edits = asks.map { ask ->
+                val action = TaskAsks.decide(source, ask, clock.zone()).actions.single() as AddOwnChange
+                Instruction(action.id, action.text, action.about, clock.time, state = InstructionStatus.Applied, changes = listOf(action.change), quick = true)
+            }
+            phone.stores.instructions.update { it.copy(instructions = edits) }
+            assertEquals(BackupService.Nightly.Written, phone.service.backupNow())
+            val target = Phone(full = false)
+            assertTrue(target.service.importBackup(phone.service.exportBackup()).startsWith("Restored"))
+            assertEquals(edits.map { it.changes }, target.stores.instructions.value.instructions.map { it.changes })
+            assertFalse(phone.service.reset(Reset.Instructions).startsWith(BackupService.NOTHING_RESET))
+        }
+    }
+
+    @Test
+    fun `timer overruns across several sessions still back up and restore before and after finishing`() = runTest {
+        val mine = OwnTaskRules.create(OwnTask(title = "Project", steps = listOf(OwnStep("Work", 3600))), "one", clock.time)
+        val worked = TasksHarness().use { h ->
+            h.stores.tasks.update { it.copy(tasks = listOf(mine)) }
+            for (minutes in listOf(1800, 1801)) {
+                assertNotNull(h.focus.startTimer(mine.id, 0))
+                h.clock.time += minutes * 60_000L
+                assertTrue(h.focus.stopTimer())
+            }
+            h.stores.tasks.value.tasks.single().copy(stepsWorkedMin = 3601)
+        }
+        for (task in listOf(worked, worked.copy(status = Status.Done, doneAt = clock.time))) {
+            val phone = Phone(full = false)
+            phone.stores.tasks.update { it.copy(tasks = listOf(task)) }
+            assertEquals(BackupService.Nightly.Written, phone.service.backupNow())
+            val target = Phone(full = false)
+            assertTrue(target.service.importBackup(phone.service.exportBackup()).startsWith("Restored"))
+            val read = target.stores.tasks.value.tasks.single()
+            assertEquals(3601, read.workedMin)
+            assertEquals(3601, read.subSteps.single().timedMin)
+            assertEquals(task.status, read.status)
+            assertFalse(phone.service.reset(Reset.Chat).startsWith(BackupService.NOTHING_RESET))
+        }
+    }
+
+    @Test
+    fun `two resets under a frozen clock preserve separate restorable copies`() = runTest {
+        val phone = Phone(full = false)
+        phone.folder.available = false
+        for (id in listOf("one", "two")) {
+            phone.stores.chat.update { it.copy(messages = listOf(ChatMessage(id, Speaker.Felix, id, clock.time))) }
+            assertFalse(phone.service.reset(Reset.Chat).startsWith(BackupService.NOTHING_RESET))
+        }
+        assertEquals(2, phone.service.resetCopies().size)
+        assertEquals(setOf("one", "two"), phone.service.resetCopies().map { name ->
+            val target = Phone(full = false)
+            val text = assertNotNull(phone.service.resetCopy(name).first)
+            assertTrue(target.service.importBackup(text).startsWith("Restored"))
+            target.stores.chat.value.messages.single().id
+        }.toSet())
+    }
+
     @Test
     fun `the switch's copy is saved as a reset's is, listed with them, newest first, and read as Import reads it`() = runTest {
         val phone = Phone(full = true)
@@ -90,7 +272,7 @@ class BackupServiceTest {
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
             layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {},
             restoredFrom = "the Backup page",
-            sendCopy = { _, _ -> },
+            sendCopy = {},
         )
         service.reset(Reset.Calibration)
         clock.time += 60_000
@@ -112,7 +294,7 @@ class BackupServiceTest {
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
             layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {},
             restoredFrom = "the Backup page",
-            sendCopy = { name, _ -> sent += name },
+            sendCopy = { files -> sent += files.map { it.first } },
         )
         val said = service.reset(Reset.Calibration)
         assertEquals(service.resetCopies(), sent)
@@ -129,7 +311,7 @@ class BackupServiceTest {
             phone.stores, clock, phone.folder, File(phone.dir, "backups"), "test",
             changeSettings = { change -> phone.stores.replace(phone.stores.settings, change) }, applying = Mutex(),
             layInstructions = {}, layTaskOverrides = {}, schedule = {}, cancelFelix = {},
-            sendCopy = { name, _ -> sent += name },
+            sendCopy = { files -> sent += files.map { it.first } },
         )
         service.reset(Reset.Calibration)
         val (text, why) = service.resetCopy(sent.single())
@@ -244,6 +426,33 @@ class BackupServiceTest {
         assertTrue(said.startsWith("Nothing was reset: a copy of it couldn't be restored ("), said)
         assertEquals(before, phone.states())
         assertTrue(phone.folder.files.isEmpty())
+    }
+
+    @Test
+    fun `the archive precedes its primary file and failed writes leave the preceding pair readable`() = runTest {
+        val phone = Phone(full = true, cap = 125_400)
+        val archive = ChatArchive((1..80).map { ChatMessage("a$it", Speaker.You, "x".repeat(1_000), it.toLong(), answeredAt = it.toLong()) })
+        phone.stores.replace(phone.stores.chatArchive, archive)
+        assertTrue(phone.service.switchCopy())
+        val saved = phone.folder.files.toMap()
+        val first = saved.keys.first()
+        assertTrue(first.startsWith("chat-archive-"))
+        assertEquals("switch-" + first.removePrefix("chat-archive-"), saved.keys.last())
+        // Neither the archive destination nor the fallback folder can take a file this time.
+        phone.folder.refuseArchive = true
+        File(phone.dir, "backups").writeText("occupied")
+        assertFalse(phone.service.switchCopy())
+        assertEquals(saved, phone.folder.files)
+        assertEquals(archive, phone.stores.chatArchive.value)
+    }
+
+    @Test
+    fun `a reset copy made before unique suffixes stays listed and restorable`() = runTest {
+        val phone = Phone(full = false)
+        val file = File(File(phone.dir, "backups").apply { mkdirs() }, "reset-2026-10-18-120000.json")
+        file.writeText(phone.service.exportBackup())
+        assertEquals(listOf(file.name), phone.service.resetCopies())
+        assertTrue(phone.service.restoreResetCopy(file.name).startsWith("Restored"))
     }
 
     @Test
@@ -495,9 +704,11 @@ class BackupServiceTest {
     /** A folder that keeps a map, by name. */
     private class Folder : BackupService.Folder {
         override var available = true
+        var refuseArchive = false
         val files = LinkedHashMap<String, String>()
 
         override fun write(name: String, text: String): Boolean {
+            if (refuseArchive && name.startsWith("chat-archive-")) return false
             files[name] = text
             return true
         }

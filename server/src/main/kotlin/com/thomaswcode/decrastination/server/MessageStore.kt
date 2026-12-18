@@ -237,7 +237,7 @@ class MessageStore(private val file: File) {
         q.setLong(1, since)
         q.setLong(2, since)
         q.executeQuery().use { r ->
-            buildList { while (r.next()) add(ChatHeld(r.getString(1), ChatNow(ChatNeeds.key(hash(r.getString(1))), r.getString(2), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6)))) }
+            buildList { while (r.next()) add(ChatHeld(r.getString(1), ChatNow(ChatNeeds.key(hash(r.getString(1))), label(r.getString(2)), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6)))) }
         }
     }
 
@@ -267,7 +267,7 @@ class MessageStore(private val file: File) {
     ).use { q ->
         set(q)
         q.executeQuery().use { r ->
-            buildList { while (r.next()) add(FoundMessage(r.getString(1), r.getInt(2) == 1, r.getString(3), r.getInt(4) == 1, r.getLong(5), WhatsAppKind.valueOf(r.getString(6)), r.getString(7), r.getInt(8) == 1)) }
+            buildList { while (r.next()) add(FoundMessage(label(r.getString(1)), r.getInt(2) == 1, label(r.getString(3)), r.getInt(4) == 1, r.getLong(5), WhatsAppKind.valueOf(r.getString(6)), r.getString(7), r.getInt(8) == 1)) }
         }
     }
 
@@ -279,9 +279,19 @@ class MessageStore(private val file: File) {
     fun named(name: String): List<Pair<String, String>> {
         fun words(s: String) = s.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotEmpty() }
         val all = chats(since = 0).map { it.chat to it.now.name }.filter { it.second.isNotBlank() }
-        val whole = all.filter { it.second.trim().equals(name.trim(), ignoreCase = true) }
-        val asked = words(name)
+        val sought = label(name)
+        val whole = all.filter { it.second.trim().equals(sought.trim(), ignoreCase = true) }
+        val asked = words(sought)
         return whole.ifEmpty { if (asked.isEmpty()) emptyList() else all.filter { (_, n) -> words(n).containsAll(asked) } }
+    }
+
+    /** Only display labels cross into Needs and Felix. Leave the local ids and names alone for matching incoming messages. */
+    internal fun label(name: String): String {
+        val digits = name.filter { it.isDigit() }
+        if (digits.isEmpty() || (name.any { it.isLetter() } && !name.contains('@') && !name.contains('+'))) return name
+        // A notification may add formatting and use different digits from the backup for the very same number.
+        val number = digits.map { it.digitToInt() }.joinToString("")
+        return "Unknown contact " + hash("contact:$number").take(8)
     }
 
     private fun hash(chat: String): String = MessageDigest.getInstance("SHA-256").digest(chat.encodeToByteArray()).take(8).joinToString("") { "%02x".format(it) }

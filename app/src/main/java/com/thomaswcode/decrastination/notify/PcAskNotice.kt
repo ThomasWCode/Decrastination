@@ -9,7 +9,7 @@ import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.sync.protocol.AnswerPcAsk
-import com.thomaswcode.decrastination.ui.MainActivity
+import com.thomaswcode.decrastination.ui.AskActivity
 import com.thomaswcode.decrastination.views.ChatViews
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,26 +38,28 @@ object PcAskNotice {
         }
         val view = ChatViews.ask(message.id, ask, live = true, now = now)
         val text = view.what.lineSequence().first().take(LINE)
-        val open = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val open = AskActivity.intent(context, openAt = message.id).setData(Notify.message(message.id))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val preview = view.what.take(BIG) + if (view.what.length > BIG) "… Open the chat for the full action." else ""
         notifier.post(
             NoticeId.PcAsk,
             Notify.builder(context, Channels.PC_ASKS)
                 .setContentTitle(view.heading)
                 .setContentText(text)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(view.what.take(BIG) + if (ask.keys) "\n\nThis would read your keys." else ""))
+                .setStyle(NotificationCompat.BigTextStyle().bigText(preview + if (ask.keys) "\n\nThis would read your keys." else ""))
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setOnlyAlertOnce(true)
                 .setTimeoutAfter((ask.until - now).coerceAtLeast(1_000))
                 .let { Notify.opening(it, context, NoticeId.PcAsk.code(0), open) }
-                .let { Notify.button(it, context, view.yes, NoticeId.PcAsk.code(1), answer(context, ACTION_ALLOW, message.id)) }
+                .let { if (view.what.length > BIG) it else Notify.button(it, context, view.yes, NoticeId.PcAsk.code(1), answer(context, ACTION_ALLOW, message.id)) }
                 .let { Notify.button(it, context, view.no, NoticeId.PcAsk.code(2), answer(context, ACTION_DENY, message.id)) }
                 .build(),
         )
     }
 
     private fun answer(context: Context, action: String, id: String): Intent =
-        Intent(context, PcAskReceiver::class.java).setAction(action).putExtra(EXTRA_ID, id)
+        Intent(context, PcAskReceiver::class.java).setAction(action).setData(Notify.message(id)).putExtra(EXTRA_ID, id)
 
     /** The most of a step said in the notification's one line, and folded open. */
     private const val LINE = 120

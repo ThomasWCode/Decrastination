@@ -69,8 +69,13 @@ export function PhonePage() {
       <section>
         <h2>Pair the PC</h2>
         <p>
-          The PC's worker runs the heavy work while the PC is on, and is the only thing that reaches school mail. On the PC, run <code>python worker/worker.py pair</code> and type this code. It works once, for five
-          minutes.
+          The worker runs heavy jobs while the PC is on. If it's already running, stop it after its current job. Run <code>python worker/worker.py pair</code> on the PC and type the code when asked. It works once, for five minutes.
+        </p>
+        <p>
+          To read, search and draft replies in school mail, add <code>--chrome-device ID</code> to the command. Replace ID with this PC's Claude in Chrome browser ID. Keep Chrome open and signed in to Outlook.
+        </p>
+        <p>
+          Without that option a new worker has no browser. Pairing again keeps the previous choice. Check it with <code>python worker/worker.py status</code>. To remove it, pair with <code>--clear-chrome-device</code> instead. Restart the worker after pairing.
         </p>
         {code?.kind === "worker" ? (
           <p className="code" data-testid="pc-pairing-code">

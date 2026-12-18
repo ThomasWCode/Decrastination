@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.thomaswcode.decrastination.AppGraph
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.sync.ReplicaWorker
 import com.thomaswcode.decrastination.views.SwitchesChange
 import com.thomaswcode.decrastination.views.SwitchesView
@@ -88,25 +89,59 @@ internal fun SwitchesSection(graph: AppGraph) {
     }
 
     asking?.let { (asked, running) ->
+        StopDialog(running) { choice ->
+            asking = null
+            if (choice != null) change(asked.copy(running = choice))
+        }
+    }
+}
+
+@Composable
+private fun StopDialog(running: List<String>, answer: (String?) -> Unit) {
+    AlertDialog(
+        onDismissRequest = { answer(null) },
+        title = { Text(SwitchesPage.ASK_TITLE) },
+        text = { Text((running + SwitchesPage.ASK_TEXT).joinToString("\n\n")) },
+        confirmButton = { TextButton(onClick = { answer(SwitchesChange.CUT) }) { Text(SwitchesPage.CUT) } },
+        dismissButton = {
+            Row {
+                TextButton(onClick = { answer(null) }) { Text(SwitchesPage.KEEP) }
+                TextButton(onClick = { answer(SwitchesChange.FINISH) }) { Text(SwitchesPage.FINISH) }
+            }
+        },
+    )
+}
+
+/** Only a confirmed preview asks the switches to change. Leaving it alone preserves both controls. */
+@Composable
+internal fun SpendingDialog(graph: AppGraph, offer: RestoreControls, done: (String?) -> Unit) {
+    val scope = rememberCoroutineScope()
+    var busy by remember { mutableStateOf(false) }
+    var running by remember { mutableStateOf<List<String>?>(null) }
+    fun restore(choice: String?) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            val (answer, problem) = graph.restoreControls(offer, choice)
+            busy = false
+            when {
+                answer == null -> done(problem ?: SwitchesPage.UNREACHED)
+                answer.problem != null -> done(answer.problem)
+                answer.ask -> running = SwitchesPage.running(answer)
+                else -> done("Restored the Claude switch and spending cap.")
+            }
+        }
+    }
+    val jobs = running
+    if (jobs != null) {
+        StopDialog(jobs) { if (it == null) done(null) else restore(it) }
+    } else {
         AlertDialog(
-            onDismissRequest = { asking = null },
-            title = { Text(SwitchesPage.ASK_TITLE) },
-            text = { Text((running + SwitchesPage.ASK_TEXT).joinToString("\n\n")) },
-            confirmButton = {
-                TextButton(onClick = {
-                    asking = null
-                    change(asked.copy(running = SwitchesChange.CUT))
-                }) { Text(SwitchesPage.CUT) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = { asking = null }) { Text(SwitchesPage.KEEP) }
-                    TextButton(onClick = {
-                        asking = null
-                        change(asked.copy(running = SwitchesChange.FINISH))
-                    }) { Text(SwitchesPage.FINISH) }
-                }
-            },
+            title = { Text("Restore Claude settings too?") },
+            text = { Text("Kept ${offer.current.describe()}.\n\nThe backup has ${offer.saved.describe()}.") },
+            onDismissRequest = { if (!busy) done(null) },
+            confirmButton = { TextButton(enabled = !busy, onClick = { restore(null) }) { Text("Restore both") } },
+            dismissButton = { TextButton(enabled = !busy, onClick = { done(null) }) { Text("Keep current") } },
         )
     }
 }

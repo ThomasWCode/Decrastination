@@ -35,6 +35,9 @@ data class Uptime(val boot: Int, val elapsedMs: Long) {
 interface WallClock {
     fun now(): Long
 
+    /** Deadlines on approvals run until the answer is accepted, even while replaying an offline action. */
+    fun liveNow(): Long = now()
+
     /** Read each time: the zone can change while the app runs. */
     fun zone(): ZoneId
 

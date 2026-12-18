@@ -13,7 +13,9 @@ import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.messages.PhoneWhatsApp.Companion.WHATSAPP
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -23,26 +25,14 @@ import kotlinx.coroutines.withContext
  * WhatsApp's to change: where one isn't there the row, or the chat, isn't read, and the night's backup has it. Never in the way of the
  * service: read off the main thread, at most every second and a half, and any failure logged by its kind alone.
  */
-class WhatsAppScreen(private val service: AccessibilityService, private val scope: CoroutineScope, private val heard: suspend (ScreenChat) -> Unit) {
-    private var waiting = false
-    private var lastAt = 0L
-    private var last: ScreenChat? = null
-
-    /** Something changed in WhatsApp's window: looked at once it's had a moment, so the last change of a run is always seen. */
-    fun changed() {
-        if (waiting) return
-        waiting = true
-        val wait = maxOf(SETTLE_MS, lastAt + EVERY_MS - SystemClock.uptimeMillis())
-        scope.launch {
-            delay(wait)
-            waiting = false
-            lastAt = SystemClock.uptimeMillis()
-            val shown = withContext(Dispatchers.Default) { runCatching(::read).onFailure(::failed).getOrNull() } ?: return@launch
-            if (shown == last) return@launch
-            last = shown
-            runCatching { heard(shown) }.onFailure(::failed)
+class WhatsAppScreen(private val service: AccessibilityService, scope: CoroutineScope, messages: Messages) {
+    private val reads = ScreenReads(scope, messages.readSession, SystemClock::uptimeMillis, { session ->
+        withContext(Dispatchers.Default) {
+            if (session === messages.activeRead) runCatching(::read).onFailure(::failed).getOrNull() else null
         }
-    }
+    }) { shown, session -> runCatching { messages.heard(shown, session) }.onFailure(::failed) }
+
+    fun changed() = reads.changed()
 
     /** The kind alone: its message could hold somebody's words. */
     private fun failed(error: Throwable) {
@@ -115,10 +105,50 @@ class WhatsAppScreen(private val service: AccessibilityService, private val scop
             else -> WhatsAppKind.Other
         }
 
-        private const val SETTLE_MS = 400L
-        private const val EVERY_MS = 1_500L
-
         /** More than a row ever has. */
         private const val MAX_NODES = 120
+    }
+}
+
+/** Main thread only. Each switch or reset ends the previous read, including any delay and cached conversation. */
+internal class ScreenReads(
+    private val scope: CoroutineScope,
+    private val sessions: StateFlow<Any?>,
+    private val now: () -> Long,
+    private val read: suspend (Any) -> ScreenChat?,
+    private val heard: suspend (ScreenChat, Any) -> Unit,
+) {
+    private var session: Any? = null
+    private var pending: Job? = null
+    private var lastAt = 0L
+    private var last: ScreenChat? = null
+
+    init {
+        scope.launch { sessions.collect { switchTo(it) } }
+    }
+
+    private fun switchTo(current: Any?) {
+        if (session === current) return
+        session = current
+        pending?.cancel()
+        pending = null
+        last = null
+        lastAt = 0L
+    }
+
+    fun changed() {
+        switchTo(sessions.value)
+        val current = session ?: return
+        if (pending != null) return
+        pending = scope.launch {
+            delay(maxOf(400L, lastAt + 1_500L - now()))
+            if (current !== sessions.value) return@launch
+            lastAt = now()
+            pending = null
+            val shown = read(current) ?: return@launch
+            if (current !== sessions.value || shown == last) return@launch
+            last = shown
+            heard(shown, current)
+        }
     }
 }
