@@ -27,9 +27,9 @@ OWNER_USER="${SUDO_USER:-ubuntu}"
 APP_UID=1000
 action="${1:-update}"
 case "$action" in
-  update|fresh|prepare|reconcile|resume) [ "$#" -le 1 ] || exit 1 ;;
-  recover) [ "$#" -le 2 ] || exit 1 ;;
-  confirm-clear) [ "$#" -eq 2 ] || exit 1 ;;
+  update|fresh|prepare|reconcile|resume) [ "$#" -le 1 ] || { echo "$action takes no arguments." >&2; exit 1; } ;;
+  recover) [ "$#" -le 2 ] || { echo "recover takes only an optional RFC 3339 timestamp." >&2; exit 1; } ;;
+  confirm-clear) [ "$#" -eq 2 ] || { echo "confirm-clear needs one archive filename, chat-archive-YYYY-MM.json." >&2; exit 1; } ;;
   *) echo "Use fresh, recover, prepare, reconcile, confirm-clear or resume. See docs/spec/hosting.md." >&2; exit 1 ;;
 esac
 

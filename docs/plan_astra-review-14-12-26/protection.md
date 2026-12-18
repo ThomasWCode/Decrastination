@@ -110,6 +110,8 @@ Check R2 managed and custom domains, lifecycle, locks and token scope independen
 
 **Recovery evidence for O03 and stage 13**
 
+The first private drill on 1 November 2026 matched all 14 stores in 26 seconds. The earlier `private/tools/restore_drill.py` documents that comparison. Its ordinary server launch is unsuitable for a restored commands database. Use the [isolated procedure](../spec/hosting.md#a-new-box-restoring-rolling-back). The deletion checks on 1 and 3 November (`private/tools/b2_refusals.py`) established the risk in D-144. Do not repeat them on live backups.
+
 - A separate read-only key retrieved a nightly file from the private bucket. Its byte count matched. No SHA-1 or MD5 was available for comparison. The backup service imported it into isolated stores. Reopening preserved the expected task and chat IDs. A new export passed validation.
 - Object Lock was enabled without default retention. The sampled file had neither a retention deadline nor a legal hold. The owner accepted the existing uploader's delete and lifecycle permissions under D-144 and declined disposable-bucket permission tests. No production key or policy changed.
 - A local R2 point-in-time restore passed SQLite integrity checks. All store rows decoded as JSON. The off-host key authenticated the sealed credentials. The owner confirmed in the console that the public development URL was disabled, no custom domains or locks were configured and only the default multipart abort rule was present. API access to these settings was denied. Token scope, a full handover and final release checks remain open.

@@ -36,7 +36,11 @@ start() {
   local action="$1" stamp="${2:-}" first
   local -a restore=()
   [ ! -e .hold ] || stop_start "Deployment held. Check .hold first."
-  if [ -e data/.recovering ]; then
+  if [ "$action" = recover ] && [ -f data/.recovering ] && [ "$(cat data/.recovering)" = restoring ]; then
+    # A failed lookup can leave the guard alone. Keep it in place throughout the retry.
+    first="$(find data -mindepth 1 ! -path data/.recovering -print -quit)"
+    [ -z "$first" ] || stop_start "A partial restore may exist. Preserve this copy and use an empty replacement."
+  elif [ -e data/.recovering ]; then
     case "$action:$(cat data/.recovering)" in
       prepare:restored)
         recovery prepare
@@ -53,18 +57,32 @@ start() {
       *) stop_start "Recovery in progress. Check data/.recovering and follow docs/spec/hosting.md." ;;
     esac
     return
-  fi
-
-  if [ "$action" = update ]; then
+  elif [ "$action" = update ]; then
     [ -s data/decrastination.db ] || stop_start "No database. Use recover with the original key, or fresh for a new installation."
     docker compose pull --quiet
     start_services
     return
+  else
+    [ "$action" = fresh ] || [ "$action" = recover ] || stop_start "No recovery in progress."
+    first="$(find data -mindepth 1 -print -quit)"
+    [ -z "$first" ] || stop_start "Keep the existing data. Use an empty replacement host."
   fi
-  [ "$action" = fresh ] || [ "$action" = recover ] || stop_start "No recovery in progress."
-  first="$(find data -mindepth 1 -print -quit)"
-  [ -z "$first" ] || stop_start "Keep the existing data. Use an empty replacement host."
   if [ "$action" = fresh ]; then
+    restore+=(-if-replica-exists)
+  else
+    grep -qE '^MASTER_KEY=.+' .env || stop_start "Set the original MASTER_KEY before recovery."
+    if [ -n "$stamp" ]; then restore+=(-timestamp "$stamp"); fi
+  fi
+  systemctl disable --now decrastination-update.timer
+  (
+    # Compose interpolates the server's key even for a Litestream-only restore. No server starts in this shell.
+    if [ "$action" = fresh ]; then export MASTER_KEY=unused; fi
+    docker compose down
+    docker compose pull --quiet
+    phase restoring
+    docker compose run --rm --no-deps litestream restore -config /etc/litestream.yml "${restore[@]}" /data/decrastination.db
+  )
+  if [ "$action" = fresh ] && [ ! -e data/decrastination.db ]; then
     if grep -q '^MASTER_KEY=$' .env; then
       local updated
       updated="$(mktemp .env.XXXXXX)"
@@ -73,18 +91,7 @@ start() {
       mv "$updated" .env
       echo "Keep a copy of MASTER_KEY off the box."
     fi
-    # A genuine empty replica is the only successful restore that may leave no database.
-    restore+=(-if-replica-exists)
-  elif [ -n "$stamp" ]; then
-    restore+=(-timestamp "$stamp")
-  fi
-  grep -qE '^MASTER_KEY=.+' .env || stop_start "Set the original MASTER_KEY before recovery."
-  systemctl disable --now decrastination-update.timer
-  docker compose down
-  docker compose pull --quiet
-  phase restoring
-  docker compose run --rm --no-deps litestream restore -config /etc/litestream.yml "${restore[@]}" /data/decrastination.db
-  if [ "$action" = fresh ] && [ ! -e data/decrastination.db ]; then
+    grep -qE '^MASTER_KEY=.+' .env || stop_start "No master key for the new server."
     unlink data/.recovering
     start_services
     return
@@ -93,5 +100,5 @@ start() {
   # The old box's replication switch isn't in the database. Leave it off until explicitly enabled.
   touch data/r2-off
   phase restored
-  echo "Snapshot isolated. Check the original key and keep a separate copy before running prepare."
+  echo "Snapshot isolated. Set the original MASTER_KEY in .env and keep a separate copy before running prepare."
 }
