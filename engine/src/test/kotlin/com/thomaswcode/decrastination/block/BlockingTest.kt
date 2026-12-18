@@ -6,7 +6,6 @@ import com.thomaswcode.decrastination.core.Blocklist
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
-import com.thomaswcode.decrastination.core.Uptime
 import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
