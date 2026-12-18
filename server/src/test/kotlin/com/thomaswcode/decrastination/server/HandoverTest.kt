@@ -198,7 +198,7 @@ class HandoverTest {
             assertEquals(expected.take(2), phone.stores.tasks.value.tasks.map { it.title })
             assertTrue(phone.commands.act(SaveOwnTask("waiting", OwnTask("Waiting"))))
             pending = phone.stores.outbox.value.commands.single()
-            wire.after = "commands/checked"
+            wire.after = "commands/checked-tasks"
             assertFalse(replica.upload())
             assertNull(wire.after)
             assertEquals(expected, titles)

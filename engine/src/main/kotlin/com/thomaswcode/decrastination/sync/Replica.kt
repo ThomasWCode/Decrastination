@@ -26,6 +26,10 @@ import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.sync.protocol.StopSession
+import com.thomaswcode.decrastination.sync.protocol.StopTimer
 import com.thomaswcode.decrastination.sync.protocol.UndoProposal
 import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.SwitchesPage
@@ -342,12 +346,18 @@ class Replica(
             put(Protocol.MIN_REVISION, sync.value.minimum.toString())
             stores.outbox.value.preparedReset?.takeIf { id -> batch.any { it.id == id } }?.let { put(Protocol.PREPARED_RESET, it) }
         }
-        // An older server could ignore a form's base or delete an edited task from an Add card.
-        val tasks = batch.any { (it.action as? SaveOwnTask)?.base != null || it.action is UndoProposal }
-        val route = if (tasks) "checked-tasks" else "checked"
+        // A save with no base may be an edit queued before the upgrade. An older server would apply it over
+        // a newer task, undo an edited Add card or let an earlier timer button replace a different session.
+        val guarded = batch.any {
+            when (it.action) {
+                is SaveOwnTask, is UndoProposal, is StartTimer, StopTimer, is StartSession, is StopSession -> true
+                else -> false
+            }
+        }
+        val route = if (guarded) "checked-tasks" else "checked"
         val answer = http.post("$server/api/commands/$route", checked, body)
         if (!answer.ok) return when (answer.code) {
-            404 -> failed(if (tasks) "The server needs updating to check task edits. Changes are still waiting." else "The server needs updating before it can check this phone's revision. Changes are still waiting.")
+            404 -> failed(if (guarded) "The server needs updating to check tasks and timers. Changes are still waiting." else "The server needs updating before it can check this phone's revision. Changes are still waiting.")
             409 -> if (serverMode(headers) == SyncState.MIRROR) recovery() else failed(said(answer.body) ?: problem(answer.code))
             412 -> failed(GONE_BACK)
             else -> failed(problem(answer.code))

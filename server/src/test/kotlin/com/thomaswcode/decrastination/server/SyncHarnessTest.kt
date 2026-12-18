@@ -70,6 +70,9 @@ import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.ApplyProposal
 import com.thomaswcode.decrastination.sync.protocol.UndoProposal
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.sync.protocol.StopTimer
 import com.thomaswcode.decrastination.tasks.TasksHarness
 import com.thomaswcode.decrastination.tasks.TaskEdit
@@ -131,6 +134,8 @@ class SyncHarnessTest {
         var cut = false
         var losesAnswers = 0
         var oldServer = false
+        /** 7.10.6 accepts revision-checked batches but has no route for guarded task and timer changes. */
+        var revisionOnly = false
         var loseBatch = 0
         val batches = mutableListOf<List<String>>()
         var lastStates = emptyList<String>()
@@ -223,9 +228,10 @@ class SyncHarnessTest {
                 if (graph.mode != ServerGraph.COMMANDS) return HttpResponse(409, "{}")
                 return HttpResponse(200, json.encodeToString(Asked.serializer(), Asked(true, runBlocking { graph.importBackup(body, device) })))
             }
-            val checked = url.endsWith("/api/commands/checked") || url.endsWith("/api/commands/checked-tasks")
+            val guarded = url.endsWith("/api/commands/checked-tasks")
+            val checked = url.endsWith("/api/commands/checked") || guarded
             check(checked || url.endsWith("/api/commands")) { url }
-            if (oldServer && checked) return HttpResponse(404, "{}")
+            if ((oldServer && checked) || (revisionOnly && guarded)) return HttpResponse(404, "{}")
             val minimum = if (checked) headers.getValue(Protocol.MIN_REVISION).toLong() else 0L
             routes += "commands"
             headers[Protocol.ZONE_HEADER]?.let(graph.serverClock::setZone)
@@ -306,6 +312,69 @@ class SyncHarnessTest {
     private fun own(title: String) = SaveOwnTask("s-$title", OwnTask(title = title))
 
     @Test
+    fun `the old revision route cannot take a pending edit card Undo or timer button during a phone first upgrade`() = runBlocking {
+        onTheWebsite("create", SaveOwnTask("example", OwnTask("Newer title")))
+        onTheWebsite("start", StartSession("own:example", null, null, null))
+        val task = graph.stores.tasks.value.tasks.single()
+        val timer = assertNotNull(graph.stores.session.value.timer)
+        val now = System.currentTimeMillis()
+        val old = OwnTask("Earlier title")
+        val proposal = Proposal("add", task = old, state = ProposalState.Applied, made = task.id)
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("card", Speaker.Felix, "Added", now, proposals = listOf(proposal)))) }
+
+        // 7.10.6 does accept the ordinary checked route. Failing every command here would hide a fallback.
+        val ordinary = phone("ordinary")
+        ordinary.wire.revisionOnly = true
+        ordinary.h.commands.send(ObserveCalendar(CalendarRead()))
+        assertTrue(ordinary.replica.upload())
+        assertEquals(listOf(Outcome.APPLIED), ordinary.wire.lastStates)
+
+        // Test each action in its own batch so none can hide a missing guard on another one.
+        val actions = listOf(
+            SaveOwnTask("example", old, fromForm = true), UndoProposal("card", "add"), StartTimer(task.id), StopTimer,
+            StartSession(task.id, null, "previous", null), StopSession("previous"),
+        )
+        for ((index, action) in actions.withIndex()) {
+            val command = Command("pending-$index", now, action)
+            val phone = phone(command.id)
+            val outbox = phone.h.stores.outbox
+            if (action is StartSession || action is StopSession) {
+                outbox.update { it.copy(commands = listOf(command)) }
+            } else {
+                // As written before this release, with no editing base and no session ID.
+                val saved = Json.encodeToString(Command.serializer(), command)
+                assertFalse("\"base\"" in saved)
+                outbox.adopt(6, """{"version":6,"commands":[$saved]}""")
+            }
+            phone.wire.revisionOnly = true
+            assertFalse(phone.replica.upload())
+            assertTrue("needs updating" in phone.h.stores.sync.value.lastError.orEmpty())
+            assertTrue(phone.wire.batches.isEmpty())
+            assertEquals(0, phone.wire.pulls)
+            assertEquals(listOf(command), outbox.value.commands)
+
+            // The updated server may have committed already when the phone retries.
+            phone.wire.revisionOnly = false
+            phone.wire.losesAnswers = 1
+            assertFalse(phone.replica.upload())
+            assertEquals(listOf(command), outbox.value.commands)
+            assertTrue(phone.replica.upload())
+            assertEquals(listOf(listOf(command.id), listOf(command.id)), phone.wire.batches)
+            assertTrue(outbox.value.commands.isEmpty())
+            if (action is SaveOwnTask) assertEquals(listOf(command), outbox.value.taskDrafts)
+            if (action is UndoProposal) {
+                assertEquals(TaskEdit.CANNOT_UNDO, graph.stores.chat.value.messages.single().proposals.single().note)
+            } else {
+                assertEquals(listOf(Outcome.DROPPED), phone.wire.lastStates)
+            }
+            assertEquals(task, graph.stores.tasks.value.tasks.single())
+            assertEquals(timer, graph.stores.session.value.timer)
+            assertEquals(task, phone.h.stores.tasks.value.tasks.single())
+            assertEquals(timer, phone.h.stores.session.value.timer)
+        }
+    }
+
+    @Test
     fun `an offline edit never displaces reordered work and the rejected draft survives restart`() = runBlocking {
         val phone = phone()
         val draft = OwnTask("Essay", steps = listOf(OwnStep("Review", 10), OwnStep("Review", 20), OwnStep("Finish", 30)))
@@ -322,11 +391,11 @@ class SyncHarnessTest {
         graph.applier.alone("edit", Client.WEBSITE, Unit) {
             graph.stores.tasks.update { it.copy(tasks = listOf(changed)) }
         }
-        phone.wire.oldServer = true
+        phone.wire.revisionOnly = true
         assertFalse(phone.replica.upload())
         assertEquals(1, phone.waiting)
         assertEquals(changed, graph.stores.tasks.value.tasks.single())
-        phone.wire.oldServer = false
+        phone.wire.revisionOnly = false
         assertTrue(phone.replica.upload())
         assertEquals(changed, graph.stores.tasks.value.tasks.single())
         assertEquals(changed, phone.h.stores.tasks.value.tasks.single())
