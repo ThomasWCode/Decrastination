@@ -17,7 +17,7 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     ReminderWork(1006),
     ReplicaWork(1007),
 
-    /** Free time being spent, and its last minute (IMP-P2-011): each one's *Back to work*. */
+    /** Retired. Free time and its last minute (D-171). */
     FreeTime(2003, 2003..2003),
     FreeTimeEnding(2004, 2004..2004),
 
@@ -25,7 +25,7 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     Timer(2005, 2005..2006),
     TimerOver(2007, 2007..2007),
 
-    /** The watchdog's: blocking or protection off. */
+    /** Retired. The watchdog's warning (D-171). */
     Protection(3001, 3001..3001),
 
     /** The check-in's form reminder: its tap. The morning's list, the week's review and its summary, retired: Felix's messages. */
@@ -40,7 +40,7 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     /** Felix's message, one at a time, retired: his conversation is one notification ([Felix]). */
     FelixMessage(4200, 4200..4202),
 
-    /** A move of yours in the calendar put back, one a slot (tagged). */
+    /** Retired. A calendar move put back, one per slot (tagged). */
     CalendarMove(4300),
 
     /** The calendar's questions, one an event (tagged), retired: Felix's messages. */
@@ -74,7 +74,9 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     }
 
     companion object {
-        /** No longer made, as each is Felix's message in the chat now: taken away at start where one's left (`Notifier.retire`). */
-        val RETIRED: Set<NoticeId> = setOf(Briefing, Review, Summary, Assessment, FelixMessage, CalendarQuestion)
+        /** No longer made. Remove any still showing or held for the morning at startup (`Notifier.retire`). */
+        val RETIRED: Set<NoticeId> = setOf(
+            FreeTime, FreeTimeEnding, Protection, Briefing, Review, Summary, Assessment, FelixMessage, CalendarMove, CalendarQuestion,
+        )
     }
 }

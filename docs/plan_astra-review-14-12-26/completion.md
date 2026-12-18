@@ -137,6 +137,8 @@ The original review compiled a subset of removals on a separate copy. Recheck re
 
 **U10.** `ChatArchiveStore.isMonth` identifies live months for migration, cleanup, sync and recovery. `ChatArchiveStoreTest` covers a whole archive from an older backup, separate exports, plain and extended years and recovery files. `RecoveryTest` checks which files a seed and a confirmed clear can change.
 
+**U12, U13 · Compatibility**. `LegacyContractsTest` rewrites an old secret map and pairing marker, replays a surviving command and reopens a `Reply` call record. `CommandsTest` distinguishes replay time from live deadlines. `CalendarReadTest` compares observations with and without colour. `NoticeIdTest` pins every number. `NotifierTest` checks the tray and held rows across startup, including a briefing that starts first. The phone's focus checks still use Android's elapsed time.
+
 <a id="13"></a>
 
 ## 13. Prove recovery and close the register

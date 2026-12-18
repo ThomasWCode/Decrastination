@@ -1,12 +1,11 @@
 package com.thomaswcode.decrastination.notify
 
 /**
- * A ceiling on the routine notifications (LR-07): a calendar move put back, the check-in's reminder and
- * Claude's go at most [CEILING] a day, at any hour (D-194); those held back go at the next morning's
- * briefing. Felix and protection aren't held. Pure.
+ * The check-in reminder and Claude's alerts share a daily ceiling of [CEILING] (LR-07, D-194).
+ * The next morning's briefing posts the rest. Felix's messages are never held.
  */
 object NotifyRules {
-    val CEILINGED = setOf(Channels.CALENDAR, Channels.WEEKLY, Channels.MODEL)
+    val CEILINGED = setOf(Channels.WEEKLY, Channels.MODEL)
     const val CEILING = 4
 
     /** The most held at once: the oldest go past it. */

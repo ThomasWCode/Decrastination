@@ -67,7 +67,7 @@ class NotifierTest {
 
     @Test
     fun `past four routine ones a day the rest are held, and each counted is on record`() {
-        repeat(5) { notifier.post(NoticeId.CalendarQuestion, notice(Channels.CALENDAR, "Question $it"), tag = "event:$it") }
+        repeat(5) { notifier.post(NoticeId.ModelDropped, notice(Channels.MODEL, "Task $it"), tag = "event:$it") }
         settle()
         assertEquals(listOf("event:0", "event:1", "event:2", "event:3"), tray.posted.map { it.second })
         assertEquals(mapOf("2026-10-14" to 4), runtime.value.notifiedToday)
@@ -85,15 +85,15 @@ class NotifierTest {
     @Test
     fun `what was held goes at the briefing, made again, and is let go, but not while notifications aren't allowed`() {
         full()
-        notifier.post(NoticeId.Review, notice(Channels.WEEKLY))
+        notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY))
         settle()
         tray.allowed = false
         runBlocking { notifier.postHeld() }
         assertEquals(1, runtime.value.heldNotifications.size, "kept for the next briefing, not lost")
         tray.allowed = true
         runBlocking { notifier.postHeld() }
-        assertEquals(listOf(4003), tray.posted.map { it.first })
-        assertEquals(listOf(4003), tray.rebuilt.map { it.id })
+        assertEquals(listOf(4002), tray.posted.map { it.first })
+        assertEquals(listOf(4002), tray.rebuilt.map { it.id })
         assertTrue(runtime.value.heldNotifications.isEmpty())
     }
 
@@ -141,6 +141,42 @@ class NotifierTest {
         clock.time = Fixtures.at("2026-10-15T07:00")
         runBlocking { notifier.postHeld() }
         assertEquals(listOf<Pair<Int, String?>>(NoticeId.ModelDropped.id to "teams:a"), tray.posted)
+    }
+
+    @Test
+    fun `an upgrade removes only retired ids from the tray and disk even without notification permission`() = runBlocking {
+        val retired = setOf(2003, 2004, 3001, 4001, 4003, 4004, 4100, 4200, 4300, 4400)
+        val showing = NoticeId.entries.flatMap { listOf(it.id to "tag", it.id to null) }
+        tray.showing += showing
+        tray.allowed = false
+        val live = listOf(
+            HeldNotification(Channels.WEEKLY, 4002, null, 1L, "Check in", "Today", listOf(HeldTap(null, false, 4002, "intent:#Intent;end"))),
+            HeldNotification(Channels.MODEL, 5001, "tag", 2L, "Task", "Dropped"),
+            HeldNotification(Channels.MODEL, 5002, null, 3L, "Key", "Check"),
+        )
+        val old = retired.map { HeldNotification(Channels.CALENDAR, it, "tag", 0L, "Earlier", "Retired") }
+        val before = runtime.value.copy(heldNotifications = old + live, notifiedToday = mapOf("2026-10-14" to 4))
+        runtime.update { before }
+        repeat(2) { notifier.retire(NoticeId.RETIRED) }
+        notifier.postHeld()
+        assertEquals(showing.filterNot { it.first in retired }, tray.showing)
+        assertTrue(tray.rebuilt.isEmpty())
+        val disk = JsonStore.json.decodeFromString(RuntimeState.serializer(), File(dir, "runtime.json").readText())
+        assertEquals(before.copy(heldNotifications = live), disk)
+        tray.allowed = true
+        notifier.postHeld()
+        assertEquals(live, tray.rebuilt)
+        assertTrue(runtime.value.heldNotifications.isEmpty())
+    }
+
+    @Test
+    fun `a briefing that beats startup to the held list cannot bring a retired notice back`() = runBlocking {
+        val live = HeldNotification(Channels.MODEL, 5001, "tag", 1L, "Task", "Dropped")
+        val old = HeldNotification(Channels.CALENDAR, 4300, "tag", 2L, "Move", "Retired")
+        runtime.update { it.copy(heldNotifications = listOf(live, old)) }
+        notifier.postHeld()
+        assertEquals(listOf(live), tray.rebuilt)
+        assertTrue(runtime.value.heldNotifications.isEmpty())
     }
 
     /** A tray keeping a list: what's posted and showing, by id and tag. */
