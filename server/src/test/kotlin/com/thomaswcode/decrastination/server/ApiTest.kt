@@ -77,6 +77,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Collections
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -135,6 +136,12 @@ class ApiTest {
     )
     private val github = FakeGitHub(ALLOWED)
     private val web = Web(graph, github, Sessions(db, ALLOWED), secure = false)
+
+    @AfterTest
+    fun closeServer() {
+        db.close()
+        dataDir.deleteRecursively()
+    }
 
     private fun server(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
         application { api(web) }

@@ -206,7 +206,7 @@ class ServerGraph(
         private set
 
     val backend = SqliteBackend(db).apply { writable = mode != MIRROR && !recovering }
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob(db.lifetime) + Dispatchers.Default)
 
     /**
      * The credentials, sealed under `MASTER_KEY` (W-19), in the database as well as beside it, so a restore carries them: a
