@@ -185,9 +185,9 @@ class Server:
         except (ValueError, AttributeError):
             raise Unreachable("not the server's answer") from None
 
-    def ask(self, job_id: str, tool: str, what: str, keys: bool) -> str | None:
+    def ask(self, job_id: str, tool: str, what: str, keys: bool, json_detail: bool) -> str | None:
         """A step of a job on your PC put to you (D-190): the ask's id, which its answer's looked for by; None where the job's no longer this worker's."""
-        status, body = self._post("/api/worker/asks", {"job": job_id, "tool": tool, "what": what, "keys": keys})
+        status, body = self._post("/api/worker/asks", {"job": job_id, "tool": tool, "what": what, "keys": keys, "jsonDetail": json_detail})
         if status == 404:
             return None
         if status != 200:

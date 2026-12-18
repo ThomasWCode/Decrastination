@@ -259,7 +259,7 @@ class Relay:
         if touches(what, self.home) or any(inside(path, self.home) for path in _paths(tool, given) if path):
             return self._answer(use, "denied", given, "The worker's own folder isn't a job's to touch.")
         try:
-            asked = self.server.ask(self.job_id, tool, what, reads_keys(what) if tool == "Bash" else False)
+            asked = self.server.ask(self.job_id, tool, what, reads_keys(what) if tool == "Bash" else False, json_detail(tool, given))
         except Exception:
             return self._answer(use, "denied", given, "They couldn't be asked just now, so it isn't done.")
         if asked is None:
@@ -334,6 +334,11 @@ def settings(home: Path, python: str, worker_py: str) -> dict:
 
 def mcp_config(python: str, tools_py: str, relay: Relay) -> dict:
     return {"mcpServers": {"pc": {"command": python, "args": [tools_py], "env": {"DECRASTINATION_RELAY": relay.url, "DECRASTINATION_RELAY_SECRET": relay.secret}}}}
+
+
+def json_detail(tool: str, given: dict) -> bool:
+    """Whether the card shows the fallback object, rather than a command, URL or path."""
+    return tool not in ("Bash", "WebFetch") and not tool.endswith("__fetch_file") and not any(_paths(tool, given))
 
 
 def what_of(tool: str, given: dict) -> str:

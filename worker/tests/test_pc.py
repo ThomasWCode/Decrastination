@@ -97,9 +97,11 @@ class Server:
     def __init__(self, answers):
         self.answers = list(answers)
         self.asks = []
+        self.json_details = []
         self.sent = []
 
-    def ask(self, job, tool, what, keys):
+    def ask(self, job, tool, what, keys, json_detail):
+        self.json_details.append(json_detail)
         self.asks.append((tool, what, keys))
         return f"ask-{len(self.asks)}"
 
@@ -157,13 +159,15 @@ class RelayTest(unittest.TestCase):
 
             self.assertEqual("allow", request("Bash", {"command": "a" * 4000}))
             self.assertEqual("allow", request("t" * 40, {"input": "x" * 2500}))
+            self.assertEqual("allow", request("Read", {"file_path": "{draft}.txt"}))
+            self.assertEqual("allow", request("Glob", {"pattern": "{src,test}/**/*.kt"}))
             self.assertEqual("deny", request("t" * 41, {"input": "short"}))
             for tail in ("a", "b", "🌍"):
                 self.assertEqual("deny", request("Bash", {"command": "x" * 4000 + tail}))
             self.assertEqual("deny", request("Bash", {"command": "x" * 3999 + "🌍"}))
         finally:
             relay.close()
-        self.assertEqual(2, len(server.asks))
+        self.assertEqual([False, True, False, False], server.json_details)
         self.assertEqual({"input": "x" * 2500}, json.loads(server.asks[1][1]))
 
     def test_another_secret_is_refused(self):

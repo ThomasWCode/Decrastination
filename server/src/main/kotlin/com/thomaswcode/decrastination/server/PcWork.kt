@@ -18,7 +18,7 @@ import kotlinx.serialization.json.JsonObject
 
 /** What the PC's worker asks of you for a job (D-190): the [job]'s step, by its [tool], [what] in full, and whether it'd read your [keys]. */
 @Serializable
-data class WorkerAsk(val job: String, val tool: String = "", val what: String, val keys: Boolean = false)
+data class WorkerAsk(val job: String, val tool: String = "", val what: String, val keys: Boolean = false, val jsonDetail: Boolean? = null)
 
 /** Its answer: the ask's [id], and later its [state] ("waiting", "allowed", "denied", "unanswered"). */
 @Serializable
@@ -118,7 +118,10 @@ class PcWork(
     /** Old workers may send a prefix of a JSON object where there's no command or path. It must be complete too. */
     internal fun canShow(ask: WorkerAsk): Boolean {
         if (ask.tool.isBlank() || ask.tool.length > MAX_TOOL || ask.what.isBlank() || ask.what.length > MAX_WHAT) return false
-        return ask.tool == "Bash" || !ask.what.startsWith('{') || runCatching { json.parseToJsonElement(ask.what) as JsonObject }.isSuccess
+        // Older workers used json.dumps(given)[:2000] only for the fallback. A path or glob can start with a brace.
+        val legacy = ask.tool != "Bash" && ask.what.length == 2_000 && ask.what.startsWith('{')
+        if (!(ask.jsonDetail ?: legacy)) return true
+        return runCatching { json.parseToJsonElement(ask.what) as JsonObject }.isSuccess
     }
 
     /** Null for an action that can't be shown in full or a job that isn't this worker's. */

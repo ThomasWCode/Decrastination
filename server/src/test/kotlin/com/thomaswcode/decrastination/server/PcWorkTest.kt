@@ -149,6 +149,11 @@ class PcWorkTest {
         assertNull(pc.ask("pc", WorkerAsk(work.id, "WebFetch", "{".padEnd(2_000, 'a'))))
         assertEquals(detail, messages.single().ask!!.what)
         assertEquals(tool, messages.single().ask!!.tool)
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Read", "{draft}.txt")))
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Glob", "{src,test}/**/*.kt")))
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Glob", "{src,test}".padEnd(2_000, 'a'), jsonDetail = false)))
+        assertNull(pc.ask("pc", WorkerAsk(work.id, "Tool", "{", jsonDetail = true)))
+        assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Tool", """{"ok":true}""", jsonDetail = true)))
     }
 
     @Test
