@@ -68,6 +68,8 @@ Make the test changes early where another stage depends on them. Do the final do
 
 **docs/D04**. `python scripts/test_reading_version.py` tests the PR check on a disposable branch. A changed profile, a new reading golden and a removed golden failed without a version increase. A higher version and an unrelated profile change passed. The check runs offline.
 
+**B27 and B28 evidence**. `python scripts/test_phone_checks.py` reproduced a replaced capture after a failed signer check and five incorrect calendar results. The stand-in now verifies failed and successful publication, both ID formats, missing and null IDs, invalid types, incomplete JSON and a failed adb read.
+
 <a id="12"></a>
 
 ## 12. Remove dead code in small, reversible changes
