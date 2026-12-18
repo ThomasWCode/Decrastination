@@ -17,7 +17,7 @@
 | W10, B19 | Track submitted and dirty values separately. Expose and enforce line count and per-line length in the shared settings view. | Delay a save, edit the same field and another one. The reply leaves both newer values dirty. Test one long line and too many short lines separately. |
 | B24, A13, docs/D16 | Verify overlapping foreground workers on older Android and reserve distinct notification IDs where required. Align form, restore, timer, widget, blocking and navigation wording with manual focus and deadlines. Use stage 2's recovery text. | Exercise both completion orders before Android 12. Check launcher description, hidden tasks, Undo, Files, onboarding, browser selection, Back and picture-in-picture against the current screens. |
 
-**B24, A13 and docs/D16.** Source and replica workers use different notification IDs. `NoticeIdTest` models both completion orders. Check the pre-Android 12 display separately. Both import screens use the shared spending controls explanation. The hidden task confirmation points to Your changes in chat.
+**B24, A13 and docs/D16.** Source and replica workers use different notification IDs. `NoticeIdTest` models both completion orders. An Android 9 emulator also checked both orders with the notification manager. Both import screens use the shared spending controls explanation. The hidden task confirmation points to Your changes in chat.
 
 **W10, B19 · Settings**. The browser tests delay a settings or sign-in reply and edit the same field and another. They also change a value back before a fresh view arrives. `SettingsViewTest` checks each list's two limits. Playwright checks the first invalid line and both boundaries without truncating the draft.
 
@@ -49,7 +49,7 @@
 
 Split deployment, scheduler and switch changes so failures can be isolated. Keep the [hosting instructions](../spec/hosting.md) with the scripts.
 
-**O06.** `bash deploy/test-release.sh` checks an interrupted publication, mismatched images, failed preflight, failed handover and compatible rollback with stand-ins. `python deploy/test_pair_probe.py` checks both probe modes. Local Compose resolved the digest pins. The probe passed against a local test JAR and Vite preview. The full Docker deployment and production image checks remain open.
+**O06.** `bash deploy/test-release.sh` checks an interrupted publication, mismatched images, failed preflight, failed handover and compatible rollback with stand-ins. `python deploy/test_pair_probe.py` checks both probe modes. Local Compose resolved the digest pins. The probe passed against a local test JAR and Vite preview. An isolated Docker pair also served the Work view on the host. Record the production checks on the release PR.
 
 | Review IDs | Change | Acceptance test |
 |---|---|---|
@@ -63,7 +63,7 @@ Split deployment, scheduler and switch changes so failures can be isolated. Keep
 
 **W11 · Switches**. The browser tests change R2, Claude and sleep from another client. A delayed read finishes after a local change. A stand-in job finishes while the page stays open. These tests cover the displayed settings. Deployment and replication need their own checks.
 
-**O04, O07 and docs/D21.** `bash deploy/test-replication.sh` exercises a held update, failed stop, changed request, lost inspection, simulated restart and recovery isolation. `StreamWatchTest` covers missing observations, drift in either direction and SQLite reopen through a stalled, zero and increasing counter. `ApiTest` checks the switch response. The host timer needs installation and verification on the box.
+**O04, O07 and docs/D21.** `bash deploy/test-replication.sh` exercises a held update, failed stop, changed request, lost inspection, simulated restart and recovery isolation. `StreamWatchTest` covers missing observations, drift in either direction and SQLite reopen through a stalled, zero and increasing counter. `ApiTest` checks the switch response. Verify the host timer and its fresh observation at handover.
 
 **S08.** `ServerJobsTest` makes the SQLite metadata table unavailable, then restores it. The same loop backs off, retains its last completion time and recovers. It propagates cancellation during a due check and during work. `StorageWatchTest` denies an atomic replace and verifies the old record and a successful retry after reopening.
 
@@ -117,6 +117,8 @@ Make the test changes early where another stage depends on them. Do the final do
 <a id="12"></a>
 
 ## 12. Remove dead code in small, reversible changes
+
+**U01, U04 and U05**. The audit matched the original 192 path and import pairs against the integrated code. The import-only commit removes 186 across 59 files. One went with a retired clock. Three have current callers and two resolve documentation links. The app and setup scripts no longer use the removed permission requests. The accessibility handler ignores click events. The widget and photo selectors still use the shared controls. Old periodic work still has a cancellation path.
 
 **U14 · Current behaviour**. Nine new tests caught nine deliberate regressions and passed after each change was undone. They cover widget contrast, picker minutes, notification rollover, weekly work, check-in selection, calibration rows, task edits, quick Undo and browser blocking. The old memory-format tests, service observations, database rollback checks and shutdown hooks stay in place.
 
