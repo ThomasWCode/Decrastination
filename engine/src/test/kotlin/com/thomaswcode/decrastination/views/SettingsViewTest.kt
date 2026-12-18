@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.views
 
-import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.HalfDay
@@ -25,7 +24,6 @@ import kotlinx.serialization.json.JsonPrimitive
 
 /** Settings as the website gets them (W-14): each field with what it takes, so the page holds no limit of its own. */
 class SettingsViewTest {
-    private val now = Fixtures.at("2026-10-12T17:00")
 
     private fun view(
         settings: Settings = Settings(),
@@ -33,13 +31,13 @@ class SettingsViewTest {
         memory: MemoryState = MemoryState(),
         held: Set<String> = emptySet(),
         writable: Boolean = true,
-    ) = SettingsViews.of(settings, TaskState(), school, memory, AiUsage(), held, now, LONDON, writable)
+    ) = SettingsViews.of(settings, TaskState(), school, memory, AiUsage(), held, LONDON, writable)
 
     private fun SettingsView.field(name: String) = pages.flatMap { it.fields }.single { it.name == name }
 
     @Test
     fun `a browser's offered telling only with the box's key, and not while mirroring`() {
-        fun push(key: String?, writable: Boolean) = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), now, LONDON, writable, pushKey = key).push
+        fun push(key: String?, writable: Boolean) = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), LONDON, writable, pushKey = key).push
         assertEquals(PushView("made-up"), push("made-up", writable = true))
         assertEquals(listOf("felix", "timer"), PushView.CHANNELS.map { it.key })
         assertNull(push("made-up", writable = false))
@@ -52,7 +50,7 @@ class SettingsViewTest {
         assertEquals(ModelEffort.table().size, view().efforts.size)
         assertTrue(view().efforts.first().startsWith(ModelEffort.table().first().first + ": "), view().efforts.first())
         val calls = listOf(CallRecord(1L, "older", effort = "high", outcome = "ok"), CallRecord(2L, "newer", effort = "high", outcome = "ok"))
-        val shown = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), now, LONDON, true, calls).calls
+        val shown = SettingsViews.of(Settings(), TaskState(), SchoolCalendar(), MemoryState(), AiUsage(), emptySet(), LONDON, true, calls).calls
         assertEquals(listOf(2L, 1L), shown.map { it.at })
         assertEquals(calls.last().details(LONDON), shown.first().details)
         assertTrue("newer" in shown.first().line, shown.first().line)

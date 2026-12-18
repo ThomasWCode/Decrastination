@@ -57,7 +57,6 @@ import com.thomaswcode.decrastination.ui.stepLine
 import com.thomaswcode.decrastination.ui.taskLine
 import java.net.URI
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import com.thomaswcode.decrastination.tasks.TaskEdit
 import kotlinx.serialization.Serializable
@@ -290,7 +289,6 @@ object ChatViews {
         instructions: InstructionState,
         answering: Long?,
         claudeOn: Boolean,
-        today: LocalDate,
         now: Long,
         zone: ZoneId,
         writable: Boolean,

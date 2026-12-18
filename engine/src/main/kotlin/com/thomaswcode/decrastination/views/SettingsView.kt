@@ -128,7 +128,7 @@ const val LEAVES = "Who he doesn't message you about unasked, a name or address 
 object SettingsViews {
     private val SCHOOL_DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
-    /** The pages at [now], as [asked] says. [held] names the credentials the server has. */
+    /** The settings pages, including which credentials the server has in [held]. */
     fun of(
         asked: Settings,
         tasks: TaskState,
@@ -136,7 +136,6 @@ object SettingsViews {
         memory: MemoryState,
         usage: AiUsage,
         held: Set<String>,
-        now: Long,
         zone: ZoneId,
         writable: Boolean,
         calls: List<CallRecord> = emptyList(),

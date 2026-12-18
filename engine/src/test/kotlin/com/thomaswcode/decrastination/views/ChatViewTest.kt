@@ -75,7 +75,7 @@ class ChatViewTest {
         writable: Boolean = true,
     ): ChatView = ChatViews.of(
         chat, archive, earlier, older, quotes, TaskState(tasks = tasks), Settings(felixName = "Fe"), MemoryState(), FelixStore(), instructions,
-        answering, claudeOn, today, now, zone, writable,
+        answering, claudeOn, now, zone, writable,
     )
 
     private fun view(vararg messages: ChatMessage, readAt: Long = 0) = view(ChatState(messages.toList(), readAt))

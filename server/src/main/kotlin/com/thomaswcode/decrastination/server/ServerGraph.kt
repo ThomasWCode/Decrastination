@@ -973,7 +973,7 @@ class ServerGraph(
         val usage = stores.model.value.aiUsage.forMonth(AiUsage.monthOf(now, zone))
         return SettingsViews.of(
             stores.settings.value, stores.tasks.value, stores.school.value, stores.memory.value, usage,
-            credentials(), now, zone, writable = mode == COMMANDS, calls = stores.model.value.calls, pushKey = pushKey.takeIf { pushes.on },
+            credentials(), zone, writable = mode == COMMANDS, calls = stores.model.value.calls, pushKey = pushKey.takeIf { pushes.on },
         ).copy(storage = StorageRules.view(storage.record(), zone))
     }
 
@@ -996,7 +996,7 @@ class ServerGraph(
         return ChatViews.of(
             chat, read, shown, older = shown == 0 && archive.recent(1).isNotEmpty(), quotes, stores.tasks.value, settings, stores.memory.value, stores.felix.value, stores.instructions.value,
             owners.conversation.answeringSince.value, claudeOn,
-            Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate(), now, clock.zone(), writable,
+            now, clock.zone(), writable,
             finishing = GmailWrites.standing(stores.gmailWrites.value.writes),
             timer = stores.session.value.timer,
             photoHere = { owners.photos.chatPhotoFile(it).isFile },
