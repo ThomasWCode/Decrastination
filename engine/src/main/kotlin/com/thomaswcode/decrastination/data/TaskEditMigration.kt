@@ -50,6 +50,15 @@ object TaskEditMigration {
     val CHAT = Migration(21, ::messages)
     val ARCHIVE = Migration(20, ::messages)
 
-    /** Existing commands have no editing base, so they cannot replace an existing task. */
-    val OUTBOX = Migration(6) { it }
+    /**
+     * A queued creation and an edit of a since-deleted task can look identical. Keep the id for a lost
+     * acknowledgement. Without a receipt, a base that cannot match any fingerprint sends the draft to Setup.
+     */
+    val OUTBOX = Migration(6) { state ->
+        state.each("commands") { command ->
+            val action = command["action"] as? JsonObject ?: return@each command
+            if (action["type"] != JsonPrimitive("SaveOwnTask") || (action["base"] as? JsonPrimitive)?.contentOrNull != null) return@each command
+            JsonObject(command + ("action" to JsonObject(action + ("base" to JsonPrimitive("unknown")))))
+        }
+    }
 }

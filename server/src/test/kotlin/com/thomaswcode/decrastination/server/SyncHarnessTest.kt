@@ -331,7 +331,8 @@ class SyncHarnessTest {
 
         // Test each action in its own batch so none can hide a missing guard on another one.
         val actions = listOf(
-            SaveOwnTask("example", old, fromForm = true), UndoProposal("card", "add"), StartTimer(task.id), StopTimer,
+            SaveOwnTask("example", old, fromForm = true), SaveOwnTask("gone", old, fromForm = true),
+            UndoProposal("card", "add"), StartTimer(task.id), StopTimer,
             StartSession(task.id, null, "previous", null), StopSession("previous"),
         )
         for ((index, action) in actions.withIndex()) {
@@ -351,17 +352,19 @@ class SyncHarnessTest {
             assertTrue("needs updating" in phone.h.stores.sync.value.lastError.orEmpty())
             assertTrue(phone.wire.batches.isEmpty())
             assertEquals(0, phone.wire.pulls)
-            assertEquals(listOf(command), outbox.value.commands)
+            // A legacy edit can look like a creation once the task has been deleted elsewhere.
+            val queued = if (action is SaveOwnTask) command.copy(action = action.copy(base = "unknown")) else command
+            assertEquals(listOf(queued), outbox.value.commands)
 
             // The updated server may have committed already when the phone retries.
             phone.wire.revisionOnly = false
             phone.wire.losesAnswers = 1
             assertFalse(phone.replica.upload())
-            assertEquals(listOf(command), outbox.value.commands)
+            assertEquals(listOf(queued), outbox.value.commands)
             assertTrue(phone.replica.upload())
             assertEquals(listOf(listOf(command.id), listOf(command.id)), phone.wire.batches)
             assertTrue(outbox.value.commands.isEmpty())
-            if (action is SaveOwnTask) assertEquals(listOf(command), outbox.value.taskDrafts)
+            if (action is SaveOwnTask) assertEquals(listOf(queued), outbox.value.taskDrafts)
             if (action is UndoProposal) {
                 assertEquals(TaskEdit.CANNOT_UNDO, graph.stores.chat.value.messages.single().proposals.single().note)
             } else {
