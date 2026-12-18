@@ -34,6 +34,8 @@ The website checks the session when a tab returns, including when the browser re
 
 The Phone page clears a phone or worker code at the deadline supplied by the server. The page checks the deadline again when the tab returns. Asking for another code hides the old one.
 
+After revoking a PC worker, open **Phone** to check any pending stops. Match the job ID and start time to the run on that PC. Verify that the job and all its child processes ended. Inspect their effects before choosing **Confirm stop**. The page asks separately for each run. If the run has changed, check the new details before confirming. Run `npm --prefix web run test:unit -- src/Phone.test.tsx` to check revocation, cancellation and a stale confirmation.
+
 On Work, the `task` parameter in the address selects the open task sheet. Closing the sheet removes that parameter. Reload, Back and Forward show the sheet named by the address, if any.
 
 `web/src/live.ts` fetches a page's view, then listens to `/api/events`. The server says the revision it's at on connecting, and each new one; a page fetches again when the revision moves, as the page comes back into view, so after a dropped connection too, and each minute it's in view, as the time moves on.

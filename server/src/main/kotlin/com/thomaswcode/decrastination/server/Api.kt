@@ -121,6 +121,9 @@ private data class WorkerPoll(val busy: Boolean = false, val current: String? = 
 @Serializable
 private data class WorkerPolled(val job: WorkJob? = null, val stop: String? = null, val stopClaim: String? = null)
 
+@Serializable
+private data class StopCheck(val worker: String, val since: Long, val stoppedAndChecked: Boolean = false)
+
 /** Which credentials the server holds, by name: never a value. */
 @Serializable
 private data class Credentials(val held: Set<String>)
@@ -450,6 +453,19 @@ private fun Route.signedInRoutes(web: Web) {
     get("/devices") {
         if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("What's paired is the website's to see"))
         call.respond(graph.devices.list())
+    }
+    get("/devices/stops") {
+        if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("Check stopped jobs on the website"))
+        call.respond(graph.revokedStops())
+    }
+    post("/devices/stops/{job}") {
+        if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("Confirm a stop on the website"))
+        val check = call.receive<StopCheck>()
+        if (!check.stoppedAndChecked) return@post call.respond(HttpStatusCode.BadRequest, Problem("Check every process has stopped and inspect the effects first"))
+        if (!graph.confirmRevokedStop(call.parameters["job"].orEmpty(), check.worker, check.since)) {
+            return@post call.respond(HttpStatusCode.Conflict, Problem("This run is no longer waiting for confirmation"))
+        }
+        call.respond(HttpStatusCode.NoContent)
     }
     delete("/devices/{id}") {
         if (call.client !is Client.Website) return@delete call.respond(HttpStatusCode.Forbidden, Problem("A device is revoked from the website"))

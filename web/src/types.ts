@@ -124,6 +124,14 @@ export interface DeviceLine {
   kind: string;
 }
 
+export interface RevokedStop {
+  job: string;
+  worker: string;
+  name: string;
+  since: number;
+  retry: boolean;
+}
+
 export interface PairingCode {
   code: string;
   expiresAt: number;

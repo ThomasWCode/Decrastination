@@ -27,6 +27,7 @@ Everything is under `/api`, on the same origin as the website. Open: `GET /healt
 | `POST /devices/pair?kind=` | the website | a six-digit code, for five minutes: a phone's, or with `kind=worker` the PC's worker's (§Devices) |
 | `POST /devices/claim` | anyone with a code | a device's id and token, shown this once |
 | `GET /devices`, `DELETE /devices/{id}` | the website | what's paired, and revoking one |
+| `GET /devices/stops`, `POST /devices/stops/{job}` | the signed-in website owner while awake in commands mode | show pending stops for revoked PC workers and confirm one after checking the PC |
 | `POST /devices/push` | a phone | its Firebase Installation ID, kept with it in either mode; a 400 for what isn't the shape of one |
 | `POST /devices/push/test` | a phone | it told through Firebase now, whatever the mode, and what came of it |
 | `POST /stores/seed` | a phone | its stores, [sync.md](sync.md) |
@@ -71,6 +72,8 @@ One account (D-128). `GET /auth/github` starts GitHub's sign-in with PKCE, its `
 - Sign-in, the callback and claiming a code are rate-limited to ten a minute by address.
 
 ## Devices
+
+Revocation blocks access immediately. It cannot prove a process on the PC stopped. The Phone page lists only jobs already stopping whose worker was revoked. Confirmation requires the exact job ID, worker ID, start time and `stoppedAndChecked: true`. The server rechecks them under the switches lock. An ordinary job can then retry. An explicit PC task goes through result delivery once and cannot run again. `./gradlew :server:test --tests '*RevokedStopTest'` covers the owner check, sleep, a stale confirmation after a retry and both outcomes.
 
 The website shows a six-digit code; a device that gives it back within five minutes is given a token. The code works once. A token is 256 random bits, sent as `Authorization: Bearer`, kept hashed (SHA-256), and a revoked device's stops working at once. A request from a phone names its protocol in `X-Protocol`: the server takes its own and the one before, and anything else is a 409 (D-138).
 

@@ -1,4 +1,4 @@
-import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, ImportResult, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
+import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, ImportResult, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, RevokedStop, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
 
 /** A request the server answered with a refusal. */
 export class ApiError extends Error {
@@ -75,6 +75,8 @@ export const api = {
   switch: (change: SwitchesChange) => read<SwitchesView>("/api/switches", posting(change)),
   setCredentials: (given: Record<string, string>) => read<{ held: string[] }>("/api/credentials", posting(given)),
   devices: () => read<DeviceLine[]>("/api/devices"),
+  revokedStops: () => read<RevokedStop[]>("/api/devices/stops"),
+  confirmStop: ({ job, worker, since }: RevokedStop) => read<undefined>(`/api/devices/stops/${encodeURIComponent(job)}`, posting({ worker, since, stoppedAndChecked: true })),
   pair: (kind: "phone" | "worker" = "phone") => read<PairingCode>(`/api/devices/pair?kind=${kind}`, { method: "POST", headers: CHANGING }),
   revoke: (id: string) => read<undefined>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE", headers: CHANGING }),
   signOut: () => read<{ signedIn: boolean }>("/api/auth/logout", { method: "POST", headers: CHANGING }),

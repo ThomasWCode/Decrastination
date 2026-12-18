@@ -556,6 +556,38 @@ class ServerGraph(
     fun stopFor(worker: String, current: String?): String? =
         queue.takenByPc(stopping = true).firstOrNull { it.by == worker && (current == null || it.id == current) }?.id
 
+    /** Enough to identify the stopped process on the PC. No job text, token or claim. */
+    @Serializable
+    data class RevokedStop(val job: String, val worker: String, val name: String, val since: Long, val retry: Boolean)
+
+    /** Revocation takes away the worker's way to acknowledge a stop. It does not prove the process ended. */
+    fun revokedStops(): List<RevokedStop> {
+        if (mode != COMMANDS || switches.asleep) return emptyList()
+        return db.read { c ->
+            c.prepareStatement(
+                """SELECT w.id, d.id, d.name, w.taken_at, w.kind FROM work w JOIN devices d ON d.id = w.taken_by
+                   WHERE w.state = ? AND d.kind = ? AND d.revoked_at IS NOT NULL ORDER BY w.taken_at, w.id""",
+            ).use { q ->
+                q.setString(1, WorkQueue.STOPPING)
+                q.setString(2, Devices.WORKER)
+                q.executeQuery().use { rows ->
+                    buildList {
+                        while (rows.next()) add(RevokedStop(rows.getString(1), rows.getString(2), rows.getString(3), rows.getLong(4), rows.getString(5) != PcWork.PC))
+                    }
+                }
+            }
+        }
+    }
+
+    /** An ordinary retry can keep its job id. Check the revoked pairing and the start of this run too. */
+    suspend fun confirmRevokedStop(job: String, worker: String, since: Long): Boolean = switching.withLock {
+        if (revokedStops().none { it.job == job && it.worker == worker && it.since == since }) return@withLock false
+        val work = queue.taken(job, worker, includeStopping = true)?.takeIf { it.state == WorkQueue.STOPPING } ?: return@withLock false
+        if (work.kind != PcWork.PC) return@withLock queue.releaseStopped(job, worker)
+        pc.answered(work, WorkAnswer(ok = false, ended = true))
+        true
+    }
+
     /** The switches as they stand (D-189), with what's asking Claude now: the server's calls and tasks, and the PC's job. */
     fun switchesView(ask: Boolean = false): SwitchesView {
         val running = (gateway.running() + mail.runningOnPc() + mail.stoppingOnPc()).sortedBy { it.since }
