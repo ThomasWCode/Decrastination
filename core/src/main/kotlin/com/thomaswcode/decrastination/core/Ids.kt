@@ -30,6 +30,4 @@ class ReplayClock(private val inner: WallClock) : WallClock {
     override fun liveNow(): Long = inner.liveNow()
 
     override fun zone() = inner.zone()
-
-    override fun uptime() = inner.uptime()
 }

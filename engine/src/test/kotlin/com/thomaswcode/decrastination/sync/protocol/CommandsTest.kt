@@ -150,7 +150,10 @@ class CommandsTest {
     fun `a command's moment and ids stay with it across threads`() = runBlocking {
         val clock = ReplayClock(FixedClock(7L))
         val first = withContext(Replay.current.asContextElement(Replay(5L, "a"))) {
-            withContext(Dispatchers.IO) { clock.now() to Ids.next() }
+            withContext(Dispatchers.IO) {
+                assertEquals(7L, clock.liveNow(), "a replay cannot extend a live approval deadline")
+                clock.now() to Ids.next()
+            }
         }
         val again = withContext(Replay.current.asContextElement(Replay(5L, "a"))) { withContext(Dispatchers.Default) { clock.now() to Ids.next() } }
         assertEquals(5L, first.first)

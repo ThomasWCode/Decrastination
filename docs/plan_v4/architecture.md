@@ -113,7 +113,7 @@ Small interfaces for what Android does, so services are tested without it:
 |---|---|---|---|
 | `Notices` | cancel, whether a channel's shown, post what was held (`Posts` adds a notification Android made, on the phone alone) | `Notifier` | a list of what was posted |
 | `Log` (`ports/`) | the log, in `android.util.Log`'s calls | `AndroidLog`; the server's writes to stdout | nothing |
-| `WallClock` (`core/`) | the time, the zone and the uptime | `DeviceClock`; `ServerClock` on the server | `FixedClock` |
+| `WallClock` (`core/`) | command time, live time and the current zone | `ReplayClock` over `SystemWallClock` on the phone or `ServerClock` on the server | `FixedClock` |
 | `StoreBackend` (`data/`) | where a store's text is kept, with the copies that outlast a change | `FileBackend`, a file a store; `SqliteBackend` on the server, a row | `FileBackend` on a temporary folder |
 | `SecretCipher` (`data/`) | seals the secrets' file | `KeystoreCipher`; `MasterKeyCipher` on the server | |
 | `Http` (`net/`) | one HTTP request | its own, over `HttpURLConnection` | canned responses |

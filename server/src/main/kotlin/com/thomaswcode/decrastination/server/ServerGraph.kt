@@ -7,7 +7,6 @@ import com.thomaswcode.decrastination.core.Need
 import com.thomaswcode.decrastination.core.ReplayClock
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.core.Uptime
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.BackupNames
 import com.thomaswcode.decrastination.data.BackupService
@@ -133,12 +132,6 @@ class ServerClock(private val db: Database) : WallClock {
 
     override fun zone(): ZoneId = zone
 
-    /**
-     * What a loosening's wait is counted by (W-23). The phone counts by its uptime, as its date is the owner's to set; this clock
-     * isn't, so its time is its uptime, one count across a restart, and a mark of the phone's is another clock's.
-     */
-    override fun uptime() = Uptime(BOOT, now())
-
     /** The phone's zone, as it says it. A zone that isn't one is left. */
     fun setZone(id: String) {
         val told = runCatching { ZoneId.of(id) }.getOrNull() ?: return
@@ -150,9 +143,6 @@ class ServerClock(private val db: Database) : WallClock {
 
     private companion object {
         const val ZONE = "zone"
-
-        /** No phone's count of its starts, nor the one for a count unread ([Uptime.UNKNOWN_BOOT]): a mark of the phone's is never taken for this clock's. */
-        const val BOOT = -2
     }
 }
 
@@ -1183,7 +1173,7 @@ class ServerGraph(
         private const val DAY_MS = 24 * HOUR_MS
         private const val SOURCES_EVERY_MS = 15 * MINUTE_MS
 
-        /** What the website can set: the sources' sign-ins, entered there (W-19). Claude's key is the box's, and the parent code's the phone's. */
+        /** The website can set the sources' sign-ins (W-19). Claude's key lives on the server. */
         private val CREDENTIALS = setOf(Secret.PowerPlannerUsername, Secret.PowerPlannerPassword, Secret.GmailAddress, Secret.GmailAppPassword)
         private const val MIRROR = "mirror"
         private const val MODE = "mode"

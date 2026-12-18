@@ -20,6 +20,7 @@ import com.thomaswcode.decrastination.core.Reminders
 import com.thomaswcode.decrastination.core.ReplayClock
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.SystemWallClock
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
@@ -27,7 +28,6 @@ import com.thomaswcode.decrastination.data.AndroidBackupFolder
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.data.CalendarRead
-import com.thomaswcode.decrastination.data.DeviceClock
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.KeystoreCipher
 import com.thomaswcode.decrastination.data.PaceWord
@@ -132,7 +132,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 @OptIn(FlowPreview::class)
 class AppGraph private constructor(context: Context) : Owners {
     val app: Context = context.applicationContext
-    val clock: WallClock = ReplayClock(DeviceClock(app))
+    val clock: WallClock = ReplayClock(SystemWallClock)
 
     /** Work that outlives the screen or receiver that started it; a failure is logged, not fatal. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error -> Log.e(TAG, "Background work failed", error) })
