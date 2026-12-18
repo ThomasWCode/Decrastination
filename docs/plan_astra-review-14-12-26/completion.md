@@ -64,6 +64,12 @@ Make the test changes early where another stage depends on them. Do the final do
 | docs/D05, docs/D07 | Correct calendar flags, approximate previews, stub coverage and briefing side effects. Replace retired fixture and test instructions. Require synthetic examples and numeric ordering. | Follow commands on disposable data. Match output to the debug handler. Confirm named test classes actually ran, including `WeeklyRulesTest`. |
 | docs/D06, docs/D22, docs/D23, U11 | Update current repository introductions, worker map, Python checks, review triggers, callbacks and comments on tasks, reminders, chat and command outcomes. Distinguish historical decisions. Remove ignored snapshot flags and unused workflow setup after checking consumers. Keep active golden and generated-doc flags. | Compare the live instructions with workflows and source, including refused commands. Validate workflow syntax, links and examples. Preserve historical plans and the global instructions file. |
 
+**docs/D03**. The mirror layout sweep includes Files and checks its route list against the bar. The optional screenshots include This week. The [website spec](../spec/website.md#testing) lists coverage by mode. The server tests name the storage check in mirror mode and repeated stop delivery while busy.
+
+**docs/D04**. `python scripts/test_reading_version.py` tests the PR check on a disposable branch. A changed profile, a new reading golden and a removed golden failed without a version increase. A higher version and an unrelated profile change passed. The check runs offline.
+
+**B27 and B28 evidence**. `python scripts/test_phone_checks.py` reproduced a replaced capture after a failed signer check and five incorrect calendar results. The stand-in now verifies failed and successful publication, both ID formats, missing and null IDs, invalid types, incomplete JSON and a failed adb read.
+
 <a id="12"></a>
 
 ## 12. Remove dead code in small, reversible changes

@@ -48,4 +48,10 @@ Playwright runs Chromium (`npx playwright install chromium` once) under the live
 
 `e2e/global-setup.ts` seeds selected stores from the newest folder in `fixtures/stores/`, ordered by day and numeric version. It replaces the chat and archive messages with examples relative to the current time. Before sending the seed it checks each store's version against `GET /api/version`. Older shapes exercise migrations separately in `StoresDecodeTest`.
 
-`LOOK=<a folder> npx playwright test look` takes screenshots of the pages in `e2e/look.spec.ts` in both schemes. Markdown's cases (`fixtures/web/markdown.json`) are read by a test on each side.
+| Browser checks | Mirror (`reading`) | Commands (`writing`) |
+|---|---|---|
+| Routes exercised | Chat, Work, Files, Stats, This week, Reviews, Settings, Backup, Setup, Phone | Chat, Work, Files, Stats, This week, Settings, Backup, Setup |
+| Layout at 1,024 and 1,366 pixels | All ten routes, checked against the links in the bar | No separate sweep |
+| Optional screenshots in both colour schemes | All ten routes and a task sheet | Chat with a rating and a draft |
+
+Set `LOOK` to a folder and run `npx playwright test --grep "how the (pages|chat) look"` to capture both sets. Markdown's cases (`fixtures/web/markdown.json`) are read by a test on each side.

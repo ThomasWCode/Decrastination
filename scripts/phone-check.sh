@@ -57,10 +57,30 @@ elif [ -d "$ROOT/private" ] && [ -n "$ENABLED" ]; then
 fi
 
 echo "== Calendar"
-# exec-out passes run-as's error on as if it were the file: settings that aren't JSON weren't read.
-SETTINGS=$(adb exec-out run-as $PKG cat files/settings.json 2>/dev/null)
-CAL=$(echo "$SETTINGS" | grep -o '"calendarWriteId":[0-9]*' | cut -d: -f2)
-case "$SETTINGS" in "{"*) READ=1 ;; *) READ=0 ;; esac
+if python -I -c 'import json' >/dev/null 2>&1; then
+  PYTHON=python
+elif python3 -I -c 'import json' >/dev/null 2>&1; then
+  PYTHON=python3
+else
+  echo "  CAN'T RUN PYTHON: install Python 3 on this PC to check the calendar"
+  exit 1
+fi
+# exec-out can pass run-as's error on as if it were the file. Only a settings object with
+# a missing or null id means no calendar. A failed read must fail the check.
+READ=0
+if SETTINGS=$(adb exec-out run-as $PKG cat files/settings.json 2>/dev/null) &&
+   CAL=$(printf '%s' "$SETTINGS" | "$PYTHON" -I -c '
+import json, sys
+settings = json.load(sys.stdin.buffer)
+calendar = settings.get("calendarWriteId")
+if calendar is not None:
+    if type(calendar) is not int or not 0 <= calendar < 2**63:
+        sys.exit(1)
+    sys.stdout.write(str(calendar))
+' 2>/dev/null); then
+  READ=1
+fi
+unset SETTINGS
 # The query's rows, read only once it's known to have run: the content command prints a provider's
 # error to stderr alone and still exits 0, and it prints "No result found." when there are no rows, so
 # anything on stderr, or nothing at all, is a query that failed.

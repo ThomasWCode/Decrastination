@@ -137,7 +137,7 @@ A start-by day is also never before the day a task can first be started (`StartB
 - **The version is raised** with any change to a reading's prompt, schema or examples, or to the profile's shape.
 - `GoldenPromptsTest` (AR-01) keeps a golden copy of every prompt and schema in `engine/src/test/resources/prompts/`, but the web search's prompt (which `FelixInputsDocTest` holds in [felix-inputs.md](felix-inputs.md)), and fails on any difference, with its diff; `-PupdateGolden=true` writes them again.
 - Where an `enrich-*` copy or `profile.txt` differs from HEAD's, the same test fails unless `ReadingPrompts.VERSION` differs from HEAD's too.
-- **Every schema compiles.** The API turns a schema into a grammar that holds the answer to it as it's written, and refuses one whose grammar is too large. A nullable field is a union in it, and unions inside a list's items weigh most: the chat's and the instructions reader's lists have none, an unused field being empty (a number -1). `SchemaLimitsTest` holds every schema to 16 unions and two inside a list; `SchemaCompileTest`, asked for with `-PcheckSchemas=true`, has the API compile each of those ([development.md](../development.md#building-and-testing)).
+- **API schemas.** The API turns a schema into a grammar and refuses one whose grammar is too large. A nullable field adds a union. Unions inside lists weigh most. The chat and instruction readers use empty strings or −1 for missing values there. `SchemaLimitsTest` limits each API schema to 16 unions and two inside a list. `SchemaCompileTest` with `-PcheckSchemas=true` sends those schemas to the API. The PC job schema has a golden copy and separate worker tests ([development.md](../development.md#building-and-testing)).
 
 ## Questions (AI-10)
 

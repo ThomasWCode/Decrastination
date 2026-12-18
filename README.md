@@ -39,7 +39,7 @@ Every prompt and schema Claude is sent has a golden copy in `engine/src/test/res
 ./gradlew :engine:test -PupdateGolden=true --tests '*GoldenPromptsTest*'
 ```
 
-The API compiles every schema into a grammar and refuses one too large, which no test can tell from the schema alone. After any change to a schema, have it compile them all before merging (the week's summary's, one plain string, isn't among them; one call for each schema, about a cent each; a refused one costs nothing; the key from the environment):
+After changing an API schema, check that the API can compile its grammar before merging. This costs about a cent per schema and reads the key from the environment. The PC job schema runs only through the worker. Check its golden copy and run the worker tests separately.
 
 ```bash
 ./gradlew :engine:test --tests '*SchemaCompileTest*' -PcheckSchemas=true

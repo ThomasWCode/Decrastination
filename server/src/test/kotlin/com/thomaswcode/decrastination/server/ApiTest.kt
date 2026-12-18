@@ -419,7 +419,7 @@ class ApiTest {
     }
 
     @Test
-    fun `Claude switched off with the PC's job cut off gives it back, tells its worker to stop it once, and runs it again once Claude's on (D-189)`() = server {
+    fun `cutting off a retryable job repeats the stop while its worker is busy and offers it again once Claude is on (D-189)`() = server {
         val (pc, id) = pcAtWork()
         val cookie = signIn()
         val cut = switch("""{"claude":false,"running":"cut"}""", cookie)
