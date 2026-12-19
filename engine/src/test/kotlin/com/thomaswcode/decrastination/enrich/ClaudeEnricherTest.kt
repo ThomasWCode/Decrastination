@@ -107,8 +107,13 @@ class ClaudeEnricherTest {
     fun `inline photos and Files pictures and documents share one budget before sending`() = runBlocking {
         val media = ChatMedia()
         val pdf = Attached("first", "name".repeat(100), true, byteArrayOf(1))
-        assertTrue(media.add(pdf))
-        assertFalse(media.add(pdf))
+        assertEquals("First", media.include(pdf, "First"))
+        val second = Attached("second-pdf", "Second document", true, byteArrayOf(4))
+        val left = media.textLeft to media.bytesLeft
+        val omitted = media.include(second, "Second")
+        assertTrue("Second document" in omitted && "only one PDF" in omitted && "separate message" in omitted)
+        assertEquals(left, media.textLeft to media.bytesLeft)
+        assertEquals("Second", ChatMedia().include(second, "Second"))
         assertTrue(media.add(Attached("second", "a picture", false, byteArrayOf(2), "image/png")))
         val reader = ChatReader(ModelGateway.build("test-key", server.url("").toString().trimEnd('/')), LONDON)
         val photos = List(ChatPrompts.MAX_PICTURES) { ChatPhoto(it.toString().padStart(16, '0')) }

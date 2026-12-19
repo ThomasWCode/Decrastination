@@ -39,6 +39,13 @@ internal class ChatMedia {
     var textLeft = Pricing.MAX_INPUT_CHARS
         private set
 
+    /** A lookup is remembered for the whole reply. Repeating the same lookup cannot make more room. */
+    fun include(file: Attached, description: String): String {
+        if (add(file)) return description
+        val why = if (file.pdf && kept.any { it.pdf }) "only one PDF fits per message" else "it didn't fit with the other files"
+        return ReachText.fileNot(file.id, file.name, "$why. Tell the user this file wasn't read and ask them to send it in a separate message")
+    }
+
     fun add(file: Attached): Boolean {
         val room = label(file).length + if (file.pdf) Pricing.PDF_CHARS else Pricing.PICTURE_CHARS
         if (room > textLeft - Pricing.MAX_INPUT_CHARS / 4 || file.bytes.size > bytesLeft) return false

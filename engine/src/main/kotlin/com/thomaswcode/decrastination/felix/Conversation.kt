@@ -885,7 +885,7 @@ class Conversation(
                 val results = looked.map { (key, words) ->
                     val id = (LookUp.of(key) as? LookUp.File)?.id ?: return@map words
                     val file = reach.attached(id) ?: return@map words
-                    if (media.add(file)) words else ReachText.fileNot(file.id, file.name, "it didn't fit with the other files sent this round: ask for it on its own")
+                    media.include(file, words)
                 }
                 val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
                     calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + results + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })

@@ -179,7 +179,7 @@ Felix's look-ups are a call of their own (`enrich/WebResearcher.kt`, the tool `w
 `enrich/AiUsage.kt`, `enrich/Failures.kt`, `enrich/ModelHold.kt`, and `enrich/ModelGateway.kt`, which every call goes through (`ModelGateway.call`).
 - **Cost** per call from its tokens at list price (`Pricing`): Opus 5.5 at $4 in, $20 out, $0.20 cache reads, and $8 a million written to the cache kept an hour (every system prompt but the web search's, AC-01) or $5 to the five minutes' (a web search's results); an older Opus's $5, $25, $0.50, $10 and $6.25; $0.01 a web search. The writes go by the answer's own breakdown, any it doesn't give at the hour's rate. Counted per calendar month, in US dollars.
 - **No cap** unless you set one (`aiMonthlyCapUsd`, D-91). Each API request checks the current month's spend and reserves an estimated $1.35 for itself and each call in flight (`Pricing.WORST_CALL_USD`). A call waits if its reservation would exceed the cap. Media, tools and prices can make actual charges higher. The separate spending alert in D-188 never blocks a call.
-- **Input budget.** Task and chat requests allow 40,000 characters including media allowances and captions. A picture reserves 1,100 and a PDF reserves 20,000. Files can take up to three quarters of the budget. Inline chat photos use at most eight slots within the remaining allowance. The combined files and inline photos can contain up to 20 MiB of raw bytes. The profile, system instructions and schema have separate estimates. Compressed PDF size cannot establish the number of billed tokens.
+- **Input budget.** Task and chat requests allow 40,000 characters including media allowances and captions. A picture reserves 1,100 and a PDF reserves 20,000. Files can take up to three quarters of the budget. This allows one PDF per message. Felix is told which file did not fit and to ask for a separate message. Inline chat photos use at most eight slots within the remaining allowance. The combined files and inline photos can contain up to 20 MiB of raw bytes. The profile, system instructions and schema have separate estimates. Compressed PDF size cannot establish the number of billed tokens.
 - **An unusual day is said** (D-188, `core/SpendWatch.kt`): each day's spend and calls are kept 28 days (`ModelState.days`). A day past $3 and three times the middle one of those before it, or 70 calls within an hour, the PC's jobs aside, is said once that day, by the phone's notification and the website's notices. Nothing's held for it.
 - A call is counted once it comes back, whatever stopped waiting for it: once sent, it's paid for.
 - **Rest after a failure** (AC-04, `Failures.restMs`): busy (429, 529) 5, 15, then 60 minutes as failures come in a row; the server or a timeout 15, then 60; no network none; a request the API won't take none; the key 60; anything else 15.
@@ -198,7 +198,7 @@ API jobs go through `ModelGateway.call`. `ModelEffort` sets their timeouts and d
 | Email, Assignment, Effort | high | this file |
 | A photo of homework read as tasks (NF-01) | high | this file, sources.md |
 | An instruction | high | felix.md |
-| Felix's messages, replies, chat, memory tidy and web research | high | felix.md |
+| Felix's messages, chat, memory tidy and web research | high | felix.md |
 | Mail triage and drafting on the server | high | needs.md |
 | The morning's look round (D-197): two calls a morning at most, about 13 cents a morning by three runs on real data | high | felix.md |
 
