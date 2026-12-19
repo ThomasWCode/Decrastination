@@ -1,0 +1,47 @@
+{
+  "commands": [
+    {
+      "id": "command-1",
+      "at": 1793000000000,
+      "action": {
+        "type": "FinishOwnTask",
+        "taskId": "own:essay"
+      }
+    },
+    {
+      "id": "reset-1",
+      "at": 1793000000001,
+      "action": {
+        "type": "ResetData",
+        "what": "Calibration"
+      }
+    }
+  ],
+  "preparedReset": "reset-1",
+  "resetResult": "The reset was accepted.",
+  "version": 8,
+  "taskDrafts": [
+    {
+      "id": "edit-1",
+      "at": 1793000000002,
+      "action": {
+        "type": "SaveOwnTask",
+        "sourceId": "own-1",
+        "task": {
+          "title": "Revise the chapter",
+          "notes": "Keep these edits",
+          "kind": "Homework",
+          "className": null,
+          "dueAt": null,
+          "startFrom": null,
+          "minutes": 20,
+          "steps": [],
+          "where": "anywhere"
+        },
+        "fromForm": true,
+        "wasIndexes": [],
+        "base": "babe5678babe5678babe5678babe5678babe5678babe5678babe5678babe5678"
+      }
+    }
+  ]
+}

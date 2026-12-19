@@ -8,8 +8,13 @@ import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnTask
+import com.thomaswcode.decrastination.core.OwnStep
+import com.thomaswcode.decrastination.core.OwnTaskRules
+import com.thomaswcode.decrastination.core.Proposal
+import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.OutboxState
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.Stores
@@ -28,8 +33,8 @@ import com.thomaswcode.decrastination.sync.SwitchSeed
 import com.thomaswcode.decrastination.sync.ServerVersion
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.AddNote
+import com.thomaswcode.decrastination.sync.protocol.ApplyInstruction
 import com.thomaswcode.decrastination.sync.protocol.AddOwnChange
-import com.thomaswcode.decrastination.sync.protocol.ClearChat
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands
@@ -64,8 +69,14 @@ import com.thomaswcode.decrastination.sync.protocol.ObserveCalendar
 import com.thomaswcode.decrastination.sync.protocol.ObserveSources
 import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.sync.protocol.ApplyProposal
+import com.thomaswcode.decrastination.sync.protocol.UndoProposal
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.sync.protocol.StopTimer
 import com.thomaswcode.decrastination.tasks.TasksHarness
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import com.thomaswcode.decrastination.views.Asked
 import java.net.URLDecoder
 import java.io.File
@@ -124,8 +135,11 @@ class SyncHarnessTest {
         var cut = false
         var losesAnswers = 0
         var oldServer = false
+        /** 7.10.6 accepts revision-checked batches but has no route for guarded task and timer changes. */
+        var revisionOnly = false
         var loseBatch = 0
         val batches = mutableListOf<List<String>>()
+        var lastStates = emptyList<String>()
         val sizes = mutableListOf<Int>()
         var partial = false
         var seeds = 0
@@ -215,9 +229,10 @@ class SyncHarnessTest {
                 if (graph.mode != ServerGraph.COMMANDS) return HttpResponse(409, "{}")
                 return HttpResponse(200, json.encodeToString(Asked.serializer(), Asked(true, runBlocking { graph.importBackup(body, device) })))
             }
-            val checked = url.endsWith("/api/commands/checked")
+            val guarded = url.endsWith("/api/commands/checked-tasks")
+            val checked = url.endsWith("/api/commands/checked") || guarded
             check(checked || url.endsWith("/api/commands")) { url }
-            if (oldServer && checked) return HttpResponse(404, "{}")
+            if ((oldServer && checked) || (revisionOnly && guarded)) return HttpResponse(404, "{}")
             val minimum = if (checked) headers.getValue(Protocol.MIN_REVISION).toLong() else 0L
             routes += "commands"
             headers[Protocol.ZONE_HEADER]?.let(graph.serverClock::setZone)
@@ -231,6 +246,7 @@ class SyncHarnessTest {
                 } catch (_: CommandApplier.Behind) {
                     return@failing HttpResponse(412, "{}")
                 }
+                lastStates = outcomes.map { it.state }
                 if (losesAnswers > 0 || batches.size == loseBatch) {
                     if (losesAnswers > 0) losesAnswers--
                     throw IOException("lost")
@@ -295,6 +311,184 @@ class SyncHarnessTest {
     private fun phone(name: String = "phone") = Phone(name).also { phones += it }
 
     private fun own(title: String) = SaveOwnTask("s-$title", OwnTask(title = title))
+
+    @Test
+    fun `the old revision route cannot take a pending edit card Undo or timer button during a phone first upgrade`() = runBlocking {
+        onTheWebsite("create", SaveOwnTask("example", OwnTask("Newer title")))
+        onTheWebsite("start", StartSession("own:example", null, null, null))
+        val task = graph.stores.tasks.value.tasks.single()
+        val timer = assertNotNull(graph.stores.session.value.timer)
+        val now = System.currentTimeMillis()
+        val old = OwnTask("Earlier title")
+        val proposal = Proposal("add", task = old, state = ProposalState.Applied, made = task.id)
+        graph.stores.chat.update { it.copy(messages = listOf(ChatMessage("card", Speaker.Felix, "Added", now, proposals = listOf(proposal)))) }
+
+        // 7.10.6 does accept the ordinary checked route. Failing every command here would hide a fallback.
+        val ordinary = phone("ordinary")
+        ordinary.wire.revisionOnly = true
+        ordinary.h.commands.send(ObserveCalendar(CalendarRead()))
+        assertTrue(ordinary.replica.upload())
+        assertEquals(listOf(Outcome.APPLIED), ordinary.wire.lastStates)
+
+        // Test each action in its own batch so none can hide a missing guard on another one.
+        val actions = listOf(
+            SaveOwnTask("example", old, fromForm = true), SaveOwnTask("gone", old, fromForm = true),
+            UndoProposal("card", "add"), StartTimer(task.id), StopTimer,
+            StartSession(task.id, null, "previous", null), StopSession("previous"),
+        )
+        for ((index, action) in actions.withIndex()) {
+            val command = Command("pending-$index", now, action)
+            val phone = phone(command.id)
+            val outbox = phone.h.stores.outbox
+            if (action is StartSession || action is StopSession) {
+                outbox.update { it.copy(commands = listOf(command)) }
+            } else {
+                // As written before this release, with no editing base and no session ID.
+                val saved = Json.encodeToString(Command.serializer(), command)
+                assertFalse("\"base\"" in saved)
+                outbox.adopt(6, """{"version":6,"commands":[$saved]}""")
+            }
+            phone.wire.revisionOnly = true
+            assertFalse(phone.replica.upload())
+            assertTrue("needs updating" in phone.h.stores.sync.value.lastError.orEmpty())
+            assertTrue(phone.wire.batches.isEmpty())
+            assertEquals(0, phone.wire.pulls)
+            // A legacy edit can look like a creation once the task has been deleted elsewhere.
+            val queued = if (action is SaveOwnTask) command.copy(action = action.copy(base = "unknown")) else command
+            assertEquals(listOf(queued), outbox.value.commands)
+
+            // The updated server may have committed already when the phone retries.
+            phone.wire.revisionOnly = false
+            phone.wire.losesAnswers = 1
+            assertFalse(phone.replica.upload())
+            assertEquals(listOf(queued), outbox.value.commands)
+            assertTrue(phone.replica.upload())
+            assertEquals(listOf(listOf(command.id), listOf(command.id)), phone.wire.batches)
+            assertTrue(outbox.value.commands.isEmpty())
+            if (action is SaveOwnTask) assertEquals(listOf(queued), outbox.value.taskDrafts)
+            if (action is UndoProposal) {
+                assertEquals(TaskEdit.CANNOT_UNDO, graph.stores.chat.value.messages.single().proposals.single().note)
+            } else {
+                assertEquals(listOf(Outcome.DROPPED), phone.wire.lastStates)
+            }
+            assertEquals(task, graph.stores.tasks.value.tasks.single())
+            assertEquals(timer, graph.stores.session.value.timer)
+            assertEquals(task, phone.h.stores.tasks.value.tasks.single())
+            assertEquals(timer, phone.h.stores.session.value.timer)
+        }
+    }
+
+    @Test
+    fun `an offline edit never displaces reordered work and the rejected draft survives restart`() = runBlocking {
+        val phone = phone()
+        val draft = OwnTask("Essay", steps = listOf(OwnStep("Review", 10), OwnStep("Review", 20), OwnStep("Finish", 30)))
+        onTheWebsite("add", SaveOwnTask("essay", draft))
+        assertTrue(phone.replica.upload())
+        val started = phone.h.stores.tasks.value.tasks.single()
+        val title = OwnTaskRules.draftOf(started).copy(title = "Unsynced title", fromForm = true)
+        val save = SaveOwnTask.of(started.sourceId, title, TaskEdit.fingerprint(started))
+        assertTrue(phone.h.commands.act(save))
+        val first = started.subSteps[0].copy(done = true, byHand = true)
+        val second = started.subSteps[1].copy(timedMin = 5)
+        val extra = started.subSteps[2].copy(id = "new", title = "Inserted")
+        val changed = started.copy(subSteps = listOf(second, extra, first), workedMin = 5)
+        graph.applier.alone("edit", Client.WEBSITE, Unit) {
+            graph.stores.tasks.update { it.copy(tasks = listOf(changed)) }
+        }
+        phone.wire.revisionOnly = true
+        assertFalse(phone.replica.upload())
+        assertEquals(1, phone.waiting)
+        assertEquals(changed, graph.stores.tasks.value.tasks.single())
+        phone.wire.revisionOnly = false
+        assertTrue(phone.replica.upload())
+        assertEquals(changed, graph.stores.tasks.value.tasks.single())
+        assertEquals(changed, phone.h.stores.tasks.value.tasks.single())
+        val refused = Stores(phone.h.dir, Plain).outbox.value.taskDrafts.single().action as SaveOwnTask
+        assertEquals(title.title, refused.task.title)
+        assertEquals(title.steps.map { it.id }, refused.task.steps.map { it.id })
+        assertFalse(phone.h.commands.act(save))
+        assertEquals(0, phone.waiting)
+        val legacy = Command("legacy", phone.h.clock.now(), save.copy(base = null))
+        assertEquals(Outcome.DROPPED, graph.applier.apply(CommandBatch(listOf(legacy)), Client.WEBSITE).single().state)
+        assertEquals(changed, graph.stores.tasks.value.tasks.single())
+        val fresh = OwnTaskRules.draftOf(changed).copy(title = "Rechecked", fromForm = true)
+        assertTrue(phone.h.commands.act(SaveOwnTask.of(changed.sourceId, fresh, TaskEdit.fingerprint(changed))))
+        assertTrue(phone.replica.upload())
+        val result = graph.stores.tasks.value.tasks.single()
+        assertEquals(fresh.title, result.title)
+        assertEquals(changed.subSteps, result.subSteps)
+        val id = phone.h.stores.outbox.value.taskDrafts.single().id
+        phone.replica.dismissTaskDraft(id)
+        assertTrue(Stores(phone.h.dir, Plain).outbox.value.taskDrafts.isEmpty())
+        assertEquals(result, graph.stores.tasks.value.tasks.single())
+    }
+
+    @Test
+    fun `saving a reviewed draft creates one independent task and releases only that draft after success`() = runBlocking {
+        val phone = phone()
+        onTheWebsite("added", own("Original"))
+        assertTrue(phone.replica.upload())
+        val original = phone.h.stores.tasks.value.tasks.single()
+        val task = OwnTask("Reviewed", steps = listOf(OwnStep("Plan", 10, id = "old", wasIndex = 0)))
+        val draft = Command("review", phone.h.clock.now(), SaveOwnTask.of(original.sourceId, task))
+        val other = draft.copy(id = "other")
+        val outbox = phone.h.stores.outbox
+        outbox.update { it.copy(taskDrafts = listOf(draft, other)) }
+        fun onDisk() = json.decodeFromString(OutboxState.serializer(), phone.h.dir.resolve("outbox.json").readText())
+
+        assertFalse(phone.replica.saveTaskDraftAsNew(draft.id, task.copy(title = "")))
+        assertEquals(listOf(draft, other), outbox.value.taskDrafts)
+        assertTrue(onDisk().commands.isEmpty())
+        assertTrue(phone.replica.saveTaskDraftAsNew(draft.id, task))
+        assertFalse(phone.replica.saveTaskDraftAsNew(draft.id, task))
+        assertEquals(listOf(other.id), onDisk().taskDrafts.map { it.id })
+        val saved = onDisk().commands.single().action as SaveOwnTask
+        assertTrue(saved.sourceId != original.sourceId)
+        assertTrue(saved.task.steps.single().id.isEmpty())
+        assertEquals(listOf<Int?>(null), saved.wasIndexes)
+        // A restart between the save and the removal of this draft cannot turn a retry into another task.
+        outbox.update { it.copy(taskDrafts = it.taskDrafts + draft) }
+        assertFalse(phone.replica.saveTaskDraftAsNew(draft.id, task))
+        assertEquals(1, phone.waiting)
+        phone.replica.dismissTaskDraft(draft.id)
+        assertTrue(phone.replica.upload())
+        assertEquals(setOf("Original", "Reviewed"), serverTitles)
+        assertEquals(2, graph.stores.tasks.value.tasks.size)
+        assertEquals(original, graph.stores.tasks.value.tasks.single { it.id == original.id })
+        assertEquals(listOf(other.id), onDisk().taskDrafts.map { it.id })
+    }
+
+    @Test
+    fun `an offline Undo of an Add card cannot erase later edits ticks or timed work`() = runBlocking {
+        val phone = phone()
+        val draft = OwnTask("Essay", steps = listOf(OwnStep("Plan", 10), OwnStep("Write", 20)))
+        graph.applier.alone("create", Client.WEBSITE, Unit) {
+            graph.stores.chat.update { it.copy(messages = listOf(ChatMessage(
+                "message", Speaker.Felix, "A task", System.currentTimeMillis(), proposals = listOf(Proposal("add", task = draft)),
+            ))) }
+        }
+        onTheWebsite("apply", ApplyProposal("message", "add"))
+        assertTrue(phone.replica.upload())
+        val before = graph.stores.tasks.value.tasks.single()
+        val changed = listOf(
+            before.copy(detail = "New notes"),
+            before.copy(subSteps = before.subSteps.mapIndexed { i, step -> if (i == 0) step.copy(done = true) else step }),
+            before.copy(workedMin = 3, subSteps = before.subSteps.mapIndexed { i, step -> if (i == 0) step.copy(timedMin = 3) else step }),
+        )
+        for ((index, edit) in changed.withIndex()) {
+            val undo = Command("offline-$index", phone.h.clock.now(), UndoProposal("message", "add"))
+            phone.h.stores.outbox.update { it.copy(commands = listOf(undo)) }
+            graph.applier.alone("edit", Client.WEBSITE, Unit) {
+                graph.stores.tasks.update { it.copy(tasks = listOf(edit)) }
+            }
+            assertTrue(phone.replica.upload())
+            assertEquals(edit, graph.stores.tasks.value.tasks.single())
+            assertEquals(edit, phone.h.stores.tasks.value.tasks.single())
+            val card = graph.stores.chat.value.messages.single().proposals.single()
+            assertEquals(ProposalState.Applied, card.state)
+            assertTrue(card.note.orEmpty().isNotBlank())
+        }
+    }
 
     private val serverTitles get() = graph.stores.tasks.value.tasks.map { it.title }.toSet()
 
@@ -441,13 +635,18 @@ class SyncHarnessTest {
 
     @Test
     fun `a refused or dropped command keeps the accepted revision through an interrupted full pull`() = runBlocking {
-        for (action in listOf(StopTimer, FinishOwnTask("gone"))) {
+        for ((action, expected) in listOf(
+            ApplyInstruction("missing") to Outcome.REFUSED,
+            StopTimer to Outcome.DROPPED,
+            FinishOwnTask("gone") to Outcome.DROPPED,
+        )) {
             val phone = phone()
             db.setMeta("revision", "100")
             assertTrue(phone.replica.upload())
             phone.h.commands.send(action)
             phone.wire.pullFails = true
             assertFalse(phone.replica.upload())
+            assertEquals(listOf(expected), phone.wire.lastStates)
             assertEquals(0, phone.waiting)
             assertEquals(100L, phone.h.stores.sync.value.revision)
             phone.wire.pullFails = false

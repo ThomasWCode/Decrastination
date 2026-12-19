@@ -119,7 +119,7 @@ class JsonStore<T>(
     fun text(): String = json.encodeToString(serializer, value)
 
     /** Whether its file has been read: as it was made, unless [lazily]. */
-    val isLoaded: Boolean get() = loaded.isInitialized()
+    internal val isLoaded: Boolean get() = loaded.isInitialized()
 
     /**
      * Applies [transform] and saves the result, if it changed anything. Returns the new state. The write and

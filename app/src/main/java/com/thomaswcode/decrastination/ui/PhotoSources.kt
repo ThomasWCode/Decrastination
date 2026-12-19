@@ -7,10 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.height
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
@@ -21,7 +18,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.io.File
@@ -32,20 +28,14 @@ import kotlinx.coroutines.launch
 
 /**
  * Where a photo comes from (6.5.0): the camera, or a picture picked from the gallery by Android's photo picker, which asks no
- * permission. [extra] goes under [what], as the tick box does for a check's pages.
+ * permission.
  */
 @Composable
-internal fun CameraOrGallery(title: String, what: String?, onCamera: () -> Unit, onGallery: () -> Unit, onDismiss: () -> Unit, extra: @Composable () -> Unit = {}) {
+internal fun CameraOrGallery(title: String, what: String, onCamera: () -> Unit, onGallery: () -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
-        text = {
-            Column {
-                what?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-                Spacer(Modifier.height(8.dp))
-                extra()
-            }
-        },
+        text = { Text(what, style = MaterialTheme.typography.bodyMedium) },
         confirmButton = {
             Row {
                 TextButton(onClick = onGallery) { Text("Gallery") }
@@ -57,8 +47,7 @@ internal fun CameraOrGallery(title: String, what: String?, onCamera: () -> Unit,
 }
 
 /**
- * The tick box beside a check's pages (6.5.0), ticked each time it's shown: ticked, the app's and the server's copies are deleted
- * once they're used; unticked, they're kept with their task, at most a fortnight. The gallery's own copy is never touched.
+ * Whether the chat keeps a photo after Felix uses it. The gallery's own copy is never touched.
  */
 @Composable
 internal fun DeleteAfterUse(checked: Boolean, onChange: (Boolean) -> Unit) {

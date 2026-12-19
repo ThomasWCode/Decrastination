@@ -1,7 +1,6 @@
 package com.thomaswcode.decrastination.notify
 
 import kotlin.test.Test
-import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -14,11 +13,5 @@ class NotifyRulesTest {
             assertFalse(NotifyRules.goesNow(channel, 4))
         }
         for (channel in listOf(Channels.FELIX, Channels.PROTECTION, Channels.FREE_TIME)) assertTrue(NotifyRules.goesNow(channel, 9))
-    }
-
-    @Test
-    fun `the count is today's alone`() {
-        assertEquals(mapOf("2026-10-15" to 1), NotifyRules.counted(mapOf("2026-10-14" to 4), "2026-10-15"))
-        assertEquals(mapOf("2026-10-15" to 3), NotifyRules.counted(mapOf("2026-10-15" to 2), "2026-10-15"))
     }
 }

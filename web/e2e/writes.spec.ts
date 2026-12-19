@@ -37,6 +37,35 @@ test("a new task goes on the list", async ({ page }) => {
   await newTask(page, "Read the chapter");
 });
 
+test("a stale task edit keeps the draft and cannot put back old step positions", async ({ page, request }) => {
+  const sourceId = crypto.randomUUID();
+  const title = "Shared exercise";
+  const save = async (task: object, base: string | null) => {
+    const action = { type: "SaveOwnTask", sourceId, task, base, fromForm: true };
+    const result = await request.post("/api/commands", {
+      headers: { "X-Requested-With": "test" },
+      data: { commands: [{ id: crypto.randomUUID(), at: Date.now(), action }] },
+    });
+    expect((await result.json())[0].state).toBe("applied");
+  };
+  await save({ title, steps: [{ title: "Review", minutes: 15 }, { title: "Review", minutes: 20 }, { title: "Removed", minutes: 5 }] }, null);
+  const url = `/api/views/task/${encodeURIComponent("own:" + sourceId)}`;
+  const { edit } = await (await request.get(url)).json();
+  await page.goto("/work");
+  const sheet = await sheetOf(page, title);
+  await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = sheet.getByRole("form", { name: "Edit task" });
+  await form.getByLabel("What").fill("Keep this title");
+  const steps = [edit.task.steps[1], { title: "Inserted", minutes: 5 }, edit.task.steps[0]];
+  await save({ ...edit.task, steps }, edit.base);
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("status")).toContainText("task changed");
+  await expect(form.getByLabel("What")).toHaveValue("Keep this title");
+  const current = await (await request.get(url)).json();
+  expect(current.edit.task.title).toBe(title);
+  expect(current.edit.task.steps).toMatchObject(steps);
+});
+
 test("the form says what the server won't take", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "New task" }).click();
@@ -228,6 +257,25 @@ test("a due date of your own is given, then cleared", async ({ page }) => {
   await expect(sheet.locator(".field").first()).toContainText("No due date");
 });
 
+test("the earlier task response keeps Undo on the field that owns it", async ({ page }) => {
+  await page.route("**/api/views/task/*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    for (const action of view.actions) action.undo = null;
+    for (const field of view.fields) if (field.undo) field.undo.undo = null;
+    await route.fulfill({ response, json: view });
+  });
+  await newTask(page, "An editable deadline");
+  const sheet = await sheetOf(page, "An editable deadline");
+  await sheet.getByRole("button", { name: "Change Due" }).click();
+  await sheet.getByLabel("Due", { exact: true }).fill(`${dated(tomorrow())}T09:00`);
+  await sheet.getByRole("button", { name: "Set" }).click();
+  const clear = sheet.getByRole("button", { name: "Clear Due" });
+  await clear.click();
+  await expect(clear).toBeHidden();
+  await expect(sheet.locator(".field").first()).toContainText("No due date");
+});
+
 test("a source's task takes minutes of yours, and Undo gives them back", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "Teams" }).click();
@@ -273,6 +321,69 @@ test("a timer's started on a task and stopped, with its time said", async ({ pag
   await expect(stop).toBeHidden();
   await expect(sheet.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
+
+for (const same of [false, true]) {
+  test(`a delayed Stop leaves a new session on ${same ? "the same task" : "another task"} running`, async ({ page, browser, baseURL }) => {
+    const title = same ? "Restarted work" : "First piece";
+    const replacement = same ? title : "Second piece";
+    if (!same) await newTask(page, replacement);
+    await newTask(page, title);
+    const first = await sheetOf(page, title);
+    await first.getByRole("button", { name: "Start", exact: true }).click();
+    const stop = first.getByRole("button", { name: /^Stop / });
+    await expect(stop).toBeVisible();
+    // A separate connection pool so two sheets' live streams cannot block the competing request.
+    const other = await browser.newPage({ baseURL, storageState: await page.context().storageState() });
+    let release = (): void => undefined;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/commands", async (route) => {
+      await wait;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      const sent = page.waitForRequest("**/api/commands");
+      await stop.click();
+      await sent;
+      await other.goto("/work");
+      const second = await sheetOf(other, replacement);
+      const end = second.getByRole("button", { name: /^Stop / });
+      if (same) await end.click();
+      await second.getByRole("button", { name: "Start", exact: true }).click();
+      await expect(end).toBeVisible();
+      release();
+      await expect(first.getByRole("status")).toContainText("has changed");
+      await other.goto("/work");
+      const stillRunning = await sheetOf(other, replacement);
+      await stillRunning.getByRole("button", { name: /^Stop / }).click();
+      await expect(stillRunning.getByRole("button", { name: "Start", exact: true })).toBeVisible();
+    } finally {
+      release();
+      await other.close();
+    }
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Week and shared task controls fit a narrow ${scheme} screen`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto("/week");
+    await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.locator(".week-page").evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
+    await page.goto("/work?task=own:seed");
+    const sheet = page.getByTestId("task-sheet");
+    await sheet.getByRole("button", { name: "Change Takes" }).click();
+    const minutes = sheet.getByLabel("Takes", { exact: true });
+    await expect(minutes).toBeVisible();
+    await expect(minutes).toHaveCSS("border-radius", "6px");
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await sheet.getByRole("button", { name: "Change Takes" }).click();
+    await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(sheet.getByRole("form", { name: "Edit task" }).getByLabel("Notes")).toHaveCSS("border-radius", "6px");
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  });
+}
 
 test("a step takes a timer of its own", async ({ page }) => {
   await page.goto("/work");
@@ -427,9 +538,9 @@ test("your own can be home only, and back", async ({ page }) => {
   await newTask(page, "Practise piano");
   const sheet = await sheetOf(page, "Practise piano");
   await sheet.getByRole("button", { name: "Home only" }).click();
-  await expect(sheet.getByText("Done at home")).toBeVisible();
+  await expect(sheet.getByText("You need to be at home for this task.")).toBeVisible();
   await sheet.getByRole("button", { name: "Anywhere" }).click();
-  await expect(sheet.getByText("Done anywhere")).toBeVisible();
+  await expect(sheet.getByText("You can do this task anywhere.")).toBeVisible();
 });
 
 // A pixel: the photo's what the browser does with it, and reading it takes Claude, whose answer's made up here.
@@ -1135,6 +1246,30 @@ test("switches follow a second client on return and every half minute, including
   } finally {
     await set({ claude: true, r2: true, asleep: false });
   }
+});
+
+test("sleep blocks further calls even when the current job can finish while awake", async ({ page }) => {
+  const state = { claude: true, r2: true, asleep: false, finishing: false, running: [{ words: "A chat answer", since: 1 }] };
+  const changes: unknown[] = [];
+  await page.route("**/api/switches", (route) => {
+    if (route.request().method() === "POST") {
+      const change = route.request().postDataJSON();
+      changes.push(change);
+      if (change.running) state.asleep = true;
+      else return route.fulfill({ json: { ...state, ask: true } });
+    }
+    return route.fulfill({ json: { ...state, ask: false } });
+  });
+  await settingsPage(page, /^Switches/);
+  const asking = page.getByRole("alertdialog", { name: "Claude's busy" });
+  await page.getByLabel("Claude", { exact: true }).click();
+  await expect(asking.getByRole("button", { name: "Let it finish" })).toBeVisible();
+  await asking.getByRole("button", { name: "Don't switch" }).click();
+  await page.getByLabel("The box awake").click();
+  await expect(asking).toContainText("Sleep stops further calls on the box");
+  await expect(asking.getByRole("button", { name: "Let it finish" })).toHaveCount(0);
+  await asking.getByRole("button", { name: "Sleep now" }).click();
+  await expect.poll(() => changes).toEqual([{ claude: false }, { asleep: true }, { asleep: true, running: "finish" }]);
 });
 
 test("a stale switch read cannot reverse a change or bring a finished job back", async ({ page }) => {

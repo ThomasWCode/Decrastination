@@ -9,7 +9,9 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.time.Duration
 import java.time.Instant
@@ -355,6 +357,9 @@ class StorageWatch(
     private val clock: WallClock,
     /** What the messages' database takes. */
     private val messages: () -> Long = { 0 },
+    private val replace: (Path, Path) -> Unit = { from, to ->
+        Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    },
     private val alert: (String) -> Unit,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -407,11 +412,26 @@ class StorageWatch(
 
     /** [record] kept, whole, under a name of its own first, so a stop part-way leaves the one before. */
     private fun save(record: StorageRecord) {
-        held = record
         file.parentFile?.mkdirs()
         val part = File(file.path + ".part")
-        part.writeText(json.encodeToString(StorageRecord.serializer(), record))
-        Files.move(part.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        try {
+            part.writeText(json.encodeToString(StorageRecord.serializer(), record))
+            // A short-lived Windows reader can deny the rename. Retry the same atomic replace, never delete the old file.
+            var wait = 10L
+            while (true) {
+                try {
+                    replace(part.toPath(), file.toPath())
+                    held = record
+                    return
+                } catch (denied: AccessDeniedException) {
+                    if (wait > 80L) throw denied
+                    Thread.sleep(wait)
+                    wait *= 2
+                }
+            }
+        } finally {
+            part.delete()
+        }
     }
 
     companion object {

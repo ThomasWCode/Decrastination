@@ -30,8 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -515,9 +513,6 @@ class FocusService : AccessibilityService() {
         const val ACTION_OFFER_TEAMS_SYNC = "com.thomaswcode.decrastination.action.OFFER_TEAMS_SYNC"
 
         private val _connected = MutableStateFlow(false)
-
-        /** This process's instance has a working connection: events reach it. */
-        val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
         /** An instance lives in this process (Android created it and hasn't destroyed it). */
         @Volatile

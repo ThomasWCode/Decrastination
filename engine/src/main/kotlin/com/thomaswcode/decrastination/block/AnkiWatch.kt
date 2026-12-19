@@ -14,7 +14,6 @@ import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.AnkiCame
 import com.thomaswcode.decrastination.sync.protocol.AnkiReset
 import com.thomaswcode.decrastination.sync.protocol.AnkiWent
-import java.time.Instant
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel

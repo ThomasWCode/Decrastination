@@ -194,6 +194,7 @@ export interface SwitchesView {
   claude: boolean;
   asleep: boolean;
   r2: boolean;
+  r2Status?: string | null;
   running: Running[];
   finishing: boolean;
   ask: boolean;
@@ -322,6 +323,8 @@ export interface TaskAsk {
   minutes?: number | null;
   date?: string | null;
   step?: number | null;
+  expected?: string | null;
+  stepKey?: string | null;
 }
 
 /** What came of a [TaskAsk]. */
@@ -336,7 +339,6 @@ export interface TaskAction {
   ask?: TaskAsk | null;
   confirm?: string | null;
   detail?: string | null;
-  undo?: Action | null;
   /** The page it goes to once it's gone through. */
   then?: string | null;
 }
@@ -387,6 +389,7 @@ export interface OwnTask {
 export interface OwnTaskEdit {
   sourceId: string;
   task: OwnTask;
+  base?: string | null;
 }
 
 export interface TaskView {
@@ -430,8 +433,6 @@ export interface ChatDid {
   line: string;
   undone: boolean;
   undo?: Action | null;
-  /** Said outside the fold (6.10.1): red where it didn't pass. */
-  problem?: boolean;
 }
 
 export interface ChatButton {

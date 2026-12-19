@@ -67,7 +67,6 @@ import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.learn.AnkiProgress
-import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
 import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import java.time.Instant
@@ -160,7 +159,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
 
-                    // Who you are, as every call to Claude says it (AI-05).
+                    // The profile included in most Claude requests (AI-05).
                     ABOUT -> item {
                         NumberField("The September you went into Year 12", draft.yearGroupStart, SettingsLimits.YEAR_GROUP_START, "yearGroupStart", form) { draft = draft.copy(yearGroupStart = it) }
                         NumberField("Current German textbook", draft.ankiTextbook, SettingsLimits.TEXTBOOK, "ankiTextbook", form) { draft = draft.copy(ankiTextbook = it) }
@@ -185,7 +184,7 @@ class SettingsActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { contentDescription = "$code is" },
                             )
                         }
-                        Note("Sent to Claude with every call, with your school days and what's remembered.")
+                        Note(SetupPage.PROFILE_NOTE)
                         // How you write (D-179): what a reply drafted for you is written by.
                         OutlinedTextField(
                             value = draft.mailVoice,
@@ -275,10 +274,11 @@ class SettingsActivity : ComponentActivity() {
                         item {
                             val usage = model.aiUsage.forMonth(AiUsage.monthOf(graph.clock.now(), graph.clock.zone()))
                             Note(
-                                "On or off: Settings, ${SwitchesPage.TITLE}. On, it needs its API key, above; with no cap, it stops when the account's credit runs out. " +
+                                "Turn Claude on or off in Settings → ${SwitchesPage.TITLE}. " +
                                     "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
                             )
                             OptionalNumberField("Monthly cap ($, blank for none)", draft.aiMonthlyCapUsd, SettingsLimits.CAP_USD, "aiMonthlyCapUsd", form) { draft = draft.copy(aiMonthlyCapUsd = it) }
+                            Note(SetupPage.CAP_NOTE)
                         }
                         item {
                             Section("How hard it thinks")
@@ -317,7 +317,7 @@ class SettingsActivity : ComponentActivity() {
                                     TextButton(onClick = { scope.launch { graph.resumeTeamsAutoSync() } }) { Text("Resume") }
                                 }
                             }
-                            TimeField("First unlock after", draft.teamsFirstUnlockMin, "teamsFirstUnlockMin", form) { draft = draft.copy(teamsFirstUnlockMin = it) }
+                            TimeField("First unlock after", draft.teamsFirstUnlockMin, "teamsFirstUnlockMin") { draft = draft.copy(teamsFirstUnlockMin = it) }
                             NumberField("Then every (minutes)", draft.teamsSyncEveryMin, SettingsLimits.TEAMS_EVERY_MIN, "teamsSyncEveryMin", form) { draft = draft.copy(teamsSyncEveryMin = it) }
                         }
                         item { Section("Anki") }
@@ -333,9 +333,9 @@ class SettingsActivity : ComponentActivity() {
                     CALENDAR -> item { CalendarSection(graph, this@SettingsActivity) }
 
                     NOTIFICATIONS -> item {
-                        TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin", form) { draft = draft.copy(briefingWeekdayMin = it) }
-                        TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin", form) { draft = draft.copy(briefingWeekendMin = it) }
-                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin", form) { draft = draft.copy(checkInMin = it) }
+                        TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin") { draft = draft.copy(briefingWeekdayMin = it) }
+                        TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin") { draft = draft.copy(briefingWeekendMin = it) }
+                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin") { draft = draft.copy(checkInMin = it) }
                         Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by the day's four go with the next briefing.")
                     }
 
@@ -450,11 +450,6 @@ private fun <T> ParsedField(label: String, shown: String, key: String, form: For
 private fun TextField(label: String, value: String, max: Int, key: String, form: Form, onChange: (String) -> Unit) =
     ParsedField(label, value, key, form, { it.trim().takeIf { s -> s.isNotEmpty() && s.length <= max } }, onChange, number = false)
 
-/** Text up to [max] characters, or blank for none. */
-@Composable
-private fun OptionalTextField(label: String, value: String, max: Int, key: String, form: Form, onChange: (String) -> Unit) =
-    ParsedField(label, value, key, form, { it.trim().takeIf { s -> s.length <= max } }, onChange, number = false)
-
 @Composable
 private fun NumberField(label: String, value: Int, range: IntRange, key: String, form: Form, onChange: (Int) -> Unit) =
     ParsedField(label, value.toString(), key, form, { it.trim().toIntOrNull()?.takeIf { n -> n in range } }, onChange, number = true)
@@ -490,21 +485,12 @@ private fun PickedField(label: String, shown: String, modifier: Modifier = Modif
     )
 }
 
-/** A time of day (UI-01), shown as HH:MM and picked on a clock. [form] isn't needed: a picked time is always one. */
+/** A time of day (UI-01), shown as HH:MM and picked on a clock. */
 @Composable
-private fun TimeField(label: String, minuteOfDay: Int, key: String, @Suppress("UNUSED_PARAMETER") form: Form, onChange: (Int) -> Unit) {
+private fun TimeField(label: String, minuteOfDay: Int, key: String, onChange: (Int) -> Unit) {
     var picking by rememberSaveable(key) { mutableStateOf(false) }
     PickedField(label, Format.clock(minuteOfDay)) { picking = true }
     if (picking) TimeDialog(label, minuteOfDay, onClose = { picking = false }) { onChange(it); picking = false }
-}
-
-/** "16:45" or "1645" as minutes after midnight. */
-internal fun parseTime(text: String): Int? {
-    val digits = text.trim().replace(":", "").replace(".", "")
-    if (digits.length !in 3..4 || digits.any { !it.isDigit() }) return null
-    val hours = digits.dropLast(2).toInt()
-    val minutes = digits.takeLast(2).toInt()
-    return if (hours in 0..23 && minutes in 0..59) hours * 60 + minutes else null
 }
 
 /** The model's recent calls (AC-07), newest first: a line each, a tap opening all it used, with Copy. */

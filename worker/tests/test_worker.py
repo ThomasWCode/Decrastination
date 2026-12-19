@@ -242,6 +242,23 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("job-2", self.server.jobs[0]["id"])
         self.assertEqual(worker.CUT_OFF, self.server.answers[0][1]["why"])
 
+    def test_sleep_defers_an_ordinary_reply_until_wake_without_running_the_job_again(self):
+        made = self.made()
+        made.run = lambda *_: (True, "ordinary result", "")
+        self.server.status = 503
+        made.work(dict(JOB, claim="first"))
+        self.assertEqual(worker.RETRY_SECONDS, made.step())
+        self.assertEqual([], self.server.answers)
+        self.server.status = 200
+        restarted = self.made()
+        restarted.step()
+        self.assertIsNone(restarted.job)
+        (job_id, saved), = self.server.answers
+        self.assertEqual("job-1", job_id)
+        self.assertEqual("first", saved["claim"])
+        self.assertEqual("ordinary result", saved["answer"])
+        self.assertFalse((worker.home() / "pending.bin").exists())
+
     def test_unreadable_local_answer_blocks_polling_and_is_never_discarded(self):
         pending = worker.home() / "pending.bin"
         made = self.made()
@@ -279,6 +296,16 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual("first", saved["claim"])
         self.assertEqual("partial result", saved["answer"])
         self.assertTrue(saved["ended"])
+
+    def test_old_and_current_turn_limits_reach_both_commands(self):
+        for kind, mode in ((JOB["kind"], "structured"), (worker.PC_JOB, "pc")):
+            os.environ["FAKE_CLAUDE_MODE"] = mode
+            for turns, expected in ((1, "3"), (3, "3"), (40, "40")):
+                with self.subTest(kind=kind, turns=turns):
+                    ok, _, why = worker.run_job(dict(JOB, kind=kind, maxTurns=turns), {}, server=self.made().server)
+                    self.assertTrue(ok, why)
+                    args = self.asked()["args"]
+                    self.assertEqual(expected, args[args.index("--max-turns") + 1])
 
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))

@@ -37,6 +37,55 @@ class ChatArchiveStoreTest {
     private fun text(messages: List<ChatMessage>) = JsonStore.json.encodeToString(ChatArchive.serializer(), ChatArchive(messages))
 
     @Test
+    fun `only live months match, including years with a sign beyond 9999`() {
+        val extended = ChatArchiveStore.fileOf(his("old", "+10000-03-01T12:00"))
+        assertEquals("chat-archive-+10000-03.json", extended)
+        for (name in listOf("chat-archive-2026-08.json", extended, ChatArchiveStore.NAME)) {
+            assertEquals(name != ChatArchiveStore.NAME, ChatArchiveStore.isMonth(name))
+            assertFalse(ChatArchiveStore.isCopy(name))
+            val older = "$name.v11"
+            val unreadable = "$name.unreadable-1234"
+            assertTrue(ChatArchiveStore.isOldShape(older))
+            assertFalse(ChatArchiveStore.isOldShape(unreadable))
+            for (copy in listOf(older, unreadable)) {
+                assertTrue(ChatArchiveStore.isCopy(copy))
+                assertFalse(ChatArchiveStore.isMonth(copy))
+            }
+            assertFalse(ChatArchiveStore.isMonth("$name.part"))
+            assertFalse(ChatArchiveStore.isMonth("other/$name"))
+        }
+    }
+
+    @Test
+    fun `the old instruction migration takes cards from live months but ignores separate backup exports`() {
+        val instructions = File(dir, "instructions.json")
+        instructions.writeText("""{"version":1,"instructions":[{"id":"month"},{"id":"export"}]}""")
+        fun cards(id: String) = """{"messages":[{"proposals":[{"made":"$id"}]}]}"""
+        File(dir, "chat-archive-+10000-03.json").writeText(cards("month"))
+        File(dir, "chat-archive-2026-08-01-1000-copy.json").writeText(cards("export"))
+        TasksMigration.MOVE.run(dir)
+        val expected = """{"version":2,"instructions":[{"id":"month","by":"Felix"},{"id":"export"}]}"""
+        assertEquals(JsonStore.json.parseToJsonElement(expected), JsonStore.json.parseToJsonElement(instructions.readText()))
+    }
+
+    @Test
+    fun `a backup with an older whole archive restores its months and leaves the separate export alone`() = runBlocking {
+        val extra = File(dir, "chat-archive-2026-08-01-100000-000-copy.json")
+        extra.writeText(text(september))
+        val archive = JsonStore.json.encodeToString(ChatArchive.serializer(), ChatArchive(august, version = 4))
+        val backup = """{"app":"Decrastination","format":7,"exportedAt":0,"settings":{},"log":{},"archive":$archive}"""
+        val shapes = mapOf(ChatArchiveStore.NAME to Shape(ChatArchive().version, ChatArchiveStore.MIGRATIONS))
+        val restored = Backups.decode(backup, shapes)!!
+        assertNull(Backups.problem(restored))
+        ChatArchiveStore(dir).update { restored.archive }
+        assertEquals(august, ChatArchiveStore(dir).value.messages)
+        assertTrue(File(dir, "chat-archive-2026-08.json").isFile)
+        ChatArchiveStore(dir).update { ChatArchive() }
+        assertEquals(text(september), extra.readText())
+        assertFalse(ChatArchiveStore(dir).holdsAny)
+    }
+
+    @Test
     fun `a month taken with nothing in it is a chat cleared elsewhere, and goes with its copies`() = runBlocking {
         val store = ChatArchiveStore(dir)
         val file = "chat-archive-2026-08.json"

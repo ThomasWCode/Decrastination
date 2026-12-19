@@ -44,7 +44,7 @@ class ClaudeEnricher(
 
     override suspend fun enrich(task: TaskItem, job: Enrichments.Job, now: Long): Enricher.Result {
         val photo = photoOf(task)
-        val message = send(job) { item(task, job, photo, ReadingPrompts.describe(task, job, now, zone, previous(task), decks()).take(Pricing.MAX_INPUT_CHARS)) }
+        val message = send(job) { item(task, job, photo, ReadingPrompts.describe(task, job, now, zone, previous(task), decks()).take(room(task, job))) }
         val cost = Pricing.costUsd(message)
         val usage = ModelCalls.usage(message)
         when (message.stopReason().orElse(null)) {
@@ -73,8 +73,7 @@ class ClaudeEnricher(
      */
     override suspend fun repair(task: TaskItem, job: Enrichments.Job, now: Long, repair: Enricher.Repair): Enricher.Result {
         val asked = ReadingPrompts.repair(repair.complaint)
-        val room = Pricing.MAX_INPUT_CHARS - repair.answer.length - asked.length
-        if (room < MIN_REPAIR_ROOM) return Enricher.Result(null)
+        val room = repairRoom(task, job, repair) ?: return Enricher.Result(null)
         val photo = photoOf(task)
         val message = send(job) {
             item(task, job, photo, ReadingPrompts.describe(task, job, now, zone, previous(task), decks()).take(room))
@@ -151,6 +150,14 @@ class ClaudeEnricher(
         const val MAX_TOKENS = 16_000L
 
         /** The least of the item worth asking again with: less, and the first answer's reading stands. */
-        private const val MIN_REPAIR_ROOM = 4_000
+        internal const val MIN_REPAIR_ROOM = 4_000
+
+        /** Reserve the photo and its caption even if the file disappears between planning and sending. */
+        private fun room(task: TaskItem, job: Enrichments.Job) = Pricing.MAX_INPUT_CHARS -
+            if (task.photo == null) 0 else Pricing.PICTURE_CHARS + ReadingPrompts.photo(job).length + 2
+
+        /** A repair with too little room is skipped before it takes a call or a place in the history. */
+        internal fun repairRoom(task: TaskItem, job: Enrichments.Job, repair: Enricher.Repair): Int? =
+            (room(task, job) - repair.answer.length - ReadingPrompts.repair(repair.complaint).length).takeIf { it >= MIN_REPAIR_ROOM }
     }
 }

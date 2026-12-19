@@ -12,6 +12,7 @@ import com.thomaswcode.decrastination.messages.MessagesWire
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.Protocol
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.sync.PushId
 import com.thomaswcode.decrastination.sync.SeedBatch
 import com.thomaswcode.decrastination.sync.SwitchSeed
@@ -71,6 +72,8 @@ import io.ktor.util.cio.ChannelWriteException
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -129,7 +132,7 @@ private data class StopCheck(val worker: String, val since: Long, val stoppedAnd
 private data class Credentials(val held: Set<String>)
 
 @Serializable
-private data class StateOut(val revision: Long, val stores: List<StoreOut>, val mode: String, val letGo: Map<String, Long> = emptyMap())
+private data class StateOut(val revision: Long, val stores: List<StoreOut>, val mode: String, val letGo: Map<String, Long> = emptyMap(), val keys: ServiceKeys? = null)
 
 /** More than a page shrunk to what's sent ever comes to. */
 private const val MAX_PHOTO_BYTES = 4 * 1024 * 1024L
@@ -180,13 +183,19 @@ private object SignedInSelector : RouteSelector() {
 private fun signedIn(graph: ServerGraph, web: Web? = null) = createRouteScopedPlugin("SignedIn") {
     onCall { call ->
         val bearer = call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
-        val device = graph.devices.check(bearer)
+        val device = graph.devices.check(bearer, seen = !graph.switches.asleep && !graph.recovering)
         when {
             web == null && device?.kind != Devices.PHONE -> call.respond(HttpStatusCode.Forbidden, Problem("Only the paired phone can recover the server"))
             // A worker's token passes for a phone's nowhere: only the queue's routes are its own, which are no part of what a phone speaks.
             device != null && device.kind == Devices.WORKER -> {
                 if (!call.request.path().startsWith(WORKER_ROUTES)) {
                     call.respond(HttpStatusCode.Forbidden, Problem("That isn't the PC's worker's to ask"))
+                    return@onCall
+                }
+                // A sleeping box polls for stops only. An ordinary reply is deferred by ServerGraph.answered.
+                val path = call.request.path()
+                if (graph.switches.asleep && path != "${WORKER_ROUTES}poll" && !path.startsWith("${WORKER_ROUTES}jobs/")) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, Problem(ASLEEP))
                     return@onCall
                 }
                 call.attributes.put(CLIENT, Client.Worker(device.id))
@@ -201,16 +210,16 @@ private fun signedIn(graph: ServerGraph, web: Web? = null) = createRouteScopedPl
                 call.attributes.put(CLIENT, Client.Phone(device.id))
                 if (web != null && refusedAsleep(web, call)) return@onCall
             }
-            web != null && web.sessions.check(call.session(web)) -> {
+            web != null && web.sessions.check(call.session(web), renew = !graph.switches.asleep || call.request.path() == SWITCHES_ROUTE) -> {
                 // A cross-site form can't send this header: what changes something needs it.
                 if (call.request.httpMethod != HttpMethod.Get && call.request.header("X-Requested-With") == null) {
                     call.respond(HttpStatusCode.Forbidden, Problem("Missing X-Requested-With"))
                     return@onCall
                 }
+                if (refusedAsleep(web, call)) return@onCall
                 // Its use keeps it good here too, or the browser would let it go a month from signing in, however often it's used.
                 call.setCookie(web, SESSION, call.session(web).orEmpty(), (Sessions.LIFE_MS / 1000).toInt())
                 call.attributes.put(CLIENT, Client.Website)
-                if (refusedAsleep(web, call)) return@onCall
             }
             else -> call.respond(HttpStatusCode.Unauthorized, Problem("Sign in first"))
         }
@@ -342,6 +351,7 @@ fun Application.api(web: Web) {
                     call.respondRedirect("/")
                 }
                 post("/devices/claim") {
+                    if (refusedAsleep(web, call)) return@post
                     val token = web.graph.devices.claim(call.receive<DeviceClaim>())
                     if (token == null) call.respond(HttpStatusCode.Forbidden, Problem("That code isn't right, or it's run out")) else call.respond(token)
                 }
@@ -358,7 +368,7 @@ fun Application.api(web: Web) {
                 }
             }
 
-            get("/me") { call.respond(Me(web.sessions.check(call.session(web)))) }
+            get("/me") { call.respond(Me(web.sessions.check(call.session(web), renew = !web.graph.switches.asleep))) }
             post("/auth/logout") {
                 if (call.request.header("X-Requested-With") == null) {
                     call.respond(HttpStatusCode.Forbidden, Problem("Missing X-Requested-With"))
@@ -502,7 +512,11 @@ private fun Route.signedInRoutes(web: Web) {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker answers jobs"))
         val length = call.request.contentLength()
         if (length == null || length > MAX_ANSWER_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That answer's too big"))
-        if (!graph.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
+        try {
+            if (!graph.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
+        } catch (_: ServerGraph.DeferAnswer) {
+            return@post call.respond(HttpStatusCode.ServiceUnavailable, Problem(ASLEEP))
+        }
         call.respond(HttpStatusCode.NoContent)
     }
     // What a job on your PC asks of you (D-190): put to you on the phone and the website, its id what the worker waits on; and how it stands.
@@ -537,7 +551,7 @@ private fun Route.signedInRoutes(web: Web) {
         call.heardZone(graph)
         val since = call.request.queryParameters["since"]?.toLongOrNull() ?: 0
         val state = graph.state(since)
-        call.respond(StateOut(state.revision, state.stores.map { StoreOut(it.name, it.version, it.revision, json.parseToJsonElement(it.text)) }, graph.mode, state.letGo))
+        call.respond(StateOut(state.revision, state.stores.map { StoreOut(it.name, it.version, it.revision, json.parseToJsonElement(it.text)) }, graph.mode, state.letGo, graph.serviceKeys()))
     }
     sse("/events") {
         // The heartbeat lets a dropped connection be seen, from either end; a comment, so a client hears nothing new in it.
@@ -546,11 +560,19 @@ private fun Route.signedInRoutes(web: Web) {
             event = ServerSentEvent(comments = "still here")
         }
         // The revision it's at first: a client knows it's connected, and one that's reconnected catches what it missed.
-        graph.revisions.onSubscription { emit(graph.db.currentRevision()) }.collect { send(ServerSentEvent(data = it.toString(), event = "revision")) }
+        coroutineScope {
+            val updates = launch {
+                graph.revisions.onSubscription { emit(graph.db.currentRevision()) }.collect {
+                    if (!graph.switches.asleep) send(ServerSentEvent(data = it.toString(), event = "revision"))
+                }
+            }
+            graph.switches.awaitSleep()
+            updates.cancel()
+        }
     }
 
     post("/commands") { call.commands(graph, 0) }
-    post("/commands/checked") {
+    for (path in listOf("/commands/checked", "/commands/checked-tasks")) post(path) {
         val minimum = call.request.header(Protocol.MIN_REVISION)?.toLongOrNull()?.takeIf { it >= 0 }
             ?: return@post call.respond(HttpStatusCode.BadRequest, Problem("A minimum revision is required"))
         call.commands(graph, minimum)

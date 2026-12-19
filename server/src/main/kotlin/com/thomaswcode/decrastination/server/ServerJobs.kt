@@ -42,8 +42,25 @@ class ServerJobs(
     /** When each last failed: in memory, as a restart may as well try again. */
     private val failedAt = HashMap<String, Long>()
 
-    /** One turn of the loop: what's due now. */
+    /** Delay after this turn. A persistent scheduling fault backs off, bounded so recovery is automatic. */
+    internal var waitMs = TURN_MS
+        private set
+
+    /** Guard the scheduler itself too. A failed metadata read mustn't terminate its only coroutine. */
     suspend fun tick() {
+        try {
+            runDue()
+            db.setMeta("scheduler-turn", clock.now().toString())
+            waitMs = TURN_MS
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            waitMs = minOf(waitMs * 2, 5 * TURN_MS)
+            Log.w(Log.TAG, "Scheduler turn failed: ${failed::class.simpleName}. Retrying in ${waitMs / 1000}s.")
+        }
+    }
+
+    private suspend fun runDue() {
         val applying = running()
         for (job in jobs) {
             if (!applying && !job.inMirror) continue
@@ -82,7 +99,7 @@ class ServerJobs(
     fun start(scope: CoroutineScope): Job = scope.launch(Dispatchers.IO) {
         while (isActive) {
             tick()
-            delay(TURN_MS)
+            delay(waitMs)
         }
     }
 

@@ -9,12 +9,10 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.left
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.ui.Format
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -32,9 +30,6 @@ object WeekNote {
 
     private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
     private val DUE = DateTimeFormatter.ofPattern("EEE d MMM, HH:mm", Locale.UK)
-
-    /** The Monday of the week [now] is in. */
-    fun monday(now: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
     /** The work finished in the week from [monday], the latest [MOST]: each with its due day and whether it was in by it. */
     fun finished(completions: List<CompletionRecord>, monday: LocalDate, zone: ZoneId): List<String> =

@@ -41,12 +41,12 @@ private const val HOW =
 
 /**
  * The calendars (NF-07, DX-13; Settings → Calendar since UI-11): the permission, and the one the
- * app's events are written to, picked from those events can be added to
- * ([choosing]); which are read for Felix, each with a tick ([reading]), the one written to
+ * app's events are written to, picked from those events can be added to.
+ * Which are read for Felix, each with a tick ([reading]), the one written to
  * never; and how far each goes. Saved at once, as they're picked.
  */
 @Composable
-fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = true, reading: Boolean = true) {
+fun CalendarSection(graph: AppGraph, activity: Activity, reading: Boolean = true) {
     val settings by graph.settings.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -72,13 +72,11 @@ fun CalendarSection(graph: AppGraph, activity: Activity, choosing: Boolean = tru
             TextButton(onClick = { ask.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)) }) { Text("Allow") }
         }
         if (!canRead) return@Column
-        if (choosing) {
-            Text("Deadlines in Google Calendar", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
-            Note(HOW)
-            Choice("None: not written", settings.calendarWriteId == null) { change { it.copy(calendarWriteId = null) } }
-            calendars.filter { it.writable }.forEach { calendar ->
-                Choice("${calendar.name} · ${calendar.account}", settings.calendarWriteId == calendar.id) { change { it.copy(calendarWriteId = calendar.id) } }
-            }
+        Text("Deadlines in Google Calendar", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 8.dp))
+        Note(HOW)
+        Choice("None: not written", settings.calendarWriteId == null) { change { it.copy(calendarWriteId = null) } }
+        calendars.filter { it.writable }.forEach { calendar ->
+            Choice("${calendar.name} · ${calendar.account}", settings.calendarWriteId == calendar.id) { change { it.copy(calendarWriteId = calendar.id) } }
         }
         if (reading) {
             Text("Read for Felix", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))

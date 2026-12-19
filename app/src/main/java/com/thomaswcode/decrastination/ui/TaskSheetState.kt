@@ -18,6 +18,7 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteOwnTask
 import com.thomaswcode.decrastination.sync.protocol.FinishOwnTask
 import com.thomaswcode.decrastination.sync.protocol.ReopenOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import com.thomaswcode.decrastination.sync.protocol.TakeBackQuick
 import com.thomaswcode.decrastination.views.TaskAsks
 import java.time.LocalDate
@@ -95,7 +96,7 @@ class TaskSheetState(
 
     /** Where [task], yours, can be done (PL-15): at home only ([on]), or anywhere, a free period at school too. */
     suspend fun homeOnly(task: TaskItem, on: Boolean) {
-        commands.act(SaveOwnTask.of(task.sourceId, OwnTaskRules.draftOf(task).copy(where = if (on) "home" else "anywhere")))
+        commands.act(SaveOwnTask.of(task.sourceId, OwnTaskRules.draftOf(task).copy(where = if (on) "home" else "anywhere"), TaskEdit.fingerprint(task)))
     }
 
     companion object {

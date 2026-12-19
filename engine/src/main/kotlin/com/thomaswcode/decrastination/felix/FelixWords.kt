@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.felix
 import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.learn.Stats
-import java.util.Locale
 
 /**
  * The lines the app says in Felix's name with no call made (docs/spec/felix-inputs.md §In his name, but not his words: a message

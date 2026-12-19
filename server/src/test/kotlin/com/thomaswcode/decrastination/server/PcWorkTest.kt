@@ -16,6 +16,7 @@ import java.time.ZoneId
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -73,6 +74,14 @@ class PcWorkTest {
     private fun at(text: String) = LocalDateTime.parse(text).atZone(london).toInstant().toEpochMilli()
 
     private fun job(id: String = "m1") = runBlocking { assertNull(pc.queue(PcJob("tidy the desktop", "tidy my desktop", emptyList(), id))) }
+
+    private fun sleepFor(ms: Long) {
+        Switches(db, dir).sleep(true) { pc.sleepChanged(true) }
+        clock.time += ms
+        val restarted = Switches(db, dir)
+        assertTrue(restarted.asleep)
+        restarted.sleep(false) { pc.sleepChanged(false) }
+    }
 
     @Test
     fun `a job asked for today waits for the PC, and once taken is the PC's alone`() = runBlocking<Unit> {
@@ -197,6 +206,9 @@ class PcWorkTest {
         felix.settle(ask, PcAsk.State.Allowed)
         clock.time += 2
         assertEquals("allowed", pc.asked("pc", ask))
+        // A subsequent sleep cannot turn a decision whose deadline already passed into a missed step.
+        sleepFor(10)
+        assertEquals("allowed", pc.asked("pc", ask))
     }
 
     @Test
@@ -216,6 +228,48 @@ class PcWorkTest {
         assertEquals(listOf("complete"), said)
         assertEquals(listOf("done"), records)
         assertTrue(queue.pendingResults().isEmpty())
+    }
+
+    @Test
+    fun `expiry on wake settles a waiting step and an earlier yes cannot run late`() = runBlocking<Unit> {
+        job()
+        val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+        val first = assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Bash", "first")))
+        felix.settle(first, PcAsk.State.Allowed)
+        val next = assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Bash", "next")))
+        sleepFor(PcAsk.STEP_MS)
+        pc.gate()
+        assertEquals(PcWork.UNANSWERED, pc.asked("pc", first))
+        assertEquals(PcAsk.State.Unanswered, messages.single { it.id == next }.ask!!.state)
+        val later = assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Bash", "later")))
+        felix.settle(later, PcAsk.State.Allowed)
+        clock.time++
+        sleepFor(10)
+        assertEquals(PcWork.UNANSWERED, pc.asked("pc", first))
+        assertEquals("allowed", pc.asked("pc", later))
+        clock.time += PcAsk.STEP_MS
+        assertEquals("allowed", pc.asked("pc", later))
+    }
+
+    @Test
+    fun `interrupted sleep leaves no timing and an older sleeping box has no known start`() = runBlocking<Unit> {
+        job()
+        val work = assertNotNull(queue.takeForPc("pc", clock.now()))
+        val ask = assertNotNull(pc.ask("pc", WorkerAsk(work.id, "Bash", "one step")))
+        felix.settle(ask, PcAsk.State.Allowed)
+        val switches = Switches(db, dir)
+        assertFailsWith<IOException> {
+            switches.sleep(true) {
+                pc.sleepChanged(true)
+                throw IOException("interrupted")
+            }
+        }
+        assertNull(db.meta("worker-sleep"))
+        assertTrue(!switches.asleep)
+        switches.sleep(true) // As on a version with no sleep timing.
+        clock.time += PcAsk.STEP_MS
+        Switches(db, dir).sleep(false) { pc.sleepChanged(false) }
+        assertEquals(PcWork.UNANSWERED, pc.asked("pc", ask))
     }
 
     @Test

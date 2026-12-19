@@ -15,12 +15,15 @@ import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.SettingsLimits
+import com.thomaswcode.decrastination.core.Source
+import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.settings.SettingsChanges
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
@@ -31,20 +34,26 @@ private fun Owners.gone(taskId: String?): String? = if (taskId != null && tasks.
 
 // Your own tasks.
 
-/** [fromForm] and [wasIndexes] are what `OwnTask` holds only in memory: which of its steps each was, so a renamed one keeps its tick. */
+/** [base] is the original task's fingerprint. Positions are retained for compatibility and checked against stable ids. */
 @Serializable
 @SerialName("SaveOwnTask")
-data class SaveOwnTask(val sourceId: String, val task: OwnTask, val fromForm: Boolean = false, val wasIndexes: List<Int?> = emptyList()) : Action, Answers<Boolean> {
-    override suspend fun run(owners: Owners): Boolean {
-        val steps = task.steps.mapIndexed { i, step -> step.copy(wasIndex = wasIndexes.getOrNull(i)) }
-        return owners.ownTasks.saveOwnTask(sourceId, task.copy(steps = steps, fromForm = fromForm))
+data class SaveOwnTask(val sourceId: String, val task: OwnTask, val fromForm: Boolean = false, val wasIndexes: List<Int?> = emptyList(), val base: String? = null) : Action, Answers<Boolean> {
+    private fun draft() = task.copy(steps = task.steps.mapIndexed { i, step -> step.copy(wasIndex = wasIndexes.getOrNull(i)) }, fromForm = fromForm)
+
+    override suspend fun run(owners: Owners): Boolean = owners.ownTasks.checked(sourceId, draft(), base) != null
+
+    override fun stale(owners: Owners): String? {
+        val current = owners.tasks.value.tasks.firstOrNull { it.id == TaskItem.id(Source.Own, sourceId) }
+        return OwnTaskRules.problem(task) ?: TaskEdit.conflict(current, base, draft())
     }
 
-    override fun stale(owners: Owners) = OwnTaskRules.problem(task)
+    override fun beforeQueue(owners: Owners): Boolean? = false.takeIf { stale(owners) != null }
+
+    override fun refused(answer: Any?) = TaskEdit.CHANGED.takeIf { answer == false }
 
     companion object {
         /** [task] as the form left it, what's only in memory carried with it. */
-        fun of(sourceId: String, task: OwnTask) = SaveOwnTask(sourceId, task, task.fromForm, task.steps.map { it.wasIndex })
+        fun of(sourceId: String, task: OwnTask, base: String? = null) = SaveOwnTask(sourceId, task, task.fromForm, task.steps.map { it.wasIndex }, base)
     }
 }
 
@@ -164,28 +173,49 @@ data class TickBlock(val taskId: String, val index: Int, val title: String) : Ac
     override fun refused(answer: Any?) = "That step has changed".takeIf { answer == false }
 }
 
+// Earlier buttons didn't identify the session. Keep these commands readable and report the lost intent in Setup.
 @Serializable
 @SerialName("StartTimer")
 data class StartTimer(val taskId: String, val stepIndex: Int? = null) : Action, Answers<TaskTimer?> {
-    override suspend fun run(owners: Owners): TaskTimer? = owners.focus.startTimer(taskId, stepIndex)
+    override suspend fun run(owners: Owners): TaskTimer? = null
 
-    override fun stale(owners: Owners) = owners.gone(taskId)
-
-    override fun refused(answer: Any?) = CHANGED.takeIf { answer == null }
-
-    companion object {
-        /** What's said where a step or a task changed under what was asked for, done or gone. */
-        const val CHANGED = "That's changed since (done, or gone)."
-    }
+    override fun stale(owners: Owners) = "An earlier Start couldn't identify the session. Check the timer and start it again if needed."
 }
 
 @Serializable
 @SerialName("StopTimer")
 data object StopTimer : Action, Answers<Boolean> {
-    override suspend fun run(owners: Owners): Boolean = owners.focus.stopTimer()
+    override suspend fun run(owners: Owners): Boolean = false
 
-    override fun refused(answer: Any?) = "No timer was running".takeIf { answer == false }
+    override fun stale(owners: Owners) = "An earlier Stop couldn't identify the session. Check the timer and stop it again if needed."
 }
+
+/** Start only in place of the shown session, or while none is running if [expected] is null. */
+@Serializable
+@SerialName("StartSession")
+data class StartSession(val taskId: String, val stepIndex: Int?, val expected: String?, val stepKey: String?) : Action, Answers<TaskTimer?> {
+    override suspend fun run(owners: Owners): TaskTimer? {
+        if (stepIndex != null && stepKey == null) return null
+        return owners.focus.startTimer(taskId, stepIndex, expected = expected, stepKey = stepKey)
+    }
+
+    override fun stale(owners: Owners) = owners.gone(taskId) ?: SESSION_CHANGED.takeIf { owners.focus.blocking()?.sessionId != expected }
+
+    override fun refused(answer: Any?) = SESSION_CHANGED.takeIf { answer == null }
+}
+
+/** Stop only the shown session, even after a restart on the same task at the same clock time. */
+@Serializable
+@SerialName("StopSession")
+data class StopSession(val sessionId: String) : Action, Answers<Boolean> {
+    override suspend fun run(owners: Owners): Boolean = owners.focus.stopTimer(expected = sessionId)
+
+    override fun stale(owners: Owners) = SESSION_CHANGED.takeIf { owners.focus.blocking()?.sessionId != sessionId }
+
+    override fun refused(answer: Any?) = SESSION_CHANGED.takeIf { answer == false }
+}
+
+const val SESSION_CHANGED = "The timer, task or step has changed. Check it before trying again."
 
 @Serializable
 @SerialName("NoteActivity")

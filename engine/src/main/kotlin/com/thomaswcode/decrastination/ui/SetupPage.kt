@@ -11,6 +11,7 @@ import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.KeyProblem
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
 import java.time.Instant
 import java.time.ZoneId
@@ -25,7 +26,10 @@ object SetupPage {
     data class Answer(val label: String, val action: AnswerTimetable)
 
     /** How hard Claude thinks, as Settings says it. */
-    const val EFFORT_NOTE = "High for every job, not set here (AC-02)."
+    const val EFFORT_NOTE = "API jobs default to high effort. The PC worker runs Claude Code without an effort override."
+    const val PROFILE_NOTE = "Most calls include your profile, school days and what Felix remembers. Web research omits the profile. " +
+        "Felix's messages and chat omit your year group."
+    const val CAP_NOTE = "The optional cap uses estimated costs. Actual charges can be higher. A spending alert alone never blocks a call."
 
     private val SourceStatus.works: Boolean get() = lastSuccessAt != null && error == null
 
@@ -90,7 +94,42 @@ object SetupPage {
     )
 
     /** A new key, for a server that asks Claude: it's the box's (W-12), and no page takes one. */
-    private const val BOX_KEY = "Put a new key in the box's .env and start the server again"
+    const val BOX_KEY = "Set ANTHROPIC_API_KEY in the box's .env and recreate the server"
+
+    /** In commands mode only the server knows whether it has the credentials. */
+    data class Access(val onBox: Boolean, val keys: ServiceKeys?) {
+        fun active(settings: Settings, problem: KeyProblem?): Boolean =
+            settings.aiEnabled && (onBox || settings.aiKeyActive) && keys?.claude == true && problem == null
+
+        fun problem(settings: Settings, problem: KeyProblem?): Boolean =
+            settings.aiEnabled && (onBox || settings.aiKeyActive) && (problem != null || keys?.claude == false)
+
+        fun source(line: Line, saved: Boolean?): Line {
+            if (!onBox) return line
+            val detail = when (saved) {
+                true -> "Saved on the server. " + line.detail.removePrefix("Saved.").trimStart()
+                false -> "The server needs this sign-in."
+                null -> "The phone hasn't confirmed this sign-in on the server."
+            }
+            return line.copy(done = if (saved == true) line.done else saved, detail = "$detail Use Settings → Sources on the website.")
+        }
+
+        fun claudeLine(settings: Settings, usage: AiUsage): Line {
+            if (onBox && keys == null) return Line("Claude", null, "The phone hasn't confirmed the server key. Check Setup on the website.")
+            val line = claude(keys?.claude == true, settings, usage, onBox)
+            return if (onBox) line.copy(detail = "Server key. " + line.detail) else line
+        }
+    }
+
+    fun keyFix(problem: KeyProblem, onBox: Boolean): String = if (!onBox) problem.fix else when (problem) {
+        KeyProblem.Rejected -> BOX_KEY
+        KeyProblem.NotAllowed -> "Check the server key's workspace permissions"
+        KeyProblem.NoCredit -> "Top up the server's account at console.anthropic.com"
+    }
+
+    fun chatGuide(onBox: Boolean): String = "Check Claude in Settings → Switches. " +
+        (if (onBox) "The key belongs on the server. $BOX_KEY." else "Check the phone's key in Setup.") +
+        " What you write here waits. New task in Work still works."
 
     /** Claude, from whether a key's held, as the month's [usage] stands. A key [onBox] is in use as it's there, whatever the phone's is. */
     fun claude(keyHeld: Boolean, settings: Settings, usage: AiUsage, onBox: Boolean = false): Line {
@@ -100,11 +139,12 @@ object SetupPage {
             "Claude",
             settings.aiEnabled && (onBox || settings.aiKeyActive) && keyHeld && usage.lastError == null && usage.keyProblem == null,
             when {
+                !keyHeld && onBox -> "No API key. $BOX_KEY."
                 !keyHeld -> "No API key: the rules do what they can, and nothing is sent to Claude."
                 !onBox && !settings.aiKeyActive -> "Key saved, not in use yet: enter it again to use it."
                 !settings.aiEnabled -> "Key saved; switched off in Settings, Switches, so nothing is sent."
                 // The key or its account can't be used: said with what puts it right.
-                keyProblem != null -> "${keyProblem.says}. ${if (onBox && keyProblem == KeyProblem.Rejected) BOX_KEY else keyProblem.fix}: the rules stand in, and it's tried again an hour after each failed try."
+                keyProblem != null -> "${keyProblem.says}. ${keyFix(keyProblem, onBox)}. The rules stand in until the next try in an hour."
                 // Its calls failing (a bad key, no connection): said, so it can be put right.
                 lastError != null -> "On, but its last call failed (${lastError.take(80)}): the rules stand in, and it's tried again after an hour."
                 else -> "On: $%.2f this month".format(Locale.UK, usage.spentUsd) + (settings.aiMonthlyCapUsd?.let { " of $$it" } ?: ", no cap: it stops when the account's credit runs out") + "."
@@ -113,8 +153,8 @@ object SetupPage {
     }
 
     /** What Setup would show in red, as a mark that opens it: a source failing, an empty timetable still asked about, what else is passed in; and, the first run, no source read yet. */
-    fun attention(tasks: TaskState, gmailGivenUp: Boolean, keyProblem: Boolean, unreadable: Boolean, adrift: Boolean = false): Boolean =
-        Source.SYNCED.any { tasks.status(it).error != null } || tasks.emptyTimetable?.kept == false || gmailGivenUp || keyProblem || unreadable || adrift ||
+    fun attention(tasks: TaskState, gmailGivenUp: Boolean, keyProblem: Boolean, unreadable: Boolean, adrift: Boolean = false, drafts: Boolean = false): Boolean =
+        Source.SYNCED.any { tasks.status(it).error != null } || tasks.emptyTimetable?.kept == false || gmailGivenUp || keyProblem || unreadable || adrift || drafts ||
             Source.SYNCED.all { tasks.status(it).lastSuccessAt == null && tasks.status(it).error == null }
 
     /** How long a change waits to reach the server before the Day says so: a fault, a release's bug, a command nothing can apply, the server gone. */

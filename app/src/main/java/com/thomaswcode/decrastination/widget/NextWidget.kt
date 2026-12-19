@@ -48,6 +48,8 @@ import androidx.glance.text.TextStyle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TimerAlarms
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.core.left
 import com.thomaswcode.decrastination.ui.Colours
 import com.thomaswcode.decrastination.ui.MainActivity
@@ -186,7 +188,7 @@ class NextWidget : GlanceAppWidget() {
                     ImageProvider(if (line.timing) R.drawable.ic_stop else R.drawable.ic_play),
                     contentDescription = if (line.timing) "Stop the timer" else "Start a timer",
                     colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
-                    modifier = GlanceModifier.size(24.dp).clickable(actionRunCallback<StartAction>(actionParametersOf(StartAction.TASK to line.taskId, StartAction.STEP to (line.step ?: -1)))),
+                    modifier = GlanceModifier.size(24.dp).clickable(actionRunCallback<StartAction>(StartAction.parameters(line))),
                 )
             }
         }
@@ -233,13 +235,10 @@ class NextWidget : GlanceAppWidget() {
  */
 class StartAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
-        val taskId = parameters[TASK] ?: return
-        val step = parameters[STEP]?.takeIf { it >= 0 }
-        val graph = AppGraph.get(context)
-        if (graph.focus.timer?.let { it.running && it.taskId == taskId } == true) {
-            TimerAlarms.stop(context)
-        } else {
-            TimerAlarms.start(context, taskId, step)
+        when (val action = shown(parameters)) {
+            is StopSession -> TimerAlarms.stop(context, action)
+            is StartSession -> TimerAlarms.start(context, action)
+            else -> Unit
         }
         WidgetUpdater.update(context)
     }
@@ -247,6 +246,27 @@ class StartAction : ActionCallback {
     companion object {
         val TASK = ActionParameters.Key<String>("task")
         val STEP = ActionParameters.Key<Int>("step")
+        private val STOP = ActionParameters.Key<Boolean>("stop")
+        private val EXPECTED = ActionParameters.Key<String>("expected")
+        private val STEP_KEY = ActionParameters.Key<String>("stepKey")
+
+        internal fun parameters(line: WidgetModel.Line) = actionParametersOf(
+            TASK to line.taskId,
+            STEP to (line.step ?: -1),
+            STOP to line.timing,
+            EXPECTED to line.expected.orEmpty(),
+            STEP_KEY to line.stepKey.orEmpty(),
+        )
+
+        /** A callback from a widget drawn by an older build can only refresh it. */
+        internal fun shown(parameters: ActionParameters): com.thomaswcode.decrastination.sync.protocol.Action? {
+            val stop = parameters[STOP] ?: return null
+            val expected = (parameters[EXPECTED] ?: return null).ifEmpty { null }
+            if (stop) return expected?.let(::StopSession)
+            val taskId = parameters[TASK] ?: return null
+            val step = (parameters[STEP] ?: return null).takeIf { it >= 0 }
+            return StartSession(taskId, step, expected, parameters[STEP_KEY]?.ifEmpty { null })
+        }
     }
 }
 

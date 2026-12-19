@@ -1,7 +1,7 @@
 // The app's pure rules and domain types (docs/plan_v4/architecture.md §The rules): plain
 // Kotlin, with no Android and nothing of the app, so the compiler keeps core pure. Its tests run with
 // the app's (the app's testDebugUnitTest depends on this module's test); one alone:
-// ./gradlew :core:test --tests '*SlotterTest*'
+// ./gradlew :core:test --tests '*WeeklyRulesTest'
 // Fixtures, the helpers every test shares, are its test fixtures, which the app's tests use too.
 // Android's lint, the one thing of Android here, lets the app's lintDebug check core's code as its own
 // (checkDependencies): against the app's minSdk, as a JDK call Android lacks would compile and then fail.

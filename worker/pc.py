@@ -51,7 +51,6 @@ TOOLS = "Bash,Read,Write,Edit,Glob,Grep,WebFetch"
 """Claude Code's own tools a job has: PowerShell's is left out, so every command goes by the same rules."""
 
 WRITES = ("Write", "Edit", "MultiEdit", "NotebookEdit")
-READS = ("Read", "Glob", "Grep")
 
 # A command that deletes: rm and its kin, PowerShell's and cmd's, a find that deletes, git's own.
 _DELETES = re.compile(
@@ -276,7 +275,7 @@ class Relay:
                 break
         if state == "allowed":
             return self._answer(use, "allowed", given)
-        return self._answer(use, "denied", given, "They said no on their phone, or didn't answer in five minutes. Find another way, or stop and say so." if state != "allowed" else "")
+        return self._answer(use, "denied", given, "They said no on their phone, or didn't answer in five minutes. Find another way, or stop and say so.")
 
     def _answer(self, use: str, how: str, given: dict, why: str = "") -> str:
         if use:
@@ -317,7 +316,12 @@ class Relay:
 # --- The run --------------------------------------------------------------------------------------------------------------
 
 
-def settings(home: Path, python: str, worker_py: str) -> dict:
+def turn_limit(job: dict) -> int:
+    """The minimum limit is three turns. Earlier servers send one for ordinary mail."""
+    return max(int(job.get("maxTurns", 3)), 3)
+
+
+def settings(python: str, worker_py: str) -> dict:
     """The job's own settings (`--settings`, with none of the account's): the hook before each step, and what auto mode's told of where it is."""
     hook = f'"{Path(python).as_posix()}" "{Path(worker_py).as_posix()}" hook'
     return {
@@ -396,14 +400,14 @@ def run_pc_job(job: dict, config: dict, cut: threading.Event | None, server, hom
             work.mkdir()
             own.mkdir()
             (own / "system.txt").write_text(job["system"] + ("\n\n" + job["second"] if job.get("second") else ""), encoding="utf-8")
-            (own / "settings.json").write_text(json.dumps(settings(home, python, str(here / "worker.py"))), encoding="utf-8")
+            (own / "settings.json").write_text(json.dumps(settings(python, str(here / "worker.py"))), encoding="utf-8")
             (own / "mcp.json").write_text(json.dumps(mcp_config(python, str(here / "pc_tools.py"), relay)), encoding="utf-8")
             command = claude + [
                 "-p",
                 "--output-format", "stream-json", "--verbose",
                 "--json-schema", json.dumps(job["schema"]),
                 "--system-prompt-file", str(own / "system.txt"),
-                "--max-turns", str(max(int(job.get("maxTurns", 1)), 3)),
+                "--max-turns", str(turn_limit(job)),
                 "--permission-mode", "auto",
                 "--permission-prompt-tool", "mcp__pc__approve",
                 "--mcp-config", str(own / "mcp.json"), "--strict-mcp-config",

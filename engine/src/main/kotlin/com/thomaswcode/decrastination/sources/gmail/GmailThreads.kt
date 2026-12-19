@@ -5,6 +5,7 @@ import com.thomaswcode.decrastination.core.Fetched
 import com.thomaswcode.decrastination.core.Invite
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.sync.Protocol
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -47,6 +48,11 @@ object GmailThreads {
 
     /** The `UIDVALIDITY` those UIDs are good for: once All Mail's changes, every conversation is read afresh. */
     const val EXTRA_UID_VALIDITY = "uidValidity"
+
+    /** UIDVALIDITY and UIDs name a message only inside this mailbox. Never write the login address as cache metadata. */
+    const val EXTRA_MAILBOX = "mailbox"
+
+    fun mailbox(address: String): String = Protocol.hash("gmail:" + address.trim().lowercase(Locale.ROOT))
 
     /** Its text isn't fetched yet (a read fetches at most so many): fetch it next time. */
     const val EXTRA_TEXT_PENDING = "textPending"
@@ -117,7 +123,7 @@ object GmailThreads {
      * text once it's long finished ([com.thomaswcode.decrastination.core.trimmed], C-Q3), so a read of
      * it listed again fetches it afresh.
      */
-    val TEXT_EXTRAS = setOf(EXTRA_MESSAGES, EXTRA_UIDS, EXTRA_UID_VALIDITY, EXTRA_TEXT_PENDING, EXTRA_TEXT_READ_TO, EXTRA_TEXT_RULES, EXTRA_ATTACHMENTS)
+    val TEXT_EXTRAS = setOf(EXTRA_MESSAGES, EXTRA_UIDS, EXTRA_UID_VALIDITY, EXTRA_MAILBOX, EXTRA_TEXT_PENDING, EXTRA_TEXT_READ_TO, EXTRA_TEXT_RULES, EXTRA_ATTACHMENTS)
 
     /** A conversation's text, how far it was read ([EXTRA_TEXT_READ_TO]), what's attached to it, by which [rules], and its [invite] (DX-02). */
     data class Body(val text: String, val readTo: Int = MAX_BODY_CHARS, val attachments: List<Mime.Attachment> = emptyList(), val rules: Int = TEXT_RULES, val invite: Invite? = null) {
@@ -293,7 +299,7 @@ object GmailThreads {
      * rules read it, with its text from [bodies] (by [Conversation.version]), or marked to be
      * fetched where there's none. One with an invite is due at its start (DX-02).
      */
-    fun fetched(conversations: List<Conversation>, bodies: Map<String, Body>, zone: ZoneId): List<Fetched> =
+    fun fetched(conversations: List<Conversation>, bodies: Map<String, Body>, zone: ZoneId, mailbox: String? = null): List<Fetched> =
         conversations.sortedByDescending { it.receivedAt }.map { conversation ->
             val body = bodies[conversation.version]
             val text = body?.text.orEmpty()
@@ -318,6 +324,7 @@ object GmailThreads {
                     put(EXTRA_MESSAGES, conversation.uids.size.toString())
                     put(EXTRA_RECEIVED, conversation.receivedAt.toString())
                     put(EXTRA_UIDS, conversation.uids.joinToString(","))
+                    mailbox?.let { put(EXTRA_MAILBOX, it) }
                     conversation.uidValidity?.let { put(EXTRA_UID_VALIDITY, it.toString()) }
                     if (conversation.sent) put(EXTRA_SENT, "true")
                     if (from.isNotEmpty()) put(EXTRA_FROM, from)

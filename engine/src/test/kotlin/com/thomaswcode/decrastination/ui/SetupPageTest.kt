@@ -1,11 +1,15 @@
 package com.thomaswcode.decrastination.ui
 
 import com.thomaswcode.decrastination.core.EmptyTimetable
+import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Timetable
 import com.thomaswcode.decrastination.data.SourceStatus
 import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.data.TaskState
+import com.thomaswcode.decrastination.enrich.AiUsage
+import com.thomaswcode.decrastination.enrich.KeyProblem
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.sync.protocol.AnswerTimetable
 import java.time.Instant
 import java.time.ZoneId
@@ -20,6 +24,25 @@ class SetupPageTest {
     private val zone = ZoneId.of("Europe/London")
     private val now = Instant.parse("2026-11-03T18:00:00Z").toEpochMilli()
     private val going = SyncState(mode = SyncState.COMMANDS, lastSyncAt = now)
+
+    @Test
+    fun `the phone uses the active side for Claude, credential warnings and directions`() {
+        val settings = Settings(aiEnabled = true, aiKeyActive = false)
+        val keys = ServiceKeys(claude = true, powerPlanner = false, gmail = false)
+        val server = SetupPage.Access(true, keys)
+        val local = SetupPage.Access(false, keys)
+        assertTrue(server.active(settings, null))
+        assertFalse(local.active(settings, null))
+        assertTrue(local.active(settings.copy(aiKeyActive = true), null))
+        assertTrue(server.problem(settings, KeyProblem.Rejected))
+        assertFalse(server.active(settings, KeyProblem.Rejected))
+        assertTrue(".env" in server.claudeLine(settings, AiUsage(keyProblem = KeyProblem.Rejected)).detail)
+        assertTrue(server.copy(keys = keys.copy(claude = false)).problem(settings, null))
+        assertNull(server.copy(keys = null).claudeLine(settings, AiUsage()).done)
+        assertTrue("website" in server.source(SetupPage.powerPlanner(SourceStatus(), false), false).detail)
+        assertTrue("phone" in SetupPage.chatGuide(false))
+        assertTrue(".env" in SetupPage.chatGuide(true))
+    }
 
     @Test
     fun `setup distinguishes starred tasks from inbox checks and explains selected message copies`() {
@@ -56,6 +79,7 @@ class SetupPageTest {
         val read = TaskState(sources = Source.SYNCED.associateWith { SourceStatus(lastSuccessAt = 1) })
         assertFalse(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false))
         assertTrue(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false, adrift = true))
+        assertTrue(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false, drafts = true))
     }
 
     private val held = EmptyTimetable(Timetable(null, emptyList()), now - 3 * HOUR)

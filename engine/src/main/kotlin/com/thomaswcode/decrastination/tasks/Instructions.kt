@@ -32,7 +32,6 @@ import com.thomaswcode.decrastination.enrich.ModelHold
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.ports.Log
-import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -145,13 +144,6 @@ class Instructions(
         instructions.update { state -> state.copy(instructions = state.instructions.filterNot { it.id in gone }) }
         layInstructions()
     }
-
-    /**
-     * Whether what's in force for [taskId]'s [type] is a quick change of yours: the last applied
-     * instruction that changes it. One of Claude's applied since wins, and *Undo* would take back
-     * nothing you'd see.
-     */
-    fun quickInForce(taskId: String, type: ChangeType): Boolean = InstructionRules.quickInForce(instructions.value.applied, taskId, type)
 
     /** Has Claude read [id] again, or says why the rewrite couldn't be kept. */
     suspend fun rereadInstruction(id: String, text: String): String? {
@@ -344,7 +336,7 @@ class Instructions(
     }
 
     /**
-     * [id]'s due dates, starts and minutes for your own tasks made on them ([OwnTaskRules.changed]), and
+     * [id]'s due dates, starts and minutes for your own tasks made on them ([OwnTaskRules.draftWithAll]), and
      * taken out of it: there's no source's value for taking it back to return to, and the form can
      * change them again. One left with nothing else to do is done with, and goes.
      */

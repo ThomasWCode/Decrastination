@@ -3,6 +3,8 @@ package com.thomaswcode.decrastination.block
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Calibration
+import com.thomaswcode.decrastination.core.By
+import com.thomaswcode.decrastination.core.SetBy
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnStep
@@ -23,6 +25,7 @@ import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LearningState
 import com.thomaswcode.decrastination.data.LessonMigration
+import com.thomaswcode.decrastination.data.TaskEditMigration
 import com.thomaswcode.decrastination.data.MemoryMigration
 import com.thomaswcode.decrastination.data.NeedsMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
@@ -31,6 +34,7 @@ import com.thomaswcode.decrastination.data.NoQuietMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.PhotoDoorsMigration
 import com.thomaswcode.decrastination.data.SessionState
+import com.thomaswcode.decrastination.data.SessionIdMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.SpeaksMigration
 import com.thomaswcode.decrastination.data.SpeechMigration
@@ -56,11 +60,22 @@ import kotlinx.coroutines.test.runTest
 
 /** What's blocked, steps ticked, completions recorded and the timer on a task or a step (D-112), on temporary stores. */
 class FocusTest {
+
+    @Test
+    fun `a checked browser can instead be covered outright`() = runTest {
+        val browser = settings.value.checkedBrowsers.first()
+        assertTrue(focus.isCheckedBrowser(browser))
+        assertNull(focus.target(browser))
+        settings.update { it.copy(checkedBrowsers = it.checkedBrowsers - browser, blockedBrowsers = it.blockedBrowsers + browser) }
+        assertFalse(focus.isCheckedBrowser(browser))
+        assertIs<Focus.Target.Browser>(focus.target(browser))
+    }
+
     private val dir: File = Files.createTempDirectory("focus").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-10T12:00"), LONDON)
-    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS))
+    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS))
     private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS))
-    private val session = JsonStore(File(dir, "session.json"), SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION, NoPlanMigration.SESSION))
+    private val session = JsonStore(File(dir, "session.json"), SessionState.serializer(), ::SessionState, migrations = listOf(CreditMigration.SESSION, TimerMigration.SESSION, CheckNotesMigration.SESSION, PhotoDoorsMigration.SESSION, NoPlanMigration.SESSION, SessionIdMigration.SESSION))
     private val learning = JsonStore(File(dir, "learning.json"), LearningState.serializer(), ::LearningState, migrations = listOf(NoPlanMigration.LEARNING))
     private val log = JsonStore(File(dir, "log.json"), ActivityLog.serializer(), ::ActivityLog, migrations = listOf(ChatMigration.LOG, MemoryMigration.LOG, CreditMigration.LOG, NoPlanMigration.LOG, DeadlinesMigration.LOG, SpeaksMigration.LOG))
 
@@ -90,8 +105,7 @@ class FocusTest {
         assertNull(focus.target(chrome))
         assertNotNull(focus.siteTarget(chrome, "https://www.youtube.com/watch?v=1"))
         assertNull(focus.siteTarget(chrome, "https://en.wikipedia.org/wiki/Moment"))
-        // A checked browser whose address can't be read is uncovered till it's blocked outright.
-        assertEquals(listOf(chrome), focus.uncovered(setOf(chrome)))
+        assertTrue(focus.isCheckedBrowser(chrome))
     }
 
     @Test
@@ -170,6 +184,44 @@ class FocusTest {
     }
 
     @Test
+    fun `stale timer buttons leave the next session running even on the same task in the same millisecond`() = runTest {
+        tasks.update { it.copy(tasks = listOf(task("sheet"), task("essay"))) }
+        val first = assertNotNull(focus.startTimer("teams:sheet", null, expected = null))
+        val next = assertNotNull(focus.startTimer("teams:essay", null, expected = first.sessionId))
+        assertFalse(focus.stopTimer(expected = first.sessionId))
+        assertNull(focus.startTimer("teams:sheet", null, expected = null))
+        assertNull(focus.startTimer("teams:sheet", null, expected = first.sessionId))
+        assertEquals(next, focus.blocking())
+        assertTrue(focus.stopTimer(expected = next.sessionId))
+        assertFalse(focus.stopTimer(expected = next.sessionId))
+        val again = assertNotNull(focus.startTimer("teams:sheet", null, expected = null))
+        assertEquals(first.startedAt, again.startedAt)
+        assertTrue(first.sessionId != again.sessionId)
+        clock.time += 8 * 60_000L
+        assertFalse(focus.stopTimer(expected = first.sessionId))
+        assertEquals(again, focus.blocking())
+        assertTrue(log.value.sessions.isEmpty())
+        assertTrue(focus.stopTimer(expected = again.sessionId))
+        assertEquals(8, stored("teams:sheet").workedMin)
+        assertEquals(1, log.value.sessions.size)
+    }
+
+    @Test
+    fun `a stale step and a hidden task can't start but their running session can always stop`() = runTest {
+        val work = task("sheet", steps = listOf(SubStep("Part", 20, id = "first"), SubStep("Part", 40, id = "second")))
+        tasks.update { it.copy(tasks = listOf(work)) }
+        assertNull(focus.startTimer(work.id, 0, expected = null, stepKey = "second"))
+        val started = assertNotNull(focus.startTimer(work.id, 0, expected = null, stepKey = "first"))
+        val hidden = work.copy(mine = work.mine.copy(notATask = SetBy(true, By.You)))
+        tasks.update { it.copy(tasks = listOf(hidden)) }
+        assertFalse(Focus.canTime(hidden, null))
+        assertFalse(Focus.canTime(hidden, 1))
+        assertNull(focus.startTimer(work.id, 1, expected = started.sessionId))
+        assertTrue(focus.stopTimer(expected = started.sessionId))
+        assertNull(focus.blocking())
+    }
+
+    @Test
     fun `a Start on what runs restarts nothing, another counts the one it replaces`() = runTest {
         tasks.update { it.copy(tasks = listOf(task("sheet"), task("essay"))) }
         val first = assertNotNull(focus.startTimer("teams:sheet", null))
@@ -178,6 +230,19 @@ class FocusTest {
         focus.startTimer("teams:essay", null)
         assertEquals(20, stored("teams:sheet").workedMin)
         assertEquals("teams:essay", focus.timer?.taskId)
+    }
+
+    @Test
+    fun `only the deck with the timer receives worked minutes when the timer ends`() = runTest {
+        val first = task("one", source = Source.Anki).copy(derived = true)
+        val second = task("two", source = Source.Anki).copy(derived = true)
+        tasks.update { it.copy(tasks = listOf(first, second)) }
+        assertNotNull(focus.startTimer(first.id, null))
+        clock.time += 7 * 60_000L
+        assertEquals(0, stored(first.id).workedMin)
+        assertTrue(focus.stopTimer())
+        assertEquals(7, stored(first.id).workedMin)
+        assertEquals(0, stored(second.id).workedMin)
     }
 
     @Test

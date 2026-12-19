@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.data.CalendarRead
+import com.thomaswcode.decrastination.data.ChatArchiveStore
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.sync.SeedBatch
@@ -88,7 +89,7 @@ internal object Recovery {
 
     /** A missing month can come back as an empty one on the phone's next seed. No proof of a clear in either case. */
     internal fun safeMonth(store: StoreText, backend: SqliteBackend): Boolean {
-        if (!Archives.isMonth(store.name)) return true
+        if (!ChatArchiveStore.isMonth(store.name)) return true
         val old = backend.read(store.name) ?: return true
         if (emptyMonth(old)) return true
         val month = runCatching { JsonStore.json.decodeFromString(ChatArchive.serializer(), store.text) }.getOrNull()
@@ -98,14 +99,14 @@ internal object Recovery {
     internal fun whole(seed: SeedBatch, backend: SqliteBackend): Boolean {
         val stores = seed.stores.associateBy { it.name }
         return stores.size == seed.stores.size && stores.keys.containsAll(Stores.MIRRORED) && CalendarRead.NAME in stores &&
-            backend.names().filter(Archives::isMonth).all { name ->
+            backend.names().filter { ChatArchiveStore.isMonth(it) }.all { name ->
                 stores[name]?.let { safeMonth(it, backend) } ?: emptyMonth(backend.read(name))
             }
     }
 
     /** Only by hand, one verified clear at a time, on the isolated working copy. */
     internal fun confirmClear(db: Database, file: String) {
-        check(db.meta(PHASE) == PREPARED && db.meta("mode") == "mirror" && Archives.isMonth(file))
+        check(db.meta(PHASE) == PREPARED && db.meta("mode") == "mirror" && ChatArchiveStore.isMonth(file))
         val backend = SqliteBackend(db)
         check(backend.holds(file))
         db.transaction {

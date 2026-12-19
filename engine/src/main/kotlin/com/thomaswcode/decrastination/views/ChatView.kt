@@ -42,20 +42,23 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteInstruction
 import com.thomaswcode.decrastination.sync.protocol.DiscardProposal
 import com.thomaswcode.decrastination.sync.protocol.MarkAnswered
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
-import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.block.Focus
+import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.sync.protocol.UndoAct
 import com.thomaswcode.decrastination.sync.protocol.UndoMemory
 import com.thomaswcode.decrastination.sync.protocol.UndoProposal
 import com.thomaswcode.decrastination.sync.protocol.WithdrawQuestion
 import com.thomaswcode.decrastination.ui.ChatRows
 import com.thomaswcode.decrastination.ui.Format
+import com.thomaswcode.decrastination.ui.SetupPage
 import com.thomaswcode.decrastination.ui.aboutLine
 import com.thomaswcode.decrastination.ui.stepLine
 import com.thomaswcode.decrastination.ui.taskLine
 import java.net.URI
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import kotlinx.serialization.Serializable
 
 /**
@@ -127,7 +130,7 @@ data class ChatSourceLine(val title: String, val url: String? = null)
 
 /** What he did, a line, with its Undo while it can be taken back; struck through once it's [undone]. */
 @Serializable
-data class ChatDid(val line: String, val undone: Boolean = false, val undo: Action? = null, val problem: Boolean = false)
+data class ChatDid(val line: String, val undone: Boolean = false, val undo: Action? = null)
 
 /** A button: what it sends, or the form it opens first ([edit]), what's filled in then going in [action]'s `edited`. */
 @Serializable
@@ -286,10 +289,10 @@ object ChatViews {
         instructions: InstructionState,
         answering: Long?,
         claudeOn: Boolean,
-        today: LocalDate,
         now: Long,
         zone: ZoneId,
         writable: Boolean,
+        timer: TaskTimer? = null,
         /** The finishes of emails standing in Gmail's journal, by id: an act's own one, its Undo the journal's (`GmailWrites.standing`). */
         finishing: Set<String> = emptySet(),
         /** Whether a chat photo's file is here to be fetched, by its hash (6.8.0). */
@@ -356,8 +359,8 @@ object ChatViews {
                 problem = ChatSummary.problems(message) > 0,
                 searched = message.searched.takeIf { it.isNotEmpty() }?.let { searched -> "Searched the web for " + searched.joinToString(", ") { "“$it”" } },
                 sources = message.sources.map(::source),
-                shown = message.proposals.filter { it.open != null }.map { card(message, it, byId, live, now, zone) },
-                cards = message.proposals.filter { it.open == null }.map { card(message, it, byId, live, now, zone) },
+                shown = message.proposals.filter { it.open != null }.map { card(message, it, byId, live, now, zone, timer) },
+                cards = message.proposals.filter { it.open == null }.map { card(message, it, byId, live, now, zone, timer) },
                 lines = lines(message, live),
                 said = message.note,
                 ask = message.ask?.let { ask(message.id, it, live, now) },
@@ -394,7 +397,7 @@ object ChatViews {
             typing = waiting != null && waiting.note == null,
             sentAt = answering,
             cancel = CancelAnswer.takeIf { writable && answering != null },
-            claudeOff = "Claude is off, or has no key: switch it on in Settings, where its key goes too. What you write here waits for it; meanwhile, New task in Work adds one with the form.".takeUnless { claudeOn },
+            claudeOff = SetupPage.chatGuide(writable).takeUnless { claudeOn },
             intro = ChatRows.intro(name).takeUnless { shown },
             examples = if (shown) emptyList() else ChatRows.EXAMPLES,
             chips = if (writable) turn.last?.let(::chips).orEmpty() else emptyList(),
@@ -418,7 +421,7 @@ object ChatViews {
 
     private val WEB = setOf("http", "https")
 
-    private fun card(message: ChatMessage, proposal: Proposal, tasks: Map<String, TaskItem>, live: Boolean, now: Long, zone: ZoneId): ChatCard {
+    private fun card(message: ChatMessage, proposal: Proposal, tasks: Map<String, TaskItem>, live: Boolean, now: Long, zone: ZoneId, timer: TaskTimer?): ChatCard {
         val open = proposal.open
         val session = proposal.session
         // A focus session offered (D-185): its Start while the task's still to do, on its step while that is.
@@ -427,7 +430,9 @@ object ChatViews {
             val step = task?.let(session::stepIn)
             return ChatCard(
                 proposal.id, FelixWords.SESSION, task?.title ?: "A task no longer listed", line = step?.let { FelixWords.sessionStep(task.subSteps[it].title) }, open = open.takeIf { it in tasks },
-                state = "Done".takeIf { task?.isOpen == false }, buttons = if (live && task?.isOpen == true) listOf(ChatButton("Start", StartTimer(task.id, step), primary = true)) else emptyList(),
+                state = "Done".takeIf { task?.isOpen == false }, buttons = if (live && task != null && Focus.canTime(task, step)) {
+                    listOf(ChatButton("Start", StartSession(task.id, step, timer?.takeIf { it.running }?.sessionId, Focus.timerStepKey(task, step)), primary = true))
+                } else emptyList(),
             )
         }
         if (open != null) return ChatCard(proposal.id, "Task", tasks[open]?.title ?: "A task no longer listed", open = open.takeIf { it in tasks })
@@ -449,7 +454,7 @@ object ChatViews {
             applied -> listOfNotNull(
                 ChatButton("Undo", UndoProposal(message.id, proposal.id)).takeIf { proposal.made != null || proposal.before.isNotEmpty() || proposal.schoolBefore != null },
                 // A task it added is yours to change, in the form, from here too.
-                mine?.takeIf { proposal.task != null }?.let { ChatButton("Change", edit = OwnTaskEdit(it.sourceId, OwnTaskRules.draftOf(it))) },
+                mine?.takeIf { proposal.task != null }?.let { ChatButton("Change", edit = OwnTaskEdit(it.sourceId, OwnTaskRules.draftOf(it), TaskEdit.fingerprint(it))) },
             )
             discarded -> listOf(ChatButton("Bring back", DiscardProposal(message.id, proposal.id, discarded = false)))
             // Made as it came, and since undone, or not made (its note says why): made again here.

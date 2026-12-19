@@ -34,7 +34,7 @@ Paired and sending commands, the phone works with no network, to an extent (D-12
 - **Reads**: every screen and the widget read the phone's own stores.
 - **The timer and the alarms** run from them.
 - **Writes**: a task added or finished, a step ticked, the timer started, a setting changed, a check-in answered, each applied here through its owner and kept in the outbox till it can go (§The exchange). A message to Felix waits there too, and is answered once it's gone.
-- **Felix and the sources the server reads** need a connection: Claude is asked by the server alone (D-142), and Power Planner and Gmail are read there (D-133).
+- **Felix and the sources the server reads** need a connection: Claude is asked by the server alone (D-142), and Power Planner and Gmail are read there (D-133). The authenticated state response and Setup view report three optional `keys` flags. They say whether each sign-in is configured. The phone keeps these flags in memory for this pairing and refreshes them on pull or opening Setup. A missing report leaves the server configuration unknown. The phone never substitutes its local key.
 - What's waited three hours to go, or a week with no exchange, is said by the bar's mark (§The exchange, *Held up*).
 
 A store is pulled whole, never as a difference: the largest is a few hundred kilobytes, compressed on the way, and only those changed since the last pull come.
@@ -69,7 +69,9 @@ So that the same command does the same on the phone and the server, each is appl
 - The owners read its moment, not the time it's applied (`ReplayClock`), so one that arrives late says when it happened.
 - Every id made on the way is drawn from its own (`Ids.next`, `newStepId`), so both ends make the same ones, and a later command can name them.
 - What a change to the settings carries is the fields it touched (`SettingsChanges.changed`), laid over whatever's there when it lands, so a change made elsewhere to any other field stands. `Commands.changeSettings` makes one from a change as a screen writes it.
-- `OwnTask` keeps two things only in memory, which of its steps each was and that it came from the form. `SaveOwnTask` carries them, so a renamed step keeps its tick across the wire.
+- `SaveOwnTask` carries the original task's fingerprint for an edit. The owner checks it before replacing that task. Progress follows stable step ids. A missing base permits only creation. Positions serve as consistency checks, never as the source of a tick or timed work.
+- Setup marks rejected task drafts for attention. **Review as new** opens the saved fields in a fresh task. Saving adds a separate task and removes just that draft. A retry uses the same new task ID. Cancelling or failing to save leaves the draft in Setup. **Discard draft** requires confirmation. Clearing the list of change notices leaves those drafts intact.
+- The phone checks a task save before writing it to the outbox, under the same lock used for pulls and upload snapshots. The owner checks again when writing the task. A locally refused edit stays in the open form.
 
 What's waiting on you is the server's to make, so its commands (`DismissNeed`, `ReopenNeed`, `AskDraft`, `ReadSchoolMail`, 7.2.0) change the phone's copy alone as they're made here, the tap showing at once, and set nothing going: the draft's job and the school's read are queued by the server as it applies them, and what comes of them is pulled ([needs.md](needs.md)). While mirroring, nothing makes or answers one.
 
@@ -105,7 +107,7 @@ How the two keep in step since the switch (D-141). The server says it applies co
 
 - **A change** is recorded in `outbox.json` before it's applied (`Commands.act`), so it's sent whatever stops the process, and the screens show it at once. It isn't applied a second time at a start: a process stopped part-way may have made some of it, or all, with nothing to say which. The server applies it once, and the pull after a start with commands waiting is of everything, so whatever was left of it goes.
 - **A reset** saves and validates any required copy under the command gate before entering the queue. A refusal leaves no command. The queue records the reset and its prepared id together. The phone sends that id in `X-Prepared-Reset`. The server checks its own copy and decides. Until then the phone keeps its data. Settings shows the pending reset or the answer, even after a restart. A reset queued without evidence of local preparation stays put until you check the server receipt and both copies.
-- **An upload** sends the queue in order to `POST /api/commands/checked`. Each batch fits 32 MiB as sent, including its envelope and separators in UTF-8. Only an answer matching every id in order releases that batch. A failure leaves this batch and the rest queued. A single change too large to send stays first. Setup identifies it for a decision. Check whether it reached the server before letting it go.
+- **An upload** sends the queue in order to `POST /api/commands/checked`. Any batch containing `SaveOwnTask`, `UndoProposal`, `StartTimer`, `StopTimer`, `StartSession` or `StopSession` uses `/api/commands/checked-tasks`. A save queued before task fingerprints could be an edit of a deleted task. The phone marks its base unknown. The server can still return the original receipt. Otherwise Setup keeps the draft, even for an apparent creation. An earlier timer button cannot identify the session. The phone keeps the entire batch until the server supports these checks. It never retries through the ordinary route. Each batch fits 32 MiB as sent, including its envelope and separators in UTF-8. Only an answer matching every id in order releases that batch. A failure leaves this batch and the rest queued. A single change too large to send stays first. Setup identifies it for a decision. Check whether it reached the server before letting it go.
 - **The minimum revision** (`X-Min-Revision`) covers the last accepted pull, seed and acknowledged commands. It is checked before the server applies a command and again before the phone takes a pull. A server without the checked route leaves commands waiting. An interrupted change, a refusal or a drop asks for everything (`fullPull`, `since=0`) without lowering the minimum. Setup lists dropped changes until cleared.
 - **Then a pull**: `GET /api/state?since=` for every store changed since the last, each taken whole (`JsonStore.adopt`). Only with nothing waiting (`Commands.replacing`): a command made since the upload began is already in the stores, and applying it again on top would make it twice, so it goes first, and the pull's asked for again after it. No command is applied while the stores are replaced. A month of the chat's archive that comes empty is a chat cleared elsewhere, and goes here with its copies (`ChatArchiveStore.adopt`). The pull says too which stores a clear or a reset made elsewhere let go of the copies of (`PulledState.letGo`, 5.12.0), each by the revision that let them go: the copies kept here of those go with it (D-94), what's reset being kept in no copy. Once each: `sync.json` keeps the newest acted on (`SyncState.letGoSeen`, version 4), as a pull of everything says every one there's been, and a copy made here since is what a migration that fails is put right from. Going back to mirroring starts it again from none, as a restored server's revisions start again below it.
 - A pull follows only an answer. With none, what's waiting may already be on the server, and it mustn't be applied twice over.
@@ -125,9 +127,11 @@ The server applies commands in the order they arrive, and the owners are the con
 
 | Command | Stale when | Said |
 |---|---|---|
-| `FinishOwnTask`, `ReopenOwnTask`, `DeleteOwnTask`, `TickBlock`, `StartTimer`, `AddNote`, `AttachPhoto` | its task has gone | That task had gone |
+| `FinishOwnTask`, `ReopenOwnTask`, `DeleteOwnTask`, `TickBlock`, `AddNote`, `AttachPhoto` | its task has gone | That task had gone |
+| `StartTimer`, `StopTimer` | an old command with no way to identify the session | Check the timer and use the current button if needed |
 | `AddOwnChange` | the task it's about has gone | That task had gone |
-| `SaveOwnTask` | the form wouldn't take it (`OwnTaskRules.problem`) | what's wrong with it |
+| `StartSession`, `StopSession` | the session shown has changed, or the task to start has gone | Check the timer, task or step before trying again |
+| `SaveOwnTask` | invalid fields, missing base for an edit, task changed or removed, or inconsistent step ids | the form's error or a request to review the task. The phone keeps rejected offline drafts in its outbox |
 | `ChangeSettings` | a value the screen wouldn't take (`SettingsLimits`), or the settings' `version` | what's wrong with it |
 | `RecordCheckIn` | a feeling off the scale, or a week that can't be read, as one in a backup would stop every backup after it | what's wrong with it |
 | `ForgetCalibration` | it isn't one that can be forgotten now | That's nothing it's learned now |
@@ -143,8 +147,7 @@ A command that ran and came to nothing is `refused`, by what its owner answered 
 |---|---|
 | `AddNote`, `UndoAct`, `UndoMemory`, `ResetData` | what its owner said |
 | `TickBlock` | That step has changed |
-| `StartTimer` | That's changed since (done, or gone). |
-| `StopTimer` | No timer was running |
+| `StartSession`, `StopSession` | The timer, task or step has changed. Check it before trying again. |
 | `RecordCheckIn` | That week's check-in is done |
 | `ApplyInstruction` | It couldn't be applied |
 | `FinishGmail` | That email can't be finished now |

@@ -16,20 +16,33 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.sync.protocol.StopTimer
+import com.thomaswcode.decrastination.core.SetBy
+import com.thomaswcode.decrastination.core.yours
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
 import com.thomaswcode.decrastination.sync.protocol.TakeBackQuick
-import java.time.LocalDate
 import com.thomaswcode.decrastination.data.TaskTimer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /** A task's sheet as the website gets it (W-14): what can be done comes ready made, and in mirror mode nothing can. */
 class TaskViewTest {
+
+    @Test
+    fun `a later instruction removes the quick undo until it is taken back`() {
+        val source = task()
+        val change = Change(ChangeType.DueBy, taskId = source.id, time = now)
+        val quick = Instruction("first", "A date", About(taskId = source.id), now, InstructionStatus.Applied, changes = listOf(change), quick = true)
+        val later = quick.copy(id = "later", at = now + 1, quick = false)
+        fun undo(vararg instructions: Instruction) = view(source, applied = instructions.toList()).fields.single { it.kind == TaskAsk.DUE }.undo
+        assertEquals(TakeBackQuick(source.id, ChangeType.DueBy), undo(quick)?.action)
+        assertNull(undo(quick, later))
+        assertNull(undo())
+    }
+
     private val now = Fixtures.at("2026-10-12T17:00")
 
     private fun task(id: String = "a", due: String? = "2026-10-20T12:00", source: Source = Source.Teams, status: Status = Status.Open, steps: List<SubStep> = emptyList(), kind: Kind = Kind.Homework) = TaskItem(
@@ -46,7 +59,7 @@ class TaskViewTest {
     fun `a source's open task can be timed and called not a task, which asks first`() {
         val sheet = view(task())
         assertEquals(listOf("Start", "Help me start", "Not a task"), sheet.labels())
-        assertEquals(TaskAsk.TIMER, sheet.actions[0].ask?.kind)
+        assertEquals(TaskAsk.SESSION, sheet.actions[0].ask?.kind)
         assertEquals("Not a task?", sheet.actions.last().confirm)
         assertNull(sheet.edit, "only yours goes to the form")
     }
@@ -57,7 +70,7 @@ class TaskViewTest {
         assertEquals(listOf("Start", "Help me start", "All of it done", "Not a task", "Home only", "Delete"), sheet.labels())
         assertEquals("Delete “The a”?", sheet.actions.last().confirm)
         assertEquals("a", sheet.edit?.sourceId)
-        assertEquals("Done anywhere, a free period at school too", sheet.where)
+        assertEquals("You can do this task anywhere.", sheet.where)
     }
 
     @Test
@@ -114,11 +127,11 @@ class TaskViewTest {
         val task = task()
         val start = view(task).actions.first()
         assertEquals("Start", start.label)
-        assertEquals(TaskAsk(TaskAsk.TIMER), start.ask)
+        assertEquals(TaskAsk(TaskAsk.SESSION), start.ask)
         val running = TaskTimer(task.id, null, null, "The a", 30, now - 600_000L)
         val stop = view(task, timer = running).actions.first()
         assertEquals("Stop (20 min left)", stop.label)
-        assertEquals(StopTimer, stop.action)
+        assertEquals(StopSession(running.sessionId), stop.action)
         assertEquals("Start", view(task, timer = running.copy(stoppedAt = now)).actions.first().label, "stopped, it can be started again")
         assertEquals("Start", view(task, timer = running.copy(taskId = "teams:other")).actions.first().label, "and one on another task isn't this one's")
     }
@@ -137,12 +150,26 @@ class TaskViewTest {
         val sheet = view(task)
         assertFalse("Start" in sheet.labels())
         assertEquals(listOf(null, "Start"), sheet.steps.map { it.timer?.label })
-        assertEquals(TaskAsk(TaskAsk.TIMER, step = 1), sheet.steps[1].timer?.ask)
+        assertEquals(TaskAsk(TaskAsk.SESSION, step = 1, stepKey = "Second"), sheet.steps[1].timer?.ask)
         val running = TaskTimer(task.id, 1, "Second", "The a: Second", 30, now - 600_000L)
         assertEquals("Stop (20 min left)", view(task, timer = running).steps[1].timer?.label)
         val both = task.copy(subSteps = listOf(SubStep("First", 10), SubStep("Second", 20)))
         assertEquals(listOf("Start", "Stop (20 min left)"), view(both, timer = running).steps.map { it.timer?.label }, "the other's still to start")
         assertNull(view(task, writable = false).steps[1].timer, "and none while mirroring")
+    }
+
+    @Test
+    fun `both sheets share explicit minutes and preserve Stop on hidden work`() {
+        val work = task(steps = listOf(SubStep("First", 30), SubStep("Second", 30))).yours(minutes = 120)
+        assertEquals(listOf("First (1 h)", "Second (1 h)"), view(work).steps.map { it.line })
+        val hidden = work.copy(mine = work.mine.copy(notATask = SetBy(true, By.You)))
+        val running = TaskTimer(work.id, 0, "First", "The a: First", 60, now)
+        assertTrue(view(hidden).steps.all { it.timer == null })
+        assertEquals(StopSession(running.sessionId), view(hidden, timer = running).steps.first().timer?.action)
+        val whole = hidden.copy(subSteps = emptyList())
+        assertFalse("Start" in view(whole).labels())
+        assertEquals(StopSession(running.sessionId), view(whole, timer = running.copy(stepIndex = null)).actions.first().action)
+        assertEquals(running.sessionId, view(task("other"), timer = running).actions.first().ask?.expected)
     }
 
     @Test

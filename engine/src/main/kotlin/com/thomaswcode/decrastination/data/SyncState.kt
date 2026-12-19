@@ -35,10 +35,7 @@ data class SyncState(
      * already acted on aren't again, as the copies made here since are what a migration that fails is put right from.
      */
     val letGoSeen: Long = 0,
-    /**
-     * The parent code's secret as the server last took it, by its hash, or [NO_CODE] where it took none: it goes again where the one
-     * here differs, once the two keep in step by commands (W-23), and never before. Null: none sent yet.
-     */
+    /** Legacy local pairing metadata (W-23). Preserved on disk until re-pairing or returning to mirror mode. Never sent (D-171). */
     val parentCodeSent: String? = null,
     /**
      * The revision the server answered the last seed at: a first pull from a server behind it, one restored from before what this
@@ -93,8 +90,5 @@ data class SyncState(
                 old["firstPull"] != JsonPrimitive(true) && (old["switching"] as? JsonPrimitive)?.isString != true
             if (unknown) JsonObject(old + ("reconcile" to JsonPrimitive(true))) else old
         }
-
-        /** [parentCodeSent] where the server's been told there's no parent code. */
-        const val NO_CODE = "none"
     }
 }

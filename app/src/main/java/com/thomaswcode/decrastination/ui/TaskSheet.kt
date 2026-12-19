@@ -65,6 +65,8 @@ import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import com.thomaswcode.decrastination.sync.protocol.AddNote
 import com.thomaswcode.decrastination.sync.protocol.DeleteNote
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.views.TaskViews
 import java.io.File
 import java.time.Instant
@@ -213,13 +215,15 @@ fun TaskSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!own) Button(onClick = { scope.launch { TaskOpener.open(activity, task)?.let { message = it } } }) { Text("Open in ${task.source.label}") }
                 // A task with no steps: a timer on the task (D-112); with steps, each has its own.
-                if (task.subSteps.isEmpty() && task.isOpen) {
-                    val timer = session.timer?.takeIf { it.running && it.taskId == task.id && it.stepIndex == null }
+                val running = session.timer?.takeIf { it.running }
+                val timer = running?.takeIf { it.taskId == task.id && it.stepIndex?.takeIf { index -> index in task.subSteps.indices } == null }
+                if (timer != null || (task.subSteps.isEmpty() && Focus.canTime(task, null))) {
                     val timerNow = rememberTimerNow(graph, timer)
                     if (timer != null) {
-                        FilledTonalButton(onClick = { scope.launch { said = TimerAlarms.stop(activity) } }) { Text("Stop (${timerText(timer, timerNow).removePrefix("Timer: ")})") }
+                        FilledTonalButton(onClick = { scope.launch { said = TimerAlarms.stop(activity, StopSession(timer.sessionId)) } }) { Text("Stop (${timerText(timer, timerNow).removePrefix("Timer: ")})") }
                     } else {
-                        OutlinedButton(onClick = { scope.launch { said = TimerAlarms.start(activity, task.id, null) } }) { Text("Start") }
+                        val start = StartSession(task.id, null, running?.sessionId, null)
+                        OutlinedButton(onClick = { scope.launch { said = TimerAlarms.start(activity, start) } }) { Text("Start") }
                     }
                 }
                 invite?.let { i -> OutlinedButton(onClick = { message = addToCalendar(activity, i, task.title, zone) }) { Text("Add to calendar") } }
@@ -394,7 +398,7 @@ fun TaskSheet(
                         label = { Text("Home only") },
                     )
                     Text(
-                        if (home) "Planned at home, not in a free period at school" else "Planned anywhere, a free period at school too",
+                        if (home) "You need to be at home for this task." else "You can do this task anywhere.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -582,7 +586,7 @@ private fun Steps(graph: AppGraph, activity: Activity, task: TaskItem, now: Long
     // The timer's time on its task's steps, kept current while the sheet is open.
     val ticking = rememberTimerNow(graph, session.timer?.takeIf { it.running && it.taskId == task.id })
     // Your minutes shared over its steps add up to exactly yours.
-    val planned = task.plannedStepMinutes(1.0)
+    val planned = Focus.stepEstimates(task)
     Text("Steps", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     task.subSteps.forEachIndexed { index, step ->
         // A timer on any step still to do of an open task (D-112): Start, or Stop with its time on the one it's on.
@@ -597,11 +601,12 @@ private fun Steps(graph: AppGraph, activity: Activity, task: TaskItem, now: Long
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            if (task.isOpen && !task.hidden && !step.done) {
+            if (timer != null || Focus.canTime(task, index)) {
                 if (timer != null) {
-                    TextButton(onClick = { scope.launch { say(TimerAlarms.stop(activity)) } }) { Text("Stop (${timerText(timer, ticking).removePrefix("Timer: ")})") }
+                    TextButton(onClick = { scope.launch { say(TimerAlarms.stop(activity, StopSession(timer.sessionId))) } }) { Text("Stop (${timerText(timer, ticking).removePrefix("Timer: ")})") }
                 } else {
-                    TextButton(onClick = { scope.launch { say(TimerAlarms.start(activity, task.id, index)) } }) { Text("Start") }
+                    val start = StartSession(task.id, index, session.timer?.takeIf { it.running }?.sessionId, Focus.timerStepKey(task, index))
+                    TextButton(onClick = { scope.launch { say(TimerAlarms.start(activity, start)) } }) { Text("Start") }
                 }
             }
             if (Focus.tickable(task) && task.isOpen && !step.done) TextButton(onClick = { scope.launch { graph.act(TickBlock(task.id, index, step.title)) } }) { Text("Done") }

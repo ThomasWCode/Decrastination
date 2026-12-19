@@ -82,11 +82,29 @@ class PcRecoveryTest {
     }
 
     @Test
+    fun `an approved job let finish gets its reconnect grace after a long sleep`() = runBlocking {
+        opened { graph ->
+            val id = take(graph).id
+            val result = WorkAnswer(true, """{"said":"Finished"}""", claim = graph.queue.claim("pc"))
+            val beforeSleep = graph.clock.now()
+            graph.switch(SwitchesChange(asleep = true, running = SwitchesChange.FINISH))
+            assertTrue(graph.db.meta("worker-sleep")!!.toLong() in beforeSleep..graph.clock.now())
+            assertFailsWith<ServerGraph.DeferAnswer> { graph.answered(id, "pc", result) }
+            graph.db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE work SET taken_at = 0") } }
+            graph.switch(SwitchesChange(asleep = false))
+            assertTrue(graph.queue.late(PcWork.PC, graph.clock.now()).isEmpty())
+            assertEquals(id, graph.queue.late(PcWork.PC, graph.clock.now() + 180_000).single().id)
+            assertTrue(graph.answered(id, "pc", result))
+            assertEquals("Finished", graph.stores.chat.value.messages.single().text)
+        }
+    }
+
+    @Test
     fun `a cleared chat does not recover a pending result after a later retry`() = runBlocking {
         opened { graph ->
             val id = take(graph).id
-            val result = WorkAnswer(true, """{"said":"Finished"}""")
-            graph.switch(SwitchesChange(asleep = true, running = SwitchesChange.FINISH))
+            val result = WorkAnswer(true, """{"said":"Finished"}""", ended = true, claim = graph.queue.claim("pc"))
+            graph.switch(SwitchesChange(asleep = true, running = SwitchesChange.CUT))
             assertTrue(graph.answered(id, "pc", result))
             assertEquals(listOf(id), graph.queue.pendingResults())
             graph.backend.letGoOfCopies { it == "chat.json" }

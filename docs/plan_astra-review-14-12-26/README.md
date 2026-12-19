@@ -1,5 +1,7 @@
 # December Astra reviews · implementation plan
 
+[Release evidence and remaining risks](results.md) tracks all 130 findings. The stages below describe the original plan and estimates.
+
 **Protect the newest recoverable copy first.** Start with the restore procedure and the phone's revision check. A perfectly valid old database can still destroy newer work. Fix reset and retry together before relying on either in a recovery drill.
 
 The first milestone takes **2 h 45 min to 4 h 10 min** of active work for stages 0–2. Allow **14 h 25 min to 22 h** for the whole plan, including isolated work on signing and backup permissions. These are estimates for one agent. Waiting for access, decisions, devices, reviews and deployments adds elapsed time.

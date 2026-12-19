@@ -11,23 +11,28 @@ object SwitchesPage {
     const val CLAUDE_NOTE = "Off, nothing is sent to Claude, and your PC is given no jobs: the rules do what they can."
 
     const val BOX = "The box awake"
-    const val BOX_NOTE = "Asleep, the box does nothing and answers only here, to be woken: what you change waits on the phone till then. " +
-        "Claude's off while it sleeps, whatever its switch says."
+    const val BOX_NOTE = "Sleep pauses sync and maintenance until wake. The box makes no further Claude calls, even for work you let finish. " +
+        "The heartbeat continues. You can change switches or sign out. Your PC can confirm a stop. Other results wait for wake."
 
     const val R2 = "Copies to R2"
-    const val R2_NOTE = "Off, Litestream stops within three minutes. Till it's on again, what changes is copied off the box only by the nightly file " +
-        "to B2, and not at all while the box sleeps."
+    const val R2_NOTE = "The host checks every minute. Allow up to three minutes for confirmation. Once stopped, only the nightly file can back up changes off the box. " +
+        "That needs B2 set up and the box awake."
 
     const val ALL_OFF = "Switch everything off"
 
     const val RUNNING = "Asking Claude now"
     const val FINISHING = "Let finish: once they're done, nothing more is sent."
+    const val ASLEEP_FINISHING = "The box makes no further calls while asleep. A running PC job can finish."
 
     const val ASK_TITLE = "Claude's busy"
-    const val ASK_TEXT = "Cut it off stops new calls. Calls already sent are paid for and can still return. " +
-        "Your PC checks every ten seconds while connected. Wait for it to confirm the stop. " +
+    private const val STOP_PC = "If you stop a PC job, wait for confirmation. Your PC checks every ten seconds while connected. " +
         "A task you requested may have made changes already. Its step history may be incomplete. It won't run again. " +
-        "Other jobs can retry once Claude is on. Let it finish allows current work to finish without starting anything new."
+        "Other jobs can retry once the box is awake and Claude is on."
+    const val ASK_TEXT = "Cut it off stops new calls. Calls already sent are paid for and can still return. " +
+        "Let it finish allows current work to continue. The box can make further calls only while awake. No new jobs start. " + STOP_PC
+    const val ASK_SLEEP = "Sleep stops further calls on the box, including chat rounds and searches. Calls already sent still count. " +
+        "Sleep now lets any current PC job finish. Cut it off also asks the PC to stop. " + STOP_PC
+    const val SLEEP = "Sleep now"
     const val CUT = "Cut it off"
     const val FINISH = "Let it finish"
     const val KEEP = "Don't switch"

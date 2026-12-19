@@ -570,8 +570,7 @@ interface Chosen {
 
 /** The box you write in, with what it replies to over it. What's unsent stays through a move to another page. */
 /**
- * What a message is about, from the page's address (6.6.0: *Ask Felix about it* on the Day's sheets): a task, an event or a day,
- * only the fields an `About` has, each a string or an event's start; null where there's none, or it isn't one.
+ * The subject of the next message, from the address. Only a task, event or day in the shape of an `About` is accepted.
  */
 export function aboutFrom(search: string): About | null {
   const raw = new URLSearchParams(search).get("about");

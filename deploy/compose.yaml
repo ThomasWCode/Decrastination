@@ -1,11 +1,11 @@
 # The whole deployment: the server, Caddy in front of it with the website, and Litestream beside it.
 #
 # Lives at /opt/decrastination on the box, next to .env (its secrets), litestream.yml and data/.
-# The images are built by GitHub Actions and pulled here by a systemd timer, so a merge to main
-# becomes a running server without anybody logging in. Each service is given only the secrets it uses.
+# release.sh pins both digests in compose.override.yaml. Missing pins must not start moving images.
+# Each service is given only the secrets it uses.
 services:
   server:
-    image: ghcr.io/thomaswcode/decrastination-server:${IMAGE_TAG:-latest}
+    image: ghcr.io/thomaswcode/decrastination-server:select-a-release
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
@@ -21,6 +21,7 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       FCM_SERVICE_ACCOUNT: ${FCM_SERVICE_ACCOUNT:-}
+      B2_ENABLED: ${B2_ENABLED:-true}
       B2_ENDPOINT: ${B2_ENDPOINT:-}
       B2_KEY_ID: ${B2_KEY_ID:-}
       B2_APPLICATION_KEY: ${B2_APPLICATION_KEY:-}
@@ -46,7 +47,7 @@ services:
     stop_grace_period: 30s
 
   web:
-    image: ghcr.io/thomaswcode/decrastination-web:${IMAGE_TAG:-latest}
+    image: ghcr.io/thomaswcode/decrastination-web:select-a-release
     restart: unless-stopped
     user: "1000:1000"
     depends_on:
@@ -70,7 +71,9 @@ services:
   # The sidecar pattern: both see the same local volume and kernel, so SQLite's locks hold between them.
   litestream:
     image: litestream/litestream:0.5.18
-    restart: unless-stopped
+    # Only the host's replication timer starts this, after checking the switch and recovery marker.
+    profiles: [replication]
+    restart: "no"
     user: "1000:1000"
     command: replicate
     environment:

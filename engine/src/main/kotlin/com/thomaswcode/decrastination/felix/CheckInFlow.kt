@@ -6,7 +6,6 @@ import com.thomaswcode.decrastination.learn.CheckIn
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Locale
 
 /**
  * The Sunday check-in as Felix asks it (LR-02): the form's five questions, one a message, each reply

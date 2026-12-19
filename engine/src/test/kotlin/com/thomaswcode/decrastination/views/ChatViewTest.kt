@@ -2,8 +2,6 @@ package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Act
-import com.thomaswcode.decrastination.core.ChatAction
-import com.thomaswcode.decrastination.sync.protocol.UndoAct
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatMessage
@@ -28,7 +26,6 @@ import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WebSource
 import com.thomaswcode.decrastination.data.FelixStore
 import com.thomaswcode.decrastination.data.TaskState
-import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.sync.protocol.ApplyInstruction
 import com.thomaswcode.decrastination.sync.protocol.ApplyProposal
 import com.thomaswcode.decrastination.sync.protocol.CancelAnswer
@@ -75,7 +72,7 @@ class ChatViewTest {
         writable: Boolean = true,
     ): ChatView = ChatViews.of(
         chat, archive, earlier, older, quotes, TaskState(tasks = tasks), Settings(felixName = "Fe"), MemoryState(), FelixStore(), instructions,
-        answering, claudeOn, today, now, zone, writable,
+        answering, claudeOn, now, zone, writable,
     )
 
     private fun view(vararg messages: ChatMessage, readAt: Long = 0) = view(ChatState(messages.toList(), readAt))

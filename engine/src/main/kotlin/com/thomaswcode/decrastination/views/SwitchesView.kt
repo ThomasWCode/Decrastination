@@ -19,6 +19,7 @@ data class SwitchesView(
     val finishing: Boolean = false,
     val ask: Boolean = false,
     val problem: String? = null,
+    val r2Status: String? = null,
 )
 
 /**
@@ -37,7 +38,7 @@ data class SwitchesChange(
         /** The PC must confirm the stop. Only ordinary work waits for Claude again. */
         const val CUT = "cut"
 
-        /** What's running let finish: its calls go on to its end, and nothing new starts. */
+        /** Current work may finish. Sleep still blocks further calls on the box. */
         const val FINISH = "finish"
 
         /** Everything off at once. */

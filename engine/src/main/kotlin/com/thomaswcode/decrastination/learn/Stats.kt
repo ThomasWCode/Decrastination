@@ -197,14 +197,10 @@ object Stats {
     /** A line of what's been learned (LR-06), and the kind or class it's of where it can be forgotten. */
     data class CalibrationRow(val line: String, val forget: String? = null)
 
-    /** The calibration in words, a line a value: what the app now assumes about your work. */
-    fun calibrationLines(calibration: Calibration): List<String> = calibrationRows(calibration).map { it.line }
-
     /**
-     * [calibrationLines] as rows (LR-06), each class's figure (and one still coming) with its key, so
-     * it can be forgotten ([Calibration.forgotten]), starting afresh from its kind's. A figure from your answers says which,
-     * as [completions] still hold them, and how many times you told Felix of it ([paces], D-186): the pace with what you said that
-     * made it (D-176).
+     * Each calibration as a row (LR-06), each class's figure (and one still coming) with its key, so
+     * it can be forgotten ([Calibration.forgotten]), starting afresh from its kind's. The assessments and pace changes
+     * still in the log can be newer than the last calculation.
      */
     /** A figure as Stats and Felix say it: to two places, with none it doesn't need ("1.35×", "1.1×", "2×"). */
     fun times(value: Double): String = "%.2f".format(Locale.UK, value).trimEnd('0').trimEnd('.') + "×"
@@ -219,7 +215,7 @@ object Stats {
         // What each figure rests on (IMP-P2-016): its timed pieces, or only your answers.
         fun pieces(n: Int) = "$n timed piece${if (n == 1) "" else "s"}"
         fun forgettable(key: String) = key.takeIf { it.substringAfter('|').isNotEmpty() }
-        // Your answers each figure came from, as the log still holds them: those the pace learns from (Calibrator).
+        // The harder and easier answers still recorded on work the pace can learn from.
         val answered = Calibrator.remembered(completions, calibration).filter { it.estimateMin > 0 && !it.yourEstimate }
         fun answers(key: String): String {
             val of = answered.filter { Calibration.key(it.kind, if (key.substringAfter('|').isEmpty()) null else it.className) == key }
@@ -227,13 +223,14 @@ object Stats {
             // What you told Felix, each as you said it: the figure is those on what it stood at, so 1.5× of 0.9× is 1.35×.
             val told = Calibrator.rememberedPaces(paces, calibration).filter { Calibration.key(it.kind, it.className) == key }
             return listOfNotNull(
-                if (said.isEmpty()) "your answers".takeIf { told.isEmpty() } else "your answers: " + said.joinToString(", "),
-                told.takeIf { it.isNotEmpty() }?.let { words -> "what you told Felix: " + words.joinToString(", ") { times(it.times) } },
-            ).joinToString("; ")
+                said.takeIf { it.isNotEmpty() }?.let { it.joinToString(", ") + " recorded" },
+                told.takeIf { it.isNotEmpty() }?.let { words -> "you told Felix " + words.joinToString(", ") { times(it.times) } },
+            ).joinToString(". ")
         }
         val multipliers = calibration.multipliers.entries.sortedBy { it.key }.map { (key, value) ->
             val n = calibration.timed[key] ?: 0
-            CalibrationRow("${what(key)}: takes ${times(value)} the estimate" + if (n > 0) " (from ${pieces(n)})" else " (from ${answers(key)})", forgettable(key))
+            val detail = if (n > 0) "from ${pieces(n)}" else answers(key)
+            CalibrationRow("${what(key)}: takes ${times(value)} the estimate" + if (detail.isEmpty()) "" else " ($detail)", forgettable(key))
         }
         // A class with some timed pieces, not yet enough for its own figure.
         val coming = calibration.timed.entries.filter { (key, n) -> key.substringAfter('|').isNotEmpty() && key !in calibration.multipliers && n > 0 }

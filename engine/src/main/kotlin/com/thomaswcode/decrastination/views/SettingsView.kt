@@ -18,11 +18,9 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteFact
 import com.thomaswcode.decrastination.sync.protocol.DeleteHalfDay
 import com.thomaswcode.decrastination.sync.protocol.DeleteNoSchool
 import com.thomaswcode.decrastination.sync.protocol.DeleteRule
-import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.NeedsPage
 import com.thomaswcode.decrastination.ui.SetupPage
 import com.thomaswcode.decrastination.ui.SwitchesPage
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -101,7 +99,6 @@ data class SettingField(
         const val TIME = "time"
         const val SWITCH = "switch"
         const val TEXT = "text"
-        const val OPTIONAL_TEXT = "optionalText"
         const val LINES = "lines"
 
         /** Words of many lines, kept as one text: how you write. */
@@ -128,7 +125,7 @@ const val LEAVES = "Who he doesn't message you about unasked, a name or address 
 object SettingsViews {
     private val SCHOOL_DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
-    /** The pages at [now], as [asked] says. [held] names the credentials the server has. */
+    /** The settings pages, including which credentials the server has in [held]. */
     fun of(
         asked: Settings,
         tasks: TaskState,
@@ -136,7 +133,6 @@ object SettingsViews {
         memory: MemoryState,
         usage: AiUsage,
         held: Set<String>,
-        now: Long,
         zone: ZoneId,
         writable: Boolean,
         calls: List<CallRecord> = emptyList(),
@@ -158,7 +154,7 @@ object SettingsViews {
                     field("classMap", "Each class: its subject, or the Power Planner class it is, so its lessons go with it", SettingField.CLASSES, max = SettingsLimits.MAX_NAME, codes = classCodes(asked, tasks)),
                     field("mailVoice", "${NeedsPage.VOICE}. ${NeedsPage.VOICE_NOTE}", SettingField.LONG_TEXT, max = SettingsLimits.MAX_VOICE),
                 ),
-                "Sent to Claude with every call, with your school days and what's remembered.",
+                SetupPage.PROFILE_NOTE,
             ),
             SettingsPage("school", "School", "Days with no school, and half-days", emptyList()),
             SettingsPage(
@@ -176,7 +172,7 @@ object SettingsViews {
                 listOf(
                     field("aiMonthlyCapUsd", "Monthly cap ($, blank for none)", SettingField.OPTIONAL_NUMBER, SettingsLimits.CAP_USD.first, SettingsLimits.CAP_USD.last),
                 ),
-                "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
+                "This month: $%.2f in %d calls. ".format(Locale.UK, usage.spentUsd, usage.calls) + SetupPage.CAP_NOTE,
             ),
             SettingsPage(
                 "sources", "Sources", "Teams, Power Planner, AnkiDroid and Gmail",

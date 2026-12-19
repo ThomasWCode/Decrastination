@@ -92,6 +92,8 @@ class PcWork(
         queue.pendingResults().forEach { deliver(it) }
         val now = clock.now()
         val zone = clock.zone()
+        chat().messages.filter { it.ask?.let { ask -> ask.state == PcAsk.State.Waiting && now >= ask.until } == true }
+            .forEach { felix.settle(it.id, PcAsk.State.Unanswered) }
         val runs = chat().messages.mapNotNull { m -> m.ask?.takeIf { it.kind == PcAsk.Kind.Run }?.let { m.id to it } }
         for (work in queue.list(PC, WorkQueue.WAITING) + queue.list(PC, WorkQueue.HELD)) {
             val held = work.state == WorkQueue.HELD
@@ -135,6 +137,17 @@ class PcWork(
         return felix.ask(PcAsk(work.id, PcAsk.Kind.Step, ask.what, tool = ask.tool, keys = ask.keys, until = clock.now() + PcAsk.STEP_MS))
     }
 
+    /** A step whose deadline fell during sleep can't start on wake, even if a yes had been waiting for the PC. */
+    internal fun sleepChanged(asleep: Boolean) {
+        if (asleep) queue.slept(clock.now())
+        else queue.woke(clock.now(), chat().messages.mapNotNull { it.ask?.takeIf { ask -> ask.kind == PcAsk.Kind.Step }?.until })
+    }
+
+    /** An ordinary late poll can still collect a decision made on time. */
+    private fun answer(ask: PcAsk): String =
+        if (ask.state == PcAsk.State.Allowed && ask.kind == PcAsk.Kind.Step && queue.expiredDuringSleep(ask.until)) UNANSWERED
+        else ask.state.name.lowercase()
+
     /** How ask [id] stands for worker [worker]: past its time unanswered it's denied now; one of a job that's no longer its, unanswered. */
     suspend fun asked(worker: String, id: String): String {
         val message = chat().messages.firstOrNull { it.id == id }
@@ -145,9 +158,9 @@ class PcWork(
             // An in-time answer may have won while this poll waited for the chat lock.
             if (queue.taken(ask.job, worker) == null) return UNANSWERED
             val final = chat().messages.firstOrNull { it.id == id }?.ask ?: return UNANSWERED
-            return final.state.takeUnless { it == PcAsk.State.Waiting }?.name?.lowercase() ?: UNANSWERED
+            return if (final.state == PcAsk.State.Waiting) UNANSWERED else answer(final)
         }
-        return ask.state.name.lowercase()
+        return answer(ask)
     }
 
     /** What the worker sends back of a job: what it said, the steps it took, and the files it sent you, by their ids. */

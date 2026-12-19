@@ -3,18 +3,15 @@ package com.thomaswcode.decrastination.felix
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.About
-import com.thomaswcode.decrastination.core.Act
 import com.thomaswcode.decrastination.core.AssessLater
 import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
-import com.thomaswcode.decrastination.core.ChatAction
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatHistory
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatPhoto
 import com.thomaswcode.decrastination.core.ChatState
 import com.thomaswcode.decrastination.core.Fact
-import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.Given
@@ -33,8 +30,6 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Timetable
 import com.thomaswcode.decrastination.data.SourceStatus
 import com.thomaswcode.decrastination.core.Speaker
-import com.thomaswcode.decrastination.core.Status
-import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.sync.protocol.Remember
 import java.util.concurrent.TimeUnit
@@ -42,16 +37,12 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import okhttp3.mockwebserver.MockResponse
-import com.thomaswcode.decrastination.learn.CalendarEvent
-import com.thomaswcode.decrastination.learn.CalendarTime
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
-import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -61,8 +52,6 @@ import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import java.time.Instant
-import java.time.LocalDate
 
 /**
  * The Conversation's flows (docs/plan_v4/architecture.md §The rules), on temporary stores, his answers read by
@@ -240,6 +229,20 @@ class ConversationTest {
         val undone = stores.chat.value.messages.last().proposals.single()
         assertEquals(ProposalState.Proposed, undone.state)
         assertNull(undone.made)
+    }
+
+    @Test
+    fun `a legacy Add card with no creation snapshot leaves the task for deliberate review`() = runBlocking<Unit> {
+        val task = OwnTask("Keep the draft")
+        val made = com.thomaswcode.decrastination.core.OwnTaskRules.create(task, "before", now)
+        val proposal = Proposal("card", task = task, state = ProposalState.Applied, made = made.id)
+        stores.tasks.update { it.copy(tasks = listOf(made)) }
+        stores.chat.update { ChatState(listOf(ChatMessage("older", Speaker.Felix, "Added", now, proposals = listOf(proposal)))) }
+        conversation.undoProposal("older", "card")
+        assertEquals(made, stores.tasks.value.tasks.single())
+        val kept = stores.chat.value.messages.single().proposals.single()
+        assertEquals(ProposalState.Applied, kept.state)
+        assertNotNull(kept.note)
     }
 
     @Test

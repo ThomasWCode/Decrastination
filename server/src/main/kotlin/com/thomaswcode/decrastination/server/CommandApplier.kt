@@ -17,7 +17,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * Commands applied to the state, each through its owner, one at a time, in the order they arrive: all of one or none of it,
- * in one transaction that takes one revision (docs/spec/server.md). A repeat of an id answers with what came of it the first
+ * in one [Database.commandOr] transaction that takes one revision (docs/spec/server.md). A repeat of an id answers with what came of it the first
  * time, applying nothing, as a client retries until it hears back and a lost answer mustn't turn an applied command into a
  * dropped one. A command's moment is the server's where a client's clock would decide something ([stamped]).
  */
@@ -109,7 +109,7 @@ class CommandApplier(
 
     /**
      * [command] at the moment it's read as. The website's is this one: it has no queue to send late, and a browser can say
-     * anything. A phone's may be earlier, as one made offline is, but never later: the moment decides a code's lock and a wait.
+     * anything. A phone's may be earlier, as one made offline is, but never later than the server's clock.
      */
     private fun stamped(command: Command, device: String): Command {
         val now = clock.now()

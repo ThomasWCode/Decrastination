@@ -3,6 +3,9 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/start.sh"
+# The release gate has its own harness. No registry, containers or network in these tests.
+choose_pair() { :; }
+run_pair() { docker compose up -d server web; }
 root="$(mktemp -d)"
 trap 'rm -rf -- "${root:?}"' EXIT
 
@@ -123,5 +126,8 @@ isolated
 touch switched
 (start resume)
 grep -q 'compose up .* server web$' calls
+grep -q 'systemctl disable .*decrastination-replication.timer' calls
+grep -q 'systemctl start decrastination-replication.service' calls
+! grep -q ' up .*litestream' calls || exit 1
 [ ! -e data/.recovering ] && [ -e data/r2-off ]
 echo "Bootstrap and restore checks passed."

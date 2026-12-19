@@ -34,6 +34,8 @@ import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
 import com.thomaswcode.decrastination.sync.protocol.StartTimer
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.sync.protocol.StopTimer
 import com.thomaswcode.decrastination.sync.protocol.UndoTidy
 import java.io.File
@@ -264,13 +266,53 @@ class CommandApplierTest {
     }
 
     @Test
+    fun `the shown timer is matched at the owner through late commands and retries`() = runBlocking<Unit> {
+        send(Command("task-a", at, own("A")))
+        send(Command("task-b", at, own("B")))
+        val first = Command("first", at, StartSession("own:s-A", null, null, null))
+        assertEquals(Outcome.APPLIED, send(first).state)
+        val a = assertNotNull(graph.stores.session.value.timer)
+        val move = Command("move", at, StartSession("own:s-B", null, a.sessionId, null))
+        assertEquals(Outcome.APPLIED, send(move).state)
+        val b = assertNotNull(graph.stores.session.value.timer)
+        assertEquals(Outcome.DROPPED, send(Command("late-stop", at, StopSession(a.sessionId))).state)
+        assertEquals(Outcome.DROPPED, send(Command("late-start", at, first.action)).state)
+        assertEquals(Outcome.APPLIED, send(first).state)
+        assertEquals(b, graph.stores.session.value.timer)
+        val stop = Command("stop", at, StopSession(b.sessionId))
+        assertEquals(Outcome.APPLIED, send(stop).state)
+        assertEquals(Outcome.APPLIED, send(Command("again", at, StartSession(b.taskId, null, null, null))).state)
+        val again = assertNotNull(graph.stores.session.value.timer)
+        assertTrue(again.running && again.sessionId != b.sessionId)
+        assertEquals(Outcome.APPLIED, send(stop).state)
+        assertEquals(Outcome.DROPPED, send(Command("second-stop", at, stop.action)).state)
+        assertEquals(again, graph.stores.session.value.timer)
+    }
+
+    @Test
     fun `a timer that can't start or stop says so`() = runBlocking<Unit> {
         send(Command("task", at, own("Essay")))
-        assertEquals(Outcome.REFUSED, send(Command("nothing", at, StopTimer)).state)
+        assertEquals(Outcome.DROPPED, send(Command("nothing", at, StopSession("missing"))).state)
         graph.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { it.copy(status = Status.Done) }) }
-        val start = send(Command("closed", at, StartTimer("own:s-Essay")))
+        val start = send(Command("closed", at, StartSession("own:s-Essay", null, null, null)))
         assertEquals(Outcome.REFUSED, start.state)
         assertNotNull(start.why)
+    }
+
+    @Test
+    fun `older queued timer commands can't prove their target and are dropped with a reason`() = runBlocking<Unit> {
+        send(Command("task-a", at, own("A")))
+        send(Command("task-b", at, own("B")))
+        send(Command("session", at, StartSession("own:s-A", null, null, null)))
+        val timer = assertNotNull(graph.stores.session.value.timer)
+        val earlier = listOf(Command("old-start", at, StartTimer("own:s-B")), Command("old-stop", at, StopTimer))
+        for (command in earlier) {
+            val answer = send(command)
+            assertEquals(Outcome.DROPPED, answer.state)
+            assertTrue(assertNotNull(answer.why).contains("Check the timer"))
+            assertEquals(timer, graph.stores.session.value.timer)
+            assertEquals(answer, send(command))
+        }
     }
 
     @Test

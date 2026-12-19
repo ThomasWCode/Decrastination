@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.messages
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.HeardRules
 import com.thomaswcode.decrastination.core.WhatsAppChat
-import com.thomaswcode.decrastination.core.WhatsAppKind
 import com.thomaswcode.decrastination.messages.MadeUpBackup.Change
 import com.thomaswcode.decrastination.messages.MadeUpBackup.Row
 import com.thomaswcode.decrastination.messages.MadeUpBackup.says

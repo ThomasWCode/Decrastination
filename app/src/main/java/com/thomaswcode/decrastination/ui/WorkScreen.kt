@@ -72,6 +72,7 @@ import kotlinx.coroutines.launch
 fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onOpened: () -> Unit = {}) {
     val state by graph.tasks.state.collectAsStateWithLifecycle()
     val settings by graph.settings.state.collectAsStateWithLifecycle()
+    val access = serviceAccess(graph)
     val runtime by graph.runtime.state.collectAsStateWithLifecycle()
     val model by graph.stores.model.state.collectAsStateWithLifecycle()
     val learning by graph.stores.learning.state.collectAsStateWithLifecycle()
@@ -121,8 +122,8 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
         LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(bottom = 200.dp)) {
             item(key = "hint") { Hint(graph, "work", "Work is every task, by when it's due or by subject.") }
             // Claude's key stopped working while it's on, and what else makes the list less than all there is (IMP-P1-007).
-            model.aiUsage.keyProblem?.takeIf { settings.aiEnabled && settings.aiKeyActive }?.let { problem ->
-                item(key = "key") { KeyProblemCard(problem) { activity.startActivity(Intent(activity, SetupActivity::class.java)) } }
+            if (access.problem(settings, model.aiUsage.keyProblem)) {
+                item(key = "key") { KeyProblemCard(model.aiUsage.keyProblem, access.onBox) { activity.startActivity(Intent(activity, SetupActivity::class.java)) } }
             }
             if (trouble.isNotEmpty()) {
                 item(key = "trouble") {
@@ -214,7 +215,7 @@ fun WorkScreen(graph: AppGraph, activity: Activity, opening: String? = null, onO
             // Or say it to Felix, who makes the card (Q29); here above New task, as Felix is on every screen (UI-16).
             FelixFab(activity)
             // Or photograph it (NF-01), once Claude is on to read it.
-            if (settings.aiEnabled && settings.aiKeyActive) {
+            if (access.active(settings, model.aiUsage.keyProblem)) {
                 SmallFloatingActionButton(onClick = { if (!reading) cameraMenu = true }) {
                     Icon(painterResource(R.drawable.ic_camera), contentDescription = "A photo: new tasks, or a task's")
                 }

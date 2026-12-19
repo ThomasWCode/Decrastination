@@ -21,7 +21,7 @@ data class OwnTask(
     val steps: List<OwnStep> = emptyList(),
     /** Where it can be done (PL-15): "anywhere", a free period at school included, or "home". */
     val where: String = "anywhere",
-    /** From the form (UI-15): its steps matched to those they were by their place alone, never by a name. */
+    /** From the form (UI-15): only a step's existing id can carry its progress across. */
     @Transient val fromForm: Boolean = false,
 )
 
@@ -55,8 +55,7 @@ fun List<OwnStep>.withIds(): List<OwnStep> {
 /**
  * Your own tasks (Q28). You're their source: what you give is kept as a source's values are
  * ([TaskItem.sourceValues]), so an instruction laid over one can be taken back, and only you change
- * it. Nothing reads them, so no sync touches them; one is done when you say so, which earns no free
- * time (D-54): its kept slots earn theirs. Pure.
+ * it. A source sync leaves it alone. You can finish it directly or complete all its steps.
  */
 object OwnTaskRules {
     const val MAX_TITLE = 200
@@ -108,7 +107,7 @@ object OwnTaskRules {
             lastSeenAt = now,
         ),
         task,
-    ).let { it.copy(peakEffortMin = it.sourceEffortMin, firstProgress = 0.0) }
+    ).let { it.copy(peakEffortMin = it.sourceEffortMin, firstProgress = 0.0, subSteps = it.subSteps.withIds()) }
 
     /**
      * [old] as you've changed it to [task]. Its steps are made again where you've changed them,
@@ -193,14 +192,6 @@ object OwnTaskRules {
     val MADE_ON_IT = setOf(ChangeType.DueBy, ChangeType.StartFrom, ChangeType.Minutes, ChangeType.Steps, ChangeType.Rename)
 
     /**
-     * [change] (a due date, a start, minutes, its steps or its name: [MADE_ON_IT]) made on your own [task] itself, as
-     * the form would make it: with no source behind it there's nothing for an override to come back
-     * to, and the form can change it again. Minutes for one with steps scale them to match. [task]
-     * as it was, if the change would leave it what the form wouldn't take.
-     */
-    fun changed(task: TaskItem, change: Change): TaskItem = draftWith(task, change)?.takeIf { problem(it) == null }?.let { edited(task, it) } ?: task
-
-    /**
      * [task] as the form would have it with [change] made ([MADE_ON_IT]; a null time clears it), to
      * check ([problem]) and save; null for a change of another kind.
      */
@@ -268,16 +259,19 @@ object OwnTaskRules {
 
     private fun apply(old: TaskItem, task: OwnTask): TaskItem {
         val event = task.kind == Kind.Event
-        // Each step matched to the one it was: from the form, by its place then (UI-15), so a renamed
-        // step keeps its tick and a new one of an old name has none; otherwise by name, a repeated
-        // name by its turn (the second "Review" to the second). A step done stays done, one to do to do.
+        // Reordering or renaming a step leaves its tick and its timer with its id. A form never recovers
+        // progress from a position or a repeated title. Changes written as words still match by name.
         val seen = HashMap<String, Int>()
-        val byPlace = task.fromForm || task.steps.any { it.wasIndex != null }
+        val byId = old.subSteps.withIndex().filter { it.value.id.isNotBlank() }.groupBy { it.value.id }
+        val fromForm = task.fromForm || task.steps.any { it.wasIndex != null }
         val matched = HashSet<Int>()
         val steps = if (event) emptyList() else task.steps.take(MAX_STEPS).map { s ->
             val turn = seen.merge(s.title.trim(), 1, Int::plus)!! - 1
-            val index = if (byPlace) s.wasIndex?.takeIf { it in old.subSteps.indices } else old.subSteps.withIndex().filter { it.value.title == s.title.trim() }.getOrNull(turn)?.index
-            index?.let { matched += it }
+            val index = when {
+                s.id.isNotBlank() -> byId[s.id]?.singleOrNull()?.index
+                fromForm -> null
+                else -> old.subSteps.withIndex().filter { it.value.title == s.title.trim() }.getOrNull(turn)?.index
+            }?.takeIf { matched.add(it) }
             val was = index?.let { old.subSteps[it] }
             SubStep(
                 s.title.trim().take(MAX_TITLE), s.minutes, done = was?.done == true, byHand = was?.byHand == true, timedMin = was?.timedMin ?: 0,

@@ -31,12 +31,15 @@ object Pricing {
      */
     const val MAX_INPUT_CHARS = 40_000
 
+    /** Reserve half the input for a PDF. Page content and rendering cannot be priced from its compressed bytes. */
+    const val PDF_CHARS = MAX_INPUT_CHARS / 2
+
     /**
-     * The most one call can cost, at the dearer rates: the longest text any call sends
+     * The amount reserved for one call at the dearer rates, using the longest text
      * ([MAX_INPUT_CHARS], and the profile sent with it, [Profile.MAX_BLOCK_CHARS], at
      * [TOKENS_PER_CHAR] tokens each), [PROMPT_TOKENS] more as written to the hour's cache (dearer than
-     * sent as input), and all of [ClaudeEnricher.MAX_TOKENS] out. $1.35. Every job's input is held to
-     * it, not only an email's (BUG-P2-015), so a cap is never passed by a call it let through.
+     * sent as input), and all of [ClaudeEnricher.MAX_TOKENS] out. $1.35 is an estimate. Media tokens,
+     * tool usage and future pricing can make the actual charge higher.
      */
     val WORST_CALL_USD: Double =
         ((MAX_INPUT_CHARS.toLong() + Profile.MAX_BLOCK_CHARS) * TOKENS_PER_CHAR * OLDER_OPUS.input + PROMPT_TOKENS * OLDER_OPUS.cacheWriteHour + ClaudeEnricher.MAX_TOKENS * OLDER_OPUS.output) / 1_000_000.0

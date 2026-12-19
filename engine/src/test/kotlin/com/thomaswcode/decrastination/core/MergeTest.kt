@@ -1,7 +1,6 @@
 package com.thomaswcode.decrastination.core
 
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
-import java.time.ZoneId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.felix
 
-import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
 import com.thomaswcode.decrastination.core.MessageKind

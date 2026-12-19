@@ -3,18 +3,12 @@ package com.thomaswcode.decrastination.learn
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.Fixtures.LONDON
 import com.thomaswcode.decrastination.core.Calibration
-import com.thomaswcode.decrastination.core.DayKind
 import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.NoSchool
-import com.thomaswcode.decrastination.core.SchoolCalendar
-import com.thomaswcode.decrastination.core.SchoolDays
-import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.PaceWord
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,6 +65,19 @@ class CalibratorTest {
     private fun word(times: Double, at: String = "2026-10-11T19:00", className: String? = "12.1 Physics") = PaceWord("w$at", "t", "Sheet", Kind.Homework, className, Fixtures.at(at), times)
 
     @Test
+    fun `an assessment given after a class pace change is ordered by completion`() {
+        val earlier = done("earlier", doneAt = Fixtures.at("2026-10-10T19:00"), className = "Other")
+        val log = ActivityLog(completions = listOf(earlier), paces = listOf(word(2.0, className = "Group")))
+        val key = "Homework|Group"
+        val before = Calibrator.learn(log, Calibration()).calibration
+        assertEquals(2.0, before.multipliers[key])
+        val later = Assessment.answered(log, earlier.taskId, earlier.doneAt, Calibrator.HARDER, null)
+        // The other class's assessment changes the kind before Group takes its own starting value.
+        assertEquals(2.2, Calibrator.learn(later, before).calibration.multipliers.getValue(key), 1e-9)
+        assertEquals(2.0, before.multipliers[key])
+    }
+
+    @Test
     fun `what you say of a class's work gives it a figure of its own from its kind's then, which your answers move after (D-186)`() {
         val before = done("a", doneAt = Fixtures.at("2026-10-10T19:00"), assessment = Calibrator.HARDER)
         val after = done("b", doneAt = Fixtures.at("2026-10-12T19:00"), assessment = Calibrator.HARDER)
@@ -101,10 +108,10 @@ class CalibratorTest {
         val again = log.copy(paces = log.paces + word(1.5, at = "2026-10-13T19:00"))
         assertEquals(1.5, Calibrator.learn(again, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).calibration.multipliers[key])
         val rows = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 3.0)), paces = again.paces)
-        assertEquals("Homework, 12.1 Physics: takes 3× the estimate (from what you told Felix: 2×, 1.5×)", rows.single().line)
+        assertEquals("Homework, 12.1 Physics: takes 3× the estimate (you told Felix 2×, 1.5×)", rows.single().line)
         // Said on a figure that stood elsewhere: what you said beside what it comes to.
         val onKind = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 1.35, "Homework|" to 0.9)), paces = listOf(word(1.5)))
-        assertEquals("Homework, 12.1 Physics: takes 1.35× the estimate (from what you told Felix: 1.5×)", onKind.single { it.forget == key }.line)
+        assertEquals("Homework, 12.1 Physics: takes 1.35× the estimate (you told Felix 1.5×)", onKind.single { it.forget == key }.line)
     }
 
     @Test

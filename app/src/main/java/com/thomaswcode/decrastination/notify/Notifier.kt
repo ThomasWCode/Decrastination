@@ -99,8 +99,8 @@ class Notifier(
      */
     suspend fun retire(ids: Set<NoticeId>) {
         val numbers = ids.mapTo(HashSet()) { it.id }
-        tray.active().filter { it.first in numbers }.forEach { (id, tag) -> tray.cancel(id, tag) }
         if (runtime.value.heldNotifications.any { it.id in numbers }) runtime.update { s -> s.copy(heldNotifications = s.heldNotifications.filterNot { it.id in numbers }) }
+        tray.active().filter { it.first in numbers }.forEach { (id, tag) -> tray.cancel(id, tag) }
     }
 
     /** The tags of [id]'s notifications showing now. */
@@ -162,7 +162,8 @@ class Notifier(
     override suspend fun postHeld() {
         val held = runtime.value.heldNotifications
         if (held.isEmpty() || !tray.allowed()) return
-        for (h in held) tray.notify(h.id, h.tag, tray.rebuilt(h))
+        // A briefing can start before retire has finished on an upgrade.
+        for (h in held) if (NoticeId.RETIRED.none { it.id == h.id }) tray.notify(h.id, h.tag, tray.rebuilt(h))
         runtime.update { s -> s.copy(heldNotifications = s.heldNotifications - held.toSet()) }
     }
 }

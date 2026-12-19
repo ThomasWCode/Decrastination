@@ -89,9 +89,11 @@ object StarredConversations {
      * built from its task. Any other conversation has every message's envelope fetched. Throws
      * rather than list less than there is: a conversation missing would be taken as unstarred.
      */
-    fun list(imap: ImapClient, known: List<TaskItem>): Listed {
+    fun list(imap: ImapClient, known: List<TaskItem>, mailbox: String): Listed {
         val box = imap.examine(allMail(imap.list()))
-        val knownUids = GmailThreads.knownUids(known, box.uidValidity)
+        // A cache from before account scoping cannot prove that an envelope or its stored body belongs here.
+        val cached = known.filter { it.source == Source.Gmail && it.extra[GmailThreads.EXTRA_MAILBOX] == mailbox }
+        val knownUids = GmailThreads.knownUids(cached, box.uidValidity)
         val envelopes = HashMap<Long, MailMessage>()
         fun describe(uids: List<Long>) {
             if (uids.isEmpty()) return
@@ -109,8 +111,8 @@ object StarredConversations {
         val uids = threads.chunked(THREADS_PER_SEARCH).flatMap { imap.uidSearch(GmailThreads.messagesOf(it)) }.distinct().sorted()
         describe(uids.filter { it !in knownUids && it !in envelopes })
         val byThread = uids.groupBy { knownUids[it]?.sourceId ?: envelopes.getValue(it).threadId }
-        val stored = GmailThreads.knownBodies(known)
-        val tasks = known.filter { it.source == Source.Gmail }.associateBy { it.sourceId }
+        val stored = GmailThreads.knownBodies(cached)
+        val tasks = cached.associateBy { it.sourceId }
         // As stored where nothing in it is new and its text is read; else from every message's
         // envelope, which reading its text needs too.
         val unchanged = byThread.mapNotNull { (thread, ids) ->
@@ -163,7 +165,8 @@ class GmailSource(private val secrets: SecretStore) : TaskSource {
                 val imap = ImapClient(socket.inputStream, socket.outputStream) { Log.d(Log.TAG, "IMAP $it") }
                 imap.greeting()
                 imap.login(address, password)
-                val (conversations, envelopes, stored) = StarredConversations.list(imap, context.known)
+                val mailbox = GmailThreads.mailbox(address)
+                val (conversations, envelopes, stored) = StarredConversations.list(imap, context.known, mailbox)
                 // Texts are fetched for up to [TEXTS_FOR_NS] from here, but never past [TEXTS_BY_NS]
                 // into the read; and one conversation even then, so a read slow to list still gets
                 // somewhere, up to [LAST_TEXT_BY_NS], each answer waited for no longer than that
@@ -215,7 +218,7 @@ class GmailSource(private val secrets: SecretStore) : TaskSource {
                     socket.soTimeout = LOGOUT_MS
                     runCatching { imap.logout() }
                 }
-                SourceRead(GmailThreads.fetched(conversations, bodies, context.zone))
+                SourceRead(GmailThreads.fetched(conversations, bodies, context.zone, mailbox))
             }
         } finally {
             closer.cancel()

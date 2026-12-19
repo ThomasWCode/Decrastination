@@ -23,10 +23,6 @@ object Format {
         return if (kb < 1024) "$kb KB" else "%.1f MB".format(Locale.UK, size / (1024.0 * 1024.0))
     }
 
-    /** A slot's time on its day (PL-12): "17:00–17:30". */
-    fun span(start: Long, end: Long, zone: ZoneId): String =
-        Instant.ofEpochMilli(start).atZone(zone).format(TIME) + "–" + Instant.ofEpochMilli(end).atZone(zone).format(TIME)
-
     /**
      * An invite's time and place (DX-02): "Fri 16 Oct 18:00–20:00, Main Hall"; over days, from one to
      * the other; a day's, "Mon 26 Oct, all day"; days', "Mon 26 Oct to Fri 30 Oct".
@@ -101,12 +97,6 @@ object Format {
         minutes < 60 -> "$minutes min"
         minutes % 60 == 0 -> "${minutes / 60} h"
         else -> "${minutes / 60} h ${minutes % 60} min"
-    }
-
-    /** A day's load: "1 h planned, 4 h 15 min free", or "7 h planned, 1 h 45 min over". */
-    fun load(plannedMin: Int, capacityMin: Int): String {
-        val left = capacityMin - plannedMin
-        return "${minutes(plannedMin)} planned, " + if (left >= 0) "${minutes(left)} free" else "${minutes(-left)} over"
     }
 
     /** "just now", "5 min ago", "3 h ago", "2 days ago". */

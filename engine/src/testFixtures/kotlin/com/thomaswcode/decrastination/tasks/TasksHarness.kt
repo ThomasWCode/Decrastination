@@ -105,7 +105,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
         )
         server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body.toString()).setHeadersDelay(delayMs, TimeUnit.MILLISECONDS))
     }
-    override val ownTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, owners, scope) { settled.incrementAndGet() }
+    override val ownTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, owners, scope, timing = { stores.session.value.timer?.taskId == it }) { settled.incrementAndGet() }
 
     override val tasks get() = stores.tasks
     override val conversation: Conversation get() = error("No conversation here")

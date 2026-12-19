@@ -4,7 +4,6 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
 
 /**
@@ -23,12 +22,6 @@ object Colours {
     val Paper = Color(0xFFFBFAFF)
     val Night = Color(0xFF141416)
     val OffWhite = Color(0xFFEDEDED)
-
-    /**
-     * The words on an event's own colour ([argb], the calendar's, 4.6.0): black or white, whichever has the greater contrast on
-     * it (their contrasts are equal at a luminance of about 0.179).
-     */
-    fun onEvent(argb: Int): Color = if (Color(argb).luminance() > 0.179f) Color.Black else Color.White
 
     /** How far apart two colours read, as WCAG has it: 1 the same, 21 black on white. */
     fun contrast(a: Color, b: Color): Float {
@@ -67,22 +60,6 @@ object Colours {
     }
 
     /**
-     * The Day's school bands behind its blocks: by day the secondary container's light lilac tint; by night, where the band's
-     * name wouldn't read on that lilac, the graphite a tone above the shaded hours, as the website's band, so the name reads
-     * and the blocks in the cards' lilac stand out on it.
-     */
-    fun schoolBand(scheme: ColorScheme): Color = if (contrast(scheme.onSurfaceVariant, scheme.secondaryContainer) >= 4.5f) scheme.secondaryContainer else scheme.surfaceContainerHigh
-
-    /**
-     * A break outside's pale strip on the Day: the tertiary container at 0.6 where its words still read on it over the page
-     * (by day); the container itself where they don't (by night, where the graphite through it takes its words to about 4.2:1).
-     */
-    fun outsideStrip(scheme: ColorScheme): Color {
-        val pale = scheme.tertiaryContainer.copy(alpha = 0.6f)
-        return if (contrast(scheme.onTertiaryContainer, pale.compositeOver(scheme.surface)) >= 4.5f) pale else scheme.tertiaryContainer
-    }
-
-    /**
      * The widget's frame round its card and list, by day and by night. By day Glance's own (a tone above the secondary
      * container); by night the graphite, as Glance's, a tone above the light lilac secondary container, is paler than the
      * card it holds and hides the lilac words on it.
@@ -107,8 +84,7 @@ object Colours {
         outline = Color(0xFF7A7487), outlineVariant = Color(0xFFDCD6EA),
     )
 
-    // By night, as the website's: the light lilac is read on graphite (about 11:1), and the cards, the Day's
-    // pieces, your messages and the chips are light lilacs under near-black words, the piece now the lightest.
+    // By night the light lilac reads on graphite (about 11:1). Cards, messages and chips use near-black words.
     // Neither a dim lilac grey (murky) nor a deep violet (neon): the owner, 5 Nov. What's drawn on a card in the
     // lilac or the red takes [accentOn] and [errorOn], which read there.
     val Dark = darkColorScheme(

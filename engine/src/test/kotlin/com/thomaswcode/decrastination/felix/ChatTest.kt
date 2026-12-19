@@ -14,9 +14,6 @@ import com.thomaswcode.decrastination.core.ChatState
 import com.thomaswcode.decrastination.core.Enrichment
 import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.Given
-import com.thomaswcode.decrastination.core.Instruction
-import com.thomaswcode.decrastination.core.InstructionRules
-import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.MessageKind
 import com.thomaswcode.decrastination.core.OwnStep
@@ -41,7 +38,6 @@ import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sources.gmail.Mime
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
-import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -476,7 +472,7 @@ class ChatTest {
     }
 
     @Test
-    fun `the context's list of tasks is cut by the dates shown, a plan's gone by not crowding out nearer ones`() {
+    fun `an elapsed soft deadline does not crowd nearer tasks out of the chat context`() {
         // Eighty tasks whose test dates Claude read are gone by, Teams' own at the end of November; one due tomorrow.
         val faded = (1..80).map { i -> bridge.copy(id = "teams:t$i", sourceId = "t$i", title = "t$i", dueAt = Fixtures.at("2026-10-01T08:30"), sourceValues = SourceValues(Kind.Homework, Fixtures.at("2026-11-30T23:59"), null)) }
         val context = ChatPrompts.context(faded + bridge, emptyList(), emptyList(), now, LONDON)
@@ -701,7 +697,7 @@ class ChatTest {
         )!!
         assertEquals(
             listOf(
-                ChatAction(ChatAction.Type.TickStep, essay.id, 0, stepTitle = "Plan"),
+                ChatAction(ChatAction.Type.TickStep, essay.id, 0, stepTitle = "Plan", stepId = essay.subSteps[0].id),
                 ChatAction(ChatAction.Type.Open, essay.id),
             ),
             reading.actions,
@@ -736,7 +732,7 @@ class ChatTest {
         )!!
         assertEquals(
             listOf(
-                ChatAction(ChatAction.Type.UntickStep, essay.id, 0, stepTitle = essay.subSteps[0].title),
+                ChatAction(ChatAction.Type.UntickStep, essay.id, 0, stepTitle = essay.subSteps[0].title, stepId = essay.subSteps[0].id),
                 ChatAction(ChatAction.Type.Done, essay.id),
                 ChatAction(ChatAction.Type.Reopen, finished.id),
                 ChatAction(ChatAction.Type.Delete, finished.id),

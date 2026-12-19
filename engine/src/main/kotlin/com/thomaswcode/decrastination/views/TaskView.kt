@@ -28,7 +28,7 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteOwnTask
 import com.thomaswcode.decrastination.sync.protocol.FinishOwnTask
 import com.thomaswcode.decrastination.sync.protocol.ReopenOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SendMessage
-import com.thomaswcode.decrastination.sync.protocol.StopTimer
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.sync.protocol.TakeBackQuick
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
 import com.thomaswcode.decrastination.ui.Format
@@ -41,6 +41,7 @@ import com.thomaswcode.decrastination.ui.timerText
 import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import kotlinx.serialization.Serializable
 
 /**
@@ -94,7 +95,7 @@ data class NoteLine(val line: String, val delete: TaskAction? = null)
 
 /**
  * A button: its words, what it does, and, where it can't be undone at a tap, the question first. It sends [action], or asks
- * [ask] of the server where that takes the server's rules; [undo] is what takes it back once it's gone through.
+ * [ask] of the server where that takes the server's rules. [TaskField.undo] belongs to the field.
  */
 @Serializable
 data class TaskAction(
@@ -103,14 +104,13 @@ data class TaskAction(
     val ask: TaskAsk? = null,
     val confirm: String? = null,
     val detail: String? = null,
-    val undo: Action? = null,
     /** The page it goes to once it's gone through: the chat, for what's asked of him there. */
     val then: String? = null,
 )
 
 /** One of your own as the form opens it: saved under the same id, so it stays the one task. */
 @Serializable
-data class OwnTaskEdit(val sourceId: String, val task: OwnTask)
+data class OwnTaskEdit(val sourceId: String, val task: OwnTask, val base: String? = null)
 
 object TaskViews {
     /** [task]'s sheet at [now], with what's in use on it. [writable]: the server applies commands, so it can be changed here. */
@@ -119,11 +119,12 @@ object TaskViews {
         val changeable = writable && task.isOpen && !task.derived
         val about = About(taskId = task.id, taskTitle = task.title)
         val tile = WorkViews.tile(task, now, zone, byId, null)
+        val estimates = Focus.stepEstimates(task)
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val actions = buildList {
             if (!writable) return@buildList
             // A task with no steps: a timer on the task (D-112); with steps, each has its own.
-            if (task.isOpen && !task.hidden && task.subSteps.isEmpty()) add(timerAction(timer?.takeIf { it.running && it.taskId == task.id && it.stepIndex == null }, null, now))
+            timerAction(task, timer, null, now)?.let { add(it) }
             // Help starting it (D-185): asked of him in the chat, about it.
             if (writable && task.isOpen && !task.hidden && task.kind != Kind.Event) add(TaskAction(FelixWords.HELP, SendMessage(FelixWords.HELP_ASK, about, Ids.next()), then = "/"))
             if (own && task.isOpen) add(TaskAction("All of it done", FinishOwnTask(task.id)))
@@ -147,12 +148,11 @@ object TaskViews {
             tags = tile.tags,
             fields = fields(task, applied, changeable, now, zone, calibration),
             steps = task.subSteps.mapIndexed { index, step ->
-                val timed = writable && task.isOpen && !task.hidden && !step.done
                 StepLine(
-                    stepLine(step.title, step.minutes, step.from, step.dueAt, step.anyOrder, now, zone),
+                    stepLine(step.title, estimates[index], step.from, step.dueAt, step.anyOrder, now, zone),
                     step.done,
                     if (writable && Focus.tickable(task) && task.isOpen && !step.done) TickBlock(task.id, index, step.title) else null,
-                    if (timed) timerAction(timer?.takeIf { it.running && it.taskId == task.id && it.stepIndex == index }, index, now) else null,
+                    if (writable) timerAction(task, timer, index, now) else null,
                 )
             },
             instructions = TaskSheetModel.instructions(applied, task.id),
@@ -162,8 +162,8 @@ object TaskViews {
             },
             actions = actions,
             notable = writable && task.isOpen,
-            edit = if (writable && own && task.isOpen) OwnTaskEdit(task.sourceId, OwnTaskRules.draftOf(task)) else null,
-            where = if (own && changeable) (if (home(task)) "Done at home, not in a free period at school" else "Done anywhere, a free period at school too") else null,
+            edit = if (writable && own && task.isOpen) OwnTaskEdit(task.sourceId, OwnTaskRules.draftOf(task), TaskEdit.fingerprint(task)) else null,
+            where = if (own && changeable) (if (home(task)) "You need to be at home for this task." else "You can do this task anywhere.") else null,
         )
     }
 
@@ -214,9 +214,15 @@ object TaskViews {
         )
     }
 
-    /** Stop for the [timer] running on it, with its time; else Start, on step [step], or on the task where that's null. */
-    private fun timerAction(timer: TaskTimer?, step: Int?, now: Long) =
-        if (timer != null) TaskAction("Stop (${timerText(timer, now).removePrefix("Timer: ")})", StopTimer) else TaskAction("Start", ask = TaskAsk(TaskAsk.TIMER, step = step))
+    /** Stop is available until the running session ends, even if its task has become hidden. */
+    private fun timerAction(task: TaskItem, timer: TaskTimer?, step: Int?, now: Long): TaskAction? {
+        val running = timer?.takeIf { it.running }
+        if (running?.taskId == task.id && running.stepIndex?.takeIf { it in task.subSteps.indices } == step) {
+            return TaskAction("Stop (${timerText(running, now).removePrefix("Timer: ")})", StopSession(running.sessionId))
+        }
+        if (step == null && task.subSteps.isNotEmpty() || !Focus.canTime(task, step)) return null
+        return TaskAction("Start", ask = TaskAsk(TaskAsk.SESSION, step = step, expected = running?.sessionId, stepKey = Focus.timerStepKey(task, step)))
+    }
 
     /** Its values as the sheet has them: an event by its time; the rest by when it's due, how long it takes and when it can start. */
     private fun fields(task: TaskItem, applied: List<Instruction>, changeable: Boolean, now: Long, zone: ZoneId, calibration: Calibration): List<TaskField> {

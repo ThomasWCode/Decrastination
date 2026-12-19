@@ -6,11 +6,10 @@ import { moment, NewTask } from "./NewTask";
 import { useDraftCommand } from "./useDraftCommand";
 import type { Action, OwnTaskFormView, TaskAction, TaskAsk, TaskField } from "./types";
 
-/** What a button came to, for the line under them, and what takes it back. */
+/** What came of a button press, for the line below the controls. */
 interface Said {
   text: string | null;
   bad: boolean;
-  undo: Action | null;
 }
 
 function Asking({ asked, go, cancel }: { asked: TaskAction; go: () => void; cancel: () => void }) {
@@ -86,7 +85,7 @@ function Field({ field, ask, press, busy }: { field: TaskField; ask: (ask: TaskA
   );
 }
 
-/** A task, over the list: what it is, what's planned of it, and what can be done with it, each as the server says (D-137). */
+/** The task's details, deadlines and available actions as the server supplies them (D-137). */
 export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFormView | null; go: Go; close: () => void }) {
   const load = useCallback(() => api.task(id), [id]);
   const { value: task, failed } = useLive(load);
@@ -117,29 +116,29 @@ export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFo
   }, [close]);
 
   /** One at a time, as a second press of a button that's still going would make what it sends twice. */
-  const going = (work: Promise<{ text: string | null; bad: boolean; undo?: Action | null }>) => {
+  const going = (work: Promise<Said>) => {
     setAsked(null);
     setSaid(null);
     setBusy(true);
-    void work.then(({ text, bad, undo }) => {
+    void work.then(({ text, bad }) => {
       setBusy(false);
-      setSaid(text || undo ? { text, bad, undo: undo ?? null } : null);
+      setSaid(text ? { text, bad } : null);
     });
   };
-  const ask = (made: TaskAsk, undo: Action | null = null) => {
-    going(asking(id, made).then(({ done, said: words }) => ({ text: words ?? null, bad: !done, undo: done ? undo : null })));
+  const ask = (made: TaskAsk) => {
+    going(asking(id, made).then(({ done, said: words }) => ({ text: words ?? null, bad: !done })));
   };
-  const act = (action: Action, undo: Action | null = null, then: string | null = null) => {
+  const act = (action: Action, then: string | null = null) => {
     going(
       saying(action).then((why) => {
         if (why === null && then) go(then);
-        return { text: why, bad: why !== null, undo: why === null ? undo : null };
+        return { text: why, bad: why !== null };
       }),
     );
   };
   const press = (button: TaskAction) => {
-    if (button.ask) ask(button.ask, button.undo ?? null);
-    else if (button.action) act(button.action, button.undo ?? null, button.then ?? null);
+    if (button.ask) ask(button.ask);
+    else if (button.action) act(button.action, button.then ?? null);
   };
   const ifSure = (button: TaskAction) => (button.confirm ? setAsked(button) : press(button));
   const keepNote = () => {
@@ -193,12 +192,7 @@ export function TaskSheet({ id, form, go, close }: { id: string; form: OwnTaskFo
           {asked ? <Asking asked={asked} go={() => press(asked)} cancel={() => setAsked(null)} /> : null}
           {said ? (
             <p className={said.bad ? "problem" : "said"} role="status">
-              {said.text}{" "}
-              {said.undo ? (
-                <button className="quiet" onClick={() => said.undo && act(said.undo)}>
-                  Undo
-                </button>
-              ) : null}
+              {said.text}
             </p>
           ) : null}
           {task.steps.length > 0 ? (
