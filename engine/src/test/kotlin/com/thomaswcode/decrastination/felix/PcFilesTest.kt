@@ -100,7 +100,8 @@ class PcFilesTest {
         felix.server.takeRequest()
         val second2 = felix.server.takeRequest().body.readUtf8()
         assertEquals(1, Regex("\"document\"").findAll(second2).count())
-        assertTrue("$second.pdf” couldn't be read here: it didn't fit" in second2)
+        assertTrue("$second.pdf” couldn't be read here: only one PDF fits per message" in second2)
+        assertTrue("ask them to send it in a separate message" in second2)
     }
 
     @Test
