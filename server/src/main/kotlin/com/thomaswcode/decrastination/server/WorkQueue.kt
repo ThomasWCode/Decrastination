@@ -212,8 +212,7 @@ class WorkQueue(
 
     /** The jobs a PC's worker took and hasn't answered within their minutes and a few more. */
     private fun pastTime(now: Long): List<Work> {
-        val woke = db.meta("worker-wake")?.toLongOrNull()
-        if (woke != null && now - woke in 0 until GRACE_MIN * MINUTE_MS) return emptyList()
+        if (reconnecting(now, GRACE_MIN * MINUTE_MS)) return emptyList()
         return db.transactionless { c ->
             c.prepareStatement("SELECT id, kind, payload, created_at, attempts, taken_at FROM work WHERE state = '$TAKEN' AND taken_by != '$SERVER'").use { q ->
                 q.executeQuery().use { r ->
@@ -227,6 +226,10 @@ class WorkQueue(
             }
         }
     }
+
+    /** Wake is recorded with the switch. A restart neither loses nor extends the worker's chance to return. */
+    internal fun reconnecting(now: Long, graceMs: Long): Boolean =
+        db.meta("worker-wake")?.toLongOrNull()?.let { now - it in 0 until graceMs } == true
 
     /** What a restart left taken by the server, back to waiting: nothing here is running it any more. */
     fun releaseServers() {

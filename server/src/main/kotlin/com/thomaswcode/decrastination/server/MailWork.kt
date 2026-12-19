@@ -123,8 +123,15 @@ class MailWork(
     /** Whether the PC's worker is there: heard from within the last few minutes, as it says so each minute. */
     fun pcThere(now: Long = clock.now()): Boolean = workerSeen()?.let { it > now - PC_AWAY_MS } == true
 
-    /** Whether the PC's there, kept for the phone and the website to show: written as it changes. */
-    suspend fun presence() = needs.pc(pcThere())
+    /** Sleeping polls don't update presence. Give a paired worker time to poll before paying for its work. */
+    private fun waitingAfterWake(now: Long): Boolean = queue.reconnecting(now, LEFT_TO_PC_MS) && hasWorker()
+
+    /** Keep the last displayed state during reconnect. Only a real poll can make an absent PC present. */
+    suspend fun presence() {
+        val now = clock.now()
+        val there = pcThere(now)
+        if (there || !waitingAfterWake(now)) needs.pc(there)
+    }
 
     /**
      * Gmail read for what's waiting on you (D-178): every conversation of the last weeks by its flags, what's open settled by
@@ -577,6 +584,8 @@ class MailWork(
         repeat(MAX_A_TURN) {
             if (gateway.claudeKey() == null || !gateway.available()) return
             val now = clock.now()
+            // Even work returned to the queue during sleep can be older than the normal waiting period.
+            if (waitingAfterWake(now)) return
             // With the PC there a job is left to it for a few minutes: past that it's busy (the school's mail has it a quarter of an hour) or paused.
             val work = queue.takeForServer(now, queuedBy = if (pcThere(now)) now - LEFT_TO_PC_MS else now) ?: return
             if (overtaken(work)) queue.done(work.id, OVERTAKEN, now) else run(work)

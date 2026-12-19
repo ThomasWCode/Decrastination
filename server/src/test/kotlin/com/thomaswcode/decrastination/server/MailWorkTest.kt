@@ -920,6 +920,8 @@ class MailWorkTest {
     fun `with the PC away the server runs the reading itself, through Claude's API and on its record`() = runBlocking {
         made = graph(key = "a made-up key")
         graph.stores.settings.update { it.copy(aiEnabled = true) }
+        // No worker is paired, so a wake doesn't delay the server's own work.
+        graph.queue.woke(now, emptyList())
         signedIn()
         mail.threads = listOf(thread())
         graph.mail.readGmail()
@@ -954,6 +956,50 @@ class MailWorkTest {
         assertTrue(asked.isEmpty())
         assertTrue(needs.needs.isEmpty())
         assertEquals(MailWork.TRIAGE, poll(pc)?.kind)
+    }
+
+    @Test
+    fun `a stopped reading older than the wake grace still goes back to the PC before any paid call`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
+        val pc = worker()
+        val beforeSleep = now - 3_600_000L
+        val id = graph.queue.add(MailWork.TRIAGE, WorkPayload(NeedsPrompts.TRIAGE, "", "## 1", MailWork.schema(NeedsPrompts.TRIAGE_SCHEMA)),
+            needsPc = false, keys = listOf("gmail:1"), now = beforeSleep)
+        assertEquals(id, poll(pc)?.id)
+        val before = needs.pc
+        assertTrue(before.there)
+        assertTrue(graph.switch(SwitchesChange(asleep = true, running = SwitchesChange.CUT)).asleep)
+        assertTrue(graph.queue.releaseStopped(id, pc.id))
+        // An hour asleep. No worker poll updated last_seen_at during it.
+        graph.queue.slept(beforeSleep)
+        db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE devices SET last_seen_at = $beforeSleep WHERE kind = 'worker'") } }
+        assertFalse(graph.switch(SwitchesChange(asleep = false)).asleep)
+        graph.mail.presence()
+        graph.mail.runHere()
+        assertEquals(before, needs.pc)
+        assertEquals(beforeSleep, graph.devices.workerSeen())
+        assertTrue(asked.isEmpty())
+        assertEquals(id, poll(pc)?.id)
+    }
+
+    @Test
+    fun `an old reading waits through wake grace even if the paired worker polls busy`() = runBlocking {
+        made = graph(key = "a made-up key")
+        graph.stores.settings.update { it.copy(aiEnabled = true) }
+        val pc = worker()
+        graph.queue.add(MailWork.TRIAGE, WorkPayload(NeedsPrompts.TRIAGE, "", "## 1", MailWork.schema(NeedsPrompts.TRIAGE_SCHEMA)),
+            needsPc = false, keys = listOf("gmail:1"), now = now - 3_600_000L)
+        graph.queue.woke(now, emptyList())
+        assertNull(poll(pc, busy = true))
+        graph.mail.runHere()
+        assertTrue(asked.isEmpty())
+        val end = now + MailWork.LEFT_TO_PC_MS
+        assertTrue(graph.queue.reconnecting(end - 1, MailWork.LEFT_TO_PC_MS))
+        assertFalse(graph.queue.reconnecting(end, MailWork.LEFT_TO_PC_MS))
+        graph.queue.woke(now - MailWork.LEFT_TO_PC_MS, emptyList())
+        graph.mail.runHere()
+        assertEquals(1, asked.size)
     }
 
     @Test
