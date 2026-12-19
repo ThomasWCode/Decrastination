@@ -99,7 +99,7 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
     LaunchedEffect(saving) {
         if (saving) {
             if (FormSaves.result(id) == true) onClose() else {
-                if (base != null) problem = TaskEdit.CHANGED
+                problem = if (base != null) TaskEdit.CHANGED else "Couldn't confirm the save. Check Work before trying again."
                 saving = false
             }
         }

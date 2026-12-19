@@ -47,6 +47,8 @@ data class SaveOwnTask(val sourceId: String, val task: OwnTask, val fromForm: Bo
         return OwnTaskRules.problem(task) ?: TaskEdit.conflict(current, base, draft())
     }
 
+    override fun beforeQueue(owners: Owners): Boolean? = false.takeIf { stale(owners) != null }
+
     override fun refused(answer: Any?) = TaskEdit.CHANGED.takeIf { answer == false }
 
     companion object {

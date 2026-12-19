@@ -41,6 +41,7 @@ fun SetupMark(graph: AppGraph, activity: Activity) {
         gmailGivenUp = GmailWrites.givenUp(gmail.writes).isNotEmpty(),
         keyProblem = access.problem(settings, model.aiUsage.keyProblem),
         unreadable = runtime.unreadable.isNotEmpty(),
+        drafts = outbox.taskDrafts.isNotEmpty(),
         adrift = SetupPage.syncLine(sync, outbox.commands.firstOrNull()?.at, graph.replica.paired, now, graph.clock.zone()) != null,
     )
     if (attention) {

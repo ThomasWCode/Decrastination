@@ -79,6 +79,7 @@ class SetupPageTest {
         val read = TaskState(sources = Source.SYNCED.associateWith { SourceStatus(lastSuccessAt = 1) })
         assertFalse(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false))
         assertTrue(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false, adrift = true))
+        assertTrue(SetupPage.attention(read, gmailGivenUp = false, keyProblem = false, unreadable = false, drafts = true))
     }
 
     private val held = EmptyTimetable(Timetable(null, emptyList()), now - 3 * HOUR)

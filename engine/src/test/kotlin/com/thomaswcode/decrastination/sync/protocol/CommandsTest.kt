@@ -26,6 +26,8 @@ import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.newStepId
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CalendarRead
+import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.OutboxState
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Stores
@@ -43,11 +45,13 @@ import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.tasks.Instructions
 import com.thomaswcode.decrastination.tasks.OwnTasks
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import com.thomaswcode.decrastination.tasks.TasksHarness
 import java.nio.file.Files
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -202,6 +206,38 @@ class CommandsTest {
 
     /** A calendar read of one event named [name]: a command told apart by it. */
     private fun named(name: String) = CalendarRead(events = listOf(CalendarEvent(1, name, 0, 1, allDay = false)))
+
+    @Test
+    fun `a form overtaken by a pull never reaches disk even briefly`() = runBlocking {
+        TasksHarness().use { h ->
+            val writes = mutableListOf<OutboxState>()
+            val outbox = JsonStore(h.dir.resolve("watched.json"), OutboxState.serializer(), ::OutboxState,
+                onWrite = { writes += it; it }, migrations = h.stores.outbox.migrations)
+            val commands = Commands(h, h.clock, outbox, queuing = { true })
+            assertTrue(h.ownTasks.saveOwnTask("example", OwnTask("Original")))
+            val edit = SaveOwnTask.of("example", OwnTask("Draft"), TaskEdit.fingerprint(h.stores.tasks.value.tasks.single()))
+            val finishPull = CompletableDeferred<Unit>()
+            val pulling = async(start = CoroutineStart.UNDISPATCHED) {
+                commands.replacing {
+                    finishPull.await()
+                    h.ownTasks.saveOwnTask("example", OwnTask("Newer"))
+                }
+            }
+            val saving = async(start = CoroutineStart.UNDISPATCHED) { commands.act(edit) }
+            val sending = async(start = CoroutineStart.UNDISPATCHED) { commands.sending() }
+            finishPull.complete(Unit)
+            withTimeout(5_000) {
+                assertTrue(pulling.await())
+                assertFalse(saving.await())
+                assertTrue(sending.await().isEmpty())
+            }
+            commands.send(edit)
+            assertTrue(writes.isEmpty())
+            assertEquals("Newer", h.stores.tasks.value.tasks.single().title)
+            assertTrue(commands.act(SaveOwnTask("other", OwnTask("New task"))))
+            assertEquals(1, writes.single().commands.size)
+        }
+    }
 
     @Test
     fun `a command begun as the switch lets those under way finish waits for it and is queued, one made inside those going on`() = runBlocking {

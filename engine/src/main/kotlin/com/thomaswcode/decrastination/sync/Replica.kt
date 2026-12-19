@@ -3,6 +3,7 @@ package com.thomaswcode.decrastination.sync
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatMessage
+import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.TaskPhoto
 import com.thomaswcode.decrastination.core.WallClock
 import com.thomaswcode.decrastination.data.CalendarRead
@@ -200,7 +201,17 @@ class Replica(
         sync.update { it.copy(dropped = emptyList()) }
     }
 
-    /** A recovered draft stays on the phone until its owner explicitly lets it go. */
+    /** A retry of the same review must never create a second task, even after a restart between save and dismissal. */
+    suspend fun saveTaskDraftAsNew(id: String, task: OwnTask): Boolean {
+        if (stores.outbox.value.taskDrafts.none { it.id == id && it.action is SaveOwnTask }) return false
+        val sourceId = UUID.nameUUIDFromBytes("reviewed-draft:$id".encodeToByteArray()).toString()
+        val fresh = task.copy(steps = task.steps.map { it.copy(id = "", wasIndex = null) })
+        if (commands?.act(SaveOwnTask.of(sourceId, fresh)) != true) return false
+        dismissTaskDraft(id)
+        return true
+    }
+
+    /** A recovered draft stays on the phone until explicitly discarded or successfully saved as a new task. */
     suspend fun dismissTaskDraft(id: String) {
         stores.outbox.update { state -> state.copy(taskDrafts = state.taskDrafts.filterNot { it.id == id }) }
     }

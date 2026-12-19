@@ -353,7 +353,9 @@ private fun WebsiteItem(graph: AppGraph) {
     }
     reviewing?.let { command ->
         val draft = (command.action as SaveOwnTask).task
-        OwnTaskForm(graph, editing = null, initial = draft.copy(steps = draft.steps.map { it.copy(id = "", wasIndex = null) })) { reviewing = null }
+        OwnTaskForm(graph, editing = null, initial = draft, onSave = { made ->
+            graph.replica.saveTaskDraftAsNew(command.id, made)
+        }) { reviewing = null }
     }
     discarding?.let { command ->
         AlertDialog(

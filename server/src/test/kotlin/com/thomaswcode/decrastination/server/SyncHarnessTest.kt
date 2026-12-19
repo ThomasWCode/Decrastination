@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.core.Proposal
 import com.thomaswcode.decrastination.core.ProposalState
 import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.OutboxState
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.Stores
@@ -420,6 +421,41 @@ class SyncHarnessTest {
         phone.replica.dismissTaskDraft(id)
         assertTrue(Stores(phone.h.dir, Plain).outbox.value.taskDrafts.isEmpty())
         assertEquals(result, graph.stores.tasks.value.tasks.single())
+    }
+
+    @Test
+    fun `saving a reviewed draft creates one independent task and releases only that draft after success`() = runBlocking {
+        val phone = phone()
+        onTheWebsite("added", own("Original"))
+        assertTrue(phone.replica.upload())
+        val original = phone.h.stores.tasks.value.tasks.single()
+        val task = OwnTask("Reviewed", steps = listOf(OwnStep("Plan", 10, id = "old", wasIndex = 0)))
+        val draft = Command("review", phone.h.clock.now(), SaveOwnTask.of(original.sourceId, task))
+        val other = draft.copy(id = "other")
+        val outbox = phone.h.stores.outbox
+        outbox.update { it.copy(taskDrafts = listOf(draft, other)) }
+        fun onDisk() = json.decodeFromString(OutboxState.serializer(), phone.h.dir.resolve("outbox.json").readText())
+
+        assertFalse(phone.replica.saveTaskDraftAsNew(draft.id, task.copy(title = "")))
+        assertEquals(listOf(draft, other), outbox.value.taskDrafts)
+        assertTrue(onDisk().commands.isEmpty())
+        assertTrue(phone.replica.saveTaskDraftAsNew(draft.id, task))
+        assertFalse(phone.replica.saveTaskDraftAsNew(draft.id, task))
+        assertEquals(listOf(other.id), onDisk().taskDrafts.map { it.id })
+        val saved = onDisk().commands.single().action as SaveOwnTask
+        assertTrue(saved.sourceId != original.sourceId)
+        assertTrue(saved.task.steps.single().id.isEmpty())
+        assertEquals(listOf<Int?>(null), saved.wasIndexes)
+        // A restart between the save and the removal of this draft cannot turn a retry into another task.
+        outbox.update { it.copy(taskDrafts = it.taskDrafts + draft) }
+        assertFalse(phone.replica.saveTaskDraftAsNew(draft.id, task))
+        assertEquals(1, phone.waiting)
+        phone.replica.dismissTaskDraft(draft.id)
+        assertTrue(phone.replica.upload())
+        assertEquals(setOf("Original", "Reviewed"), serverTitles)
+        assertEquals(2, graph.stores.tasks.value.tasks.size)
+        assertEquals(original, graph.stores.tasks.value.tasks.single { it.id == original.id })
+        assertEquals(listOf(other.id), onDisk().taskDrafts.map { it.id })
     }
 
     @Test

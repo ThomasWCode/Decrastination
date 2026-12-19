@@ -96,6 +96,9 @@ sealed interface Action {
 interface Answers<out R> {
     suspend fun run(owners: Owners): R
 
+    /** A local refusal that must never be queued, checked under the same gate as an upload's snapshot. */
+    fun beforeQueue(owners: Owners): R? = null
+
     /** A reset on a phone sending commands saves its copy before entering the queue. Only the server applies it. */
     suspend fun prepare(owners: Owners): R = run(owners)
 }
@@ -155,7 +158,7 @@ class Commands(
     /** What's waiting in the outbox, to be sent, read with no command let in. */
     suspend fun sending(): List<Command> = gate.withLock { outbox?.value?.commands.orEmpty() }
 
-    suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action) { prepare ->
+    suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action, { action.beforeQueue(owners) }) { prepare ->
         if (prepare) action.prepare(owners) else action.run(owners)
     }
 
@@ -169,10 +172,14 @@ class Commands(
             applying.after += action
             return
         }
-        if (action is ResetData) act(action) else made(action) { action.run(owners) }
+        when (action) {
+            is ResetData -> act(action)
+            is SaveOwnTask -> act(action)
+            else -> made(action) { action.run(owners) }
+        }
     }
 
-    private suspend fun <R> made(action: Action, run: suspend (prepare: Boolean) -> R): R {
+    private suspend fun <R> made(action: Action, beforeQueue: () -> R? = { null }, run: suspend (prepare: Boolean) -> R): R {
         val command = Command(Ids.next(), clock.now(), action)
         if (outbox == null || !queuing()) {
             // Counted while it runs, as it takes no gate: the switch waits for none to be under way ([switching]). Counted before the
@@ -183,7 +190,7 @@ class Commands(
             if (drain != null) {
                 running.decrementAndGet()
                 drain.await()
-                return made(action, run)
+                return made(action, beforeQueue, run)
             }
             try {
                 return withContext(Unqueued()) { replaying(command) { run(false) } }
@@ -197,6 +204,8 @@ class Commands(
             return gate.withLock {
                 // A deliberate return to mirroring may have held this gate while the command waited.
                 if (!queuing()) return@withLock withContext(Unqueued()) { replaying(command) { run(false) } }
+                // A restart between enqueue and local refusal must not turn a stale form into a server edit.
+                beforeQueue()?.let { return@withLock it }
                 if (action is ResetData) return@withLock withContext(NonCancellable) {
                     val result = run(true)
                     if (action.refused(result) == null) {
@@ -208,8 +217,8 @@ class Commands(
                 outbox.update { it.copy(commands = it.commands + command) }
                 try {
                     val result = withContext(after) { replaying(command) { run(false) } }
-                    // A form refused on this phone is still open. Never run that refused edit later on the server.
-                    if (action is SaveOwnTask && result == false) outbox.update { it.without(command.id) }
+                    // The owner checks again in its write. A task can have changed since the first check.
+                    if (action is SaveOwnTask && result == false) withContext(NonCancellable) { outbox.update { it.without(command.id) } }
                     result
                 } catch (failed: Throwable) {
                     withContext(NonCancellable) { unfinished() }
