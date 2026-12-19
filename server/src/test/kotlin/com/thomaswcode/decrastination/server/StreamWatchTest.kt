@@ -41,6 +41,22 @@ class StreamWatchTest {
     private val http = Http { _, _, _ -> if (down) throw IOException("refused") else HttpResponse(200, metrics(puts)) }
     private val minute = 60_000L
 
+    @Test
+    fun `unknown sample fields retain a stall and malformed samples restart without claiming progress`() {
+        Database(":memory:").use { db ->
+            db.setMeta("stream-watch", """{"since":0,"uploads":10,"future":true}""")
+            assertFalse(StreamWatch(http, "metrics", db).going(16 * minute))
+            db.setMeta("stream-watch", "{broken")
+            val watch = StreamWatch(http, "metrics", db)
+            assertTrue(watch.going(17 * minute))
+            assertEquals(null, watch.progress)
+            assertFalse(StreamWatch(http, "metrics", db).going(32 * minute))
+            puts++
+            assertTrue(watch.going(33 * minute))
+            assertEquals(33 * minute, watch.progress)
+        }
+    }
+
     private fun observed(now: Long, state: String) {
         File(dir, "r2-state").writeText("$now $state\n")
     }

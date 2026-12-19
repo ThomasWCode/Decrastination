@@ -24,7 +24,14 @@ class StreamWatch(private val http: Http, private val metrics: String?, private 
     )
 
     @Volatile
-    private var last = db?.meta(SAMPLE)?.let { Json.decodeFromString(Sample.serializer(), it) }
+    private var last = db?.meta(SAMPLE)?.let {
+        // A damaged metrics sample is no evidence of progress. Start the observation window again.
+        try {
+            samples.decodeFromString(Sample.serializer(), it)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 
     val progress: Long? get() = last?.progress
 
@@ -64,6 +71,7 @@ class StreamWatch(private val http: Http, private val metrics: String?, private 
 
     companion object {
         private const val SAMPLE = "stream-watch"
+        private val samples = Json { ignoreUnknownKeys = true }
 
         /** How long no upload is taken as the stream stopped: well past a minute's writes and Litestream's own pace. */
         const val STOPPED_MS = 15 * 60_000L

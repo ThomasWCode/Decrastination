@@ -17,6 +17,18 @@ class WorkQueueTest {
     private val queue = WorkQueue(db)
     private val min = 60_000L
 
+    @Test
+    fun `unreadable expiry history cannot grant a step and wake preserves the uncertain deadlines`() {
+        assertFalse(queue.expiredDuringSleep(10))
+        db.setMeta("worker-expired-steps", "not a list")
+        assertTrue(queue.expiredDuringSleep(10))
+        queue.slept(20)
+        queue.woke(40, listOf(10, 30, 50))
+        assertTrue(queue.expiredDuringSleep(10))
+        assertTrue(queue.expiredDuringSleep(30))
+        assertFalse(queue.expiredDuringSleep(50))
+    }
+
     @AfterTest
     fun close() = db.close()
 

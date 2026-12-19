@@ -186,10 +186,17 @@ class WorkQueue(
     /** Recorded with the switch. Restarting asleep must keep the original start of the interval. */
     fun slept(now: Long) = db.setMeta("worker-sleep", now.toString())
 
-    private fun expiredSteps(): Set<Long> =
-        db.meta("worker-expired-steps")?.let { json.decodeFromString<Set<Long>>(it) }.orEmpty()
+    /** A missing history predates the first sleep. An unreadable one cannot vouch for any old approval. */
+    private fun expiredSteps(): Set<Long>? {
+        val stored = db.meta("worker-expired-steps") ?: return emptySet()
+        return try {
+            json.decodeFromString<Set<Long>>(stored)
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
 
-    fun expiredDuringSleep(until: Long): Boolean = until in expiredSteps()
+    fun expiredDuringSleep(until: Long): Boolean = expiredSteps()?.contains(until) ?: true
 
     /**
      * Give a worker with a deferred result time to reconnect. Keep only deadlines of steps still in chat,
@@ -198,7 +205,7 @@ class WorkQueue(
     fun woke(now: Long, deadlines: List<Long>) {
         val start = db.meta("worker-sleep")?.toLongOrNull() ?: Long.MIN_VALUE
         val expired = expiredSteps()
-        val missed = deadlines.filter { it in start..now || it in expired }.toSet()
+        val missed = deadlines.filter { if (expired == null) it <= now else it in start..now || it in expired }.toSet()
         db.setMeta("worker-expired-steps", json.encodeToString(missed))
         db.setMeta("worker-wake", now.toString())
     }
