@@ -2,13 +2,16 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.FixedClock
 import java.io.File
+import java.nio.file.AccessDeniedException
 import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -139,13 +142,38 @@ class StorageWatchTest {
     }
 
     @Test
+    fun `a failed atomic replace leaves the old record in memory and on disk until a retry succeeds`() {
+        val clock = FixedClock(at("2026-11-20T05:00:00Z"), zone)
+        val file = File(dir, "storage.json")
+        fun reopen() = StorageWatch(file, dir, null, clock) {}
+        reopen().noteB2(10)
+        val saved = reopen().record()
+        var blocked = Int.MAX_VALUE
+        val watch = StorageWatch(file, dir, null, clock, replace = { from, to ->
+            if (blocked-- > 0) throw AccessDeniedException(to.toString())
+            Files.move(from, to, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        }) {}
+        assertFailsWith<AccessDeniedException> { watch.noteB2(20) }
+        assertEquals(saved, watch.record())
+        assertEquals(saved, reopen().record())
+        blocked = 1
+        watch.noteB2(20)
+        assertEquals(listOf(10L, 20L), watch.record().b2Writes.map { it.bytes })
+        assertEquals(watch.record(), reopen().record())
+    }
+
+    @Test
     fun `a reading's alerts go as one, each its line, as one would take another's place`() = runBlocking {
         val clock = FixedClock(at("2026-11-20T05:00:00Z"), zone)
         // R2's stored and its requests past their shares, and B2's: three at once.
         val said = mutableListOf<String>()
         val watch = StorageWatch(File(dir, "storage.json"), dir, r2 = { Triple(9_600_000_000, 1_200_000L to 30_000L, null) }, clock = clock) { said += it }
-        repeat(30) { watch.noteB2(330_000_000) }
+        // Start with the previous 29 writes on disk. The last one brings the total to 99%.
+        val previous = StorageRecord(b2Writes = List(29) { B2Write(clock.now(), 330_000_000) })
+        File(dir, "storage.json").writeText(Json.encodeToString(StorageRecord.serializer(), previous))
+        watch.noteB2(330_000_000)
         watch.read()
+        assertEquals(30, watch.record().b2Writes.size)
         assertEquals(1, said.size)
         val lines = said.single().lines()
         assertTrue(lines.any { it.startsWith("R2, stored: 96%") } && lines.any { it.startsWith("R2, Class A requests this month: 120%") } && lines.any { it.startsWith("B2, the nightly files kept: 99%") }, said.single())

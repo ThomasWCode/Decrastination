@@ -71,14 +71,13 @@ object WhatsAppDays {
     /**
      * What of the backup's days ([own]) the server ([held]) is to be sent: each that differs, and, as a day with nothing in it, each
      * the backup no longer has, as what's deleted in WhatsApp goes here too (Q201). But a backup holding less than half of what the
-     * server does is more likely WhatsApp set up afresh than that much deleted: then nothing is taken away, and a day is sent only
-     * where the backup has at least as much of it.
+     * server does is more likely WhatsApp set up afresh than that much deleted: then each changed day is merged, never replaced.
      */
     fun plan(own: List<DayMark>, held: List<DayMark>): Plan {
         val there = held.associateBy { it.day }
         val here = own.associateBy { it.day }
-        val shrunk = own.sumOf { it.count }.toLong() * SHRUNK < held.sumOf { it.count }
-        val changed = own.filter { mark -> there[mark.day].let { it == null || (it.hash != mark.hash && (!shrunk || mark.count >= it.count)) } }.map { it.day }
+        val shrunk = own.sumOf { it.count.toLong() } * SHRUNK < held.sumOf { it.count.toLong() }
+        val changed = own.filter { mark -> there[mark.day]?.hash != mark.hash }.map { it.day }
         val gone = if (shrunk) emptyList() else held.filter { it.day !in here }.map { it.day }
         return Plan((changed + gone).sorted(), shrunk)
     }

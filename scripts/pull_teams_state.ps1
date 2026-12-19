@@ -33,11 +33,7 @@ $lines = Invoke-Checked "Reading the widget's store" { adb shell run-as com.team
 $text = $lines -join "`n"
 $state = $text | ConvertFrom-Json
 if ($null -eq $state.assignments -or $null -eq $state.lastSuccessAt) { throw "That isn't the widget's store (no assignments or lastSuccessAt): nothing saved" }
-# Written whole once it's known good, so a failure leaves the last pull as it was.
-$partial = "$out.partial"
-[IO.File]::WriteAllText($partial, $text, (New-Object Text.UTF8Encoding $false))
-Move-Item -Force $partial $out
-Write-Host ("Pulled {0} assignments into private\, last successful sync {1}" -f @($state.assignments).Count, ([DateTimeOffset]::FromUnixTimeMilliseconds($state.lastSuccessAt).ToLocalTime()))
+$lastSync = [DateTimeOffset]::FromUnixTimeMilliseconds($state.lastSuccessAt).ToLocalTime()
 
 # Signature check: the installed widget's certificate against this app's debug keystore.
 $apkPath = ((Invoke-Checked "Finding the widget's APK" { adb shell pm path com.teamsassignments.widget }) | Select-Object -First 1) -replace "^package:", ""
@@ -56,3 +52,17 @@ Write-Host "Installed widget's certificate: $installed"
 Write-Host "app\debug.keystore:            $local"
 if ($installed -ne $local) { throw "The certificates differ: Decrastination can't read the widget's provider" }
 Write-Host "They match."
+
+# Publish only after verification. A failure leaves the previous capture in place.
+$partial = Join-Path $private ([IO.Path]::GetRandomFileName())
+try {
+    [IO.File]::WriteAllText($partial, $text, (New-Object Text.UTF8Encoding $false))
+    if ([IO.File]::Exists($out)) {
+        [IO.File]::Replace($partial, $out, [NullString]::Value)
+    } else {
+        [IO.File]::Move($partial, $out)
+    }
+} finally {
+    [IO.File]::Delete($partial)
+}
+Write-Host ("Pulled {0} assignments into private\, last successful sync {1}" -f @($state.assignments).Count, $lastSync)

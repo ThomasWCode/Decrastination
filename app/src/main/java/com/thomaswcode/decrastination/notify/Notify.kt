@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
 import com.thomaswcode.decrastination.R
@@ -25,6 +26,9 @@ object Notify {
     private const val EXTRA_TAPS = "com.thomaswcode.decrastination.taps"
     private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     private val TAPS = ListSerializer(HeldTap.serializer())
+
+    /** Extras alone don't distinguish pending intents. An older button must keep its own message. */
+    internal fun message(id: String): Uri = Uri.Builder().scheme("decrastination").authority("message").appendPath(id).build()
 
     /**
      * [builder] opening [intent]'s activity (the app's) when tapped, kept with it too: held back

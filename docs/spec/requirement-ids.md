@@ -79,9 +79,9 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - DX-09: Power Planner's timetable is read and kept from its last good read, one with no lessons held back beside it to keep or take (D-165); its lessons give the profile's school day and each class's next lessons (G8).
 - DX-10: Anki deck descriptions are read, so homework named by topic finds its deck (one whole-phrase match), and the model is given the decks by topic.
 - DX-11: Seconds per card are learned per deck from the counts read around time in AnkiDroid (a median over recent stretches) and used for the decks' minutes in place of the usual figure.
-- DX-12: A calendar event's location and description (cut short) are read: one saying it's optional or tentative is asked about, and its sheet says where it is and what it says.
+- DX-12: The phone reads the event location and up to 500 characters of its description for calendar context. D-193 retired the questions about attendance.
 - DX-13: The calendars read are chosen in Settings; the one written to is never read.
-- DX-14: The calendar is read 90 days ahead, each day whole; questions about events keep to the week ahead, and an unanswered long event beyond it counts meanwhile as three hours of each of its days if it's all day, or three hours inside it if it's timed (half of a timed one under four hours).
+- DX-14: The read starts 24 hours before now and ends at local midnight after the 90th day ahead. D-193 removed time allowances for calendar events.
 - DX-15: Open tasks from two sources that look like the same work (same subject, due within a day of each other or both undated, titles sharing most words) are offered as a pair; linked (a SameAs change), one is hidden and kept as the other's, and a pair said to differ isn't asked about again.
 
 ## G: what Felix can do in the chat
@@ -173,4 +173,4 @@ These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 be
 - UI-15: The form for a task of the student's own edits its steps one by one (add, remove, rename, minutes, order, where each can be done), a renamed step keeping its tick.
 - UI-16: Felix's chat button, Material's standard 56 dp, is on Work, Stats and Settings, opening the chat about what that screen shows, and wearing the count of his messages unread; *Ask Felix about it* does the same on a task's sheet. The chat, the app's home (D-121), has a Plan button in its bar that opens Work.
 - UI-17: The chat first, the app's home (D-121), and over it Work (every open task) and Stats (the record); Work's first-run hint says what it is.
-- UI-18: The menu holds only the week's check-in, the Reviews and Settings (and, on a debug build, Debug: AR-03), which gathers Setup, the blocklists, the calendar and Reset, on Work's bar and under the chat's own items; a mark on both bars opens Setup when something there needs the student.
+- UI-18: Work and Stats share a menu with This week, Reviews, Files, Settings and, in debug builds, Debug. These entries follow the chat's own items in its menu. The attention mark on either bar opens Setup, which also has a shortcut to accessibility settings.

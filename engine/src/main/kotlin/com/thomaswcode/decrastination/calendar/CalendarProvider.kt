@@ -23,9 +23,9 @@ interface CalendarProvider {
 
     /**
      * In [calendarId], [inserts] made, each event [updates] names (by its id) made what it says, and
-     * [deletes] (ids) deleted, in one batch; nothing asked of the provider when there's nothing to do.
+     * [deletes] (marked ids) deleted, in one batch. Delete unmarked [copies] only while they still match.
      */
-    fun apply(calendarId: Long, zone: ZoneId, inserts: List<AppEvents.Desired>, updates: List<Pair<Long, AppEvents.Desired>>, deletes: List<Long>)
+    fun apply(calendarId: Long, zone: ZoneId, inserts: List<AppEvents.Desired>, updates: List<Pair<Long, AppEvents.Desired>>, deletes: List<Long>, copies: List<AppEvents.Existing>)
 
     /** The app's events in [calendarId], all of them, deleted by its package. */
     fun deleteOwn(calendarId: Long)

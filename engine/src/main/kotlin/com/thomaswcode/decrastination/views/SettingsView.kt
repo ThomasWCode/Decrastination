@@ -18,11 +18,9 @@ import com.thomaswcode.decrastination.sync.protocol.DeleteFact
 import com.thomaswcode.decrastination.sync.protocol.DeleteHalfDay
 import com.thomaswcode.decrastination.sync.protocol.DeleteNoSchool
 import com.thomaswcode.decrastination.sync.protocol.DeleteRule
-import com.thomaswcode.decrastination.ui.Format
 import com.thomaswcode.decrastination.ui.NeedsPage
 import com.thomaswcode.decrastination.ui.SetupPage
 import com.thomaswcode.decrastination.ui.SwitchesPage
-import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -41,6 +39,7 @@ data class SettingsView(
     val rules: List<ListLine>,
     val facts: List<ListLine>,
     val factsRoom: String? = null,
+    val maxRule: Int = Memories.MAX_TEXT,
     val credentials: List<CredentialGroup>,
     /** Whether anything can be changed here: the server applies commands. */
     val canChange: Boolean,
@@ -90,6 +89,9 @@ data class SettingField(
     val max: Int? = null,
     /** The class codes a [CLASSES] field asks about. */
     val codes: List<String> = emptyList(),
+    /** A [LINES] field's two independent limits, applied after trimming and dropping blank lines. */
+    val maxLines: Int? = null,
+    val maxLineLength: Int? = null,
 ) {
     companion object {
         const val NUMBER = "number"
@@ -97,7 +99,6 @@ data class SettingField(
         const val TIME = "time"
         const val SWITCH = "switch"
         const val TEXT = "text"
-        const val OPTIONAL_TEXT = "optionalText"
         const val LINES = "lines"
 
         /** Words of many lines, kept as one text: how you write. */
@@ -124,7 +125,7 @@ const val LEAVES = "Who he doesn't message you about unasked, a name or address 
 object SettingsViews {
     private val SCHOOL_DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
-    /** The pages at [now], as [asked] says. [held] names the credentials the server has. */
+    /** The settings pages, including which credentials the server has in [held]. */
     fun of(
         asked: Settings,
         tasks: TaskState,
@@ -132,7 +133,6 @@ object SettingsViews {
         memory: MemoryState,
         usage: AiUsage,
         held: Set<String>,
-        now: Long,
         zone: ZoneId,
         writable: Boolean,
         calls: List<CallRecord> = emptyList(),
@@ -142,17 +142,19 @@ object SettingsViews {
         fun field(name: String, label: String, kind: String, min: Int? = null, max: Int? = null, codes: List<String> = emptyList()) =
             SettingField(name, label, kind, values.getValue(name), min, max, codes = codes)
         fun number(name: String, label: String, range: IntRange) = field(name, label, SettingField.NUMBER, range.first, range.last)
+        fun lines(name: String, label: String, count: Int, length: Int) =
+            SettingField(name, label, SettingField.LINES, values.getValue(name), maxLines = count, maxLineLength = length)
         val pages = listOf(
             SettingsPage(
                 "about", "About you", "Your year, your subjects, and what Claude should know",
                 listOf(
                     number("yearGroupStart", "The September you went into Year 12", SettingsLimits.YEAR_GROUP_START),
                     number("ankiTextbook", "Current German textbook", SettingsLimits.TEXTBOOK),
-                    field("profileLines", "What you'd have Claude know, a line each", SettingField.LINES, max = SettingsLimits.MAX_PROFILE_LINE),
+                    lines("profileLines", "What you'd have Claude know, a line each", SettingsLimits.MAX_PROFILE_LINES, SettingsLimits.MAX_PROFILE_LINE),
                     field("classMap", "Each class: its subject, or the Power Planner class it is, so its lessons go with it", SettingField.CLASSES, max = SettingsLimits.MAX_NAME, codes = classCodes(asked, tasks)),
                     field("mailVoice", "${NeedsPage.VOICE}. ${NeedsPage.VOICE_NOTE}", SettingField.LONG_TEXT, max = SettingsLimits.MAX_VOICE),
                 ),
-                "Sent to Claude with every call, with your school days and what's remembered.",
+                SetupPage.PROFILE_NOTE,
             ),
             SettingsPage("school", "School", "Days with no school, and half-days", emptyList()),
             SettingsPage(
@@ -162,7 +164,7 @@ object SettingsViews {
                     field("felixLine", "Who he is", SettingField.TEXT, max = SettingsLimits.MAX_FELIX_LINE),
                     number("felixDefaultCheckMin", "He checks again after, if he doesn't say (minutes)", SettingsLimits.FELIX_CHECK_MIN),
                     field("felixSearches", "He searches the web when a message needs it (about 5¢ a search)", SettingField.SWITCH),
-                    field("felixLeaves", LEAVES, SettingField.LINES, max = SettingsLimits.MAX_LEAVES * SettingsLimits.MAX_LEAVE),
+                    lines("felixLeaves", LEAVES, SettingsLimits.MAX_LEAVES, SettingsLimits.MAX_LEAVE),
                 ),
             ),
             SettingsPage(
@@ -170,7 +172,7 @@ object SettingsViews {
                 listOf(
                     field("aiMonthlyCapUsd", "Monthly cap ($, blank for none)", SettingField.OPTIONAL_NUMBER, SettingsLimits.CAP_USD.first, SettingsLimits.CAP_USD.last),
                 ),
-                "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
+                "This month: $%.2f in %d calls. ".format(Locale.UK, usage.spentUsd, usage.calls) + SetupPage.CAP_NOTE,
             ),
             SettingsPage(
                 "sources", "Sources", "Teams, Power Planner, AnkiDroid and Gmail",

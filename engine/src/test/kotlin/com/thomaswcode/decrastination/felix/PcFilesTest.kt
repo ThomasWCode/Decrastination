@@ -100,7 +100,8 @@ class PcFilesTest {
         felix.server.takeRequest()
         val second2 = felix.server.takeRequest().body.readUtf8()
         assertEquals(1, Regex("\"document\"").findAll(second2).count())
-        assertTrue("$second.pdf” couldn't be read here: it didn't fit" in second2)
+        assertTrue("$second.pdf” couldn't be read here: only one PDF fits per message" in second2)
+        assertTrue("ask them to send it in a separate message" in second2)
     }
 
     @Test
@@ -139,7 +140,7 @@ class PcFilesTest {
         val late = felix.conversation.askPc(PcAsk("job-1", PcAsk.Kind.Step, "rm late.txt", "Bash", until = felix.clock.now() + PcAsk.STEP_MS))
         felix.clock.time += PcAsk.STEP_MS
         assertFalse(felix.conversation.answerPcAsk(late, allow = true))
-        assertEquals(PcAsk.State.Waiting, stores.chat.value.messages.single { it.id == late }.ask!!.state)
+        assertEquals(PcAsk.State.Unanswered, stores.chat.value.messages.single { it.id == late }.ask!!.state)
         felix.clock.time -= PcAsk.STEP_MS
         assertTrue(felix.conversation.answerPcAsk(id, allow = true))
         assertFalse(felix.conversation.answerPcAsk(id, allow = false), "answered once")

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check the R2 switch on boot and each minute
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

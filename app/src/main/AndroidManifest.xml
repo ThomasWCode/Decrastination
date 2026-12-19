@@ -24,9 +24,6 @@
     <!-- The periodic jobs and the daily alarms after a reboot. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <!-- Asking One UI not to put the app to sleep. -->
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-
     <!-- The calendar's events, for Felix (Q7): read only, never written. -->
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <!-- The app's events in the calendar you pick (NF-07): the slots it wrote there before 7.0.0 taken out (D-43). -->
@@ -45,12 +42,6 @@
     <uses-permission
         android:name="android.permission.SCHEDULE_EXACT_ALARM"
         android:maxSdkVersion="32" />
-
-    <!-- Granted once over adb at setup (Q19): lets the armed watchdog switch the focus service back
-         on and take it off accessibility shortcuts. Never granted to an ordinary app otherwise. -->
-    <uses-permission
-        android:name="android.permission.WRITE_SECURE_SETTINGS"
-        tools:ignore="ProtectedPermissions" />
 
     <!-- Every installed app: the blocked ones are relaunched out of picture-in-picture to be
          covered, and Settings lists apps to choose what's blocked. A sideloaded app, not on Play. -->

@@ -27,7 +27,7 @@ object Ids {
 class ReplayClock(private val inner: WallClock) : WallClock {
     override fun now(): Long = Replay.current.get()?.at ?: inner.now()
 
-    override fun zone() = inner.zone()
+    override fun liveNow(): Long = inner.liveNow()
 
-    override fun uptime() = inner.uptime()
+    override fun zone() = inner.zone()
 }

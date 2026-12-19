@@ -1,7 +1,6 @@
 package com.thomaswcode.decrastination.data
 
 import com.thomaswcode.decrastination.core.Calibration
-import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatArchive
 import com.thomaswcode.decrastination.core.ChatState
@@ -47,8 +46,8 @@ import kotlinx.serialization.json.intOrNull
 
 /**
  * What a backup keeps (docs/spec/storage-and-backups.md): what the sources can't give back. The settings,
- * the activity log, what the app has learned, your answers about calendar events, your instructions in
- * use and your own tasks, the school calendar, what Felix remembers, today's slots, the chat and its
+ * the activity log, what the app has learned, the instructions in use, your own tasks,
+ * the school calendar, what Felix remembers, the chat and its
  * archive, his notes and reminders, the month's Claude cost and Gmail's receipts. Never the passwords
  * or keys, which stay in this phone's encrypted store, nor a source's tasks, which the next sync reads again.
  */
@@ -302,14 +301,15 @@ object Backups {
 
     /**
      * Whether [task] is one of your own as the app makes them: under its id, as the form would take
-     * it, and its own bookkeeping such as the app keeps (minutes worked and ticked, never below
-     * nothing nor past a day's; an estimate of yours in range). What instructions laid over it isn't
+     * it, and its own bookkeeping such as the app keeps. Measured minutes can overrun any estimate.
+     * Leave room for another timer at twice the longest estimate. What instructions laid over it isn't
      * restored, but laid again from those here ([restoredOwnTasks]).
      */
     private fun wellFormed(task: TaskItem): Boolean {
         val minutes = 0..OwnTaskRules.MINUTES.last
+        val measured = 0..(Int.MAX_VALUE - 2 * OwnTaskRules.MINUTES.last)
         return task.source == Source.Own && task.id == TaskItem.id(Source.Own, task.sourceId) &&
-            task.workedMin in minutes && task.stepsWorkedMin in minutes &&
+            task.workedMin in measured && task.stepsWorkedMin in measured &&
             (task.mine.minutes?.minutes == null || task.mine.minutes?.minutes in OwnTaskRules.MINUTES) &&
             (task.peakEffortMin == null || task.peakEffortMin in minutes) &&
             // No source to say how far it is: yours are done or not, never part way. Nor to hide it
@@ -324,7 +324,7 @@ object Backups {
             // An event's length, an event's alone, as the form takes one (D-187).
             task.extra[OwnTaskRules.EXTRA_LENGTH].let { it == null || (task.kind == Kind.Event && it.toIntOrNull() in OwnTaskRules.MINUTES) } &&
             (task.status != Status.Missed || task.weekly != null) && task.weekly?.let { runCatching { LocalDate.parse(it.week) }.isSuccess } != false &&
-            task.subSteps.all { it.timedMin in minutes } &&
+            task.subSteps.all { it.timedMin in measured } && task.subSteps.sumOf { it.timedMin.toLong() } <= measured.last &&
             task.enrichment == null &&
             OwnTaskRules.problem(OwnTaskRules.draftOf(task)) == null
     }
@@ -332,12 +332,21 @@ object Backups {
     /**
      * The tasks of your own to add from a backup's ([backed]), beside those [here]: those not here
      * already, as they were, but for what instructions laid over them, which is laid again from the
-     * instructions here. One here wins: it's the newer. But a week of weekly work (D-124) with nothing done of it here: the
-     * rules come back first, so one may just have been made from them, and what the backup holds of that week is the work.
+     * instructions here. Only an untouched placeholder [generated] by the rules restored in this import can give way.
      */
-    fun restoredOwnTasks(backed: List<TaskItem>, here: List<TaskItem>): List<TaskItem> =
-        backed.filter { b -> here.none { it.id == b.id && !(b.weekly != null && it.isOpen && WeeklyRules.doneMin(it) == 0) } }
-            .map { it.copy(mine = Mine(sameAs = it.mine.sameAs)).enriched() }
+    fun restoredOwnTasks(backed: List<TaskItem>, here: List<TaskItem>, generated: Set<String> = emptySet()): List<TaskItem> {
+        val current = here.associateBy { it.id }
+        return backed.filter { saved ->
+            val existing = current[saved.id] ?: return@filter true
+            val mark = existing.weekly ?: return@filter false
+            existing.id in generated && saved.weekly?.let { it.rule == mark.rule && it.week == mark.week } == true && untouchedWeek(existing)
+        }.map { it.copy(mine = Mine(sameAs = it.mine.sameAs)).enriched() }
+    }
+
+    /** A deleted week with work, edits or no original shape must be reviewed before either side can displace it. */
+    fun untouchedWeek(task: TaskItem): Boolean =
+        task.isOpen && !task.hidden && task.answers.isEmpty() && task.photo == null && WeeklyRules.doneMin(task) == 0 && task.subSteps.none { it.done || it.timedMin > 0 } &&
+            task.weekly?.drafted == WeeklyRules.shape(OwnTaskRules.draftOf(task))
 
     /** [here] with [backed]'s pairs that aren't the same work: one said on either side stands, this phone's newest kept. */
     fun mergedNotSame(here: List<String>, backed: List<String>): List<String> {
@@ -354,16 +363,18 @@ object Backups {
 
     /**
      * Whether [instruction] is one this app could have made: an id, and each change of its kind with
-     * what it needs, in range (times within a day, a date that reads, a date and
-     * time within a couple of years of when the instruction was made, which is no later than [exportedAt]):
+     * what it needs, in range (times within a day, a date that reads, a date and time in the task editor's range
+     * for a quick change, or within the reading's limits when interpreted):
      * its own making, not the backup's, as an instruction in use stays in use, and every backup holds it,
      * however old. The tasks and events it names aren't checked: on a phone just set up, their sources
      * haven't been read yet.
      */
     private fun wellFormed(instruction: Instruction, exportedAt: Long): Boolean {
+        if (!InstructionRules.quickDate(instruction.at) || !InstructionRules.quickDate(exportedAt)) return false
         if (instruction.id.isBlank() || instruction.changes.size > MAX_CHANGES || instruction.at > exportedAt + DAY_MS) return false
         fun named(id: String?) = !id.isNullOrBlank()
-        fun time(at: Long?) = at != null && at in (instruction.at - 730 * DAY_MS)..(instruction.at + 400 * DAY_MS)
+        fun time(at: Long?) = if (instruction.quick) InstructionRules.quickDate(at)
+            else at != null && at in (instruction.at - 730 * DAY_MS)..(instruction.at + 400 * DAY_MS)
         return instruction.changes.all { change ->
             when (change.type) {
                 ChangeType.NotATask, ChangeType.InLesson, ChangeType.Homework -> named(change.taskId)
@@ -481,10 +492,13 @@ object Backups {
         }
     }
 
-    /** The settings an import proposes: the backup's, but Claude's key stays as it is, as a key is this phone's. */
+    /** The current Claude switch and cap stay until confirmed separately. Keys and calendar ids stay on their own device. */
     fun importedSettings(asked: Settings, backup: Backup): Settings =
         // The calendars are this phone's, by ids another phone's mean nothing to (NF-07, DX-13).
-        backup.settings.copy(aiKeyActive = asked.aiKeyActive, calendarWriteId = asked.calendarWriteId, calendarsExcluded = asked.calendarsExcluded)
+        backup.settings.copy(
+            aiEnabled = asked.aiEnabled, aiMonthlyCapUsd = asked.aiMonthlyCapUsd, aiKeyActive = asked.aiKeyActive,
+            calendarWriteId = asked.calendarWriteId, calendarsExcluded = asked.calendarsExcluded,
+        )
 
     /**
      * [current]'s usage with [imported]'s for the same month taken in: the higher of each count, so

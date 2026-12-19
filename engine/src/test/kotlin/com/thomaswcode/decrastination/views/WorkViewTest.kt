@@ -12,7 +12,6 @@ import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.TaskState
-import java.time.LocalDate
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,6 +30,16 @@ class WorkViewTest {
 
     private fun view(vararg tasks: TaskItem, settings: Settings = Settings(), asOf: Long? = 9L, writable: Boolean = false): WorkView =
         WorkViews.of(TaskState(tasks.toList()), settings, now, LONDON, asOf, writable)
+
+    @Test
+    fun `the form distinguishes an event's calendar length from a new work estimate`() {
+        val form = assertNotNull(view(writable = true).form)
+        assertEquals(40, form.defaultMinutes)
+        assertEquals(60, form.eventMinutes)
+        assertEquals(1..3600, form.minMinutes..form.maxMinutes)
+        assertTrue(form.kinds.single { it.name == "Event" }.event)
+        assertNull(view().form)
+    }
 
     @Test
     fun `work that looks the same comes with what saying so sends, where it can be said`() {

@@ -54,7 +54,8 @@ class MessagesWire(private val http: Http, private val server: () -> String, pri
     /** Each day it holds, by its digest. */
     fun days(): List<DayMark> = json.decodeFromString(ListSerializer(DayMark.serializer()), asked(http.get("${server()}/api/messages/days", headers())))
 
-    fun send(batch: MessageBatch): MessagesHeld = post("days", json.encodeToString(MessageBatch.serializer(), batch))
+    fun send(batch: MessageBatch, merge: Boolean = false): MessagesHeld =
+        post(if (merge) "merge" else "days", json.encodeToString(MessageBatch.serializer(), batch))
 
     fun heard(messages: List<HeardMessage>): MessagesHeld = post("heard", json.encodeToString(HeardBatch.serializer(), HeardBatch(messages)))
 

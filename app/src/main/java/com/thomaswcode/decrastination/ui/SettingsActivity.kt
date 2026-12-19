@@ -59,13 +59,14 @@ import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TeamsAutoSync
 import com.thomaswcode.decrastination.core.SettingsLimits
 import com.thomaswcode.decrastination.data.BackupFolder
+import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.Crashes
 import com.thomaswcode.decrastination.data.Reset
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.learn.AnkiProgress
-import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
 import com.thomaswcode.decrastination.sync.protocol.ChangeSettings
 import java.time.Instant
@@ -158,7 +159,7 @@ class SettingsActivity : ComponentActivity() {
                         }
                     }
 
-                    // Who you are, as every call to Claude says it (AI-05).
+                    // The profile included in most Claude requests (AI-05).
                     ABOUT -> item {
                         NumberField("The September you went into Year 12", draft.yearGroupStart, SettingsLimits.YEAR_GROUP_START, "yearGroupStart", form) { draft = draft.copy(yearGroupStart = it) }
                         NumberField("Current German textbook", draft.ankiTextbook, SettingsLimits.TEXTBOOK, "ankiTextbook", form) { draft = draft.copy(ankiTextbook = it) }
@@ -183,7 +184,7 @@ class SettingsActivity : ComponentActivity() {
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).semantics { contentDescription = "$code is" },
                             )
                         }
-                        Note("Sent to Claude with every call, with your school days and what's remembered.")
+                        Note(SetupPage.PROFILE_NOTE)
                         // How you write (D-179): what a reply drafted for you is written by.
                         OutlinedTextField(
                             value = draft.mailVoice,
@@ -273,10 +274,11 @@ class SettingsActivity : ComponentActivity() {
                         item {
                             val usage = model.aiUsage.forMonth(AiUsage.monthOf(graph.clock.now(), graph.clock.zone()))
                             Note(
-                                "On or off: Settings, ${SwitchesPage.TITLE}. On, it needs its API key, above; with no cap, it stops when the account's credit runs out. " +
+                                "Turn Claude on or off in Settings → ${SwitchesPage.TITLE}. " +
                                     "This month: $%.2f in %d calls.".format(Locale.UK, usage.spentUsd, usage.calls),
                             )
                             OptionalNumberField("Monthly cap ($, blank for none)", draft.aiMonthlyCapUsd, SettingsLimits.CAP_USD, "aiMonthlyCapUsd", form) { draft = draft.copy(aiMonthlyCapUsd = it) }
+                            Note(SetupPage.CAP_NOTE)
                         }
                         item {
                             Section("How hard it thinks")
@@ -315,7 +317,7 @@ class SettingsActivity : ComponentActivity() {
                                     TextButton(onClick = { scope.launch { graph.resumeTeamsAutoSync() } }) { Text("Resume") }
                                 }
                             }
-                            TimeField("First unlock after", draft.teamsFirstUnlockMin, "teamsFirstUnlockMin", form) { draft = draft.copy(teamsFirstUnlockMin = it) }
+                            TimeField("First unlock after", draft.teamsFirstUnlockMin, "teamsFirstUnlockMin") { draft = draft.copy(teamsFirstUnlockMin = it) }
                             NumberField("Then every (minutes)", draft.teamsSyncEveryMin, SettingsLimits.TEAMS_EVERY_MIN, "teamsSyncEveryMin", form) { draft = draft.copy(teamsSyncEveryMin = it) }
                         }
                         item { Section("Anki") }
@@ -331,9 +333,9 @@ class SettingsActivity : ComponentActivity() {
                     CALENDAR -> item { CalendarSection(graph, this@SettingsActivity) }
 
                     NOTIFICATIONS -> item {
-                        TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin", form) { draft = draft.copy(briefingWeekdayMin = it) }
-                        TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin", form) { draft = draft.copy(briefingWeekendMin = it) }
-                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin", form) { draft = draft.copy(checkInMin = it) }
+                        TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin") { draft = draft.copy(briefingWeekdayMin = it) }
+                        TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin") { draft = draft.copy(briefingWeekendMin = it) }
+                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin") { draft = draft.copy(checkInMin = it) }
                         Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by the day's four go with the next briefing.")
                     }
 
@@ -385,7 +387,7 @@ private const val RESET = "reset"
 private const val STORAGE = "storage"
 private const val SWITCHES = "switches"
 
-/** Its pages, every control of the old Setup and Settings pages on one of them (UI-18). */
+/** Settings pages (UI-18). Setup also has its own shortcuts, including accessibility settings. */
 private val PAGES = listOf(
     Page(ABOUT, "About you", "Your year, your subjects, and what Claude should know"),
     Page(SCHOOL, "School", "Days with no school, and half-days"),
@@ -448,11 +450,6 @@ private fun <T> ParsedField(label: String, shown: String, key: String, form: For
 private fun TextField(label: String, value: String, max: Int, key: String, form: Form, onChange: (String) -> Unit) =
     ParsedField(label, value, key, form, { it.trim().takeIf { s -> s.isNotEmpty() && s.length <= max } }, onChange, number = false)
 
-/** Text up to [max] characters, or blank for none. */
-@Composable
-private fun OptionalTextField(label: String, value: String, max: Int, key: String, form: Form, onChange: (String) -> Unit) =
-    ParsedField(label, value, key, form, { it.trim().takeIf { s -> s.length <= max } }, onChange, number = false)
-
 @Composable
 private fun NumberField(label: String, value: Int, range: IntRange, key: String, form: Form, onChange: (Int) -> Unit) =
     ParsedField(label, value.toString(), key, form, { it.trim().toIntOrNull()?.takeIf { n -> n in range } }, onChange, number = true)
@@ -488,21 +485,12 @@ private fun PickedField(label: String, shown: String, modifier: Modifier = Modif
     )
 }
 
-/** A time of day (UI-01), shown as HH:MM and picked on a clock. [form] isn't needed: a picked time is always one. */
+/** A time of day (UI-01), shown as HH:MM and picked on a clock. */
 @Composable
-private fun TimeField(label: String, minuteOfDay: Int, key: String, @Suppress("UNUSED_PARAMETER") form: Form, onChange: (Int) -> Unit) {
+private fun TimeField(label: String, minuteOfDay: Int, key: String, onChange: (Int) -> Unit) {
     var picking by rememberSaveable(key) { mutableStateOf(false) }
     PickedField(label, Format.clock(minuteOfDay)) { picking = true }
     if (picking) TimeDialog(label, minuteOfDay, onClose = { picking = false }) { onChange(it); picking = false }
-}
-
-/** "16:45" or "1645" as minutes after midnight. */
-internal fun parseTime(text: String): Int? {
-    val digits = text.trim().replace(":", "").replace(".", "")
-    if (digits.length !in 3..4 || digits.any { !it.isDigit() }) return null
-    val hours = digits.dropLast(2).toInt()
-    val minutes = digits.takeLast(2).toInt()
-    return if (hours in 0..23 && minutes in 0..59) hours * 60 + minutes else null
 }
 
 /** The model's recent calls (AC-07), newest first: a line each, a tap opening all it used, with Copy. */
@@ -564,10 +552,12 @@ private fun LastCrash(activity: Activity) {
 @Composable
 private fun ResetPage(graph: AppGraph) {
     val scope = rememberCoroutineScope()
+    val outbox by graph.stores.outbox.state.collectAsStateWithLifecycle()
+    val pending = outbox.reset
     var asking by remember { mutableStateOf<Reset?>(null) }
     var said by remember { mutableStateOf<String?>(null) }
     Column {
-        Note("A copy of everything the app keeps but WhatsApp's messages is saved to Documents/Decrastination before each, to import from Backup.")
+        Note(BackupPage.RESET)
         Reset.entries.forEach { r ->
             // The page's margin, as its note has (start only: the button's own padding is its end's).
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -575,10 +565,15 @@ private fun ResetPage(graph: AppGraph) {
                     Text(r.title, style = MaterialTheme.typography.bodyLarge)
                     Text(r.takes.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                TextButton(onClick = { asking = r }) { Text("Reset") }
+                TextButton(enabled = pending == null, onClick = { asking = r }) { Text("Reset") }
             }
         }
-        said?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(horizontal = 16.dp)) }
+        val status = when {
+            pending != null && pending.id != outbox.preparedReset -> "An earlier reset needs checking in Setup. It will not be sent automatically."
+            pending != null -> BackupService.PENDING_RESET
+            else -> said ?: outbox.resetResult
+        }
+        status?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(horizontal = 16.dp)) }
     }
     asking?.let { r ->
         AlertDialog(
@@ -588,7 +583,7 @@ private fun ResetPage(graph: AppGraph) {
             confirmButton = {
                 TextButton(onClick = {
                     asking = null
-                    scope.launch { said = graph.reset(r) }
+                    scope.launch { said = graph.reset(r).takeUnless { it == BackupService.PENDING_RESET } }
                 }) { Text("Reset") }
             },
             dismissButton = { TextButton(onClick = { asking = null }) { Text("Keep it") } },
@@ -604,15 +599,16 @@ private fun ResetPage(graph: AppGraph) {
 @Composable
 private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
     val scope = rememberCoroutineScope()
+    var preview by remember { mutableStateOf<RestoreControls?>(null) }
     val copies = remember { graph.backups.resetCopies() }
     var said by remember { mutableStateOf<String?>(null) }
     // How many of the chat's earliest messages it leaves out, whether it's more than Import reads even so, and what Import would refuse in it.
-    val fit by produceState(Triple(0, false, null as String?)) {
+    var retry by remember { mutableStateOf(false) }
+    val fit by produceState<Triple<Int, Boolean, String?>?>(Triple(0, false, null), retry) {
         value = withContext(Dispatchers.IO) {
-            runCatching { graph.backups.encoded().let { (text, leftOut) -> Triple(leftOut, graph.backups.tooBig(text), graph.backups.unrestorable(text)) } }.getOrDefault(Triple(0, false, null))
+            runCatching { graph.backups.encoded().let { (text, leftOut) -> Triple(leftOut, graph.backups.tooBig(text), graph.backups.unrestorable(text)) } }.getOrNull()
         }
     }
-    val (leftOut, tooBig, refused) = fit
     Column {
         Section("Nightly backup")
         if (!BackupFolder.available) {
@@ -620,7 +616,13 @@ private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
         } else {
             Note("Every night, all the app keeps goes to Documents/Decrastination on the phone, the last two weeks of them kept. Import opens one through the file picker. A copy off the phone is yours to make: a sync app mirroring the folder, or Export.")
             Note("Last backup: " + (last?.let { Format.ago(it, now) } ?: "not yet"))
-            BackupPage.fit(leftOut, tooBig, refused)?.let { Note(it) }
+            val checked = fit
+            if (checked == null) {
+                Note("The backup couldn't be checked.")
+                TextButton(onClick = { retry = !retry }) { Text("Try again") }
+            } else {
+                BackupPage.fit(checked.first, checked.second, checked.third)?.let { Note(it) }
+            }
         }
         if (copies.isNotEmpty()) {
             Section("Copies saved before a reset or the switch")
@@ -628,10 +630,16 @@ private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
             copies.forEach { name ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = { scope.launch { said = runCatching { graph.restoreResetCopy(name) }.getOrElse { "Couldn't restore it: ${it.message}" } } }) { Text("Restore") }
+                    TextButton(onClick = { scope.launch { said = runCatching { graph.restoreResetCopy(name) { preview = it } }.getOrElse { "Couldn't restore it: ${it.message}" } } }) { Text("Restore") }
                 }
             }
             said?.let { Note(it) }
+        }
+    }
+    preview?.let { offer ->
+        SpendingDialog(graph, offer) { message ->
+            preview = null
+            if (message != null) said = message
         }
     }
 }

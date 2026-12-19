@@ -65,6 +65,8 @@ import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import com.thomaswcode.decrastination.sync.protocol.AddNote
 import com.thomaswcode.decrastination.sync.protocol.DeleteNote
 import com.thomaswcode.decrastination.sync.protocol.TickBlock
+import com.thomaswcode.decrastination.sync.protocol.StartSession
+import com.thomaswcode.decrastination.sync.protocol.StopSession
 import com.thomaswcode.decrastination.views.TaskViews
 import java.io.File
 import java.time.Instant
@@ -213,13 +215,15 @@ fun TaskSheet(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!own) Button(onClick = { scope.launch { TaskOpener.open(activity, task)?.let { message = it } } }) { Text("Open in ${task.source.label}") }
                 // A task with no steps: a timer on the task (D-112); with steps, each has its own.
-                if (task.subSteps.isEmpty() && task.isOpen) {
-                    val timer = session.timer?.takeIf { it.running && it.taskId == task.id && it.stepIndex == null }
+                val running = session.timer?.takeIf { it.running }
+                val timer = running?.takeIf { it.taskId == task.id && it.stepIndex?.takeIf { index -> index in task.subSteps.indices } == null }
+                if (timer != null || (task.subSteps.isEmpty() && Focus.canTime(task, null))) {
                     val timerNow = rememberTimerNow(graph, timer)
                     if (timer != null) {
-                        FilledTonalButton(onClick = { scope.launch { said = TimerAlarms.stop(activity) } }) { Text("Stop (${timerText(timer, timerNow).removePrefix("Timer: ")})") }
+                        FilledTonalButton(onClick = { scope.launch { said = TimerAlarms.stop(activity, StopSession(timer.sessionId)) } }) { Text("Stop (${timerText(timer, timerNow).removePrefix("Timer: ")})") }
                     } else {
-                        OutlinedButton(onClick = { scope.launch { said = TimerAlarms.start(activity, task.id, null) } }) { Text("Start") }
+                        val start = StartSession(task.id, null, running?.sessionId, null)
+                        OutlinedButton(onClick = { scope.launch { said = TimerAlarms.start(activity, start) } }) { Text("Start") }
                     }
                 }
                 invite?.let { i -> OutlinedButton(onClick = { message = addToCalendar(activity, i, task.title, zone) }) { Text("Add to calendar") } }
@@ -350,7 +354,7 @@ fun TaskSheet(
                         }) { Text("Delete") }
                     }
                 }
-                TextButton(onClick = { sheet.noting = true }) { Text("Add a note") }
+                TextButton(onClick = { message = null; sheet.noting = true }) { Text("Add a note") }
             }
             if (!ticksHere) Steps(graph, activity, task, now, zone) { said = it }
             // What you've said about it, folded.
@@ -394,7 +398,7 @@ fun TaskSheet(
                         label = { Text("Home only") },
                     )
                     Text(
-                        if (home) "Planned at home, not in a free period at school" else "Planned anywhere, a free period at school too",
+                        if (home) "You need to be at home for this task." else "You can do this task anywhere.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -443,17 +447,34 @@ fun TaskSheet(
     // Your note on it: kept with it, told to Felix whenever it comes up.
     if (sheet.noting) {
         var words by rememberSaveable { mutableStateOf("") }
+        var saving by remember { mutableStateOf(false) }
+        val length = words.trim().length
+        val tooLong = length > TaskSheetModel.MAX_NOTE
         AlertDialog(
             onDismissRequest = { sheet.noting = false },
             title = { Text("A note on “${task.title}”") },
             text = {
                 OutlinedTextField(
-                    words, { words = it.take(TaskSheetModel.MAX_NOTE) },
+                    words, { words = it; message = null },
                     label = { Text("Kept with it, and told to ${graph.settings.value.felixName} whenever it comes up") },
+                    readOnly = saving,
+                    isError = tooLong || message != null,
+                    supportingText = { Text(message ?: "$length of ${TaskSheetModel.MAX_NOTE} characters") },
                     modifier = Modifier.fillMaxWidth(),
                 )
             },
-            confirmButton = { TextButton(enabled = words.isNotBlank(), onClick = { scope.launch { sheet.note(task, words) } }) { Text("Keep") } },
+            confirmButton = {
+                TextButton(enabled = length > 0 && !tooLong && !saving, onClick = {
+                    saving = true
+                    scope.launch {
+                        try {
+                            sheet.note(task, words)
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }) { Text("Keep") }
+            },
             dismissButton = { TextButton(onClick = { sheet.noting = false }) { Text("Cancel") } },
         )
     }
@@ -474,7 +495,7 @@ fun TaskSheet(
         "not-a-task" -> AlertDialog(
             onDismissRequest = { confirming = null },
             title = { Text("Not a task?") },
-            text = { Text("“${task.title}” comes off the list, as an email that's only to read does. It's listed under Not tasks, and taken back in Ask Claude, under Your changes.") },
+            text = { Text("“${task.title}” comes off the list, as an email that's only to read does. Find it under “Hidden, as you said”. To undo this, open Your changes in the chat.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirming = null
@@ -565,7 +586,7 @@ private fun Steps(graph: AppGraph, activity: Activity, task: TaskItem, now: Long
     // The timer's time on its task's steps, kept current while the sheet is open.
     val ticking = rememberTimerNow(graph, session.timer?.takeIf { it.running && it.taskId == task.id })
     // Your minutes shared over its steps add up to exactly yours.
-    val planned = task.plannedStepMinutes(1.0)
+    val planned = Focus.stepEstimates(task)
     Text("Steps", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     task.subSteps.forEachIndexed { index, step ->
         // A timer on any step still to do of an open task (D-112): Start, or Stop with its time on the one it's on.
@@ -580,11 +601,12 @@ private fun Steps(graph: AppGraph, activity: Activity, task: TaskItem, now: Long
                 style = MaterialTheme.typography.bodyMedium,
                 modifier = Modifier.weight(1f),
             )
-            if (task.isOpen && !task.hidden && !step.done) {
+            if (timer != null || Focus.canTime(task, index)) {
                 if (timer != null) {
-                    TextButton(onClick = { scope.launch { say(TimerAlarms.stop(activity)) } }) { Text("Stop (${timerText(timer, ticking).removePrefix("Timer: ")})") }
+                    TextButton(onClick = { scope.launch { say(TimerAlarms.stop(activity, StopSession(timer.sessionId))) } }) { Text("Stop (${timerText(timer, ticking).removePrefix("Timer: ")})") }
                 } else {
-                    TextButton(onClick = { scope.launch { say(TimerAlarms.start(activity, task.id, index)) } }) { Text("Start") }
+                    val start = StartSession(task.id, index, session.timer?.takeIf { it.running }?.sessionId, Focus.timerStepKey(task, index))
+                    TextButton(onClick = { scope.launch { say(TimerAlarms.start(activity, start)) } }) { Text("Start") }
                 }
             }
             if (Focus.tickable(task) && task.isOpen && !step.done) TextButton(onClick = { scope.launch { graph.act(TickBlock(task.id, index, step.title)) } }) { Text("Done") }

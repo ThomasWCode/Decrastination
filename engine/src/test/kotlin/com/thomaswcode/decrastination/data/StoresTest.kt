@@ -31,6 +31,48 @@ class StoresTest {
     private val dir: File = Files.createTempDirectory("stores").toFile()
 
     @Test
+    fun `an older zero revision in commands mode stops for reconciliation, and a first pull still checks its seed`() {
+        val file = File(dir, "sync.json")
+        file.writeText("""{"mode":"commands","revision":0,"version":6}""")
+        repeat(2) {
+            val state = Stores(dir, Reverse).sync.value
+            assertEquals(7, state.version)
+            assertTrue(state.reconcile)
+        }
+        file.writeText("""{"mode":"commands","revision":0,"firstPull":true,"seedRevision":20,"version":6}""")
+        val first = Stores(dir, Reverse).sync.value
+        assertFalse(first.reconcile)
+        assertEquals(20L, first.minimum)
+        file.writeText("""{"mode":"commands","revision":100,"version":6}""")
+        val known = Stores(dir, Reverse).sync.value
+        assertFalse(known.reconcile)
+        assertEquals(100L, known.minimum)
+    }
+
+    @Test
+    fun `a reset queued by an earlier build is unproven after migration and after a restart`() {
+        val file = File(dir, "outbox.json")
+        file.writeText("""{"version":5,"commands":[{"id":"old","at":123,"action":{"type":"ResetData","what":"Calibration"}}]}""")
+        repeat(2) {
+            val state = Stores(dir, Reverse).outbox.value
+            assertEquals(OutboxState().version, state.version)
+            assertEquals("old", state.reset?.id)
+            assertNull(state.preparedReset)
+        }
+    }
+
+    @Test
+    fun `unreadable records offer recovery for current data without retired protection or slots`() {
+        fun line(name: String) = JsonStore.Unreadable(name, "kept", false, 1).says
+        for (name in listOf("settings.json", "secrets.bin", "session.json", "calendar.json", "calendar-read.json", "messages.json")) {
+            assertFalse(listOf("armed", "authenticator", "slots", "answers about").any { it in line(name) }, name)
+            assertTrue("kept" in line(name))
+        }
+        assertTrue("timer" in line("session.json"))
+        assertTrue("pair" in line("secrets.bin"))
+    }
+
+    @Test
     fun `a store saves and loads its state`() = runTest {
         val file = File(dir, "settings.json")
         JsonStore(file, Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS)).update { it.copy(ankiTextbook = 2) }
@@ -89,27 +131,27 @@ class StoresTest {
     fun `the tasks keep the timetable they were last read with`() = runTest {
         val file = File(dir, "tasks.json")
         val timetable = Timetable("2026-08-24T00:00:00", listOf(PpClass("c", "Study Period", listOf(PpSchedule("2026-09-05T08:50:00", "2026-09-05T09:45:00", dayOfWeek = 2)))))
-        JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS)).update { it.copy(timetable = timetable) }
-        assertEquals(timetable, JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS)).value.timetable)
+        JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS)).update { it.copy(timetable = timetable) }
+        assertEquals(timetable, JsonStore(file, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS)).value.timetable)
     }
 
     @Test
     fun `an unreadable file is set aside and the state starts afresh`() = runTest {
         val file = File(dir, "tasks.json").apply { writeText("{not json") }
-        val store = JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS))
+        val store = JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS))
         assertEquals(TaskState(), store.value)
         val problem = store.problem!!
         assertEquals("tasks.json.unreadable-20261011-083000", problem.copy)
         assertEquals("{not json", File(dir, problem.copy!!).readText())
         assertFalse(problem.kept)
         // Not replaced till it's on record: a start cut short before then finds it again, with the same copy.
-        assertEquals(problem.copy, JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 1000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS)).problem?.copy)
+        assertEquals(problem.copy, JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 1000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS)).problem?.copy)
         // On record: what it started from is the file now, and the next start reads it, with nothing to say.
         store.keepRecovered()
-        assertNull(JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 2000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS)).problem)
+        assertNull(JsonStore(file, TaskState.serializer(), ::TaskState, clock = { AT + 2000 }, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS)).problem)
         assertEquals(1, dir.listFiles { f -> f.name.startsWith("tasks.json.unreadable-") }!!.size)
         // A file that reads is no problem.
-        assertNull(JsonStore(File(dir, "other.json").apply { writeText("{}") }, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS)).problem)
+        assertNull(JsonStore(File(dir, "other.json").apply { writeText("{}") }, TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS)).problem)
     }
 
     @Test
@@ -213,10 +255,30 @@ class StoresTest {
         assertEquals(stores.all.size, stores.all.map { it.file }.toSet().size)
         // Every JSON store's shape is known to a backup, at the version its state says, each with a migration from every one before.
         assertEquals(made - "secrets.bin", stores.shapes.keys)
-        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 5, "chat.json" to 21, "chat-archive.json" to 20, "felix.json" to 5, "instructions.json" to 9, "learning.json" to 2, "log.json" to 7, "memory.json" to 2, "model.json" to 3, "needs.json" to 3, "outbox.json" to 5, "runtime.json" to 6, "session.json" to 6, "settings.json" to 10, "sync.json" to 6, "tasks.json" to 8), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
+        assertEquals(mapOf("anki.json" to 2, "calendar.json" to 5, "chat.json" to 22, "chat-archive.json" to 21, "felix.json" to 5, "instructions.json" to 9, "learning.json" to 2, "log.json" to 7, "memory.json" to 2, "model.json" to 3, "needs.json" to 3, "outbox.json" to 8, "runtime.json" to 6, "session.json" to 7, "settings.json" to 10, "sync.json" to 7, "tasks.json" to 9), stores.shapes.filterValues { it.version > 1 }.mapValues { it.value.version })
         assertTrue(stores.shapes.values.all { Migration.complete(it.version, it.migrations) })
         // And each is said in words when it can't be read, not by its file's name.
         for (file in made) assertTrue(!JsonStore.Unreadable(file, null, kept = false, at = 0).says.startsWith(file), file)
+    }
+
+    @Test
+    fun `an earlier session and waiting timer actions survive migration and a second load`() {
+        val old = """{"version":6,"timer":{"taskId":"own:t","stepIndex":null,"step":null,"label":"Work","minutes":25,"startedAt":42,"told":true}}"""
+        File(dir, "session.json").writeText(old)
+        File(dir, "outbox.json").writeText(
+            """{"version":7,"commands":[{"id":"start","at":42,"action":{"type":"StartTimer","taskId":"own:t"}},{"id":"stop","at":55,"action":{"type":"StopTimer"}}]}""",
+        )
+        val first = Stores(dir, Reverse)
+        val timer = requireNotNull(first.session.value.timer)
+        assertTrue(timer.running && timer.told && timer.sessionId.startsWith("legacy-"))
+        assertEquals(42L, timer.startedAt)
+        assertEquals(7, first.session.value.version)
+        val waiting = first.outbox.value
+        assertEquals(8, waiting.version)
+        assertEquals(listOf("start", "stop"), waiting.commands.map { it.id })
+        val again = Stores(dir, Reverse)
+        assertEquals(first.session.value, again.session.value)
+        assertEquals(waiting, again.outbox.value)
     }
 
     @Test

@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.ui
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.MemoryState
-import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.MemoryTidyRecord
 import com.thomaswcode.decrastination.data.WeeklyReview

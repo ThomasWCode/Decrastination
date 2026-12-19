@@ -16,7 +16,9 @@ import com.thomaswcode.decrastination.core.WhatsAppDays
 import com.thomaswcode.decrastination.core.WhatsAppMessage
 import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
-import com.thomaswcode.decrastination.data.Secret
+import com.thomaswcode.decrastination.data.ImportResult
+import com.thomaswcode.decrastination.data.RestoreControls
+import com.thomaswcode.decrastination.data.SpendingControls
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.messages.HeardBatch
 import com.thomaswcode.decrastination.messages.MessageBatch
@@ -74,6 +76,7 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.util.Collections
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -132,6 +135,12 @@ class ApiTest {
     )
     private val github = FakeGitHub(ALLOWED)
     private val web = Web(graph, github, Sessions(db, ALLOWED), secure = false)
+
+    @AfterTest
+    fun closeServer() {
+        db.close()
+        dataDir.deleteRecursively()
+    }
 
     private fun server(block: suspend ApplicationTestBuilder.() -> Unit) = testApplication {
         application { api(web) }
@@ -349,6 +358,22 @@ class ApiTest {
     }
 
     @Test
+    fun `authenticated state and setup report only whether each server sign-in is complete`() = server {
+        graph.commandsForATest()
+        graph.setCredentials(mapOf("GmailAddress" to "mail@example.org", "GmailAppPassword" to "synthetic-password", "PowerPlannerPassword" to "synthetic-password"))
+        val phone = paired()
+        for (path in listOf("/api/state", "/api/views/setup")) {
+            val body = plain().get(path) {
+                bearerAuth(phone.token)
+                header(Protocol.HEADER, Protocol.VERSION.toString())
+            }.bodyAsText()
+            val keys = json.parseToJsonElement(body).jsonObject.getValue("keys").jsonObject
+            assertEquals(mapOf("claude" to "false", "gmail" to "true", "powerPlanner" to "false"), keys.mapValues { it.value.jsonPrimitive.content })
+            assertFalse("mail@example.org" in body || "synthetic-password" in body)
+        }
+    }
+
+    @Test
     fun `asleep, the box answers a phone and the website only at the switches, and woken it answers again (Q211)`() = server {
         graph.commandsForATest()
         graph.stores.settings.update { it.copy(aiEnabled = true) }
@@ -364,18 +389,70 @@ class ApiTest {
         assertEquals(HttpStatusCode.ServiceUnavailable, plain().get("/api/state") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }.status)
         val read = plain().get("/api/switches") { bearerAuth(phone.token); header(Protocol.HEADER, Protocol.VERSION.toString()) }
         assertTrue(json.decodeFromString<SwitchesView>(read.bodyAsText()).asleep)
-        // The PC's worker is given nothing, though a job waits.
-        graph.mail.schoolDue()
+        // The worker can hear a stop. Its poll does not update presence, ask a question or grant file access.
+        db.transaction { c -> c.createStatement().use { it.executeUpdate("UPDATE devices SET last_seen_at = 1 WHERE kind = 'worker'") } }
         assertNull(jobOf(poll(pc)))
-        // R2 switched off while it sleeps: the file the update script reads; on again, gone.
-        assertFalse(switch("""{"r2":false}""", cookie).r2)
+        assertEquals(1L, graph.devices.workerSeen())
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().post("/api/worker/asks") { bearerAuth(pc.token) }.status)
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().get("/api/worker/files/a") { bearerAuth(pc.token) }.status)
+        assertEquals(HttpStatusCode.ServiceUnavailable, plain().post("/api/devices/claim") {}.status)
+        assertEquals(1L, graph.devices.workerSeen())
+        // R2 switched off while it sleeps. The request isn't proof that the host has stopped the stream.
+        val requested = switch("""{"r2":false}""", cookie)
+        assertFalse(requested.r2)
+        assertTrue("No recent reading" in assertNotNull(requested.r2Status))
         assertTrue(File(dataDir, Switches.R2_OFF).exists())
         assertTrue(switch("""{"r2":true}""", phone = phone).r2)
         assertFalse(File(dataDir, Switches.R2_OFF).exists())
         // Woken from the phone, all's answered again, and the job's given.
         assertFalse(switch("""{"asleep":false}""", phone = phone).asleep)
         assertEquals(HttpStatusCode.OK, plain().get("/api/views/work") { header(HttpHeaders.Cookie, cookie) }.status)
+        graph.mail.schoolDue()
         assertNotNull(jobOf(poll(pc)))
+    }
+
+    @Test
+    fun `a reply to work let finish waits on the PC while asleep and can resume after sign-out`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        assertTrue(switch("""{"asleep":true,"running":"finish"}""", cookie).asleep)
+        assertEquals(HttpStatusCode.ServiceUnavailable, answered(pc, id))
+        assertNotNull(graph.queue.taken(id, pc.id))
+        assertEquals(HttpStatusCode.OK, plain().post("/api/auth/logout") {
+            header(HttpHeaders.Cookie, cookie)
+            header("X-Requested-With", "test")
+        }.status)
+        assertTrue(graph.switches.asleep)
+        assertEquals(HttpStatusCode.Unauthorized, plain().get("/api/switches") { header(HttpHeaders.Cookie, cookie) }.status)
+        assertFalse(switch("""{"asleep":false}""", signIn()).asleep)
+        assertEquals(HttpStatusCode.NoContent, answered(pc, id))
+    }
+
+    @Test
+    fun `import keeps running work until the switch confirms both controls`() = server {
+        val (pc, id) = pcAtWork()
+        val cookie = signIn()
+        graph.stores.settings.update { it.copy(aiMonthlyCapUsd = 4) }
+        val source = assertNotNull(Backups.decode(assertNotNull(graph.backup()), graph.stores.shapes))
+        val text = Backups.encode(source.copy(settings = source.settings.copy(aiEnabled = false, aiMonthlyCapUsd = null)))
+        val response = plain().post("/api/backup/import/keep-controls") {
+            header(HttpHeaders.Cookie, cookie)
+            header("X-Requested-With", "test")
+            contentType(ContentType.Application.OctetStream)
+            setBody(text.encodeToByteArray())
+        }
+        assertEquals(HttpStatusCode.OK, response.status)
+        val preview = assertNotNull(json.decodeFromString<ImportResult>(response.bodyAsText()).controls)
+        assertEquals(SpendingControls(true, 4), preview.current)
+        assertEquals(SpendingControls(false, null), preview.saved)
+        val restore = json.encodeToString(RestoreControls.serializer(), preview)
+        assertTrue(switch("""{"restore":$restore}""", cookie).ask)
+        assertEquals(preview.current, SpendingControls(graph.stores.settings.value))
+        assertFalse(switch("""{"restore":$restore,"running":"finish"}""", cookie).ask)
+        assertEquals(preview.saved, SpendingControls(graph.stores.settings.value))
+        assertNull(stopOf(poll(pc, busy = true)))
+        assertEquals(HttpStatusCode.NoContent, answered(pc, id))
+        assertNotNull(switch("""{"restore":$restore}""", cookie).problem, "stale preview")
     }
 
     @Test
@@ -415,28 +492,45 @@ class ApiTest {
         assertTrue(cut.asleep)
         assertEquals(id, stopOf(poll(pc, busy = true)))
         assertEquals(HttpStatusCode.NotFound, answered(pc, id))
+        assertEquals(HttpStatusCode.NoContent, plain().post("/api/worker/jobs/$id") {
+            bearerAuth(pc.token)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(WorkAnswer(false, ended = true, claim = graph.queue.claim(pc.id))))
+        }.status)
+        assertNull(stopOf(poll(pc)))
+        assertTrue(graph.switches.asleep)
         assertTrue(switch("""{"r2":true}""", cookie).r2)
     }
 
     @Test
-    fun `Claude switched off with the PC's job cut off gives it back, tells its worker to stop it once, and runs it again once Claude's on (D-189)`() = server {
+    fun `a cut waits for the matching acknowledgement before ordinary work can run again (D-189)`() = server {
         val (pc, id) = pcAtWork()
         val cookie = signIn()
         val cut = switch("""{"claude":false,"running":"cut"}""", cookie)
         assertFalse(cut.claude)
-        assertTrue(cut.running.isEmpty())
+        assertTrue(cut.running.single().words.startsWith("Stopping"))
+        assertFalse(cut.finishing)
         val told = poll(pc, busy = true)
         assertEquals(id, stopOf(told))
         assertNull(jobOf(told))
-        // Said again while it's busy, as an answer can be lost; let go once it's free. An answer it sends after isn't taken, as the
-        // job's the server's again.
+        // A lost reply, idle poll and an old worker's answer are no proof it stopped.
         assertEquals(id, stopOf(poll(pc, busy = true)))
-        assertNull(stopOf(poll(pc)))
-        assertNull(stopOf(poll(pc, busy = true)))
+        assertEquals(id, stopOf(poll(pc)))
+        assertEquals(id, stopOf(poll(pc, busy = true)))
         assertEquals(HttpStatusCode.NotFound, answered(pc, id))
-        // On again, it runs again.
         assertTrue(switch("""{"claude":true}""", cookie).claude)
+        assertNull(jobOf(poll(pc)))
+        suspend fun ended(claim: String) = plain().post("/api/worker/jobs/$id") {
+            bearerAuth(pc.token)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(WorkAnswer(false, ended = true, claim = claim)))
+        }.status
+        assertEquals(HttpStatusCode.NotFound, ended("stale"))
+        val claim = assertNotNull(graph.queue.claim(pc.id))
+        assertEquals(HttpStatusCode.NoContent, ended(claim))
+        assertNull(stopOf(poll(pc, busy = true)))
         assertEquals(id, assertNotNull(jobOf(poll(pc))).getValue("id").jsonPrimitive.content)
+        assertEquals(HttpStatusCode.NotFound, ended(claim), "the previous claim can't settle this one")
     }
 
     @Test
@@ -592,7 +686,7 @@ class ApiTest {
     fun `a fault of the box answers a 500, with nothing said of the command, and sent again it lands`() = server {
         val cookie = signIn()
         graph.commandsForATest()
-        val batch = CommandBatch(listOf(Command("one", 1L, SaveOwnTask("s-Essay", OwnTask(title = "Essay")))))
+        val batch = CommandBatch(listOf(Command("one", System.currentTimeMillis(), SaveOwnTask("s-Essay", OwnTask(title = "Essay")))))
         suspend fun sent() = plain().post("/api/commands") {
             header(HttpHeaders.Cookie, cookie)
             header("X-Requested-With", "test")
@@ -710,14 +804,18 @@ class ApiTest {
             assertEquals(HttpStatusCode.Forbidden, plain().get(path) { header(HttpHeaders.Cookie, cookie) }.status, path)
             assertEquals(HttpStatusCode.Unauthorized, plain().get(path).status, path)
         }
-        for (path in listOf("/api/messages/days", "/api/messages/heard", "/api/messages/clear")) {
+        for (path in listOf("/api/messages/days", "/api/messages/merge", "/api/messages/heard", "/api/messages/clear")) {
             assertEquals(HttpStatusCode.Forbidden, plain().post(path) { header(HttpHeaders.Cookie, cookie); header("X-Requested-With", "test"); contentType(ContentType.Application.Json); setBody("{}") }.status, path)
         }
-        for (path in listOf("/api/messages/days", "/api/messages/heard")) {
+        for (path in listOf("/api/messages/days", "/api/messages/merge", "/api/messages/heard")) {
             // One that says it's past what a part ever comes to isn't read.
             assertEquals(HttpStatusCode.PayloadTooLarge, plain().post(path) { asPhone(); setBody(TextContent(" ".repeat(16 * 1024 * 1024 + 1), ContentType.Application.Json)) }.status, path)
         }
         assertEquals(1, graph.messages.held().count)
+        val merged = MessageBatch(listOf(MessageDay(1, listOf(message.copy(id = "b")))))
+        val reply = plain().post("/api/messages/merge") { asPhone(); setBody(json.encodeToString(merged)) }
+        assertEquals(HttpStatusCode.OK, reply.status)
+        assertEquals(2, json.decodeFromString<MessagesHeld>(reply.bodyAsText()).count)
         assertNull(graph.backend.read("messages.json"), "no store holds them")
         // A phone's reset, in mirror mode too, where no command would reach the server.
         assertEquals(0, json.decodeFromString<MessagesHeld>(plain().post("/api/messages/clear") { asPhone(); setBody("{}") }.bodyAsText()).count)
@@ -787,6 +885,51 @@ class ApiTest {
         assertEquals(HttpStatusCode.OK, upload(jpeg, website).status, "it's read, with no key saying so")
         // A phone's too, once it sends commands, as Claude's the server's to ask then (D-142).
         assertEquals(HttpStatusCode.OK, upload(jpeg, byPhone).status)
+    }
+
+    @Test
+    fun `a phone must identify a prepared reset on both command routes`() = server {
+        val phone = paired()
+        graph.commandsForATest()
+        suspend fun post(route: String, prepared: String?, protocol: Int) = plain().post(route) {
+            bearerAuth(phone.token)
+            header(Protocol.HEADER, protocol.toString())
+            header(Protocol.MIN_REVISION, "0")
+            if (prepared != null) header(Protocol.PREPARED_RESET, prepared)
+            contentType(ContentType.Application.Json)
+            setBody("""{"commands":[{"id":"one","at":${System.currentTimeMillis()},"action":{"type":"ResetData","what":"Calibration"}}]}""")
+        }
+        for (route in listOf("/api/commands", "/api/commands/checked", "/api/commands/checked-tasks")) {
+            assertEquals(HttpStatusCode.Conflict, post(route, null, Protocol.VERSION - 1).status)
+            assertEquals(HttpStatusCode.Conflict, post(route, "other", Protocol.VERSION).status)
+        }
+        assertEquals(0L, db.currentRevision())
+        assertEquals(HttpStatusCode.OK, post("/api/commands/checked", "one", Protocol.VERSION).status)
+        assertTrue(db.currentRevision() > 0)
+    }
+
+    @Test
+    fun `the checked command route takes nothing behind the phone and requires its minimum revision`() = server {
+        val phone = paired()
+        graph.commandsForATest()
+        db.setMeta("revision", "61")
+        suspend fun post(minimum: String?, at: Long = System.currentTimeMillis(), id: String = "first", route: String = "/api/commands/checked") = plain().post(route) {
+            bearerAuth(phone.token)
+            header(Protocol.HEADER, Protocol.VERSION.toString())
+            if (minimum != null) header("X-Min-Revision", minimum)
+            contentType(ContentType.Application.Json)
+            setBody(json.encodeToString(CommandBatch.serializer(), CommandBatch(listOf(Command(id, at, SaveOwnTask("s", OwnTask(title = "Essay")))))))
+        }
+        assertEquals(HttpStatusCode.BadRequest, post(null).status)
+        assertEquals(HttpStatusCode.BadRequest, post("-1").status)
+        assertEquals(HttpStatusCode.BadRequest, post("61", id = "x".repeat(129)).status)
+        assertEquals(HttpStatusCode.PreconditionFailed, post("100").status)
+        assertEquals(HttpStatusCode.Conflict, post("61", 1L, "unknown").status)
+        assertEquals(HttpStatusCode.Conflict, post(null, 1L, "unknown", "/api/commands").status)
+        assertTrue(graph.stores.tasks.value.tasks.isEmpty())
+        assertEquals(61L, db.currentRevision())
+        assertEquals(HttpStatusCode.OK, post("61").status)
+        assertEquals(listOf("Essay"), graph.stores.tasks.value.tasks.map { it.title })
     }
 
     @Test
@@ -1200,6 +1343,17 @@ class ApiTest {
         val id = job.getValue("id").jsonPrimitive.content
         assertEquals(PcWork.PC, job.getValue("kind").jsonPrimitive.content)
         assertTrue(given.id in job.getValue("prompt").jsonPrimitive.content)
+        // An older worker that sends overlong commands must never get an approval for their common prefix.
+        for (tail in listOf("a", "b")) {
+            val over = WorkerAsk(id, "Bash", "x".repeat(4_000) + tail)
+            val refused = plain().post("/api/worker/asks") {
+                bearerAuth(pc.token)
+                contentType(ContentType.Application.Json)
+                setBody(json.encodeToString(over))
+            }
+            assertEquals(HttpStatusCode.BadRequest, refused.status)
+        }
+        assertTrue(graph.stores.chat.value.messages.none { it.ask?.job == id })
         // A step asked of you: waiting, then as you answered.
         val asking = json.encodeToString(WorkerAsk.serializer(), WorkerAsk(id, "Bash", "rm old.txt"))
         val ask = json.decodeFromString<WorkerAsked>(plain().post("/api/worker/asks") { bearerAuth(pc.token); contentType(ContentType.Application.Json); setBody(asking) }.bodyAsText()).id

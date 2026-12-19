@@ -10,8 +10,8 @@ import java.util.Locale
 object MessagesPage {
     const val TITLE = "WhatsApp"
     const val SWITCH = "Read WhatsApp"
-    const val NOTE = "From its notifications, the chat open on the screen and its nightly backup, for Felix to look things up in. Nothing is ever sent or changed in WhatsApp. " +
-        "The messages are kept on your server alone, in no backup."
+    const val NOTE = "Reads notifications, the open chat and the nightly backup for Needs you and Felix. Claude can read selected messages. Nothing is sent or changed in WhatsApp. " +
+        "App backups omit the history. Server copies can include short quotes in Needs you. Quotes in chat can stay in backups."
     const val KEY_NOTE = "The 64 digits WhatsApp gave you when you switched on end-to-end encrypted backup (its Settings → Chats → Chat backup), with a key rather than a password. Stored encrypted on this phone, and never shown again."
     const val NOT_A_KEY = "That isn't 64 digits (0 to 9, a to f)"
 

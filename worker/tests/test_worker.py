@@ -1,6 +1,7 @@
 """The PC's worker against a stand-in server and a stand-in Claude Code: python -m unittest discover -s worker/tests"""
 
 import http.server
+import io
 import json
 import os
 import sys
@@ -8,7 +9,9 @@ import tempfile
 import threading
 import time
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import worker  # noqa: E402
@@ -112,6 +115,35 @@ class WorkerTest(unittest.TestCase):
         with self.assertRaises(worker.Unreachable):
             worker.Server(self.server.url, None).claim("000000", "PC")
 
+    def test_pairing_shows_preserves_changes_and_explicitly_clears_the_browser_on_this_pc_only(self):
+        def pair(*options):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(0, worker.main(["pair", "--server", self.server.url, "--code", "123456", *options]))
+            return out.getvalue()
+
+        self.assertIn("No browser chosen", pair())
+        self.assertNotIn("chrome_device", worker.load_config())
+        self.assertIn("made-up-choice", pair("--chrome-device", "made-up-choice"))
+        self.assertIn("made-up-choice", pair())
+        self.assertEqual("made-up-choice", worker.load_config()["chrome_device"])
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(0, worker.main(["status"]))
+        self.assertIn("made-up-choice", out.getvalue())
+        self.assertIn("second-choice", pair("--chrome-device", "second-choice"))
+        self.assertEqual("second-choice", worker.load_config()["chrome_device"])
+        self.assertIn("No browser chosen", pair("--clear-chrome-device"))
+        self.assertNotIn("chrome_device", worker.load_config())
+        self.assertEqual([{"code": "123456", "name": "PC"}] * 5, self.server.claims)
+        self.assertEqual([{"busy": True}], self.server.polls)
+
+    def test_ambiguous_browser_options_do_not_consume_a_pairing_code(self):
+        for options in (["--chrome-device", "  "], ["--chrome-device", "choice", "--clear-chrome-device"]):
+            with self.subTest(options=options), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                worker.main(["pair", "--server", self.server.url, "--code", "123456", *options])
+        self.assertEqual([], self.server.claims)
+
     def test_a_job_is_run_with_no_tools_under_the_subscription_and_its_answer_sent(self):
         self.server.jobs.append(dict(JOB))
         made = self.made()
@@ -145,7 +177,7 @@ class WorkerTest(unittest.TestCase):
         self.assertNotIn("conversation", log)
         self.assertNotIn("Yes.", log)
 
-    def test_a_job_cut_off_on_the_server_is_stopped_at_the_next_poll_and_nothing_answered(self):
+    def test_a_job_cut_off_on_the_server_is_acknowledged_after_it_stops(self):
         os.environ["FAKE_CLAUDE_MODE"] = "slow"
         self.server.jobs.append(dict(JOB, minutes=5))
         made = self.made()
@@ -162,9 +194,118 @@ class WorkerTest(unittest.TestCase):
         made.job.join(timeout=20)
         self.assertFalse(made.busy())
         self.assertLess(time.monotonic() - started, 20)
-        # It's the server's again: nothing's answered, and the log says it was cut off.
-        self.assertEqual([], self.server.answers)
+        self.assertEqual("job-1", self.server.polls[-1]["current"])
+        self.assertEqual(["job-1"], [job for job, _ in self.server.answers])
+        self.assertTrue(self.server.answers[0][1]["ended"])
+        self.assertEqual(worker.CUT_OFF, self.server.answers[0][1]["why"])
         self.assertIn("it was cut off", (worker.home() / "worker.log").read_text(encoding="utf-8"))
+
+    def test_once_and_run_take_the_same_lock_before_polling(self):
+        made = self.made()
+        with patch.object(worker, "paired", return_value=(made.server, {})), patch.object(worker, "single_instance", side_effect=SystemExit("busy")):
+            for mode in ("once", "run"):
+                with self.assertRaisesRegex(SystemExit, "busy"):
+                    worker.main([mode])
+        self.assertEqual([], self.server.polls)
+
+    def test_an_unverified_process_tree_does_not_send_a_stop_acknowledgement(self):
+        made = self.made()
+        def failed(*_):
+            raise worker.StopUnconfirmed()
+
+        made.run = failed
+        made.work(dict(JOB, kind=worker.PC_JOB))
+        self.assertTrue(made.stop.is_set())
+        self.assertEqual([], self.server.answers)
+        self.assertFalse((worker.home() / "pending.bin").exists())
+
+    def test_manual_confirmation_only_matches_a_stop_for_that_job(self):
+        made = self.made()
+        self.server.stops = ["another", "waiting"]
+        with patch.object(worker, "paired", return_value=(made.server, {})), patch.object(worker, "single_instance"):
+            with self.assertRaisesRegex(SystemExit, "No pending stop"):
+                worker.main(["confirm-stopped", "--job", "waiting"])
+            self.assertEqual([], self.server.answers)
+            self.assertEqual(0, worker.main(["confirm-stopped", "--job", "waiting"]))
+        self.assertEqual(["waiting"], [job for job, _ in self.server.answers])
+        self.assertTrue(all(row["busy"] for row in self.server.polls))
+
+    def test_once_polls_while_busy_but_never_takes_a_second_job(self):
+        os.environ["FAKE_CLAUDE_MODE"] = "slow"
+        self.server.jobs.extend([dict(JOB), dict(JOB, id="job-2")])
+        self.server.stops.extend([None, "job-1"])
+        made = self.made()
+        with patch.object(worker, "paired", return_value=(made.server, {})), patch.object(worker, "single_instance"), patch.object(worker, "BUSY_POLL_SECONDS", 0.1):
+            self.assertEqual(0, worker.main(["once"]))
+        self.assertEqual(1, sum(not poll["busy"] for poll in self.server.polls))
+        self.assertTrue(any(poll.get("current") == "job-1" for poll in self.server.polls))
+        self.assertEqual("job-2", self.server.jobs[0]["id"])
+        self.assertEqual(worker.CUT_OFF, self.server.answers[0][1]["why"])
+
+    def test_sleep_defers_an_ordinary_reply_until_wake_without_running_the_job_again(self):
+        made = self.made()
+        made.run = lambda *_: (True, "ordinary result", "")
+        self.server.status = 503
+        made.work(dict(JOB, claim="first"))
+        self.assertEqual(worker.RETRY_SECONDS, made.step())
+        self.assertEqual([], self.server.answers)
+        self.server.status = 200
+        restarted = self.made()
+        restarted.step()
+        self.assertIsNone(restarted.job)
+        (job_id, saved), = self.server.answers
+        self.assertEqual("job-1", job_id)
+        self.assertEqual("first", saved["claim"])
+        self.assertEqual("ordinary result", saved["answer"])
+        self.assertFalse((worker.home() / "pending.bin").exists())
+
+    def test_unreadable_local_answer_blocks_polling_and_is_never_discarded(self):
+        pending = worker.home() / "pending.bin"
+        made = self.made()
+        for contents in (b"broken", b"{}", b"[]", b'{"id":"job","pairing":"old","body":null}'):
+            data = worker._dpapi(contents, protect=True) if os.name == "nt" else contents
+            pending.write_bytes(data)
+            self.assertEqual(worker.RETRY_SECONDS, made.step())
+            self.assertIn("pending.bin", self.shown[-1][1])
+            self.assertEqual(data, pending.read_bytes())
+        self.assertEqual([], self.server.polls)
+        self.assertEqual([], self.server.answers)
+
+    def test_after_a_restart_only_the_saved_pc_answer_is_retried_on_its_own_server(self):
+        job = dict(JOB, kind=worker.PC_JOB, claim="first")
+        made = self.made()
+        made.run = lambda *_: (False, "partial result", worker.CUT_OFF)
+        self.server.status = 503
+        made.work(job)
+        pending = worker.home() / "pending.bin"
+        self.assertTrue(pending.is_file())
+        if os.name == "nt":
+            self.assertNotIn(b"partial result", pending.read_bytes())
+        self.server.status = 200
+        wrong = self.made()
+        wrong.server.token = "different"
+        self.assertEqual(worker.RETRY_SECONDS, wrong.step())
+        self.assertTrue(pending.is_file())
+        self.assertEqual([], self.server.answers)
+        resumed = self.made()
+        resumed.step()
+        self.assertIsNone(resumed.job)
+        self.assertFalse(pending.exists())
+        (job_id, saved), = self.server.answers
+        self.assertEqual("job-1", job_id)
+        self.assertEqual("first", saved["claim"])
+        self.assertEqual("partial result", saved["answer"])
+        self.assertTrue(saved["ended"])
+
+    def test_old_and_current_turn_limits_reach_both_commands(self):
+        for kind, mode in ((JOB["kind"], "structured"), (worker.PC_JOB, "pc")):
+            os.environ["FAKE_CLAUDE_MODE"] = mode
+            for turns, expected in ((1, "3"), (3, "3"), (40, "40")):
+                with self.subTest(kind=kind, turns=turns):
+                    ok, _, why = worker.run_job(dict(JOB, kind=kind, maxTurns=turns), {}, server=self.made().server)
+                    self.assertTrue(ok, why)
+                    args = self.asked()["args"]
+                    self.assertEqual(expected, args[args.index("--max-turns") + 1])
 
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
@@ -218,7 +359,7 @@ class WorkerTest(unittest.TestCase):
         made = self.made()
         made.step()
         made.job.join()
-        self.assertEqual({"ok": False, "answer": "", "why": "Claude Code couldn't be started"}, {k: v for k, v in self.server.answers[0][1].items() if k != "seconds"})
+        self.assertEqual({"ok": False, "answer": "", "why": "Claude Code couldn't be started", "ended": True}, {k: v for k, v in self.server.answers[0][1].items() if k != "seconds"})
 
     def test_paused_it_isnt_there_so_the_server_doesnt_wait_for_it(self):
         made = self.made()

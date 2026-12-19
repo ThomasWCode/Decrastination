@@ -103,7 +103,7 @@ class Sessions(private val db: Database, private val allowed: Long, private val 
      * Whether [id] is a session still good, which its use keeps good a while longer. Every request asks, so none waits for an open
      * command to be told: what's committed answers, and that use is let go of, as the next will count.
      */
-    fun check(id: String?): Boolean {
+    fun check(id: String?, renew: Boolean = true): Boolean {
         if (id.isNullOrEmpty()) return false
         val now = clock()
         val hash = Tokens.hash(id)
@@ -113,7 +113,7 @@ class Sessions(private val db: Database, private val allowed: Long, private val 
                 q.executeQuery().use { it.next() && it.getLong(1) > now }
             }
         }
-        if (live) {
+        if (live && renew) {
             db.ifFree {
                 db.transaction { c ->
                     c.prepareStatement("UPDATE sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?").use {
@@ -193,7 +193,7 @@ class Devices(private val db: Database, private val clock: () -> Long = System::
     }
 
     /** The device [token] is, if it's one not revoked: told as a session's is, no request waiting for an open command to hear it. */
-    fun check(token: String?): Device? {
+    fun check(token: String?, seen: Boolean = true): Device? {
         if (token.isNullOrEmpty()) return null
         val hash = Tokens.hash(token)
         val device = db.read { c ->
@@ -203,7 +203,7 @@ class Devices(private val db: Database, private val clock: () -> Long = System::
             }
         }
         val id = device?.id
-        if (id != null) {
+        if (id != null && seen) {
             db.ifFree {
                 db.transaction { c ->
                     c.prepareStatement("UPDATE devices SET last_seen_at = ? WHERE id = ?").use {

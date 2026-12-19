@@ -3,7 +3,6 @@ package com.thomaswcode.decrastination.felix
 import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.Place
 import com.thomaswcode.decrastination.learn.Stats
-import java.util.Locale
 
 /**
  * The lines the app says in Felix's name with no call made (docs/spec/felix-inputs.md §In his name, but not his words: a message
@@ -125,10 +124,12 @@ object FelixWords {
     fun pcFailed(why: String): String = "The job on your PC didn't finish: ${why.trim().trimEnd('.')}."
 
     /** A job on your PC cut off as Claude was switched off (D-189). */
-    const val PC_CUT = "The job on your PC was stopped, as Claude was switched off. Ask again once it's back on if you still want it."
+    const val PC_CUT = "The stop is confirmed. The job won't run again. Some changes may already have happened and the step history may be incomplete."
 
     /** What a job on your PC said where it gave no words of its own. */
     const val PC_DONE = "Done on your PC."
+    const val PC_SHORT_HISTORY = "The step history was shortened.\n\n"
+    const val PC_UNCERTAIN_HISTORY = "The step history may be incomplete.\n\n"
 
     /** The most of a brief said in a line. */
     private const val PC_BRIEF = 120

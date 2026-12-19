@@ -174,15 +174,8 @@ object AnkiRules {
     private val SECTION_NAME = Regex("""^[1-9]\.[1-9]$""")
 
     /**
-     * For each assignment, the vocabulary sections ("1.2") its deck tasks from the current
-     * [textbook] hold, open or finished. A missed one holds none, nor does another textbook's.
-     */
-    fun heldSections(tasks: List<TaskItem>, textbook: Int): Map<String, Set<String>> = heldDecks(tasks, textbook).mapValues { it.value.keys }
-
-    /**
-     * For each assignment, the deck tasks [heldSections] counts, by the section each holds; with
-     * [missed], those since missed too (a deck dropped as its assignment closed), for the work they
-     * had.
+     * For each assignment, the deck tasks for this textbook by section. With [missed],
+     * include decks dropped when their assignment closed so their work still counts.
      */
     fun heldDecks(tasks: List<TaskItem>, textbook: Int, missed: Boolean = false): Map<String, Map<String, TaskItem>> = tasks
         .filter { it.source == Source.Anki && it.sourceId.startsWith(DECK_PREFIX) && (missed || it.status != Status.Missed) }
@@ -284,7 +277,7 @@ object AnkiRules {
 
     /**
      * Of [homework] ([homeworkDecks]'s), the decks some assignment still asks for: one each of whose assignments
-     * is marked not a task, or the same work as another (D-12, [TaskItem.hidden], as the planner holds them alike), is listed still, but neither withholds the day's new cards nor is
+     * is hidden as a duplicate or not a task (D-12, [TaskItem.hidden]) stays listed but neither withholds the day's new cards nor is
      * counted as homework's in the quota (I-04). Filtered here, not in [homeworkDecks], so its task isn't missed
      * and its ticks aren't reset should the mark be undone.
      */

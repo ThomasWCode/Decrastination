@@ -119,7 +119,7 @@ class JsonStore<T>(
     fun text(): String = json.encodeToString(serializer, value)
 
     /** Whether its file has been read: as it was made, unless [lazily]. */
-    val isLoaded: Boolean get() = loaded.isInitialized()
+    internal val isLoaded: Boolean get() = loaded.isInitialized()
 
     /**
      * Applies [transform] and saves the result, if it changed anything. Returns the new state. The write and
@@ -260,14 +260,13 @@ class JsonStore<T>(
         val says: String
             get() {
                 val what = when (file) {
-                    "secrets.bin" -> return "The saved passwords and keys couldn't be decrypted (Android's keystore lost their key): enter them again here; " +
-                        "without your dad's authenticator, loosening waits the full delay till protection is armed again with a new one" + copied
+                    "secrets.bin" -> return "The saved credentials could not be read. Check the phone's sign-ins and keys in Settings. If pairing was lost, check both copies and pending changes before you pair again." + copied
                     "settings.json" -> "Settings"
                     "tasks.json" -> "The task list"
                     "runtime.json" -> "The app's running state (held notifications, the daily jobs' runs, the Teams sync)"
-                    "session.json" -> "Today's free time and slots, and work under way"
-                    "protection.json" -> "Protection's state (waiting changes, the code lock)"
-                    "device.json" -> "What the app keeps of this phone's protection (the device admin, the watchdog's finding)"
+                    "session.json" -> "The work timer"
+                    "protection.json" -> "The old protection file (protection.json)"
+                    "device.json" -> "The old device file (device.json)"
                     "model.json" -> "Claude's month and its recent calls"
                     "anki.json" -> "What the app read of AnkiDroid"
                     "learning.json" -> "What the app has learned of your pace"
@@ -278,8 +277,8 @@ class JsonStore<T>(
                     "school.json" -> "Your school calendar (days off and half-days)"
                     "memory.json" -> "What Felix remembers"
                     "felix.json" -> "Felix's notes and reminders"
-                    "calendar.json" -> "The record of what the app wrote to your calendar, and your answers about its events"
-                    "calendar-read.json" -> "What the phone last sent of your calendar, and your answers about its events"
+                    "calendar.json" -> "The record of events the app wrote to your calendar"
+                    "calendar-read.json" -> "What the phone last sent of your calendar"
                     "gmail-writes.json" -> "The record of what the app has written to Gmail for emails finished here"
                     "needs.json" -> "What's waiting on you in your mail"
                     "messages.json" -> "What's been heard from WhatsApp since its last backup"
@@ -288,9 +287,14 @@ class JsonStore<T>(
                     else -> if (file.startsWith("chat-archive-")) "The chat's earlier messages from ${file.removePrefix("chat-archive-").removeSuffix(".json")}" else file
                 }
                 val how = if (kept) "couldn't be read whole: what could be was kept, the rest is back to its defaults" else "couldn't be read: it started afresh"
-                // Settings unreadable stay armed while the device admin is on (only arming turns it on).
-                val armed = if (file == "settings.json") ". Protection stays armed if it was" else ""
-                return "$what $how$armed$copied"
+                val next = when (file) {
+                    "settings.json" -> ". Check Settings and the Claude switch and cap before resuming work."
+                    "session.json" -> ". Check the timer on your task before starting it again."
+                    "calendar.json" -> ". Check the calendar for duplicates before writing events again."
+                    "messages.json" -> ". Check the WhatsApp reading switch in Settings → Sources."
+                    else -> ""
+                }
+                return "$what $how$next$copied"
             }
 
         private val copied: String get() = copy?.let { " (the file as it was is kept as $it)" } ?: ""

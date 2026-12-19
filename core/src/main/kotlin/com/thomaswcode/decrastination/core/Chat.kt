@@ -18,7 +18,7 @@ data class ChatState(
     /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 21,
+    val version: Int = 22,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
@@ -168,10 +168,10 @@ data class PcAsk(
     }
 }
 
-/** A step a job on your PC took or tried (D-190): its [tool], the command or path in full ([what]), and how it went ([how]). */
+/** A step a job on your PC took or tried (D-190): its [tool], the recorded command or path ([what]), and how it went ([how]). */
 @Serializable
 data class PcStep(val tool: String, val what: String, val how: How) {
-    /** Its line under what the job said: how it went, its tool, and what it was, in full. */
+    /** Its line under what the job said: how it went, its tool, and what was recorded. */
     val line: String
         get() = when (how) {
             How.Ran -> ""
@@ -229,7 +229,7 @@ data class WebSource(val title: String, val url: String)
 data class ChatArchive(
     val messages: List<ChatMessage> = emptyList(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 20,
+    val version: Int = 21,
 )
 
 /** The conversation read as a thread. Pure. */
@@ -278,6 +278,8 @@ data class Proposal(
     /** Made as it was given (AI-24): a change to what exists, applied at once, Undo taking it back. */
     val instant: Boolean = false,
     val made: String? = null,
+    /** Fingerprint of the task immediately after this card created it. An older card can't prove the task is unchanged. */
+    val created: String? = null,
     /**
      * Your own tasks its changes were made on, by id, as they were before: what *Undo* puts back, as
      * no instruction holds those changes to take back.

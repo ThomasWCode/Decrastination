@@ -37,6 +37,35 @@ test("a new task goes on the list", async ({ page }) => {
   await newTask(page, "Read the chapter");
 });
 
+test("a stale task edit keeps the draft and cannot put back old step positions", async ({ page, request }) => {
+  const sourceId = crypto.randomUUID();
+  const title = "Shared exercise";
+  const save = async (task: object, base: string | null) => {
+    const action = { type: "SaveOwnTask", sourceId, task, base, fromForm: true };
+    const result = await request.post("/api/commands", {
+      headers: { "X-Requested-With": "test" },
+      data: { commands: [{ id: crypto.randomUUID(), at: Date.now(), action }] },
+    });
+    expect((await result.json())[0].state).toBe("applied");
+  };
+  await save({ title, steps: [{ title: "Review", minutes: 15 }, { title: "Review", minutes: 20 }, { title: "Removed", minutes: 5 }] }, null);
+  const url = `/api/views/task/${encodeURIComponent("own:" + sourceId)}`;
+  const { edit } = await (await request.get(url)).json();
+  await page.goto("/work");
+  const sheet = await sheetOf(page, title);
+  await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+  const form = sheet.getByRole("form", { name: "Edit task" });
+  await form.getByLabel("What").fill("Keep this title");
+  const steps = [edit.task.steps[1], { title: "Inserted", minutes: 5 }, edit.task.steps[0]];
+  await save({ ...edit.task, steps }, edit.base);
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form.getByRole("status")).toContainText("task changed");
+  await expect(form.getByLabel("What")).toHaveValue("Keep this title");
+  const current = await (await request.get(url)).json();
+  expect(current.edit.task.title).toBe(title);
+  expect(current.edit.task.steps).toMatchObject(steps);
+});
+
 test("the form says what the server won't take", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "New task" }).click();
@@ -57,6 +86,105 @@ test("an event needs its time, and takes no steps", async ({ page }) => {
   await expect(form.getByRole("button", { name: "Add a step" })).toBeHidden();
   await form.getByRole("button", { name: "Add", exact: true }).click();
   await expect(form.getByRole("status")).toContainText("An event needs its date and time");
+});
+
+for (const timezoneId of ["Europe/London", "America/New_York"]) {
+  test.describe(timezoneId, () => {
+    test.use({ timezoneId });
+    test("a rename keeps the exact start instant until the time is edited", async ({ page, request }) => {
+      const sourceId = crypto.randomUUID();
+      const title = `Start in ${timezoneId}`;
+      const when = tomorrow();
+      when.setUTCHours(15, 30, 37, 123);
+      const startFrom = when.getTime();
+      const dueAt = startFrom + 86_400_000;
+      const action = { type: "SaveOwnTask", sourceId, fromForm: true, task: { title, kind: "Homework", startFrom, dueAt, minutes: 45 } };
+      const response = await request.post("/api/commands", {
+        headers: { "X-Requested-With": "test" },
+        data: { commands: [{ id: crypto.randomUUID(), at: Date.now(), action }] },
+      });
+      expect((await response.json())[0].state).toBe("applied");
+      await page.goto("/work");
+      const sheet = await sheetOf(page, title);
+      const edit = sheet.getByRole("button", { name: "Edit", exact: true });
+      await edit.click();
+      const form = sheet.getByRole("form", { name: "Edit task" });
+      const save = form.getByRole("button", { name: "Save" });
+      await form.getByLabel("What").fill(`${title} again`);
+      const renamed = page.waitForRequest("**/api/commands");
+      await save.click();
+      expect((await renamed).postDataJSON().commands[0].action.task).toMatchObject({ startFrom, dueAt });
+      await expect(sheet.getByRole("heading", { name: `${title} again` })).toBeVisible();
+      await edit.click();
+      const start = form.getByLabel("Can't start before");
+      const changed = `${dated(tomorrow())}T16:15`;
+      await start.fill(changed);
+      const time = await page.evaluate((words) => new Date(words).getTime(), changed);
+      const moved = page.waitForRequest("**/api/commands");
+      await save.click();
+      expect((await moved).postDataJSON().commands[0].action.task.startFrom).toBe(time);
+      await expect(form).toBeHidden();
+    });
+  });
+}
+
+for (const estimate of [null, "78"]) {
+  test(`a new event ignores ${estimate ? "a typed estimate" : "the initial estimate"} and hidden steps`, async ({ page }) => {
+    await page.goto("/work");
+    await page.getByRole("button", { name: "New task" }).click();
+    const form = page.getByRole("form", { name: "New task" });
+    await form.getByLabel("What").fill(`An event ${estimate ?? "without work"}`);
+    if (estimate) {
+      await form.getByLabel("Minutes").fill(estimate);
+      await form.getByRole("button", { name: "Add a step" }).click();
+    }
+    await form.getByLabel("Kind").selectOption({ label: "Event" });
+    await form.getByLabel("When").fill(`${dated(tomorrow())}T16:30`);
+    const sent = page.waitForRequest("**/api/commands");
+    await form.getByRole("button", { name: "Add", exact: true }).click();
+    expect((await sent).postDataJSON().commands[0].action.task).toMatchObject({ minutes: 0, steps: [] });
+    await expect(form).toBeHidden();
+  });
+}
+
+test("an event has a separate duration to set, keep through a rename and clear", async ({ page }) => {
+  await page.goto("/work");
+  await page.getByRole("button", { name: "New task" }).click();
+  const form = page.getByRole("form", { name: "New task" });
+  const title = "Morning rehearsal";
+  await form.getByLabel("What").fill(title);
+  await form.getByLabel("Minutes").fill("25");
+  const kind = form.getByLabel("Kind");
+  await kind.selectOption({ label: "Event" });
+  await form.getByLabel("When").fill(`${dated(tomorrow())}T09:00`);
+  const duration = form.getByLabel("Duration");
+  await expect(duration).toHaveValue("");
+  await expect(duration).toHaveAttribute("placeholder", "60");
+  await duration.fill("3601");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(duration).toHaveValue("3601");
+  await duration.fill("90");
+  await kind.selectOption({ label: "Homework" });
+  await expect(form.getByLabel("Minutes")).toHaveValue("25");
+  await kind.selectOption({ label: "Event" });
+  await expect(duration).toHaveValue("90");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form).toBeHidden();
+  const sheet = await sheetOf(page, title);
+  const edit = sheet.getByRole("button", { name: "Edit", exact: true });
+  const editing = sheet.getByRole("form", { name: "Edit task" });
+  await edit.click();
+  await expect(editing.getByLabel("Duration")).toHaveValue("90");
+  await editing.getByLabel("What").fill("Long rehearsal");
+  await editing.getByRole("button", { name: "Save" }).click();
+  await expect(sheet.getByRole("heading", { name: "Long rehearsal" })).toBeVisible();
+  await edit.click();
+  await expect(editing.getByLabel("Duration")).toHaveValue("90");
+  await editing.getByLabel("Duration").clear();
+  const cleared = page.waitForRequest("**/api/commands");
+  await editing.getByRole("button", { name: "Save" }).click();
+  expect((await cleared).postDataJSON().commands[0].action.task.minutes).toBe(0);
+  await expect(editing).toBeHidden();
 });
 
 test("All of it done finishes your own, and Not done opens it again", async ({ page }) => {
@@ -129,6 +257,25 @@ test("a due date of your own is given, then cleared", async ({ page }) => {
   await expect(sheet.locator(".field").first()).toContainText("No due date");
 });
 
+test("the earlier task response keeps Undo on the field that owns it", async ({ page }) => {
+  await page.route("**/api/views/task/*", async (route) => {
+    const response = await route.fetch();
+    const view = await response.json();
+    for (const action of view.actions) action.undo = null;
+    for (const field of view.fields) if (field.undo) field.undo.undo = null;
+    await route.fulfill({ response, json: view });
+  });
+  await newTask(page, "An editable deadline");
+  const sheet = await sheetOf(page, "An editable deadline");
+  await sheet.getByRole("button", { name: "Change Due" }).click();
+  await sheet.getByLabel("Due", { exact: true }).fill(`${dated(tomorrow())}T09:00`);
+  await sheet.getByRole("button", { name: "Set" }).click();
+  const clear = sheet.getByRole("button", { name: "Clear Due" });
+  await clear.click();
+  await expect(clear).toBeHidden();
+  await expect(sheet.locator(".field").first()).toContainText("No due date");
+});
+
 test("a source's task takes minutes of yours, and Undo gives them back", async ({ page }) => {
   await page.goto("/work");
   await page.getByRole("button", { name: "Teams" }).click();
@@ -174,6 +321,69 @@ test("a timer's started on a task and stopped, with its time said", async ({ pag
   await expect(stop).toBeHidden();
   await expect(sheet.getByRole("button", { name: "Start", exact: true })).toBeVisible();
 });
+
+for (const same of [false, true]) {
+  test(`a delayed Stop leaves a new session on ${same ? "the same task" : "another task"} running`, async ({ page, browser, baseURL }) => {
+    const title = same ? "Restarted work" : "First piece";
+    const replacement = same ? title : "Second piece";
+    if (!same) await newTask(page, replacement);
+    await newTask(page, title);
+    const first = await sheetOf(page, title);
+    await first.getByRole("button", { name: "Start", exact: true }).click();
+    const stop = first.getByRole("button", { name: /^Stop / });
+    await expect(stop).toBeVisible();
+    // A separate connection pool so two sheets' live streams cannot block the competing request.
+    const other = await browser.newPage({ baseURL, storageState: await page.context().storageState() });
+    let release = (): void => undefined;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    await page.route("**/api/commands", async (route) => {
+      await wait;
+      await route.continue();
+    }, { times: 1 });
+    try {
+      const sent = page.waitForRequest("**/api/commands");
+      await stop.click();
+      await sent;
+      await other.goto("/work");
+      const second = await sheetOf(other, replacement);
+      const end = second.getByRole("button", { name: /^Stop / });
+      if (same) await end.click();
+      await second.getByRole("button", { name: "Start", exact: true }).click();
+      await expect(end).toBeVisible();
+      release();
+      await expect(first.getByRole("status")).toContainText("has changed");
+      await other.goto("/work");
+      const stillRunning = await sheetOf(other, replacement);
+      await stillRunning.getByRole("button", { name: /^Stop / }).click();
+      await expect(stillRunning.getByRole("button", { name: "Start", exact: true })).toBeVisible();
+    } finally {
+      release();
+      await other.close();
+    }
+  });
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`Week and shared task controls fit a narrow ${scheme} screen`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    await page.setViewportSize({ width: 375, height: 800 });
+    await page.goto("/week");
+    await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.locator(".week-page").evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
+    await page.goto("/work?task=own:seed");
+    const sheet = page.getByTestId("task-sheet");
+    await sheet.getByRole("button", { name: "Change Takes" }).click();
+    const minutes = sheet.getByLabel("Takes", { exact: true });
+    await expect(minutes).toBeVisible();
+    await expect(minutes).toHaveCSS("border-radius", "6px");
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await sheet.getByRole("button", { name: "Change Takes" }).click();
+    await sheet.getByRole("button", { name: "Edit", exact: true }).click();
+    await expect(sheet.getByRole("form", { name: "Edit task" }).getByLabel("Notes")).toHaveCSS("border-radius", "6px");
+    expect(await sheet.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  });
+}
 
 test("a step takes a timer of its own", async ({ page }) => {
   await page.goto("/work");
@@ -247,6 +457,72 @@ test("the record comes down as a file", async ({ page }) => {
   expect((await download).suggestedFilename()).toBe("decrastination-record.zip");
 });
 
+test("a note stays intact beyond 300 characters and when there are ten already", async ({ page, request }) => {
+  await newTask(page, "Task with several notes");
+  const sheet = await sheetOf(page, "Task with several notes");
+  const field = sheet.getByLabel("A note on it");
+  const keep = sheet.getByRole("button", { name: "Keep", exact: true });
+  const tooLong = `  ${"x".repeat(301)}  `;
+  await field.fill(tooLong);
+  await expect(keep).toBeDisabled();
+  await expect(sheet.getByRole("alert")).toContainText("300");
+  await expect(field).toHaveValue(tooLong);
+  const sent = page.waitForRequest("**/api/commands");
+  for (const length of [299, 300]) {
+    await field.fill("x".repeat(length));
+    await keep.click();
+    await expect(field).toHaveValue("");
+  }
+  const { taskId } = (await sent).postDataJSON().commands[0].action;
+  const commands = [tooLong, ...Array.from({ length: 8 }, (_, i) => `Another note ${i}`)].map((text) => ({
+    id: crypto.randomUUID(), at: Date.now(), action: { type: "AddNote", taskId, text },
+  }));
+  const reply = await request.post("/api/commands", { headers: { "X-Requested-With": "test" }, data: { commands } });
+  const outcomes = await reply.json();
+  expect(outcomes[0]).toMatchObject({ state: "refused", why: "A note can have at most 300 characters" });
+  expect(outcomes.slice(1).map((o: { state: string }) => o.state)).toEqual(Array(8).fill("applied"));
+  const last = "  An eleventh note  ";
+  await field.fill(last);
+  await keep.click();
+  await expect(sheet.getByRole("status")).toContainText("10 notes already");
+  await expect(field).toHaveValue(last);
+});
+
+test("a note survives a lost response and its retry keeps a later draft", async ({ page }) => {
+  await newTask(page, "Task with an interrupted note");
+  const sheet = await sheetOf(page, "Task with an interrupted note");
+  const field = sheet.getByLabel("A note on it");
+  const keep = sheet.getByRole("button", { name: "Keep", exact: true });
+  const words = "   Exact original note   ";
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const sent: string[] = [];
+  await page.route("**/api/commands", async (route) => {
+    const command = route.request().postDataJSON().commands[0];
+    if (command.action.type !== "AddNote") return route.fallback();
+    sent.push(command.id);
+    const response = await route.fetch();
+    if (sent.length === 1) return route.abort();
+    await wait;
+    await route.fulfill({ response });
+  });
+  await field.fill(words);
+  await keep.click();
+  await expect(sheet.getByRole("status")).toContainText("Try again");
+  await expect(field).toHaveValue(words);
+  await keep.click();
+  await expect(keep).toBeDisabled();
+  await field.fill("  A later draft  ");
+  release();
+  await expect(keep).toBeEnabled();
+  await expect(field).toHaveValue("  A later draft  ");
+  expect(sent).toEqual([sent[0], sent[0]]);
+  await expect(sheet.getByRole("listitem").filter({ hasText: words.trim() })).toHaveCount(1);
+  await page.route("**/api/views/task/*", (route) => route.fulfill({ status: 404 }));
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(sheet.getByLabel(/Copy your draft/)).toHaveValue("  A later draft  ");
+});
+
 test("a note is kept on a task, and deleted", async ({ page }) => {
   await newTask(page, "Bring the book");
   const sheet = await sheetOf(page, "Bring the book");
@@ -262,13 +538,33 @@ test("your own can be home only, and back", async ({ page }) => {
   await newTask(page, "Practise piano");
   const sheet = await sheetOf(page, "Practise piano");
   await sheet.getByRole("button", { name: "Home only" }).click();
-  await expect(sheet.getByText("Done at home")).toBeVisible();
+  await expect(sheet.getByText("You need to be at home for this task.")).toBeVisible();
   await sheet.getByRole("button", { name: "Anywhere" }).click();
-  await expect(sheet.getByText("Done anywhere")).toBeVisible();
+  await expect(sheet.getByText("You can do this task anywhere.")).toBeVisible();
 });
 
 // A pixel: the photo's what the browser does with it, and reading it takes Claude, whose answer's made up here.
 const PHOTO = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+
+test("a photo with no tasks still shows the question, omissions or an empty reading", async ({ page }) => {
+  await page.route("**/api/views/work", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), photoSide: 1568 } });
+  });
+  const answers = [
+    { tasks: [], leftOut: [], question: "Which day is it due?" },
+    { tasks: [], leftOut: ["An invalid estimate"], question: null },
+    { tasks: [], leftOut: [], question: null },
+  ];
+  await page.route("**/api/photos/tasks", (route) => route.fulfill({ json: answers.shift() }));
+  await page.goto("/work");
+  for (const words of ["Which day is it due?", "Left out: An invalid estimate", "No tasks were found in the photo."]) {
+    await page.locator('input[type="file"]').setInputFiles({ name: "sheet.png", mimeType: "image/png", buffer: PHOTO });
+    await expect(page.getByText(words)).toBeVisible();
+    await expect(page.getByRole("form", { name: "New task" })).toHaveCount(0);
+  }
+  expect(answers).toHaveLength(0);
+});
 
 test("tasks read from a photo are checked one at a time, and kept only if they're added", async ({ page }) => {
   await page.route("**/api/views/work", async (route) => {
@@ -310,6 +606,120 @@ test("a setting's saved, and comes back as saved", async ({ page }) => {
   await settingsPage(page, /^Felix/);
   await expect(page.getByLabel("He checks again after, if he doesn't say (minutes)")).toHaveValue(next);
 });
+
+test("a late settings save leaves newer edits on the same and another field dirty", async ({ page }) => {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/commands", async (route) => {
+    const response = await route.fetch();
+    await wait;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await settingsPage(page, /^About you/);
+  const voice = page.getByLabel(/^How you write emails/);
+  const profile = page.getByLabel(/^What you'd have Claude know/);
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await voice.fill("An earlier edit");
+  const sent = page.waitForRequest("**/api/commands");
+  await save.click();
+  await sent;
+  await voice.fill("A later edit");
+  await profile.fill("A second field");
+  release();
+  await expect(page.getByText("Unsaved changes.")).toBeVisible();
+  await expect(page.getByText("Saved.", { exact: true })).toHaveCount(0);
+  await expect(voice).toHaveValue("A later edit");
+  await expect(profile).toHaveValue("A second field");
+  await expect(save).toBeEnabled();
+  const next = page.waitForRequest("**/api/commands");
+  await save.click();
+  expect((await next).postDataJSON().commands[0].action.fields).toEqual({ mailVoice: "A later edit", profileLines: ["A second field"] });
+  await expect(page.getByText("Saved.", { exact: true })).toBeVisible();
+});
+
+test("a late settings answer leaves an edit back to the old value ready to save", async ({ page }) => {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/commands", async (route) => {
+    await wait;
+    const { id } = route.request().postDataJSON().commands[0];
+    await route.fulfill({ json: [{ id, state: "applied", revision: 1 }] });
+  });
+  await settingsPage(page, /^About you/);
+  const voice = page.getByLabel(/^How you write emails/);
+  const prior = await voice.inputValue();
+  const save = page.getByRole("button", { name: "Save", exact: true });
+  await voice.fill("Save before the next live view");
+  const sent = page.waitForRequest("**/api/commands");
+  await save.click();
+  await sent;
+  await expect(save).toBeDisabled();
+  await voice.fill(prior);
+  release();
+  await expect(page.getByText("Unsaved changes.")).toBeVisible();
+  await expect(voice).toHaveValue(prior);
+  await expect(save).toBeEnabled();
+});
+
+test("a late sign-in save clears only the fields it acknowledged", async ({ page }) => {
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  let saves = 0;
+  await page.route("**/api/credentials", async (route) => {
+    await wait;
+    const held = ++saves === 3 ? ["GmailAddress", "PowerPlannerUsername"] : ["GmailAddress"];
+    await route.fulfill({ json: { held } });
+  });
+  await settingsPage(page, /^Sources/);
+  const form = page.getByRole("form", { name: "Sign-ins" });
+  const address = form.getByLabel("Address");
+  const username = form.getByLabel("Username");
+  const save = form.getByRole("button", { name: "Save sign-ins" });
+  await address.fill("first@example.org");
+  const sent = page.waitForRequest("**/api/credentials");
+  await save.click();
+  await sent;
+  await address.fill("next@example.org");
+  await username.fill("another-field");
+  release();
+  await expect(address).toHaveAttribute("placeholder", "Held");
+  await expect(address).toHaveValue("next@example.org");
+  await expect(username).toHaveValue("another-field");
+  await expect(save).toBeEnabled();
+  await save.click();
+  await expect(address).toHaveValue("");
+  await expect(username).toHaveValue("another-field");
+  await expect(form.getByRole("status")).toContainText("Some sign-ins weren't saved.");
+  await save.click();
+  await expect(username).toHaveValue("");
+});
+
+for (const [section, label, count, length] of [
+  [/^About you/, /^What you'd have Claude know/, 20, 200],
+  [/^Felix/, /^Who he doesn't message you about unasked/, 40, 80],
+] as const) {
+  test(`a list setting reports its first line past ${count} lines or ${length} characters`, async ({ page }) => {
+    await settingsPage(page, section);
+    const box = page.getByLabel(label);
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    const problem = page.getByRole("alert");
+    const long = "x".repeat(length);
+    await box.fill(`first\n\n${long}x`);
+    await expect(problem).toHaveText(`Line 3 is too long. Use at most ${length} characters per line.`);
+    await expect(box).toHaveValue(`first\n\n${long}x`);
+    await expect(save).toBeDisabled();
+    const lines = Array.from({ length: count }, (_, index) => `Line ${index}`).join("\n");
+    await box.fill(`${lines}\n\nlast`);
+    await expect(problem).toHaveText(`Line ${count + 2} exceeds the limit of ${count} non-empty lines.`);
+    await expect(save).toBeDisabled();
+    await box.fill(`${lines}\n  `);
+    await expect(problem).toHaveCount(0);
+    await expect(save).toBeEnabled();
+    await box.fill(`  ${long}  `);
+    await expect(problem).toHaveCount(0);
+    await expect(save).toBeEnabled();
+  });
+}
 
 test("how you write emails is saved, many lines as one text", async ({ page }) => {
   await settingsPage(page, /^About you/);
@@ -391,6 +801,62 @@ test("a standing instruction for Felix is added, and deleted", async ({ page }) 
   await expect(line).toBeVisible();
   await line.getByRole("button", { name: /^Delete/ }).click();
   await expect(line).toBeHidden();
+});
+
+test("a standing instruction stays in the form when the limit is reached", async ({ page, request }) => {
+  const settings = await (await request.get("/api/views/settings")).json();
+  const given = Array.from({ length: 21 - settings.rules.length }, (_, index) => ({ kind: "rule", text: `Made-up rule number ${index + 1}` }));
+  const remember = async (items: object[]) => {
+    const action = { type: "Remember", given: items };
+    const answer = await request.post("/api/commands", {
+      headers: { "X-Requested-With": "test" },
+      data: { commands: [{ id: crypto.randomUUID(), at: Date.now(), action }] },
+    });
+    return (await answer.json())[0];
+  };
+  try {
+    const mixed = await remember(given);
+    expect(mixed.state).toBe("applied");
+    expect(mixed.said).toContain(`Felix will: Made-up rule number ${given.length - 1}`);
+    expect(mixed.said).toContain(`Too many standing instructions to add “Made-up rule number ${given.length}”`);
+    await settingsPage(page, /^Felix/);
+    const form = page.getByRole("form", { name: "A standing instruction" });
+    const box = form.getByLabel("A standing instruction for Felix");
+    const add = form.getByRole("button", { name: "Add", exact: true });
+    await box.fill("x".repeat(301));
+    await expect(box).toHaveValue("x".repeat(301));
+    await expect(add).toBeDisabled();
+    const draft = "  Give me a shorter summary  ";
+    await box.fill(draft);
+    await add.click();
+    await expect(page.getByText(/Too many standing instructions/)).toBeVisible();
+    await expect(box).toHaveValue(draft);
+    expect((await (await request.get("/api/views/settings")).json()).rules).toHaveLength(20);
+  } finally {
+    await remember(given.map(({ text }) => ({ kind: "rule", topic: text, text: "" })));
+  }
+});
+
+test("a standing instruction in progress survives a late success for another one", async ({ page }) => {
+  await settingsPage(page, /^Felix/);
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/api/commands", async (route) => {
+    const { id } = route.request().postDataJSON().commands[0];
+    await wait;
+    await route.fulfill({ json: [{ id, state: "applied" }] });
+  });
+  const form = page.getByRole("form", { name: "A standing instruction" });
+  const box = form.getByLabel("A standing instruction for Felix");
+  const add = form.getByRole("button", { name: "Add", exact: true });
+  await box.fill("The first instruction");
+  await add.click();
+  await expect(add).toBeDisabled();
+  const newer = "  Keep this one too  ";
+  await box.fill(newer);
+  release();
+  await expect(add).toBeEnabled();
+  await expect(box).toHaveValue(newer);
 });
 
 test("a sign-in is held, and what it is isn't shown", async ({ page }) => {
@@ -485,6 +951,32 @@ test("signing out stops this browser being told", async ({ browser, baseURL }) =
   const left = await page.evaluate(async () => (await navigator.serviceWorker.ready).pushManager.getSubscription());
   expect(left).toBeNull();
   await context.close();
+});
+
+test("signing out while asleep stops this browser and leaves the box asleep", async ({ browser, baseURL, request }) => {
+  const context = await browser.newContext({ baseURL, storageState: { cookies: [], origins: [] } });
+  const headers = { "X-Requested-With": "test" };
+  try {
+    expect((await context.request.post("/api/test/signin")).ok()).toBeTruthy();
+    const page = await context.newPage();
+    await pushable(page);
+    await settingsPage(page, /^Notifications/);
+    const felix = page.getByRole("region", { name: "This browser" }).getByRole("checkbox", { name: "Felix's messages" });
+    await felix.click();
+    await expect(felix).toBeChecked();
+    await page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: /^Switches/ }).click();
+    await page.getByLabel("The box awake").click();
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page.getByRole("link", { name: "Sign in with GitHub" })).toBeVisible();
+    expect(await page.evaluate(stillHeld)).toBeNull();
+    expect(await (await context.request.get("/api/me")).json()).toMatchObject({ signedIn: false });
+    expect(await (await request.get("/api/switches")).json()).toMatchObject({ asleep: true });
+  } finally {
+    await request.post("/api/switches", { headers, data: { claude: true, asleep: false, r2: true } });
+    await context.close();
+  }
 });
 
 test("signing out goes ahead even if the browser can't be stopped", async ({ browser, baseURL }) => {
@@ -662,6 +1154,33 @@ test("a backup comes down and goes back in, saying what came of it", async ({ pa
   await expect(page.getByRole("status")).toContainText("Restored the settings");
 });
 
+test("a backup keeps Claude controls until confirmed and asks about work before switching", async ({ page }) => {
+  const controls = { current: { claude: true, capUsd: 3 }, saved: { claude: false, capUsd: null } };
+  const switches: unknown[] = [];
+  await page.route("**/api/backup/import/keep-controls", (route) => route.fulfill({ json: { done: true, said: "Restored", controls } }));
+  await page.route("**/api/switches", (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    switches.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ask: switches.length === 1, running: [{ words: "Review in progress" }] } });
+  });
+  await page.goto("/backup");
+  const file = { name: "made-up.json", mimeType: "application/json", buffer: Buffer.from("{}") };
+  await page.getByLabel("Import a backup").setInputFiles(file);
+  const preview = page.getByRole("alertdialog", { name: "Restore Claude settings too?" });
+  await expect(preview).toContainText("Claude on, monthly cap USD 3");
+  await expect(preview).toContainText("Claude off, no monthly cap");
+  await preview.getByRole("button", { name: "Keep current" }).click();
+  expect(switches).toEqual([]);
+  await page.getByLabel("Import a backup").setInputFiles(file);
+  await preview.getByRole("button", { name: "Restore both" }).click();
+  const asking = page.getByRole("alertdialog", { name: "Claude's busy" });
+  await expect(asking).toContainText("Review in progress");
+  expect(switches).toEqual([{ restore: controls }]);
+  await asking.getByRole("button", { name: "Let it finish" }).click();
+  await expect(page.getByRole("status")).toHaveText("Restored the Claude switch and spending cap.");
+  expect(switches).toEqual([{ restore: controls }, { restore: controls, running: "finish" }]);
+});
+
 test("a file that isn't a backup says so", async ({ page }) => {
   await page.goto("/backup");
   await page.getByLabel("Import a backup").setInputFiles({ name: "made-up.json", mimeType: "application/json", buffer: Buffer.from("not a backup") });
@@ -669,7 +1188,7 @@ test("a file that isn't a backup says so", async ({ page }) => {
 });
 
 test("a file past what Import reads says so", async ({ page }) => {
-  await page.route("**/api/backup/import", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));
+  await page.route("**/api/backup/import/keep-controls", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));
   await page.goto("/backup");
   await page.getByLabel("Import a backup").setInputFiles({ name: "made-up.json", mimeType: "application/json", buffer: Buffer.from("{}") });
   await expect(page.getByRole("status")).toHaveText("That file is too big to be a backup.");
@@ -699,7 +1218,100 @@ test("Setup offers the empty timetable held back, as this server applies what's 
   await expect(row.getByRole("button")).toHaveText(["Use the empty one"]);
 });
 
-test("the switches turn Claude, R2 and the box off and on, and asleep the site is its switches alone (Q211)", async ({ page }) => {
+test("switches follow a second client on return and every half minute, including in sleep", async ({ page, request }) => {
+  const set = async (data: { claude?: boolean; r2?: boolean; asleep?: boolean }) => {
+    const response = await request.post("/api/switches", { data, headers: { "X-Requested-With": "test" } });
+    expect(response.ok()).toBe(true);
+  };
+  await page.clock.install();
+  await settingsPage(page, /^Switches/);
+  const claude = page.getByLabel("Claude", { exact: true });
+  const r2 = page.getByLabel("Copies to R2", { exact: true });
+  try {
+    await expect(r2).toBeChecked();
+    await set({ r2: false, claude: false });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(r2).not.toBeChecked();
+    await expect(claude).not.toBeChecked();
+    await set({ asleep: true });
+    await page.clock.fastForward(30_000);
+    await expect(page.getByRole("heading", { name: "The box is asleep" })).toBeVisible();
+    await expect(r2).not.toBeChecked();
+    await set({ r2: true });
+    await page.clock.fastForward(30_000);
+    await expect(r2).toBeChecked();
+    await set({ asleep: false, claude: true });
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("navigation", { name: "Settings" })).toBeVisible();
+  } finally {
+    await set({ claude: true, r2: true, asleep: false });
+  }
+});
+
+test("sleep blocks further calls even when the current job can finish while awake", async ({ page }) => {
+  const state = { claude: true, r2: true, asleep: false, finishing: false, running: [{ words: "A chat answer", since: 1 }] };
+  const changes: unknown[] = [];
+  await page.route("**/api/switches", (route) => {
+    if (route.request().method() === "POST") {
+      const change = route.request().postDataJSON();
+      changes.push(change);
+      if (change.running) state.asleep = true;
+      else return route.fulfill({ json: { ...state, ask: true } });
+    }
+    return route.fulfill({ json: { ...state, ask: false } });
+  });
+  await settingsPage(page, /^Switches/);
+  const asking = page.getByRole("alertdialog", { name: "Claude's busy" });
+  await page.getByLabel("Claude", { exact: true }).click();
+  await expect(asking.getByRole("button", { name: "Let it finish" })).toBeVisible();
+  await asking.getByRole("button", { name: "Don't switch" }).click();
+  await page.getByLabel("The box awake").click();
+  await expect(asking).toContainText("Sleep stops further calls on the box");
+  await expect(asking.getByRole("button", { name: "Let it finish" })).toHaveCount(0);
+  await asking.getByRole("button", { name: "Sleep now" }).click();
+  await expect.poll(() => changes).toEqual([{ claude: false }, { asleep: true }, { asleep: true, running: "finish" }]);
+});
+
+test("a stale switch read cannot reverse a change or bring a finished job back", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  let release = (): void => undefined;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const state = { claude: true, r2: true, asleep: false, finishing: false, ask: false, running: [{ words: "A test job", since: 1 }] };
+  await page.route("**/api/switches", async (route) => {
+    if (route.request().method() === "POST") {
+      state.r2 = false;
+      return route.fulfill({ json: state });
+    }
+    if (++reads === 2) {
+      const old = structuredClone(state);
+      await wait;
+      return route.fulfill({ json: old });
+    }
+    return route.fulfill({ json: state });
+  });
+  await settingsPage(page, /^Switches/);
+  const r2 = page.getByLabel("Copies to R2", { exact: true });
+  await expect(page.getByText("A test job")).toBeVisible();
+  await page.clock.fastForward(30_000);
+  await expect.poll(() => reads).toBe(2);
+  state.running = [];
+  await r2.click();
+  await expect(r2).not.toBeChecked();
+  const stale = page.waitForResponse("**/api/switches");
+  release();
+  await (await stale).finished();
+  await expect(r2).not.toBeChecked();
+  await expect(page.getByText("A test job")).toHaveCount(0);
+  state.running = [{ words: "A later job", since: 2 }];
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("A later job")).toBeVisible();
+  state.running = [];
+  await page.clock.fastForward(30_000);
+  await expect(page.getByText("A later job")).toHaveCount(0);
+});
+
+test("the switches turn Claude, R2 and the box off and on, and keep working while asleep (Q211)", async ({ page }) => {
   await page.goto("/settings");
   await page.getByRole("button", { name: /^Switches/ }).click();
   try {
@@ -756,15 +1368,121 @@ test("a file's put in Files, comes down whole under its own name, and is deleted
   await expect(row).toHaveCount(0);
 });
 
-test("a file downloaded with Delete after downloading ticked goes once it's all come down", async ({ page }) => {
+test("a browser without a save picker keeps the file until the saved copy is confirmed", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined });
+  });
   const row = await putInFiles(page, "made-up sheet.txt", "A made-up sheet");
   await expect(row.getByLabel("Delete after downloading")).not.toBeChecked();
   await row.getByLabel("Delete after downloading").check();
   const download = page.waitForEvent("download");
   await row.getByRole("link", { name: "Download made-up sheet.txt" }).click();
   expect(readFileSync(await (await download).path(), "utf-8")).toBe("A made-up sheet");
+  const asking = row.getByRole("alertdialog", { name: "Did you save made-up sheet.txt?" });
+  await asking.getByRole("button", { name: "Keep it" }).click();
+  await page.reload();
+  await expect(row).toBeVisible();
+  await row.getByLabel("Delete after downloading").check();
+  const again = page.waitForEvent("download");
+  await row.getByRole("link", { name: "Download made-up sheet.txt" }).click();
+  expect(readFileSync(await (await again).path(), "utf-8")).toBe("A made-up sheet");
+  await asking.getByRole("button", { name: "I saved it. Delete from Files" }).click();
+  await expect(row).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Files" })).toBeVisible();
   await expect(row).toHaveCount(0);
 });
+
+test("a browser that blocks the download leaves the file on the box", async ({ page }) => {
+  const row = await putInFiles(page, "made-up blocked.txt", "Made-up words");
+  await page.evaluate(() => {
+    Object.defineProperty(window, "showSaveFilePicker", { value: undefined });
+    document.addEventListener("click", (event) => {
+      if (event.target instanceof HTMLAnchorElement && event.target.protocol === "blob:") event.preventDefault();
+    });
+  });
+  await row.getByLabel("Delete after downloading").check();
+  await row.getByRole("link", { name: /^Download / }).click();
+  await expect(row.getByRole("alertdialog")).toBeVisible();
+  await page.reload();
+  await expect(row).toBeVisible();
+});
+
+// The browser's own private file system gives each test a real destination without a system dialog.
+async function savePicker(page: Page, result: "cancel" | "write" | "close" | "unreadable" | "corrupt" | "save") {
+  await page.evaluate(async (result) => {
+    const folder = await navigator.storage.getDirectory();
+    const file = await folder.getFileHandle("destination", { create: true });
+    const prior = await file.createWritable();
+    await prior.write("Previous contents");
+    await prior.close();
+    Object.defineProperty(window, "showSaveFilePicker", {
+      value: async () => {
+        if (result === "cancel") throw new DOMException("Cancelled", "AbortError");
+        return {
+          async createWritable() {
+            const stream = await file.createWritable();
+            return {
+              async write(blob: Blob) {
+                if (result === "write") throw new Error("Write failed");
+                await stream.write(blob);
+              },
+              async close() {
+                if (result === "close") throw new Error("Close failed");
+                await stream.close();
+              },
+              abort: () => stream.abort(),
+            };
+          },
+          async getFile() {
+            if (result === "unreadable") throw new Error("Read failed");
+            const saved = await file.getFile();
+            return result === "corrupt" ? new File([saved.slice(0, -1), "?"], saved.name) : saved;
+          },
+        };
+      },
+    });
+  }, result);
+}
+
+async function savedText(page: Page) {
+  return page.evaluate(async () => {
+    const folder = await navigator.storage.getDirectory();
+    return (await (await folder.getFileHandle("destination")).getFile()).text();
+  });
+}
+
+for (const result of ["cancel", "refused", "truncated", "write", "close", "unreadable", "corrupt", "save"] as const) {
+  test(`Delete after downloading checks the local copy before deleting: ${result}`, async ({ page }) => {
+    // Corrupt just the last byte of the second piece.
+    const text = result === "corrupt" ? "x".repeat(1024 * 1024 + 1) : "A made-up list";
+    const row = await putInFiles(page, `made-up ${result}.txt`, text);
+    await savePicker(page, result === "refused" || result === "truncated" ? "save" : result);
+    const link = row.getByRole("link", { name: /^Download / });
+    const path = await link.getAttribute("href");
+    if (!path) throw new Error("Missing file link");
+    if (result === "refused" || result === "truncated") {
+      await page.route(path, (route) => route.request().method() === "GET" ? route.fulfill({ status: result === "refused" ? 403 : 200, body: "short" }) : route.continue());
+    }
+    let deletes = 0;
+    page.on("request", (request) => {
+      if (request.method() === "DELETE") deletes++;
+    });
+    await row.getByLabel("Delete after downloading").check();
+    await link.click();
+    if (result === "save") {
+      await expect(row).toHaveCount(0);
+      expect(await savedText(page)).toBe(text);
+      expect(deletes).toBe(1);
+    } else {
+      await expect(row.getByRole("status")).toContainText("kept");
+      expect(await savedText(page)).toBe(result === "corrupt" || result === "unreadable" ? text : "Previous contents");
+      await page.reload();
+      await expect(row).toBeVisible();
+      expect(deletes).toBe(0);
+    }
+  });
+}
 
 test("a file Files won't keep says why", async ({ page }) => {
   await page.route("**/api/files?*", (route) => route.fulfill({ status: 413, json: { error: "made up" } }));

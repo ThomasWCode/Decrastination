@@ -17,6 +17,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The PR merge commit and its parents, including the base we're checking against.
+          fetch-depth: 2
+
+      - name: Check committed reading prompts against the PR base
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/check_reading_version.py HEAD^1
+
+      - name: Exercise the reading version check in a temporary repository
+        run: python3 scripts/test_reading_version.py
 
       - uses: actions/setup-java@v6
         with:
@@ -26,44 +36,32 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Check the Python scripts compile
-        run: python3 -m py_compile scripts/*.py worker/*.py worker/tests/*.py
+        run: python3 -m py_compile scripts/*.py scripts/tests/*.py worker/*.py worker/tests/*.py
+
+      - name: Check recorded source shapes and the offline Claude stand-in
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          python3 scripts/test_claude_stub.py
+
+      - name: Check calendar reads with a stand-in phone
+        run: python3 scripts/test_phone_checks.py
 
       - name: The PC worker's tests
         run: python3 -m unittest discover -s worker/tests
 
-      - name: Unit tests
-        run: ./gradlew testDebugUnitTest --console=plain
+      - name: Isolated restore and bootstrap
+        run: bash deploy/test-recovery.sh
 
-      - name: Lint
-        run: ./gradlew lintDebug --console=plain
+      - name: Replication during holds, restarts and recovery
+        run: bash deploy/test-replication.sh
 
-      - name: Build debug APK
-        run: ./gradlew assembleDebug --console=plain
+      - name: Check paired releases without publishing
+        run: |
+          bash deploy/test-release.sh
+          python3 deploy/test_pair_probe.py
 
-      - name: Build the server
-        run: ./gradlew :server:buildFatJar --console=plain
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-
-      - name: The website's dependencies
-        working-directory: web
-        run: npm ci
-
-      - name: The website's lint and unit tests
-        working-directory: web
-        run: npm run lint && npm run test:unit
-
-      - name: Build the website
-        working-directory: web
-        run: npm run build
-
-      - name: The website against the server, in a browser
-        working-directory: web
-        run: npx playwright install --with-deps chromium && npm run test:e2e
+      - name: Kotlin unit tests, lint and debug APK
+        run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain
 
       - name: Upload test and lint reports
         if: always()
@@ -79,8 +77,6 @@ jobs:
             engine/build/test-results/
             server/build/reports/
             server/build/test-results/
-            web/test-results/
-            web/playwright-report/
           if-no-files-found: ignore
 
       - name: Upload debug APK
@@ -89,6 +85,39 @@ jobs:
           name: decrastination-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  # Keep Chromium off the Android build runner. Package exactly the JAR and site exercised together.
+  website:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Server JAR, website checks and Playwright
+        run: python3 scripts/check_build.py --install --website-only
+
+      - name: Upload browser reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: website-reports
+          path: |
+            web/test-results/
+            web/playwright-report/
+          if-no-files-found: ignore
 
       - name: Upload what the images hold
         uses: actions/upload-artifact@v7
@@ -99,11 +128,9 @@ jobs:
             web/dist/
           if-no-files-found: error
 
-  # The two images, built on every PR so a broken one shows before a merge, pushed from main (the box's timer
-  # pulls them) or from a branch by hand, tagged with its name, to try on the box first. Neither has a RUN step,
-  # so both architectures build here with no emulation.
+  # Only the web image promotes a pair. It carries the digest of the server that was published first.
   images:
-    needs: build
+    needs: [build, website]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -135,26 +162,35 @@ jobs:
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "tags=$version latest" >> "$GITHUB_OUTPUT"
           else
-            echo "tags=${GITHUB_REF_NAME//[^a-zA-Z0-9._-]/-}" >> "$GITHUB_OUTPUT"
+            echo "tags=branch-${GITHUB_REF_NAME//[^a-zA-Z0-9._-]/-}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: The names, lower case as GHCR wants them
+      - name: The release tags
         id: names
         run: |
-          for image in server web; do
-            list=""
-            for tag in ${{ steps.tags.outputs.tags }}; do list="$list,ghcr.io/thomaswcode/decrastination-$image:$tag"; done
-            echo "$image=${list#,}" >> "$GITHUB_OUTPUT"
-          done
+          name=ghcr.io/thomaswcode/decrastination-web
+          list="$name:sha-$GITHUB_SHA"
+          for tag in ${{ steps.tags.outputs.tags }}; do list="$list,$name:pair-$tag"; done
+          echo "web=$list" >> "$GITHUB_OUTPUT"
 
       - uses: docker/build-push-action@v7
+        id: server
         with:
           context: .
           file: deploy/server.Dockerfile
           platforms: linux/amd64,linux/arm64
           build-args: APP_VERSION=${{ steps.tags.outputs.version }}
           push: ${{ env.PUSH == 'true' }}
-          tags: ${{ steps.names.outputs.server }}
+          tags: ghcr.io/thomaswcode/decrastination-server:sha-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+
+      - name: Require a published server digest before promoting the pair
+        if: env.PUSH == 'true'
+        env:
+          DIGEST: ${{ steps.server.outputs.digest }}
+        run: '[[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]'
 
       - uses: docker/build-push-action@v7
         with:
@@ -163,3 +199,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: ${{ env.PUSH == 'true' }}
           tags: ${{ steps.names.outputs.web }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.version=${{ steps.tags.outputs.version }}
+            io.decrastination.server=${{ steps.server.outputs.digest }}

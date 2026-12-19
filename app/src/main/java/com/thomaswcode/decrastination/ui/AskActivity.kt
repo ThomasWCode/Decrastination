@@ -144,6 +144,8 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
 import com.thomaswcode.decrastination.block.TimerAlarms
+import com.thomaswcode.decrastination.block.Focus
+import com.thomaswcode.decrastination.sync.protocol.StartSession
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.ChatActs
 import com.thomaswcode.decrastination.core.ChatMessage
@@ -208,7 +210,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * to it ([ChatScreenState], docs/spec/felix.md §The chat). Opened from his notification, it opens
  * at the message it was for; left once it's been seen (Q120: 3 seconds on screen, a message of yours
  * sent, or at once from his notification), what's in it is read ([Conversation.read]). The app's home
- * (D-121): the Plan button in its bar opens Day, and Back at its task's root sends the app to the back.
+ * (D-121): the Plan button opens Work or returns to the current tab. Back at the root sends the app to the back.
  * The box's words are the app's ([Conversation.draft]), so every chat screen shows the same ones.
  */
 class AskActivity : ComponentActivity() {
@@ -233,7 +235,7 @@ class AskActivity : ComponentActivity() {
 
     /**
      * Opened from the block screen ([EXTRA_BACK]): its bar keeps a Back arrow in place of the Plan button, and
-     * has neither Setup's mark nor Day's menu, as the block screen's own task mustn't hold Day or the app's pages.
+     * has neither Setup's mark nor Work's menu, as the block screen's own task mustn't hold the app's pages.
      */
     private var back = false
 
@@ -475,7 +477,8 @@ class AskActivity : ComponentActivity() {
         var remembering by rememberSaveable { mutableStateOf(false) }
         // A card's task being changed before it's added: "<message id>|<proposal id>".
         var editing by rememberSaveable { mutableStateOf<String?>(null) }
-        val claudeOn = settings.aiEnabled && settings.aiKeyActive
+        val model by graph.stores.model.state.collectAsStateWithLifecycle()
+        val claudeOn = serviceAccess(graph).active(settings, model.aiUsage.keyProblem)
         val toCheck = instructions.instructions.filter { it.state != InstructionStatus.Applied }.sortedByDescending { it.at }
         val inUse = instructions.applied.reversed()
         // His messages waiting for your answer (D-99), shown so: all but a check-in's under way can be
@@ -517,14 +520,14 @@ class AskActivity : ComponentActivity() {
                         if (back) {
                             IconButton(onClick = { finish() }) { Icon(painterResource(R.drawable.ic_arrow_back), contentDescription = "Back") }
                         } else {
-                            // The plan (UI-16): a Day underneath shown on the tab it had, all over it closed; with none, a Day over the chat.
+                            // Plan (UI-16) returns to the open Work or Stats tab. With neither open, Work opens over chat.
                             IconButton(onClick = {
                                 startActivity(Intent(this@AskActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
                             }) { Icon(painterResource(R.drawable.ic_calendar), contentDescription = "Plan") }
                         }
                     },
                     actions = {
-                        // The home's bar (UI-18): Setup's mark, and Day's menu under the chat's own items. Not the
+                        // The home's bar (UI-18): Setup's mark, and Work's menu under the chat's own items. Not the
                         // block screen's chat ([back]): what they open would go into the block screen's task.
                         if (!back) SetupMark(graph, this@AskActivity)
                         Box {
@@ -863,7 +866,7 @@ private fun ColumnScope.Chat(
             Column(Modifier.padding(horizontal = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (!claudeOn) {
                     Text(
-                        "Claude is off, or has no key: switch it on in Settings (its key goes in Setup). What you write here waits for it; meanwhile, New task in Tasks adds one with the form.",
+                        SetupPage.chatGuide(graph.sendsCommands()),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.error,
                     )
@@ -1507,7 +1510,11 @@ private fun ProposalCard(graph: AppGraph, messageId: String, proposal: Proposal,
                     if (shown != null) {
                         var said by remember(proposal.id) { mutableStateOf<String?>(null) }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (session != null && live && shown.isOpen) Button(onClick = { scope.launch { said = TimerAlarms.start(context, id, step) } }) { Text("Start") }
+                            if (session != null && live && Focus.canTime(shown, step)) {
+                                val current by graph.stores.session.state.collectAsStateWithLifecycle()
+                                val start = StartSession(id, step, current.timer?.takeIf { it.running }?.sessionId, Focus.timerStepKey(shown, step))
+                                Button(onClick = { scope.launch { said = TimerAlarms.start(context, start) } }) { Text("Start") }
+                            }
                             val open = {
                                 context.startActivity(
                                     Intent(context, MainActivity::class.java)

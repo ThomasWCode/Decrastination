@@ -522,6 +522,19 @@ class NotesAndRemindersTest {
     }
 
     @Test
+    fun `the note owner rejects the whole note past its limit`() = runBlocking {
+        stores.tasks.update { it.copy(tasks = listOf(sheet)) }
+        for (length in listOf(299, 300)) {
+            val words = "a".repeat(length)
+            assertNull(conversation.addNote(sheet.id, words))
+            assertEquals(words, stores.felix.value.notes.last().text)
+        }
+        val before = stores.felix.value.notes
+        assertEquals("A note can have at most 300 characters", conversation.addNote(sheet.id, "x".repeat(301)))
+        assertEquals(before, stores.felix.value.notes)
+    }
+
+    @Test
     fun `a note from the sheet is yours, ten a task at most, and one deleted there is marked and shown nowhere`() = runBlocking {
         stores.tasks.update { it.copy(tasks = listOf(sheet)) }
         assertNull(conversation.addNote(sheet.id, "  show the working  "))

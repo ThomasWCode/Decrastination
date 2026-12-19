@@ -2,12 +2,18 @@ package com.thomaswcode.decrastination.sync
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.AnkiDay
+import com.thomaswcode.decrastination.core.By
+import com.thomaswcode.decrastination.core.Enrichments
 import com.thomaswcode.decrastination.core.EmptyTimetable
 import com.thomaswcode.decrastination.core.Fetched
 import com.thomaswcode.decrastination.core.FixedClock
 import com.thomaswcode.decrastination.core.Kind
+import com.thomaswcode.decrastination.core.Mine
+import com.thomaswcode.decrastination.core.SetBy
 import com.thomaswcode.decrastination.core.PpClass
+import com.thomaswcode.decrastination.core.PpItem
 import com.thomaswcode.decrastination.core.PpSchedule
+import com.thomaswcode.decrastination.core.PowerPlannerItems
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.Status
@@ -17,6 +23,7 @@ import com.thomaswcode.decrastination.data.DeadlinesMigration
 import com.thomaswcode.decrastination.data.EmptyTimetableMigration
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.LessonMigration
+import com.thomaswcode.decrastination.data.TaskEditMigration
 import com.thomaswcode.decrastination.data.NeedsMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.AssistantMigration
@@ -58,7 +65,7 @@ import kotlinx.coroutines.withContext
 
 class SyncerTest {
     private val dir: File = Files.createTempDirectory("sync").toFile()
-    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS))
+    private val tasks = JsonStore(File(dir, "tasks.json"), TaskState.serializer(), ::TaskState, migrations = listOf(TasksMigration.TASKS, StepOrderMigration.TASKS, WeeklyMigration.TASKS, NotSameMigration.TASKS, EmptyTimetableMigration.TASKS, NoPlanMigration.TASKS, LessonMigration.TASKS, TaskEditMigration.TASKS))
     private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS))
     private val clock = FixedClock.at("2026-10-08T17:00:00+01:00")
 
@@ -143,14 +150,20 @@ class SyncerTest {
             lastSeenAt = clock.time - daysAgo * day,
             extra = mapOf(GmailThreads.EXTRA_UIDS to "1,2", GmailThreads.EXTRA_MESSAGE_ID to "m1"),
         )
-        tasks.update { it.copy(tasks = listOf(done("gmail:m", Source.Gmail, 15), done("own:x", Source.Own, 13))) }
-        syncer(listOf(FakeSource(Source.Teams) { items("a") })).sync()
+        val linked = done("own:x", Source.Own, 13).copy(mine = Mine(sameAs = SetBy("teams:gone", By.You)))
+        val old = done("teams:old", Source.Teams, 15).copy(extra = mapOf(
+            Enrichments.EXTRA_ATTACHMENTS to "Notes", Enrichments.EXTRA_LINKS to "Reference",
+        ))
+        tasks.update { it.copy(tasks = listOf(done("gmail:m", Source.Gmail, 15), linked, old)) }
+        syncer(listOf(FakeSource(Source.PowerPlanner) { items("a") })).sync()
         val after = tasks.value.tasks.associateBy { it.id }
         assertEquals("", after.getValue("gmail:m").detail)
         assertEquals(mapOf(GmailThreads.EXTRA_MESSAGE_ID to "m1"), after.getValue("gmail:m").extra)
         // Short of the fortnight: as it was.
         assertEquals("Its text", after.getValue("own:x").detail)
-        assertEquals(setOf("gmail:m", "own:x", "teams:a"), after.keys)
+        assertNull(after.getValue("own:x").mine.sameAs)
+        assertEquals(mapOf(Enrichments.EXTRA_LINKS to "Reference"), after.getValue("teams:old").extra)
+        assertEquals(setOf("gmail:m", "own:x", TaskItem.id(Source.PowerPlanner, "a"), "teams:old"), after.keys)
     }
 
     @Test
@@ -167,6 +180,51 @@ class SyncerTest {
 
     private val lessons = Timetable("2026-08-24T00:00:00", listOf(PpClass("german", "German", listOf(PpSchedule("2026-09-05T09:50:00", "2026-09-05T10:45:00", 3, 1)))))
     private val noLessons = Timetable("2026-08-24T00:00:00", listOf(PpClass("german", "German", emptyList())))
+
+    @Test
+    fun `class times use the held schedule by id until its empty replacement is accepted`() = runTest {
+        val start = PpItem("start", "Practice", date = "2026-10-21T00:00:00", classIdentifier = "german", itemType = PowerPlannerItems.HOMEWORK)
+        val items = listOf(
+            start, start.copy(identifier = "end", date = "2026-10-21T00:00:03"),
+            start.copy(identifier = "fixed", date = "2026-10-21T13:00:04"),
+            start.copy(identifier = "other", classIdentifier = "another"),
+            start.copy(identifier = "exam", itemType = PowerPlannerItems.EXAM),
+            start.copy(identifier = "all", itemType = PowerPlannerItems.EXAM, endTime = "2026-10-21T23:59:59"),
+        )
+        fun read(table: Timetable) = SourceRead(items.mapNotNull { PowerPlannerItems.fetched(it, "semester", table, clock.zone()) }, timetable = table)
+        val planner = FakeSource(Source.PowerPlanner) { read(lessons) }
+        val syncer = syncer(listOf(planner))
+        fun task(id: String) = tasks.value.tasks.single { it.sourceId == id }
+        fun check(id: String, at: String) {
+            val time = Fixtures.at("2026-10-21T$at")
+            assertEquals(time, task(id).dueAt, id)
+            assertEquals(time, task(id).sourceValues?.dueAt, id)
+        }
+        syncer.sync()
+        check("start", "09:50")
+        planner.answer = { read(noLessons) }
+        repeat(2) {
+            syncer.sync()
+            check("start", "09:50")
+            check("end", "10:45")
+            check("fixed", "13:00")
+            check("other", "23:59")
+            check("all", "00:00")
+            check("exam", "09:50")
+            assertEquals(Fixtures.at("2026-10-21T10:45").toString(), task("exam").extra[PowerPlannerItems.EXTRA_END_AT])
+            assertNull(task("start").extra[PowerPlannerItems.EXTRA_ALL_DAY])
+            syncer.answerTimetable(keep = true)
+        }
+        syncer.answerTimetable(keep = false)
+        check("start", "23:59")
+        check("end", "23:59")
+        check("fixed", "13:00")
+        check("exam", "00:00")
+        assertEquals("true", task("start").extra[PowerPlannerItems.EXTRA_ALL_DAY])
+        assertNull(task("exam").extra[PowerPlannerItems.EXTRA_END_AT])
+        syncer.sync()
+        check("start", "23:59")
+    }
 
     @Test
     fun `a timetable read with no lessons is held back, the last one kept, till you answer`() = runTest {

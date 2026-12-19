@@ -69,10 +69,12 @@ class BackupViewTest {
     @Test
     fun `what's asked before WhatsApp's messages go says no copy's made of them`() {
         fun detail(what: Reset) = assertNotNull(backup().resets.single { it.title == what.title }.button.detail)
-        assertTrue(detail(Reset.Messages).endsWith(" Nothing in WhatsApp changes."), detail(Reset.Messages))
+        assertTrue("No recovery copy" in detail(Reset.Messages), detail(Reset.Messages))
         assertEquals("Reset WhatsApp's messages?", backup().resets.single { it.title == Reset.Messages.title }.button.confirm)
-        assertTrue(detail(Reset.Everything).endsWith(" A copy of everything but WhatsApp's messages is saved first."))
-        assertTrue(detail(Reset.Chat).endsWith(" A copy of everything is saved first."))
+        assertTrue("excludes WhatsApp history" in detail(Reset.Everything))
+        assertTrue("Switch off WhatsApp reading" in detail(Reset.Everything))
+        assertTrue("without WhatsApp history" in detail(Reset.Chat))
+        for (content in listOf("Felix chat", "archive", "memories", "personal tasks", "WhatsApp history")) assertTrue(content in backup().backUp)
     }
 
     @Test
@@ -145,9 +147,11 @@ class BackupViewTest {
     fun `a sign-in goes by what's held here, once the server reads them`() {
         val works = TaskState(sources = mapOf(Source.PowerPlanner to read, Source.Gmail to read))
         assertEquals(false, setup(works).source("Power Planner login").done)
-        assertEquals(true, setup(works, held = setOf(Secret.PowerPlannerPassword.name)).source("Power Planner login").done)
+        assertEquals(false, setup(works, held = setOf(Secret.PowerPlannerPassword.name)).source("Power Planner login").done)
+        assertEquals(true, setup(works, held = setOf(Secret.PowerPlannerUsername.name, Secret.PowerPlannerPassword.name)).source("Power Planner login").done)
         assertEquals(false, setup(works).source("Gmail app password").done)
-        assertEquals(true, setup(works, held = setOf(Secret.GmailAppPassword.name)).source("Gmail app password").done)
+        assertEquals(false, setup(works, held = setOf(Secret.GmailAppPassword.name)).source("Gmail app password").done)
+        assertEquals(true, setup(works, held = setOf(Secret.GmailAddress.name, Secret.GmailAppPassword.name)).source("Gmail app password").done)
     }
 
     @Test
@@ -172,7 +176,8 @@ class BackupViewTest {
         fun said(problem: KeyProblem, writable: Boolean) = SetupViews.of(TaskState(), emptyList(), { false }, on, AiUsage(keyProblem = problem), emptySet(), true, now, zone, writable).claude.detail
         assertTrue("the box's .env" in said(KeyProblem.Rejected, writable = true))
         assertTrue(KeyProblem.Rejected.fix in said(KeyProblem.Rejected, writable = false), "while the phone asks Claude, its key is the phone's")
-        assertTrue(KeyProblem.NoCredit.fix in said(KeyProblem.NoCredit, writable = true), "a new key wouldn't put that right")
+        assertTrue("Top up" in said(KeyProblem.NoCredit, writable = true), "a new key wouldn't put that right")
+        for (problem in KeyProblem.entries) assertFalse("in Setup" in said(problem, writable = true))
     }
 
     @Test

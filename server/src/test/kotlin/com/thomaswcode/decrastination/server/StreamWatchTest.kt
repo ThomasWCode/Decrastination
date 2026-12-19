@@ -42,6 +42,26 @@ class StreamWatchTest {
     private val minute = 60_000L
 
     @Test
+    fun `unknown sample fields retain a stall and malformed samples restart without claiming progress`() {
+        Database(":memory:").use { db ->
+            db.setMeta("stream-watch", """{"since":0,"uploads":10,"future":true}""")
+            assertFalse(StreamWatch(http, "metrics", db).going(16 * minute))
+            db.setMeta("stream-watch", "{broken")
+            val watch = StreamWatch(http, "metrics", db)
+            assertTrue(watch.going(17 * minute))
+            assertEquals(null, watch.progress)
+            assertFalse(StreamWatch(http, "metrics", db).going(32 * minute))
+            puts++
+            assertTrue(watch.going(33 * minute))
+            assertEquals(33 * minute, watch.progress)
+        }
+    }
+
+    private fun observed(now: Long, state: String) {
+        File(dir, "r2-state").writeText("$now $state\n")
+    }
+
+    @Test
     fun `uploads that go on are a stream going, and none for a quarter of an hour a stream stopped`() {
         val watch = StreamWatch(http, "http://litestream:9090/metrics")
         assertTrue(watch.going(0))
@@ -62,7 +82,63 @@ class StreamWatchTest {
         assertFalse(watch.going(16 * minute))
         down = false
         puts = 1
-        assertTrue(watch.going(17 * minute), "fewer than before: it's been restarted, and it's uploading")
+        assertFalse(watch.going(17 * minute), "a lower count is a new baseline")
+        puts++
+        assertTrue(watch.going(18 * minute))
+    }
+
+    @Test
+    fun `a stall survives server restarts, a zero counter, missing metrics and a restart with no uploads`() {
+        val file = File(dir, "test.db")
+        fun check(time: Long, healthy: Boolean, progress: Long?, reply: Http = http) {
+            Database(file.path).use { db ->
+                val watch = StreamWatch(reply, "http://litestream:9090/metrics", db)
+                assertEquals(healthy, watch.going(time * minute))
+                assertEquals(progress?.times(minute), watch.progress)
+            }
+        }
+        puts = 22
+        check(0, true, null)
+        puts++
+        check(1, true, 1)
+        check(17, false, 1)
+        puts = 0
+        check(18, false, 1)
+        check(19, false, 1, Http { _, _, _ -> HttpResponse(200, "litestream_sync_count 42") })
+        check(20, false, 1)
+        puts++
+        check(21, true, 21)
+    }
+
+    @Test
+    fun `a failed stop alerts after the normal delay, even over a restart, until the host confirms it`() {
+        val db = Database(File(dir, "test.db").path)
+        val switches = Switches(db, dir)
+        switches.r2(false)
+        fun check(now: Long): Boolean = StreamWatch(http, "http://litestream:9090/metrics", db)
+            .going(now, switches.r2, switches.observed(now))
+        observed(0, "on")
+        val words = switches.status(0, switches.r2, null)
+        assertTrue("Requested off" in words && "running" in words)
+        assertTrue(check(0))
+        observed(3 * minute, "on")
+        assertFalse(check(3 * minute))
+        observed(4 * minute, "unknown")
+        assertFalse(check(4 * minute))
+        observed(5 * minute, "off")
+        assertTrue(check(5 * minute))
+        assertEquals(null, switches.observed(8 * minute))
+        assertTrue(check(8 * minute))
+        assertFalse(check(11 * minute))
+        observed(12 * minute, "off")
+        assertTrue(check(12 * minute))
+        switches.r2(true)
+        assertTrue(check(12 * minute))
+        observed(15 * minute, "off")
+        assertFalse(check(15 * minute))
+        observed(16 * minute, "on")
+        assertTrue(check(16 * minute))
+        db.close()
     }
 
     @Test
@@ -85,7 +161,9 @@ class StreamWatchTest {
             if (url.startsWith("https://beat.example")) beats += url
             HttpResponse(200, metrics(puts))
         }, streamMetrics = "http://litestream:9090/metrics")
+        observed(0, "on")
         graph.heartbeat(0)
+        observed(16 * minute, "on")
         graph.heartbeat(16 * minute)
         puts++
         graph.heartbeat(17 * minute)
@@ -102,14 +180,19 @@ class StreamWatchTest {
             if (url.startsWith("https://beat.example")) beats += url
             HttpResponse(200, metrics(puts))
         }, streamMetrics = "http://litestream:9090/metrics")
+        observed(0, "on")
         graph.heartbeat(0)
         graph.switches.r2(false)
-        assertTrue(File(dir, Switches.R2_OFF).exists(), "the file the update script reads")
-        graph.heartbeat(16 * minute)
+        assertTrue(File(dir, Switches.R2_OFF).exists(), "the file the host reads")
+        observed(minute, "off")
+        graph.heartbeat(minute)
+        observed(60 * minute, "off")
         graph.heartbeat(60 * minute)
         graph.switches.r2(true)
         assertFalse(File(dir, Switches.R2_OFF).exists())
+        observed(61 * minute, "on")
         graph.heartbeat(61 * minute)
+        observed(77 * minute, "on")
         graph.heartbeat(77 * minute)
         val ok = "https://beat.example/made-up"
         assertEquals(listOf(ok, ok, ok, ok, "$ok/fail"), beats)

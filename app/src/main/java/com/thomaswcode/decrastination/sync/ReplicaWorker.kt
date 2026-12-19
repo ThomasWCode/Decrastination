@@ -40,10 +40,11 @@ class ReplicaWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
             .build()
-        return ForegroundInfo(NoticeId.Sync.id, notification)
+        return ForegroundInfo(progress.id, notification)
     }
 
     companion object {
+        internal val progress = NoticeId.ReplicaWork
         private const val SOON = "replica-soon"
         private const val NOW = "replica-now"
         private const val TOLD = "replica-told"

@@ -7,6 +7,17 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class FormatTest {
+
+    @Test
+    fun `the clock picker saves the time Settings shows including the first and last minute`() {
+        for ((hour, minute, shown) in listOf(Triple(0, 0, "00:00"), Triple(7, 5, "07:05"), Triple(16, 45, "16:45"), Triple(23, 59, "23:59"))) {
+            val saved = pickedMinute(hour, minute)
+            assertEquals(shown, Format.clock(saved))
+        }
+        assertEquals(1005, pickedMinute(16, 45))
+        assertEquals(1439, pickedMinute(23, 59))
+    }
+
     private val now = Fixtures.at("2026-10-07T22:00")
 
     @Test
@@ -40,22 +51,6 @@ class FormatTest {
         assertEquals("2 h", Format.minutes(120))
         assertEquals("1 h 30 min", Format.minutes(90))
         assertEquals("5 min ago", Format.ago(now - 5 * 60_000, now))
-    }
-
-    @Test
-    fun `times are typed as 16 45 or 1645, and nonsense is refused`() {
-        assertEquals(16 * 60 + 45, parseTime("16:45"))
-        assertEquals(16 * 60 + 45, parseTime("1645"))
-        assertEquals(7 * 60, parseTime("7:00"))
-        assertEquals(null, parseTime("24:00"))
-        assertEquals(null, parseTime("16:75"))
-        assertEquals(null, parseTime("soon"))
-    }
-
-    @Test
-    fun `a day's load says what's left free, or how far over`() {
-        assertEquals("1 h planned, 4 h 15 min free", Format.load(60, 315))
-        assertEquals("7 h planned, 1 h 45 min over", Format.load(420, 315))
     }
 
     @Test

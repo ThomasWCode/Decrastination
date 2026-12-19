@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.core
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import java.time.Instant
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -37,6 +38,8 @@ object PowerPlannerItems {
     const val EXTRA_CLASS_ID = "classId"
     const val EXTRA_ALL_DAY = "allDay"
     const val EXTRA_END_AT = "endAt"
+    private const val SLOT = "classTime"
+    private const val WITHOUT_LESSON = "withoutLesson"
 
     /**
      * Whether [item] is on the agenda on [today], as the web app shows one (`viewItems.ts`, `isOld`): a task
@@ -73,12 +76,47 @@ object PowerPlannerItems {
             extra = buildMap {
                 if (hasClass) item.classIdentifier?.let { put(EXTRA_CLASS_ID, it) }
                 if (due?.allDay == true) put(EXTRA_ALL_DAY, "true")
+                // Only a class-relative time may be resolved again against a held timetable. An explicit all-day
+                // event has an end, so it stays all day even where this class meets that day.
+                if (hasClass && due?.allDay == true && !timetable.hasLessons) {
+                    when {
+                        isEvent && (item.endTime?.let(::parse)?.year ?: 0) <= 1970 -> put(SLOT, "event")
+                        !isEvent && date != null && date.second in 0..2 -> put(SLOT, "start")
+                        !isEvent && date?.second == 3 -> put(SLOT, "end")
+                    }
+                }
                 due?.endsAt?.let { put(EXTRA_END_AT, it.atZone(zone).toInstant().toEpochMilli().toString()) }
             },
         )
     }
 
     data class Due(val time: LocalDateTime, val allDay: Boolean = false, val endsAt: LocalDateTime? = null)
+
+    /** Resolve a missing schedule at merge time, when the answer about keeping it is known. Match by class id alone. */
+    fun withLessons(item: Fetched, kept: Timetable?, zone: ZoneId): Fetched {
+        val option = item.extra[SLOT] ?: return item
+        val raw = item.copy(extra = item.extra - SLOT)
+        val fallback = raw.dueAt ?: return raw
+        val klass = kept?.classes?.firstOrNull { it.identifier == raw.extra[EXTRA_CLASS_ID] } ?: return raw
+        val day = Instant.ofEpochMilli(fallback).atZone(zone).toLocalDate()
+        val (start, end) = slot(klass, day, kept) ?: return raw
+        fun at(time: LocalTime) = day.atTime(time).atZone(zone).toInstant().toEpochMilli()
+        val fields = (raw.extra - EXTRA_ALL_DAY).toMutableMap()
+        fields[WITHOUT_LESSON] = fallback.toString()
+        if (option == "event") fields[EXTRA_END_AT] = at(end).toString()
+        return raw.copy(className = klass.name, dueAt = at(if (option == "end") end else start), extra = fields)
+    }
+
+    /** The empty timetable accepted. Keep the original local day's fallback even if the phone has since changed time zone. */
+    fun withoutLessons(task: TaskItem, accepted: Timetable): TaskItem {
+        if (task.source != Source.PowerPlanner || !task.isOpen) return task
+        val fallback = task.extra[WITHOUT_LESSON]?.toLongOrNull() ?: return task
+        val klass = accepted.classes.firstOrNull { it.identifier == task.extra[EXTRA_CLASS_ID] }
+        return task.copy(
+            dueAt = fallback, sourceValues = task.sourceValues?.copy(dueAt = fallback), className = klass?.name,
+            extra = task.extra - WITHOUT_LESSON - EXTRA_END_AT + (EXTRA_ALL_DAY to "true"),
+        ).enriched()
+    }
 
     private fun due(item: PpItem, date: LocalDateTime, klass: PpClass?, timetable: Timetable): Due {
         val day = date.toLocalDate()

@@ -5,8 +5,9 @@ import com.thomaswcode.decrastination.data.Reset
 
 /** What Backup and Reset say: the website's as well as the phone's. */
 object BackupPage {
-    const val BACK_UP = "The settings, the log, what the app has learned, your calendar answers and your instructions in use, to a file you choose. No passwords or keys."
-    const val RESTORE = "From a backup. Once protection is armed, a setting that loosens blocking waits, as one changed in Settings does."
+    const val BACK_UP = "Save this file somewhere private. It contains your Felix chat, as much of its archive as fits, memories, notes, reminders, personal tasks, settings, instructions in use, school calendar, log, learning, Claude spending and Gmail receipts. No passwords, keys, WhatsApp history or file contents."
+    const val RESTORE = "Import keeps your current Claude switch and monthly cap. If the backup differs, you can review and restore both separately."
+    const val RESET = "Resetting WhatsApp messages saves no copy. Other resets keep a copy without WhatsApp history. Restore it from Backup, using Import for a file in Documents. Switch off WhatsApp reading in Settings → Sources first to stop messages returning."
     const val TOO_BIG = "That file is too big to be a backup."
 
     /** What's to know of a backup as things stand: [leftOut] of the chat's earliest messages, and whether Import could read one. */
@@ -24,9 +25,9 @@ object BackupPage {
     fun resetAsks(what: Reset, applied: List<Instruction>): String {
         val changes = if (what == Reset.Instructions || what == Reset.Everything) applied.map { it.text.take(80) } else emptyList()
         return "This goes: ${what.takes}." + (if (changes.isNotEmpty()) " Your changes: " + changes.joinToString("; ") { "“$it”" } + "." else "") + when (what) {
-            Reset.Messages -> " Nothing in WhatsApp changes."
-            Reset.Everything -> " A copy of everything but WhatsApp's messages is saved first."
-            else -> " A copy of everything is saved first."
+            Reset.Messages -> " No recovery copy is saved. WhatsApp keeps the originals."
+            Reset.Everything -> " The recovery copy excludes WhatsApp history. Switch off WhatsApp reading in Settings → Sources first to stop messages returning."
+            else -> " A recovery copy is saved without WhatsApp history."
         }
     }
 }

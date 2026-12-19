@@ -17,8 +17,8 @@ import com.thomaswcode.decrastination.notify.Notify
 
 /**
  * Your reminders whose moment has come and whose words are to be asked for afresh ([Looks.remindNow]), as work of its
- * own: the call can take longer than the alarm's receiver or a plan's hooks are given, and the app may go once
- * they're let go. Then they're sent, in his words or, where none came, yours, and the alarm set for the next.
+ * own. The call can outlast the alarm receiver. Then they're sent in his words or, where none came, yours,
+ * and the alarm is set for the next reminder.
  */
 class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {

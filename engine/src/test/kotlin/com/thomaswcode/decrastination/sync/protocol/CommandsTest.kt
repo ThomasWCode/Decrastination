@@ -26,12 +26,12 @@ import com.thomaswcode.decrastination.core.Rule
 import com.thomaswcode.decrastination.core.newStepId
 import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.CalendarRead
+import com.thomaswcode.decrastination.data.JsonStore
+import com.thomaswcode.decrastination.data.OutboxState
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Stores
-import com.thomaswcode.decrastination.data.WeeklyReview
 import com.thomaswcode.decrastination.felix.Conversation
-import com.thomaswcode.decrastination.felix.FelixHarness
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.AnkiReading
 import com.thomaswcode.decrastination.learn.CalendarEvent
@@ -45,11 +45,13 @@ import com.thomaswcode.decrastination.settings.Preferences
 import com.thomaswcode.decrastination.sync.Syncer
 import com.thomaswcode.decrastination.tasks.Instructions
 import com.thomaswcode.decrastination.tasks.OwnTasks
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import com.thomaswcode.decrastination.tasks.TasksHarness
 import java.nio.file.Files
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -85,6 +87,7 @@ class CommandsTest {
         TakeBackQuick("t", ChangeType.DueBy), ApplyInstruction("i"), DeleteInstruction("i"), RereadInstruction("i", "words"), NotSame("a", "b"), AnswerTimetable(keep = true),
         AddNoSchool(NoSchool("2026-11-02", "2026-11-03", "a break")), AddHalfDay(HalfDay("2026-11-02", 780)), DeleteNoSchool(NoSchool("2026-11-02", "2026-11-03")), DeleteHalfDay(HalfDay("2026-11-02", 780)),
         TickBlock("t", 1, "a step"), StartTimer("t", 1), StopTimer, NoteActivity(listOf("t")),
+        StartSession("t", 1, "previous", "step"), StopSession("session"),
         SendMessage("hello", About(taskId = "t"), "m", "r", false), SendMessage("", id = "m", files = listOf(ChatFile("0a1b2c3d4e5f6a7b8c9d", "notes.pdf", 5L, "application/pdf"))), AnswerPcAsk("m", true), ReplyFromNotification("hello", "m"), WithdrawQuestion("m"), CancelAnswer, MarkAnswered(listOf("m")), UnmarkAnswered(Conversation.Marked(setOf("m"), 5L)),
         RateMessage("m", true, "good", "this one"), ReadChat(5L), ClearChat, ApplyProposal("m", "p", OwnTask(title = "t")), UndoProposal("m", "p"), DiscardProposal("m", "p", false), UndoAct("m", 1), UndoMemory("m", 1), EndCheckInFlow,
         Remember(listOf(Given(text = "a rule", kind = Given.RULE))), DeleteRule(Rule("a rule", 5L)), DeleteFact(Fact("topic", "a fact", 5L)), AddNote("t", "a note"), DeleteNote("n"),
@@ -149,7 +152,10 @@ class CommandsTest {
     fun `a command's moment and ids stay with it across threads`() = runBlocking {
         val clock = ReplayClock(FixedClock(7L))
         val first = withContext(Replay.current.asContextElement(Replay(5L, "a"))) {
-            withContext(Dispatchers.IO) { clock.now() to Ids.next() }
+            withContext(Dispatchers.IO) {
+                assertEquals(7L, clock.liveNow(), "a replay cannot extend a live approval deadline")
+                clock.now() to Ids.next()
+            }
         }
         val again = withContext(Replay.current.asContextElement(Replay(5L, "a"))) { withContext(Dispatchers.Default) { clock.now() to Ids.next() } }
         assertEquals(5L, first.first)
@@ -200,6 +206,38 @@ class CommandsTest {
 
     /** A calendar read of one event named [name]: a command told apart by it. */
     private fun named(name: String) = CalendarRead(events = listOf(CalendarEvent(1, name, 0, 1, allDay = false)))
+
+    @Test
+    fun `a form overtaken by a pull never reaches disk even briefly`() = runBlocking {
+        TasksHarness().use { h ->
+            val writes = mutableListOf<OutboxState>()
+            val outbox = JsonStore(h.dir.resolve("watched.json"), OutboxState.serializer(), ::OutboxState,
+                onWrite = { writes += it; it }, migrations = h.stores.outbox.migrations)
+            val commands = Commands(h, h.clock, outbox, queuing = { true })
+            assertTrue(h.ownTasks.saveOwnTask("example", OwnTask("Original")))
+            val edit = SaveOwnTask.of("example", OwnTask("Draft"), TaskEdit.fingerprint(h.stores.tasks.value.tasks.single()))
+            val finishPull = CompletableDeferred<Unit>()
+            val pulling = async(start = CoroutineStart.UNDISPATCHED) {
+                commands.replacing {
+                    finishPull.await()
+                    h.ownTasks.saveOwnTask("example", OwnTask("Newer"))
+                }
+            }
+            val saving = async(start = CoroutineStart.UNDISPATCHED) { commands.act(edit) }
+            val sending = async(start = CoroutineStart.UNDISPATCHED) { commands.sending() }
+            finishPull.complete(Unit)
+            withTimeout(5_000) {
+                assertTrue(pulling.await())
+                assertFalse(saving.await())
+                assertTrue(sending.await().isEmpty())
+            }
+            commands.send(edit)
+            assertTrue(writes.isEmpty())
+            assertEquals("Newer", h.stores.tasks.value.tasks.single().title)
+            assertTrue(commands.act(SaveOwnTask("other", OwnTask("New task"))))
+            assertEquals(1, writes.single().commands.size)
+        }
+    }
 
     @Test
     fun `a command begun as the switch lets those under way finish waits for it and is queued, one made inside those going on`() = runBlocking {

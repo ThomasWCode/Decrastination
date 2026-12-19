@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.server
 
 import com.thomaswcode.decrastination.core.FixedClock
 import java.io.File
+import java.io.IOException
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -53,15 +54,83 @@ class FileStoreTest {
     }
 
     @Test
-    fun `a week on it's let go, and what lost its name or its bytes with it`() {
+    fun `two sweeps preserve both halves when metadata cannot be decoded`() {
+        val saved = put("test.txt", "one")
+        val meta = File(dir, saved.id + ".json")
+        val original = meta.readText()
+        meta.writeText("{")
+        repeat(2) { files.sweep() }
+        assertTrue(meta.exists())
+        assertEquals("one", File(dir, saved.id).readText())
+        assertNull(files.kept(saved.id))
+        assertEquals(3L, files.total())
+        meta.writeText(original)
+        files.sweep()
+        assertEquals(saved, files.kept(saved.id))
+    }
+
+    @Test
+    fun `a transient read fault leaves the body and its metadata for retry`() {
+        val saved = put("one.txt", "abc")
+        var failing = true
+        val retry = FileStore(dir, clock) { file -> if (failing) throw IOException("temporary") else file.readText() }
+        retry.sweep()
+        assertTrue(retry.contents().warning != null)
+        assertEquals(3L, retry.total())
+        failing = false
+        assertEquals(saved, retry.kept(saved.id))
+        assertNull(retry.contents().warning)
+    }
+
+    @Test
+    fun `unknown lengths can block an upload but cannot evict a verified file`() {
+        val saved = put("first.txt", "one")
+        val others = List(11) { put("other.txt", "two") }
+        val retry = FileStore(dir, clock, sizeOf = { file ->
+            if (file.name != saved.id) throw IOException("unavailable")
+            file.length()
+        })
+        assertTrue(retry.total() > FileStore.MAX_TOTAL)
+        retry.sweep()
+        assertFailsWith<FileStore.Refused> { retry.put("new", null, FileStore.FROM_YOU, 1, "x".byteInputStream()) }
+        assertEquals(saved, files.kept(saved.id))
+        assertTrue(others.all { files.kept(it.id) == it })
+        assertNull(files.contents().warning)
+    }
+
+    @Test
+    fun `a mismatched id cannot redirect expiry at another file`() {
+        val first = put("first.txt", "one")
+        clock.time += FileStore.KEPT_MS
+        val second = put("second.txt", "two")
+        val meta = File(dir, first.id + ".json")
+        meta.writeText(meta.readText().replace(first.id, second.id))
+        clock.time++
+        files.sweep()
+        assertNull(files.kept(first.id))
+        assertEquals(second, files.kept(second.id))
+        assertEquals(6L, files.total())
+    }
+
+    @Test
+    fun `a week on it expires and an orphan gets a grace period`() {
         val old = put("old.txt", "old")
         clock.time += FileStore.KEPT_MS - 1_000
         val young = put("young.txt", "young")
-        File(dir, "0a1b2c3d4e5f6a7b8c9d").writeText("no name beside it")
+        val orphan = File(dir, "0a1b2c3d4e5f6a7b8c9d")
+        orphan.writeText("no name beside it")
+        assertTrue(orphan.setLastModified(clock.now()))
+        val part = File(dir, "upload.part")
+        part.writeText("incomplete")
+        assertTrue(part.setLastModified(clock.now() - 7 * 3_600_000L))
         clock.time += 2_000
         files.sweep()
         assertNull(files.kept(old.id))
         assertEquals(listOf(young.id), files.list().map { it.id })
-        assertFalse(File(dir, "0a1b2c3d4e5f6a7b8c9d").exists())
+        assertTrue(orphan.exists())
+        assertFalse(part.exists())
+        clock.time += FileStore.KEPT_MS
+        files.sweep()
+        assertFalse(orphan.exists())
     }
 }

@@ -145,6 +145,7 @@ class ServerOwners(
     clearMessages: suspend () -> Unit = {},
     /** Where Felix looks in your mail and messages, and has an email drafted (D-182): the queue's and the messages' ([MailWork.reach]). */
     reach: Reach = Reach.None,
+    private val awaitWake: suspend () -> Unit = {},
 ) : Owners {
     override val tasks: JsonStore<TaskState> = stores.tasks
 
@@ -172,6 +173,7 @@ class ServerOwners(
     private fun later(what: String, work: suspend () -> Unit) {
         scope.launch {
             try {
+                awaitWake()
                 work()
             } catch (failed: IOException) {
                 Log.w(Log.TAG, "$what failed: ${failed::class.simpleName}")
@@ -235,6 +237,10 @@ class ServerOwners(
         stores.tasks, stores.settings, stores.learning, stores.log, stores.instructions, stores.chat, stores.school, stores.memory, stores.felix, clock, scope, gateway, NoNotices, focus, ports, chatOutbox,
         owners = object : Conversation.Owners {
             override suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean = ownTasks.saveOwnTask(sourceId, task)
+
+            override suspend fun createOwnTask(sourceId: String, task: OwnTask): TaskItem? = ownTasks.checked(sourceId, task, base = null)
+
+            override suspend fun undoCreatedTask(taskId: String, created: String): Boolean = ownTasks.undoCreatedTask(taskId, created)
             override fun chatPhoto(hash: String): ByteArray? = photos.chatPhoto(hash)
             override fun hasChatPhoto(hash: String): Boolean = photos.chatPhotoFile(hash).isFile
             override suspend fun keepPhotoFromChat(taskId: String, hash: String, jpeg: ByteArray) { photos.keepFromChat(taskId, hash, jpeg) }
@@ -278,7 +284,7 @@ class ServerOwners(
         settled = afterCommands,
     )
 
-    override val ownTasks: OwnTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, clock, scope) { settleCompletions() }
+    override val ownTasks: OwnTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, clock, scope, timing = { stores.session.value.timer?.taskId == it }) { settleCompletions() }
 
     override val preferences: Preferences = Preferences(stores.settings)
 
@@ -304,7 +310,16 @@ class ServerOwners(
         cancelFelix = {},
         settled = settled,
         restoredFrom = "the Backup page",
-        sendCopy = { name, text -> nightly?.let { folder -> scope.launch(Dispatchers.IO) { folder.write(name, text) } } },
+        sendCopy = { files ->
+            nightly?.let { folder ->
+                scope.launch(Dispatchers.IO) {
+                    for ((name, text) in files) {
+                        awaitWake()
+                        if (!folder.write(name, text)) break
+                    }
+                }
+            }
+        },
         clearMessages = clearMessages,
     )
 
@@ -404,6 +419,7 @@ class ServerOwners(
     fun reviewSoon() {
         scope.launch {
             try {
+                awaitWake()
                 learning.review(ifDue = true)
             } catch (failed: IOException) {
                 Log.w(Log.TAG, "The week's review failed: ${failed::class.simpleName}")
@@ -416,10 +432,10 @@ class ServerOwners(
      * writes due set going again, from the journal; and finishing emails switched off, now or at any change, dropping a finish not
      * yet started.
      */
-    fun start() {
-        ownTasks.start()
+    fun start(watching: CoroutineScope = scope) {
+        ownTasks.start(watching)
         gmailFinishes.rearm()
-        scope.launch {
+        watching.launch {
             stores.settings.state.map { it.gmailFinishes }.distinctUntilChanged().collect { on ->
                 if (!on) runCatching { gmailFinishes.switchedOff() }.onFailure { e -> Log.w(Log.TAG, "Dropping Gmail's writes failed: ${e::class.simpleName}") }
             }

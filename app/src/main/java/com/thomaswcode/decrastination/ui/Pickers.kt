@@ -87,6 +87,8 @@ fun DateTimeDialog(
     )
 }
 
+internal fun pickedMinute(hour: Int, minute: Int): Int = hour * 60 + minute
+
 /** A time of day on a clock (UI-01), from [initialMinute] (minutes after midnight); [title] says what for. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,7 +98,7 @@ fun TimeDialog(title: String, initialMinute: Int, onClose: () -> Unit, onPick: (
         onDismissRequest = onClose,
         title = { Text(title) },
         text = { TimePicker(state) },
-        confirmButton = { TextButton(onClick = { onPick(state.hour * 60 + state.minute) }) { Text("Done") } },
+        confirmButton = { TextButton(onClick = { onPick(pickedMinute(state.hour, state.minute)) }) { Text("Done") } },
         dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } },
     )
 }

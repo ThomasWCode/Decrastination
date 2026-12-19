@@ -32,9 +32,9 @@ import kotlinx.coroutines.sync.withLock
 class GmailFinishes(
     private val writes: JsonStore<GmailWriteStore>,
     private val settings: () -> Settings,
-    /** The task of an id as the plan takes it (your values laid on it): null where there's none. */
+    /** The task by id with your changes applied, or null if it's gone. */
     private val task: (String) -> TaskItem?,
-    /** The pace learned for a task: what its minutes come to in the plan. */
+    /** The pace multiplier used for this task's minutes. */
     private val multiplier: (TaskItem) -> Double,
     private val clock: WallClock,
     private val ports: Ports,
@@ -101,7 +101,7 @@ class GmailFinishes(
 
     /**
      * [taskId] finished: by your word ([explicit]: Felix's `done`, the sheet's *Finish*), any open email; by its work
-     * (a slot kept, a step ticked), only once all of it's done ([GmailFinish.due]). Journaled, and its worker set
+     * (a step ticked), only once all of it's done ([GmailFinish.due]). Journaled, and its worker set
      * for the grace's end; the very first waits for your OK instead ([confirm]).
      */
     suspend fun finish(taskId: String, explicit: Boolean): Finish {

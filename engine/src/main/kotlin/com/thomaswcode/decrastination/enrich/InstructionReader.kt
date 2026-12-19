@@ -10,7 +10,6 @@ import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.WeeklyRule
 import com.thomaswcode.decrastination.learn.CalendarEvent
-import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext

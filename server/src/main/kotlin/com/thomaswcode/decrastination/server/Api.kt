@@ -3,16 +3,21 @@ package com.thomaswcode.decrastination.server
 import com.thomaswcode.decrastination.block.Photos
 import com.thomaswcode.decrastination.core.ChatFile
 import com.thomaswcode.decrastination.data.Backups
+import com.thomaswcode.decrastination.data.BackupService
+import com.thomaswcode.decrastination.data.ImportResult
+import com.thomaswcode.decrastination.data.RestoreControls
 import com.thomaswcode.decrastination.messages.HeardBatch
 import com.thomaswcode.decrastination.messages.MessageBatch
 import com.thomaswcode.decrastination.messages.MessagesWire
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.DeviceClaim
 import com.thomaswcode.decrastination.sync.Protocol
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.sync.PushId
 import com.thomaswcode.decrastination.sync.SeedBatch
 import com.thomaswcode.decrastination.sync.SwitchSeed
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
+import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.ui.BackupPage
 import com.thomaswcode.decrastination.views.Asked
 import com.thomaswcode.decrastination.views.CheckInAsk
@@ -67,6 +72,8 @@ import io.ktor.util.cio.ChannelWriteException
 import io.ktor.utils.io.jvm.javaio.toInputStream
 import java.net.URLEncoder
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -111,27 +118,27 @@ private data class StoreOut(val name: String, val version: Int, val revision: Lo
 
 /** What the PC's worker says each minute: whether it's running a job already, so is given no other. */
 @Serializable
-private data class WorkerPoll(val busy: Boolean = false)
+private data class WorkerPoll(val busy: Boolean = false, val current: String? = null)
 
 /** What it's answered: a job to run, or none. */
 @Serializable
-private data class WorkerPolled(val job: WorkJob? = null, val stop: String? = null)
+private data class WorkerPolled(val job: WorkJob? = null, val stop: String? = null, val stopClaim: String? = null)
+
+@Serializable
+private data class StopCheck(val worker: String, val since: Long, val stoppedAndChecked: Boolean = false)
 
 /** Which credentials the server holds, by name: never a value. */
 @Serializable
 private data class Credentials(val held: Set<String>)
 
 @Serializable
-private data class StateOut(val revision: Long, val stores: List<StoreOut>, val mode: String, val letGo: Map<String, Long> = emptyMap())
+private data class StateOut(val revision: Long, val stores: List<StoreOut>, val mode: String, val letGo: Map<String, Long> = emptyMap(), val keys: ServiceKeys? = null)
 
 /** More than a page shrunk to what's sent ever comes to. */
 private const val MAX_PHOTO_BYTES = 4 * 1024 * 1024L
 
 /** How long a browser keeps a chat photo it's fetched (6.8.0): a week, as its name is always the same photo. */
 private const val PHOTO_CACHE_S = 7 * 24 * 3_600
-
-/** More than the commands a client sends at once ever come to: what waits is each a few kilobytes, a calendar's read some tens. */
-private const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024L
 
 /** Whether [bytes] starts as a JPEG does. */
 private fun isJpeg(bytes: ByteArray) = bytes.size > 3 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() && bytes[2] == 0xFF.toByte()
@@ -173,15 +180,22 @@ private object SignedInSelector : RouteSelector() {
 }
 
 /** Every route but the few that are open needs a client: a session, or a device's token (W-3, W-16). */
-private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
+private fun signedIn(graph: ServerGraph, web: Web? = null) = createRouteScopedPlugin("SignedIn") {
     onCall { call ->
         val bearer = call.request.header(HttpHeaders.Authorization)?.removePrefix("Bearer ")?.trim()
-        val device = web.graph.devices.check(bearer)
+        val device = graph.devices.check(bearer, seen = !graph.switches.asleep && !graph.recovering)
         when {
+            web == null && device?.kind != Devices.PHONE -> call.respond(HttpStatusCode.Forbidden, Problem("Only the paired phone can recover the server"))
             // A worker's token passes for a phone's nowhere: only the queue's routes are its own, which are no part of what a phone speaks.
             device != null && device.kind == Devices.WORKER -> {
                 if (!call.request.path().startsWith(WORKER_ROUTES)) {
                     call.respond(HttpStatusCode.Forbidden, Problem("That isn't the PC's worker's to ask"))
+                    return@onCall
+                }
+                // A sleeping box polls for stops only. An ordinary reply is deferred by ServerGraph.answered.
+                val path = call.request.path()
+                if (graph.switches.asleep && path != "${WORKER_ROUTES}poll" && !path.startsWith("${WORKER_ROUTES}jobs/")) {
+                    call.respond(HttpStatusCode.ServiceUnavailable, Problem(ASLEEP))
                     return@onCall
                 }
                 call.attributes.put(CLIENT, Client.Worker(device.id))
@@ -194,18 +208,18 @@ private fun signedIn(web: Web) = createRouteScopedPlugin("SignedIn") {
                     return@onCall
                 }
                 call.attributes.put(CLIENT, Client.Phone(device.id))
-                if (refusedAsleep(web, call)) return@onCall
+                if (web != null && refusedAsleep(web, call)) return@onCall
             }
-            web.sessions.check(call.session(web)) -> {
+            web != null && web.sessions.check(call.session(web), renew = !graph.switches.asleep || call.request.path() == SWITCHES_ROUTE) -> {
                 // A cross-site form can't send this header: what changes something needs it.
                 if (call.request.httpMethod != HttpMethod.Get && call.request.header("X-Requested-With") == null) {
                     call.respond(HttpStatusCode.Forbidden, Problem("Missing X-Requested-With"))
                     return@onCall
                 }
+                if (refusedAsleep(web, call)) return@onCall
                 // Its use keeps it good here too, or the browser would let it go a month from signing in, however often it's used.
                 call.setCookie(web, SESSION, call.session(web).orEmpty(), (Sessions.LIFE_MS / 1000).toInt())
                 call.attributes.put(CLIENT, Client.Website)
-                if (refusedAsleep(web, call)) return@onCall
             }
             else -> call.respond(HttpStatusCode.Unauthorized, Problem("Sign in first"))
         }
@@ -268,8 +282,7 @@ private fun ApplicationCall.setCookie(web: Web, name: String, value: String, max
     )
 }
 
-/** The whole API (docs/spec/server.md §The API). A route turns a request into a call on the graph; none writes a store. */
-fun Application.api(web: Web) {
+private fun Application.apiFormats() {
     install(ContentNegotiation) { json(json) }
     install(XForwardedHeaders)
     install(SSE)
@@ -282,6 +295,27 @@ fun Application.api(web: Web) {
             call.respond(HttpStatusCode.InternalServerError, Problem("Something went wrong"))
         }
     }
+}
+
+/** The isolated restore sees the phone's seed, the photos it needs and the switch. No pulls, commands, sign-in or worker routes. */
+internal fun Application.recoveryApi(graph: ServerGraph) {
+    check(graph.recovering)
+    apiFormats()
+    routing {
+        route("/api") {
+            get("/version") { call.respond(graph.version()) }
+            createChild(SignedInSelector).apply {
+                install(signedIn(graph))
+                seedRoutes(graph)
+            }
+        }
+    }
+}
+
+/** The whole API (docs/spec/server.md §The API). A route turns a request into a call on the graph; none writes a store. */
+fun Application.api(web: Web) {
+    check(!web.graph.recovering)
+    apiFormats()
     install(RateLimit) {
         register(AUTH_LIMIT) {
             rateLimiter(limit = 10, refillPeriod = 1.minutes)
@@ -317,6 +351,7 @@ fun Application.api(web: Web) {
                     call.respondRedirect("/")
                 }
                 post("/devices/claim") {
+                    if (refusedAsleep(web, call)) return@post
                     val token = web.graph.devices.claim(call.receive<DeviceClaim>())
                     if (token == null) call.respond(HttpStatusCode.Forbidden, Problem("That code isn't right, or it's run out")) else call.respond(token)
                 }
@@ -333,7 +368,7 @@ fun Application.api(web: Web) {
                 }
             }
 
-            get("/me") { call.respond(Me(web.sessions.check(call.session(web)))) }
+            get("/me") { call.respond(Me(web.sessions.check(call.session(web), renew = !web.graph.switches.asleep))) }
             post("/auth/logout") {
                 if (call.request.header("X-Requested-With") == null) {
                     call.respond(HttpStatusCode.Forbidden, Problem("Missing X-Requested-With"))
@@ -345,15 +380,81 @@ fun Application.api(web: Web) {
             }
 
             createChild(SignedInSelector).apply {
-                install(signedIn(web))
+                install(signedIn(web.graph, web))
                 signedInRoutes(web)
             }
         }
     }
 }
 
+private fun Route.seedRoutes(graph: ServerGraph) {
+    post("/stores/seed") {
+        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
+        if (graph.mode == ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
+        // Asked again as it's kept: the switch may have been made while this waited for its body or its turn.
+        graph.seed(call.receive<SeedBatch>(), phone.id)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
+    }
+    // The phone's last whole seed, the switch made in its transaction (D-141); its answer said again for the same id, in either mode.
+    post("/stores/switch") {
+        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
+        when (val switched = graph.switchOver(call.receive<SwitchSeed>(), phone.id)) {
+            is ServerGraph.Switched.Over -> call.respond(switched.answer)
+            is ServerGraph.Switched.Refused -> call.respond(HttpStatusCode.Conflict, Problem(switched.why))
+        }
+    }
+    // A task's photo, a phone's, sent ahead of the command that keeps it, so the server's reading of the task has it (D-148).
+    post("/task-photos/{hash}") {
+        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("A task's photo comes from the phone"))
+        val hash = call.parameters["hash"].orEmpty()
+        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
+        val length = call.request.contentLength()
+        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
+        val jpeg = call.receive<ByteArray>()
+        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
+        if (!graph.keepTaskPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
+        call.respond(HttpStatusCode.NoContent)
+    }
+    // A photo for a message of yours (6.8.0), from the phone or the website, sent ahead of the message that names it; and fetched back, so
+    // each shows the other's. Its hash, its size and that it's a JPEG checked, as a task's photo's are.
+    post("/chat-photos/{hash}") {
+        val hash = call.parameters["hash"].orEmpty()
+        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
+        val length = call.request.contentLength()
+        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
+        val jpeg = call.receive<ByteArray>()
+        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
+        if (!graph.keepChatPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
+        call.respond(HttpStatusCode.NoContent)
+    }
+}
+
+/** A separate route for a phone that needs its revision checked: an older server would ignore a new header on /commands. */
+private suspend fun ApplicationCall.commands(graph: ServerGraph, minimum: Long) {
+    if (graph.db.currentRevision() < minimum) return respond(HttpStatusCode.PreconditionFailed, Problem("The server is behind this phone"))
+    heardZone(graph)
+    // Mirror mode's writer is the phone, by its seeds: a command now would be undone by the next one.
+    if (graph.mode != ServerGraph.COMMANDS) return respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
+    if (tooLong(Protocol.MAX_COMMANDS_BYTES.toLong())) return respond(HttpStatusCode.PayloadTooLarge, Problem("Those commands are too big"))
+    val device = (client as? Client.Phone)?.id ?: Client.WEBSITE
+    val batch = receive<CommandBatch>()
+    // Receipt ids stay after the payload goes. Only take short ids, even from an older client.
+    if (batch.commands.any { it.id.isBlank() || it.id.length > 128 }) return respond(HttpStatusCode.BadRequest, Problem("Invalid command id"))
+    // An earlier phone could queue a reset even when its local copy failed. Only a prepared reset can be taken.
+    if (client is Client.Phone && batch.commands.any { it.action is ResetData && it.id != request.header(Protocol.PREPARED_RESET) }) {
+        return respond(HttpStatusCode.Conflict, Problem("This reset needs checking on an updated phone before it can be sent."))
+    }
+    try {
+        respond(graph.applier.apply(batch, device, minimum, graph.clock.now() - SqliteBackend.COMMANDS_MS))
+    } catch (_: CommandApplier.Behind) {
+        respond(HttpStatusCode.PreconditionFailed, Problem("The server is behind this phone"))
+    } catch (_: CommandApplier.Unknown) {
+        respond(HttpStatusCode.Conflict, Problem("An old command has no receipt. Check what happened before letting it go."))
+    }
+}
+
 private fun Route.signedInRoutes(web: Web) {
     val graph = web.graph
+    seedRoutes(graph)
     post("/devices/pair") {
         if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("A device is paired from the website"))
         // A phone's, unless the page asks for the PC's worker's (D-177): what a device is, is given at its pairing.
@@ -362,6 +463,19 @@ private fun Route.signedInRoutes(web: Web) {
     get("/devices") {
         if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("What's paired is the website's to see"))
         call.respond(graph.devices.list())
+    }
+    get("/devices/stops") {
+        if (call.client !is Client.Website) return@get call.respond(HttpStatusCode.Forbidden, Problem("Check stopped jobs on the website"))
+        call.respond(graph.revokedStops())
+    }
+    post("/devices/stops/{job}") {
+        if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("Confirm a stop on the website"))
+        val check = call.receive<StopCheck>()
+        if (!check.stoppedAndChecked) return@post call.respond(HttpStatusCode.BadRequest, Problem("Check every process has stopped and inspect the effects first"))
+        if (!graph.confirmRevokedStop(call.parameters["job"].orEmpty(), check.worker, check.since)) {
+            return@post call.respond(HttpStatusCode.Conflict, Problem("This run is no longer waiting for confirmation"))
+        }
+        call.respond(HttpStatusCode.NoContent)
     }
     delete("/devices/{id}") {
         if (call.client !is Client.Website) return@delete call.respond(HttpStatusCode.Forbidden, Problem("A device is revoked from the website"))
@@ -383,10 +497,11 @@ private fun Route.signedInRoutes(web: Web) {
     // The PC's worker saying it's there, each minute, and taking a job if one waits and it's free (D-177): none while the server mirrors.
     post("/worker/poll") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker takes jobs"))
-        val busy = call.receive<WorkerPoll>().busy
-        val job = graph.polled(worker.id, busy)
-        // A job cut off as Claude was switched off (D-189): its worker stops it.
-        call.respond(WorkerPolled(job, graph.stopFor(worker.id, busy)))
+        val poll = call.receive<WorkerPoll>()
+        val stop = graph.stopFor(worker.id, poll.current)
+        // An unrelated result that can't be delivered must never hold up a stop.
+        val job = if (stop == null) graph.polled(worker.id, poll.busy || poll.current != null) else null
+        call.respond(WorkerPolled(job, stop, stop?.let { graph.queue.claim(worker.id) }))
     }
 
     // The switches (D-189): read and changed by a phone or the website, the box asleep too, as they're how it's woken (Q211).
@@ -397,13 +512,22 @@ private fun Route.signedInRoutes(web: Web) {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker answers jobs"))
         val length = call.request.contentLength()
         if (length == null || length > MAX_ANSWER_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That answer's too big"))
-        if (!graph.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
+        try {
+            if (!graph.answered(call.parameters["id"].orEmpty(), worker.id, call.receive<WorkAnswer>())) return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's to answer"))
+        } catch (_: ServerGraph.DeferAnswer) {
+            return@post call.respond(HttpStatusCode.ServiceUnavailable, Problem(ASLEEP))
+        }
         call.respond(HttpStatusCode.NoContent)
     }
     // What a job on your PC asks of you (D-190): put to you on the phone and the website, its id what the worker waits on; and how it stands.
     post("/worker/asks") {
         val worker = call.client as? Client.Worker ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only the PC's worker asks for its jobs"))
-        val id = graph.pc.ask(worker.id, call.receive<WorkerAsk>()) ?: return@post call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        val ask = call.receive<WorkerAsk>()
+        val id = graph.pc.ask(worker.id, ask) ?: return@post if (!graph.pc.canShow(ask)) {
+            call.respond(HttpStatusCode.BadRequest, Problem("The whole action must fit on the card. Use up to 40 characters for the tool and 4,000 for the detail."))
+        } else {
+            call.respond(HttpStatusCode.NotFound, Problem("That job isn't this worker's"))
+        }
         call.respond(WorkerAsked(id, "waiting"))
     }
     post("/worker/asks/{id}") {
@@ -427,7 +551,7 @@ private fun Route.signedInRoutes(web: Web) {
         call.heardZone(graph)
         val since = call.request.queryParameters["since"]?.toLongOrNull() ?: 0
         val state = graph.state(since)
-        call.respond(StateOut(state.revision, state.stores.map { StoreOut(it.name, it.version, it.revision, json.parseToJsonElement(it.text)) }, graph.mode, state.letGo))
+        call.respond(StateOut(state.revision, state.stores.map { StoreOut(it.name, it.version, it.revision, json.parseToJsonElement(it.text)) }, graph.mode, state.letGo, graph.serviceKeys()))
     }
     sse("/events") {
         // The heartbeat lets a dropped connection be seen, from either end; a comment, so a client hears nothing new in it.
@@ -436,32 +560,22 @@ private fun Route.signedInRoutes(web: Web) {
             event = ServerSentEvent(comments = "still here")
         }
         // The revision it's at first: a client knows it's connected, and one that's reconnected catches what it missed.
-        graph.revisions.onSubscription { emit(graph.db.currentRevision()) }.collect { send(ServerSentEvent(data = it.toString(), event = "revision")) }
-    }
-    post("/stores/seed") {
-        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
-        if (graph.mode == ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
-        // Asked again as it's kept: the switch may have been made while this waited for its body or its turn.
-        graph.seed(call.receive<SeedBatch>(), phone.id)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem(TAKES_COMMANDS))
-    }
-    // The phone's last whole seed, the switch made in its transaction (D-141); its answer said again for the same id, in either mode.
-    post("/stores/switch") {
-        val phone = call.client as? Client.Phone ?: return@post call.respond(HttpStatusCode.Forbidden, Problem("Only a phone seeds"))
-        when (val switched = graph.switchOver(call.receive<SwitchSeed>(), phone.id)) {
-            is ServerGraph.Switched.Over -> call.respond(switched.answer)
-            is ServerGraph.Switched.Refused -> call.respond(HttpStatusCode.Conflict, Problem(switched.why))
+        coroutineScope {
+            val updates = launch {
+                graph.revisions.onSubscription { emit(graph.db.currentRevision()) }.collect {
+                    if (!graph.switches.asleep) send(ServerSentEvent(data = it.toString(), event = "revision"))
+                }
+            }
+            graph.switches.awaitSleep()
+            updates.cancel()
         }
     }
 
-    post("/commands") {
-        call.heardZone(graph)
-        // Mirror mode's writer is the phone, by its seeds: a command now would be undone by the next one.
-        if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
-        // By what it says it is first, as the photos' routes are: nothing's read that's bigger than commands come to (6.4.0).
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_COMMANDS_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("Those commands are too big"))
-        val device = (call.client as? Client.Phone)?.id ?: Client.WEBSITE
-        call.respond(graph.applier.apply(call.receive<CommandBatch>(), device))
+    post("/commands") { call.commands(graph, 0) }
+    for (path in listOf("/commands/checked", "/commands/checked-tasks")) post(path) {
+        val minimum = call.request.header(Protocol.MIN_REVISION)?.toLongOrNull()?.takeIf { it >= 0 }
+            ?: return@post call.respond(HttpStatusCode.BadRequest, Problem("A minimum revision is required"))
+        call.commands(graph, minimum)
     }
 
     // Asked again at your word, outside any command: a call mustn't hold the state's write lock.
@@ -481,10 +595,10 @@ private fun Route.signedInRoutes(web: Web) {
         if (call.client !is Client.Phone) return@get call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
         call.respond(graph.messages.days())
     }
-    post("/messages/days") {
+    for (path in listOf("/messages/days", "/messages/merge")) post(path) {
         if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("WhatsApp's messages are the phone's to send"))
         if (call.tooLong(MessagesWire.MAX_BYTES)) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That's too many messages at once"))
-        call.respond(graph.messages.take(call.receive<MessageBatch>()))
+        call.respond(graph.messages.take(call.receive<MessageBatch>(), merge = path == "/messages/merge"))
     }
     // A reset on the phone: by the phone itself, as one mirroring sends no command.
     post("/messages/clear") {
@@ -555,18 +669,25 @@ private fun Route.signedInRoutes(web: Web) {
         call.respondText(backup, ContentType.Application.Json)
     }
     // The website's, and a phone's: an Import on the phone alone would go at its next pull.
-    post("/backup/import") {
+    // A new client never submits a backup to an older server that would change the spending controls immediately.
+    for (path in listOf("/backup/import", "/backup/import/keep-controls")) post(path) {
         if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
         // By what it says it is first, so nothing that size is read: nothing in front of this limits a body.
         val length = call.request.contentLength()
         if (length == null || length > Backups.MAX_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem(BackupPage.TOO_BIG))
         val by = (call.client as? Client.Phone)?.id ?: Client.WEBSITE
-        call.respond(Asked(true, graph.importBackup(call.receive<ByteArray>().decodeToString(), by)))
+        var preview: RestoreControls? = null
+        val said = graph.importBackup(call.receive<ByteArray>().decodeToString(), by) { preview = it }
+        if (path == "/backup/import") call.respond(Asked(true, said))
+        else call.respond(ImportResult(true, said, preview.takeIf { said.startsWith(BackupService.RESTORED) }))
     }
-    post("/backup/copy") {
+    for (path in listOf("/backup/copy", "/backup/copy/keep-controls")) post(path) {
         if (call.client !is Client.Website) return@post call.respond(HttpStatusCode.Forbidden, Problem("A backup's taken in from the website"))
         if (graph.mode != ServerGraph.COMMANDS) return@post call.respond(HttpStatusCode.Conflict, Problem("The server is mirroring the phone"))
-        call.respond(Asked(true, graph.restoreCopy(call.receive<CopyAsk>().name)))
+        var preview: RestoreControls? = null
+        val said = graph.restoreCopy(call.receive<CopyAsk>().name) { preview = it }
+        if (path == "/backup/copy") call.respond(Asked(true, said))
+        else call.respond(ImportResult(true, said, preview.takeIf { said.startsWith(BackupService.RESTORED) }))
     }
     // The website's, and a phone's once it sends commands, as Claude's the server's to ask then (D-142).
     post("/photos/tasks") {
@@ -577,30 +698,6 @@ private fun Route.signedInRoutes(web: Web) {
         val jpeg = call.receive<ByteArray>()
         if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
         graph.readPhoto(jpeg)?.let { call.respond(it) } ?: call.respond(HttpStatusCode.Conflict, Problem("A photo is being read already"))
-    }
-    // A task's photo, a phone's, sent ahead of the command that keeps it, so the server's reading of the task has it (D-148).
-    post("/task-photos/{hash}") {
-        if (call.client !is Client.Phone) return@post call.respond(HttpStatusCode.Forbidden, Problem("A task's photo comes from the phone"))
-        val hash = call.parameters["hash"].orEmpty()
-        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
-        val jpeg = call.receive<ByteArray>()
-        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
-        if (!graph.keepTaskPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
-        call.respond(HttpStatusCode.NoContent)
-    }
-    // A photo for a message of yours (6.8.0), from the phone or the website, sent ahead of the message that names it; and fetched back, so
-    // each shows the other's. Its hash, its size and that it's a JPEG checked, as a task's photo's are.
-    post("/chat-photos/{hash}") {
-        val hash = call.parameters["hash"].orEmpty()
-        if (!Photos.HASH.matches(hash)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That isn't a photo's hash"))
-        val length = call.request.contentLength()
-        if (length == null || length > MAX_PHOTO_BYTES) return@post call.respond(HttpStatusCode.PayloadTooLarge, Problem("That photo's too big"))
-        val jpeg = call.receive<ByteArray>()
-        if (!isJpeg(jpeg)) return@post call.respond(HttpStatusCode.UnsupportedMediaType, Problem("That isn't a JPEG"))
-        if (!graph.keepChatPhoto(hash, jpeg)) return@post call.respond(HttpStatusCode.BadRequest, Problem("That photo isn't the one its hash names"))
-        call.respond(HttpStatusCode.NoContent)
     }
     get("/chat-photos/{hash}") {
         val hash = call.parameters["hash"].orEmpty()

@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import type { ChatView } from "../src/types";
 
 test("the chat's the home, and while the phone writes it's there to read, with nothing to press", async ({ page }) => {
   await page.goto("/");
@@ -11,6 +12,54 @@ test("the chat's the home, and while the phone writes it's there to read, with n
   const his = page.getByTestId("message").filter({ hasText: "Busy, but it fits." });
   await expect(his.getByRole("button", { name: "Thumbs up" })).toHaveCount(0);
   await expect(page.getByRole("complementary", { name: "Your changes" }).getByRole("button", { name: "Take back" })).toHaveCount(0);
+});
+
+test("a rating in a mirror is read-only and a switch to mirror closes the editor", async ({ page }) => {
+  let writable = false;
+  await page.route("**/api/views/chat?*", async (route) => {
+    const response = await route.fetch();
+    const chat: ChatView = await response.json();
+    chat.canChange = writable;
+    for (const row of chat.rows) {
+      if (row.id === "seed-his") row.rating = "Up";
+      if (!row.yours) row.ratable = writable;
+    }
+    await route.fulfill({ response, json: chat });
+  });
+  await page.goto("/");
+  const his = page.getByTestId("message").filter({ hasText: "Busy, but it fits." });
+  await expect(his).toContainText("Rated thumbs up");
+  const change = his.getByRole("button", { name: /Rated thumbs up/ });
+  await expect(change).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Thumbs up" })).toHaveCount(0);
+  const refresh = () => page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  writable = true;
+  await refresh();
+  await change.click();
+  const form = his.getByRole("form", { name: "Thumbs up" });
+  await expect(form).toBeVisible();
+  writable = false;
+  await refresh();
+  await expect(change).toHaveCount(0);
+  await expect(form).toHaveCount(0);
+  writable = true;
+  await refresh();
+  await expect(change).toBeVisible();
+  await expect(form).toHaveCount(0);
+});
+
+test("the Stats bars count completed tasks and give no credit for a timer alone", async ({ page }) => {
+  await page.goto("/stats");
+  const section = page.getByRole("region", { name: /^Day by day/ });
+  const days = section.getByRole("listitem");
+  await expect(days).toHaveCount(7);
+  const done = (await days.allTextContents()).findIndex((line) => line.endsWith("1 done"));
+  expect(done).toBeGreaterThanOrEqual(0);
+  await expect(days.nth(done).locator(".stat-bar i")).toHaveAttribute("style", /width: 100%/);
+  await expect(days.nth(done + 1)).toContainText("0 done");
+  await expect(days.nth(done + 1).locator(".stat-bar i")).toHaveAttribute("style", /width: 0%/);
+  await expect(page.getByRole("region", { name: "Focus sessions" })).toContainText("A timed task");
+  await expect(section).toHaveAccessibleName("Day by day Bars show tasks completed");
 });
 
 test("Stats shows the record, by period, with nothing to press while the phone writes", async ({ page }) => {
@@ -191,6 +240,10 @@ test("the Phone page gives a code and lists what's paired", async ({ page }) => 
 
 test("the Phone page gives the PC's worker a code of its own", async ({ page }) => {
   await page.goto("/phone");
+  await expect(page.getByText(/read, search and draft replies/)).toBeVisible();
+  await expect(page.locator("code", { hasText: "--chrome-device" })).toBeVisible();
+  await expect(page.locator("code", { hasText: "--clear-chrome-device" })).toBeVisible();
+  await expect(page.locator("code", { hasText: "worker.py status" })).toBeVisible();
   await page.getByRole("button", { name: "Show a PC code" }).click();
   await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
   await expect(page.getByTestId("pairing-code")).toBeHidden();
@@ -202,6 +255,28 @@ test("the Phone page gives the PC's worker a code of its own", async ({ page }) 
   await expect(page.getByTestId("pc-pairing-code")).toHaveText(/^\d{6}$/);
   await expect(page.getByTestId("pairing-code")).toBeHidden();
 });
+
+for (const kind of ["phone", "worker"] as const) {
+  test(`the ${kind} pairing code disappears at the server's deadline`, async ({ page }) => {
+    const now = Date.now() + 30_000;
+    await page.clock.install({ time: now - 30_000 });
+    await page.clock.pauseAt(now + 1_000);
+    await page.route("**/api/devices/pair?kind=*", (route) => route.fulfill({ json: { code: "000000", expiresAt: now + 11_000 } }));
+    await page.goto("/phone");
+    await page.getByRole("button", { name: kind === "phone" ? "Show a code" : "Show a PC code" }).click();
+    const code = page.getByTestId(kind === "phone" ? "pairing-code" : "pc-pairing-code");
+    await expect(code).toHaveText("000000");
+    await page.clock.fastForward(9_999);
+    await expect(code).toBeVisible();
+    if (kind === "phone") await page.clock.fastForward(1);
+    else {
+      // A hidden tab's timers may have been suspended.
+      await page.clock.setSystemTime(now + 15_000);
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    }
+    await expect(code).toHaveCount(0);
+  });
+}
 
 test("Work says what's waiting on you in your mail, with nothing to press while the phone writes", async ({ page }) => {
   await page.goto("/work");
@@ -242,11 +317,21 @@ test("a task's sheet takes the keyboard as it opens, and gives it back to the ta
   await expect(title).toBeFocused();
 });
 
+// Keep the list independent of App.tsx so both an untested page and a missing link show up.
+const paths = ["/", "/work", "/files", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"];
+
+test("the layout checks cover every page in the bar", async ({ page }) => {
+  await page.goto("/");
+  const links = page.getByRole("navigation", { name: "Pages" }).getByRole("link");
+  await expect(links).toHaveCount(paths.length);
+  expect(await links.evaluateAll((items) => items.map((link) => link.getAttribute("href")))).toEqual(paths);
+});
+
 // The window scrolls neither sideways nor past its end: each page scrolls inside itself, under the bar.
 for (const width of [1024, 1366]) {
   test(`no page is wider or taller than a ${width}-pixel window`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
-    for (const path of ["/", "/work", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"]) {
+    for (const path of paths) {
       await page.goto(path);
       await expect(page.locator("main")).toBeVisible();
       await page.waitForLoadState("networkidle");

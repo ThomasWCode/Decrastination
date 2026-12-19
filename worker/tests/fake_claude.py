@@ -6,7 +6,8 @@ import sys
 
 args = sys.argv[1:]
 record = os.environ["FAKE_CLAUDE_RECORD"]
-system = open(args[args.index("--system-prompt-file") + 1], encoding="utf-8").read()
+with open(args[args.index("--system-prompt-file") + 1], encoding="utf-8") as instructions:
+    system = instructions.read()
 with open(record, "w", encoding="utf-8") as out:
     json.dump({"args": args, "prompt": sys.stdin.read(), "system": system, "cwd": os.getcwd(), "keys": sorted(k for k in os.environ if k.startswith("ANTHROPIC_"))}, out)
 mode = os.environ.get("FAKE_CLAUDE_MODE", "structured")

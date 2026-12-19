@@ -1,6 +1,9 @@
 package com.thomaswcode.decrastination.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.longOrNull
 
 /** What this phone keeps of its pairing with the server (`sync.json`, this phone's alone): where it is, and what it's been sent. */
 @Serializable
@@ -32,10 +35,7 @@ data class SyncState(
      * already acted on aren't again, as the copies made here since are what a migration that fails is put right from.
      */
     val letGoSeen: Long = 0,
-    /**
-     * The parent code's secret as the server last took it, by its hash, or [NO_CODE] where it took none: it goes again where the one
-     * here differs, once the two keep in step by commands (W-23), and never before. Null: none sent yet.
-     */
+    /** Legacy local pairing metadata (W-23). Preserved on disk until re-pairing or returning to mirror mode. Never sent (D-171). */
     val parentCodeSent: String? = null,
     /**
      * The revision the server answered the last seed at: a first pull from a server behind it, one restored from before what this
@@ -52,9 +52,18 @@ data class SyncState(
      * it would cost a change the server never took, or come from a server behind this phone's last seed.
      */
     val firstPull: Boolean = false,
+    /** An interrupted change, a refusal or an import needs every store again, without forgetting the revision already taken. */
+    val fullPull: Boolean = false,
+    /** The highest revision already acknowledged, even if the pull after it never arrived. */
+    val acknowledged: Long = 0,
+    /** An older build forgot the last revision, or recovery has begun. No exchange until the copies have been reconciled. */
+    val reconcile: Boolean = false,
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 6,
+    val version: Int = 7,
 ) {
+    /** The oldest copy that can safely answer a command or a pull. */
+    val minimum: Long get() = maxOf(revision, acknowledged, seedRevision)
+
     companion object {
         const val DEFAULT_SERVER = "https://decrastination.thomaswhite.me"
         const val MIRROR = "mirror"
@@ -75,7 +84,11 @@ data class SyncState(
         /** The switch's seed under way and a first pull to be checked, 6.0.0's, from none: nothing to bring across. */
         val V6 = Migration(5) { it }
 
-        /** [parentCodeSent] where the server's been told there's no parent code. */
-        const val NO_CODE = "none"
+        /** A zero in commands mode used to ask for everything, losing how far this phone had got. Keep a genuine switch. */
+        val V7 = Migration(6) { old ->
+            val unknown = old["mode"] == JsonPrimitive(COMMANDS) && ((old["revision"] as? JsonPrimitive)?.longOrNull ?: 0L) <= 0 &&
+                old["firstPull"] != JsonPrimitive(true) && (old["switching"] as? JsonPrimitive)?.isString != true
+            if (unknown) JsonObject(old + ("reconcile" to JsonPrimitive(true))) else old
+        }
     }
 }

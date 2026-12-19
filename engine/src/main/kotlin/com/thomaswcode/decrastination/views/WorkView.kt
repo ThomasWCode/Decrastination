@@ -1,6 +1,7 @@
 package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.block.Photos
+import com.thomaswcode.decrastination.calendar.DeadlineEvents
 import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.Change
@@ -56,7 +57,17 @@ data class PhotoRead(val tasks: List<OwnTaskEdit>, val leftOut: List<String> = e
 
 /** The form for a task of your own: its kinds and limits, so the page holds none of them (D-137). */
 @Serializable
-data class OwnTaskFormView(val kinds: List<KindChoice>, val maxTitle: Int, val maxClass: Int, val maxNotes: Int, val maxSteps: Int, val defaultMinutes: Int)
+data class OwnTaskFormView(
+    val kinds: List<KindChoice>,
+    val maxTitle: Int,
+    val maxClass: Int,
+    val maxNotes: Int,
+    val maxSteps: Int,
+    val defaultMinutes: Int,
+    val eventMinutes: Int,
+    val minMinutes: Int,
+    val maxMinutes: Int,
+)
 
 @Serializable
 data class KindChoice(val name: String, val label: String, val event: Boolean)
@@ -92,6 +103,7 @@ object WorkViews {
     internal val FORM = OwnTaskFormView(
         OwnTaskRules.KINDS.map { KindChoice(it.name, it.label, it == Kind.Event) },
         OwnTaskRules.MAX_TITLE, OwnTaskRules.MAX_CLASS, OwnTaskRules.MAX_NOTES, OwnTaskRules.MAX_STEPS, Kind.Homework.defaultEffortMin,
+        DeadlineEvents.EVENT_MIN, OwnTaskRules.MINUTES.first, OwnTaskRules.MINUTES.last,
     )
 
     /** The page at [now], of [state], your classes in [settings], your pace in [calibration]. [writable]: the server applies commands, so it can be changed here. */

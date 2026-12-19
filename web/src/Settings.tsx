@@ -3,6 +3,7 @@ import { BrowserPush } from "./BrowserPush";
 import { api, saying } from "./api";
 import { useLive } from "./live";
 import { Switches } from "./Switches";
+import { useDraftCommand } from "./useDraftCommand";
 import type { Action, CredentialGroup, ListLine, SettingField, SettingsPage, SettingsView, StorageView } from "./types";
 
 type Value = unknown;
@@ -50,13 +51,23 @@ function Input({ field, value, change, off }: { field: SettingField; value: Valu
           />
         </label>
       );
-    case "lines":
+    case "lines": {
+      const problem = lineProblem(field, value);
+      const description = `limits-${field.name}`;
       return (
-        <label className="long">
-          {label}
-          <textarea disabled={off} rows={4} value={(value as string[]).join("\n")} onChange={(event) => change(event.target.value.split("\n"))} />
-        </label>
+        <>
+          <label className="long">
+            {label}
+            <textarea disabled={off} rows={4} aria-invalid={!!problem} aria-describedby={description} value={(value as string[]).join("\n")} onChange={(event) => change(event.target.value.split("\n"))} />
+          </label>
+          <div id={description}>
+            {problem ? <p role="alert" className="problem">{problem}</p> : field.maxLines != null && field.maxLineLength != null ? (
+              <p className="note">Up to {field.maxLines} non-empty lines of {field.maxLineLength} characters each.</p>
+            ) : null}
+          </div>
+        </>
       );
+    }
     case "longText":
       return (
         <label className="long">
@@ -89,7 +100,7 @@ function Input({ field, value, change, off }: { field: SettingField; value: Valu
       return (
         <label className="long">
           {label}
-          <input disabled={off} value={(value as string | null) ?? ""} maxLength={field.max ?? undefined} onChange={(event) => change(event.target.value || (field.kind === "optionalText" ? null : ""))} />
+          <input disabled={off} value={(value as string | null) ?? ""} maxLength={field.max ?? undefined} onChange={(event) => change(event.target.value)} />
         </label>
       );
   }
@@ -109,18 +120,49 @@ function cleaned(field: SettingField | undefined, value: Value): Value {
   return field?.kind === "lines" ? (value as string[]).map((line) => line.trim()).filter(Boolean) : value;
 }
 
+/** Validate what will go to the server, numbering the lines as typed, including the empty ones. */
+function lineProblem(field: SettingField, value: Value): string | null {
+  if (field.kind !== "lines") return null;
+  let count = 0;
+  for (const [index, line] of (value as string[]).entries()) {
+    const text = line.trim();
+    if (!text) continue;
+    count++;
+    if (field.maxLines != null && count > field.maxLines) return `Line ${index + 1} exceeds the limit of ${field.maxLines} non-empty lines.`;
+    if (field.maxLineLength != null && text.length > field.maxLineLength) return `Line ${index + 1} is too long. Use at most ${field.maxLineLength} characters per line.`;
+  }
+  return null;
+}
+
+/** A save clears only values it sent and that haven't changed while it waited. */
+function remaining<T>(current: Record<string, T>, submitted: Record<string, T>): Record<string, T> {
+  return Object.fromEntries(Object.entries(current).filter(([name, value]) => !(name in submitted) || value !== submitted[name]));
+}
+
 function Fields({ page, canChange }: { page: SettingsPage; canChange: boolean }) {
   const [edits, setEdits] = useState<Record<string, Value>>({});
   const [said, setSaid] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  const changed = changes(page.fields, edits);
+  const [saving, setSaving] = useState(false);
+  // Its answer can precede the next live view. Even a change back to the old value is then a new edit.
+  const [accepted, setAccepted] = useState<{ page: SettingsPage; values: Record<string, Value> } | null>(null);
+  const values = accepted?.page === page ? accepted.values : {};
+  const fields = page.fields.map((field) => field.name in values ? { ...field, value: values[field.name] } : field);
+  const changed = changes(fields, edits);
+  const dirty = Object.keys(changed).length > 0;
+  const invalid = fields.some((field) => field.name in edits && lineProblem(field, edits[field.name]) !== null);
   const save = () => {
+    if (!canChange || saving || !dirty || invalid) return;
+    const submitted = Object.fromEntries(Object.keys(changed).map((name) => [name, edits[name]]));
+    setSaving(true);
     setSaid(null);
     setSaved(false);
     void saying({ type: "ChangeSettings", fields: changed }).then((why) => {
+      setSaving(false);
       setSaid(why);
       if (why === null) {
-        setEdits({});
+        setAccepted({ page, values: { ...values, ...changed } });
+        setEdits((current) => remaining(current, submitted));
         setSaved(true);
       }
     });
@@ -133,7 +175,7 @@ function Fields({ page, canChange }: { page: SettingsPage; canChange: boolean })
         save();
       }}
     >
-      {page.fields.map((field) => (
+      {fields.map((field) => (
         <div className={field.kind === "lines" || field.kind === "longText" || field.kind === "classes" ? "setting long" : "setting"} key={field.name}>
           <Input
             field={field}
@@ -149,10 +191,10 @@ function Fields({ page, canChange }: { page: SettingsPage; canChange: boolean })
       {page.note ? <p className="note long">{page.note}</p> : null}
       {canChange ? (
         <div className="long">
-          <button className="button" disabled={Object.keys(changed).length === 0}>
+          <button className="button" disabled={saving || !dirty || invalid}>
             Save
           </button>
-          {saved ? <span className="said"> Saved.</span> : null}
+          {saved ? <span className="said" role="status">{dirty ? " Unsaved changes." : " Saved."}</span> : null}
           {said ? (
             <p className="problem" role="status">
               {said}
@@ -252,11 +294,15 @@ function School({ view }: { view: SettingsView }) {
 
 function Remembered({ view }: { view: SettingsView }) {
   const [rule, setRule] = useState("");
+  const draft = useDraftCommand(rule, view.maxRule);
   const [said, setSaid] = useState<string | null>(null);
   const add = () => {
-    const text = rule.trim();
-    setRule("");
-    void saying({ type: "Remember", given: [{ text, kind: "rule" }] }).then(setSaid);
+    if (!draft.ready) return;
+    setSaid(null);
+    void draft.save({ type: "Remember", given: [{ text: rule.trim(), kind: "rule" }] }).then((why) => {
+      setSaid(why);
+      if (why === null) setRule((current) => current === rule ? "" : current);
+    });
   };
   return (
     <section>
@@ -276,12 +322,18 @@ function Remembered({ view }: { view: SettingsView }) {
         >
           <label className="long">
             A standing instruction for Felix
-            <input value={rule} maxLength={300} onChange={(event) => setRule(event.target.value)} />
+            <input value={rule} onChange={(event) => setRule(event.target.value)} aria-invalid={draft.tooLong} aria-describedby="rule-limit" />
           </label>
-          <button className="button" disabled={!rule.trim()}>
+          <button className="button" disabled={!draft.ready}>
             Add
           </button>
+          <small id="rule-limit" role={draft.tooLong ? "alert" : undefined} className={draft.tooLong ? "problem" : undefined}>{draft.limit}</small>
         </form>
+      ) : rule ? (
+        <label>
+          You can't add a standing instruction now. Copy your draft before leaving.
+          <input value={rule} readOnly />
+        </label>
       ) : null}
       {said ? (
         <p className="problem" role="status">
@@ -295,20 +347,26 @@ function Remembered({ view }: { view: SettingsView }) {
 /** Sign-ins, entered here and kept sealed on the server (W-19): it says which it holds, never what they are. */
 function Credentials({ groups, mirroring }: { groups: CredentialGroup[]; mirroring: boolean }) {
   const [typed, setTyped] = useState<Record<string, string>>({});
+  const [saving, setSaving] = useState(false);
   // What it says it holds, from its answer: a sign-in is in no store, so no revision says it's changed.
   const [held, setHeld] = useState<string[] | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   // Only what's been filled in: to the server a blank takes one away, and a field typed in and cleared isn't asking for that.
   const given = Object.fromEntries(Object.entries(typed).filter(([, value]) => value.trim() !== ""));
   const save = () => {
+    if (saving || !Object.keys(given).length) return;
+    setSaving(true);
     setSaid(null);
     api
       .setCredentials(given)
       .then((answer) => {
-        setTyped({});
+        const kept = Object.fromEntries(Object.entries(given).filter(([name]) => answer.held.includes(name)));
+        setTyped((current) => remaining(current, kept));
+        if (Object.keys(kept).length !== Object.keys(given).length) setSaid("Some sign-ins weren't saved. Check the fields that still have text.");
         setHeld(answer.held);
       })
-      .catch(() => setSaid("That didn't reach the server. Try again."));
+      .catch(() => setSaid("That didn't reach the server. Try again."))
+      .finally(() => setSaving(false));
   };
   return (
     <form
@@ -337,7 +395,7 @@ function Credentials({ groups, mirroring }: { groups: CredentialGroup[]; mirrori
         </fieldset>
       ))}
       {mirroring ? <p className="note long">These can be set here already: they're the server's own, kept for when it reads Power Planner and Gmail itself, from the switch. Till then the phone reads them with its own.</p> : null}
-      <button className="button" disabled={Object.keys(given).length === 0}>
+      <button className="button" disabled={saving || Object.keys(given).length === 0}>
         Save sign-ins
       </button>
       {said ? (

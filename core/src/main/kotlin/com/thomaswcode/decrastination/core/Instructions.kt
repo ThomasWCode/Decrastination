@@ -176,6 +176,11 @@ data class InstructionState(
  * with the school calendar. Pure.
  */
 object InstructionRules {
+    /** A date entered on a task may be years away. Leave room for calendar arithmetic on either side of it. */
+    fun quickDate(at: Long?): Boolean = at != null && at in (Long.MIN_VALUE + DATE_ROOM)..(Long.MAX_VALUE - DATE_ROOM)
+
+    private const val DATE_ROOM = 730L * 24 * 3_600_000
+
 
     /**
      * Whether what's in force for [taskId]'s [type] comes from a quick change ([Instruction.quick]):

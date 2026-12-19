@@ -104,10 +104,10 @@ import kotlinx.serialization.json.JsonPrimitive
  *   who enriched what.
  * - `briefing`, `check-in`, `review`: the morning briefing, the Sunday check-in's reminder, and
  *   the week's record, now (it learns the calibration from the log as Sunday's does).
- * - `calendar`: reads the calendar now, and logs how many events take time, load days, or need asking.
+ * - `calendar`: refreshes the calendar and reports the event count, latest start day and read permission.
  * - `assess --es task <id>`: asks "how was it?" about that task, as a completion does.
- * - `ai-prompts --ei count 6`: writes `files/ai-prompts.json`, the exact prompts and schemas the
- *   model would get for up to that many tasks per job, for trying them out without the API (the
+ * - `ai-prompts --ei count 6`: writes `files/ai-prompts.json`, approximate previews with the default year.
+ *   It omits the profile, previous steps, deck topics, photos and final request limits (the
  *   file holds your tasks' text: pull it into the git-ignored `private/`, then delete it).
  * - `chat-context`: writes `files/chat-context.txt`, what the chat would send Claude with a message
  *   now (the tasks, the calendar and the changes in use), for the chat's eval; it too
@@ -117,9 +117,9 @@ import kotlinx.serialization.json.JsonPrimitive
  * - `gmail-finishes --ez on false` (or `true`): finishing emails in Gmail switched off or on, as
  *   Settings → Sources → Gmail's switch is; `setting --es name <name> --es value <value>` changes one
  *   of the settings Felix may change.
- * - `ai-check --es base http://127.0.0.1:8089`: one model call per job through the real client
- *   to a stand-in server (`scripts/claude_stub.py`, `adb reverse` to the PC), with a dummy key, logging what it reads back.
- *   Nothing reaches Anthropic and nothing is stored: it checks the client works on the phone.
+ * - `ai-check --es base http://127.0.0.1:8089`: transport check for selected readers through the real client
+ *   to the local stand-in (`scripts/claude_stub.py`, `adb reverse` to the PC). Never use an external endpoint.
+ *   The task readers can send real task text. It logs attempted and skipped jobs and whether the parsers found an answer.
  * - `instruction --es text "<words>"` (about `--es task <id>`, `--es event <name>` or `--es day
  *   YYYY-MM-DD`, or none): an instruction written as on the phone, read by Claude (a paid call)
  *   and applied once it's read; `instructions` logs them all with Claude's reading,
@@ -206,7 +206,8 @@ class CommandActivity : Activity() {
             "sync-switch" -> Log.i(TAG, "The switch: ${graph.switchOver()}")
             // A first pull refused (W-26): the server's copy taken all the same, or back to mirroring once the server is.
             "sync-take-servers-copy" -> Log.i(TAG, if (graph.takeServersCopy()) "A copy saved, and the server's copy is taken at the next sync" else "Nothing taken: a copy of what's here couldn't be saved first")
-            "sync-mirror-again" -> graph.replica.mirrorAgain().also { Log.i(TAG, "Mirroring again: everything's sent at the next sync") }
+            "sync-reconciled" -> Log.i(TAG, if (graph.replica.reconciled(intent.getStringExtra("id").orEmpty())) "The reconciled change has left the queue" else "Nothing released: check the oldest id and the server's mode")
+            "sync-mirror-again" -> Log.i(TAG, if (graph.replica.mirrorAgain()) "Mirroring again: everything's sent at the next sync" else "Not switched: check Setup")
             "sync-state" -> graph.replica.state.value.let { Log.i(TAG, "The server: ${it.server}; paired ${graph.replica.paired}, last sent ${it.lastSyncAt}, ${it.sent.size} stores, error ${it.lastError}, refused ${it.refused}, Firebase's id held ${it.pushId != null}") }
             // Firebase's part, from a PC: what's waiting sent, Firebase's id with it, then the server asked to tell this phone now. The message is logged as it's heard.
             "sync-push-test" -> {
@@ -344,7 +345,7 @@ class CommandActivity : Activity() {
                     }
                 }
                 File(filesDir, "ai-prompts.json").writeText(JsonArray(items).toString())
-                Log.i(TAG, "Wrote ${items.size} prompts to files/ai-prompts.json")
+                Log.i(TAG, "Wrote ${items.size} approximate previews to files/ai-prompts.json")
             }
             "chat-context" -> {
                 // What the chat sends Claude with your newest message now, the plan included; and the
@@ -558,21 +559,23 @@ class CommandActivity : Activity() {
                 if (base == null) {
                     Log.w(TAG, "ai-check needs --es base <url>")
                 } else {
-                    // Every job's reader once, through a client made as the gateway makes one, each at its job's
-                    // timeout, to the stand-in with a dummy key: the readings with a task of each job, the rest
-                    // with made-up words.
+                    // Exercise selected readers through a client like the gateway's. Task text stays out of the log.
                     val stand = ModelGateway.build("dummy-key-for-a-stand-in", base)
                     fun client(job: ModelEffort.Job) = stand.withOptions { it.timeout(ModelEffort.timeout(job)) }
                     val now = graph.clock.now()
                     val zone = graph.clock.zone()
-                    suspend fun check(job: ModelEffort.Job, call: suspend () -> String) =
-                        Log.i(TAG, "ai-check $job: ${runCatching { call() }.getOrElse { "failed: $it" }}")
+                    val attempted = linkedSetOf<ModelEffort.Job>()
+                    suspend fun check(job: ModelEffort.Job, call: suspend () -> String) {
+                        attempted += job
+                        val status = runCatching { call() }.getOrElse { "failed (${it::class.simpleName})" }
+                        Log.i(TAG, "ai-check $job: $status")
+                    }
                     val model = ClaudeEnricher(client(ModelEffort.Job.Email), zone)
                     for (job in Enrichments.Job.entries) {
                         val task = graph.tasks.value.tasks.firstOrNull { Enrichments.jobFor(it, GmailThreads::textRead) == job } ?: continue
-                        val result = runCatching { model.enrich(task, job, now) }
-                        val said = result.fold({ "${it.enrichment} (cost ${"%.4f".format(it.costUsd)} USD, refused ${it.refused})" }, { "failed: $it" })
-                        Log.i(TAG, "ai-check $job on '${task.title}': $said")
+                        check(ModelEffort.jobOf(job)) {
+                            model.enrich(task, job, now).let { "answered, reading ${it.enrichment != null}, refused ${it.refused}" }
+                        }
                     }
                     val words = "A check of the plumbing."
                     check(ModelEffort.Job.Chat) { ChatReader(client(ModelEffort.Job.Chat), zone).answer(listOf(ChatMessage("ai-check", Speaker.You, words, now)), emptyList(), emptyList(), ChatPrompts.Context(words, ""), now).let { "answered, reading ${it.reading != null}" } }
@@ -581,6 +584,7 @@ class CommandActivity : Activity() {
                     check(ModelEffort.Job.Tidy) { MemoryTidier(client(ModelEffort.Job.Tidy)).tidy(listOf(Fact("check", words, now)), now, zone).let { "answered, tidied ${it.answer != null}" } }
                     check(ModelEffort.Job.PhotoToTask) { PhotoTaskReader(client(ModelEffort.Job.PhotoToTask)).read(byteArrayOf(1, 2, 3), now, zone).let { "answered, reading ${it.reading != null}" } }
                     check(ModelEffort.Job.Research) { WebResearcher(client(ModelEffort.Job.Research)).look("a check", words, now, zone).let { "answered, found ${it.found != null}" } }
+                    Log.i(TAG, "ai-check transport attempted ${attempted.joinToString()}. Skipped ${(ModelEffort.Job.entries - attempted).joinToString()}.")
                 }
             }
             else -> Log.w(TAG, "Unknown command $command")

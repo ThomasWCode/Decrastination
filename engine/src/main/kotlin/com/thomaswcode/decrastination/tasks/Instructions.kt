@@ -32,7 +32,6 @@ import com.thomaswcode.decrastination.enrich.ModelHold
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.ports.Log
-import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.NonCancellable
@@ -146,19 +145,23 @@ class Instructions(
         layInstructions()
     }
 
-    /**
-     * Whether what's in force for [taskId]'s [type] is a quick change of yours: the last applied
-     * instruction that changes it. One of Claude's applied since wins, and *Undo* would take back
-     * nothing you'd see.
-     */
-    fun quickInForce(taskId: String, type: ChangeType): Boolean = InstructionRules.quickInForce(instructions.value.applied, taskId, type)
-
-    /** Has Claude read [id] again (written again, or after it found it unclear). */
-    suspend fun rereadInstruction(id: String, text: String) {
+    /** Has Claude read [id] again, or says why the rewrite couldn't be kept. */
+    suspend fun rereadInstruction(id: String, text: String): String? {
+        val words = text.trim()
+        if (words.isEmpty()) return "An instruction needs some words"
+        if (words.length > InstructionPrompts.MAX_TEXT) return "An instruction can have at most ${InstructionPrompts.MAX_TEXT} characters"
+        var kept = false
         instructions.update { state ->
-            state.copy(instructions = state.instructions.map { if (it.id == id && it.state != InstructionStatus.Applied) it.copy(text = text.trim().take(InstructionPrompts.MAX_TEXT), state = InstructionStatus.Reading, changes = emptyList(), note = null) else it })
+            kept = false
+            state.copy(instructions = state.instructions.map {
+                if (it.id != id || it.state == InstructionStatus.Applied) return@map it
+                kept = true
+                it.copy(text = words, state = InstructionStatus.Reading, changes = emptyList(), note = null)
+            })
         }
+        if (!kept) return "That instruction can no longer be rewritten"
         scope.launch { readInstructions(interactive = true) }
+        return null
     }
 
     /** Tasks [a] and [b] said, on Work, not to be the same work (DX-15): not asked about again. */
@@ -333,7 +336,7 @@ class Instructions(
     }
 
     /**
-     * [id]'s due dates, starts and minutes for your own tasks made on them ([OwnTaskRules.changed]), and
+     * [id]'s due dates, starts and minutes for your own tasks made on them ([OwnTaskRules.draftWithAll]), and
      * taken out of it: there's no source's value for taking it back to return to, and the form can
      * change them again. One left with nothing else to do is done with, and goes.
      */

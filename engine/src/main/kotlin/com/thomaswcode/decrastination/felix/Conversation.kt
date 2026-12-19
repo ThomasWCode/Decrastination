@@ -65,7 +65,6 @@ import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.ModelHold
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.enrich.WebResearcher
-import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
@@ -74,10 +73,10 @@ import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.Notices
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.GmailFinishes
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import java.io.IOException
 import java.time.Instant
 import java.time.format.DateTimeFormatter
-import java.util.Collections
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -172,6 +171,8 @@ class Conversation(
      */
     interface Owners {
         suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean
+        suspend fun createOwnTask(sourceId: String, task: OwnTask): TaskItem?
+        suspend fun undoCreatedTask(taskId: String, created: String): Boolean
         suspend fun finishOwnTask(taskId: String)
         suspend fun reopenOwnTask(taskId: String)
         suspend fun deleteOwnTask(taskId: String)
@@ -601,11 +602,9 @@ class Conversation(
 
     /**
      * What the chat tells Claude the app knows at [now] ([ChatPrompts.context]): the open tasks, the
-     * calendar and the changes in use; and beside them the plan as the Day and Work tabs show it then, the
-     * slot under way included ([ChatPrompts.plan]). All of one [state], calendar [time],
-     * [applied] instructions and [kept] notes and reminders, so the list and the plan agree, and with
-     * the answer's checks where the caller passes it the same ones; his messages still waiting from the chat's
-     * [messages] as sent with it (up to the message answered), so one he wrote after it isn't taken as answered.
+     * calendar and current changes. It uses one task [state], calendar [time], [applied] instructions and
+     * [kept] notes and reminders. The answer is checked against that snapshot. The chat's [messages]
+     * stop at the one answered, so later messages still wait for an answer.
      */
     fun chatContext(
         now: Long = clock.now(),
@@ -780,18 +779,24 @@ class Conversation(
     /** Ask [id] settled as [state] while it still waits (your answer, none in time, its job over): answered, so it leaves the notifications. Whether it was. */
     suspend fun settlePcAsk(id: String, state: PcAsk.State, yours: Boolean = false): Boolean {
         var settled = false
-        val now = clock.now()
+        var accepted = false
         chat.update { s ->
+            val now = clock.liveNow()
             s.copy(
                 messages = s.messages.map { m ->
                     val ask = m.ask
-                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting || (yours && !ask.waiting(now))) m
-                    else m.copy(ask = ask.copy(state = state, answeredAt = now), answeredAt = now).also { settled = true }
+                    if (m.id != id || ask == null || ask.state != PcAsk.State.Waiting) m
+                    else {
+                        settled = true
+                        accepted = !yours || ask.waiting(now)
+                        val result = if (accepted) state else PcAsk.State.Unanswered
+                        m.copy(ask = ask.copy(state = result, answeredAt = now), answeredAt = now)
+                    }
                 },
             )
         }
         if (settled) outbox.delivered()
-        return settled
+        return accepted
     }
 
     /** What a job on your PC did (D-190): [text] in his words as the PC wrote them, the [files] it sent you and its [steps]. */
@@ -810,13 +815,13 @@ class Conversation(
         val state = tasks.value
         val time = calendarTime()
         val noted = felix.value
-        val called = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, "The school's mail, for: ${find.question}") { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { at ->
-            val messages = chat.value.messages
-            val asked = messages + ChatMessage(Ids.next(), Speaker.You, ReachText.schoolBack(find.words, find.question), at, answeredAt = at)
-            val context = chatContext(at, state, time, instructions.value.applied, noted, messages)
-            ChatReader(client, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there)
-                .answer(asked, state.tasks, time.events, context, at, felix = noted, brought = listOf(ReachText.school(find.words, find.text)), last = true)
-        }
+        val at = clock.now()
+        val messages = chat.value.messages
+        val asked = messages + ChatMessage(Ids.next(), Speaker.You, ReachText.schoolBack(find.words, find.question), at, answeredAt = at)
+        val context = chatContext(at, state, time, instructions.value.applied, noted, messages)
+        val send = ChatReader(client, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there)
+            .prepare(asked, state.tasks, time.events, context, at, felix = noted, brought = listOf(ReachText.school(find.words, find.text)), last = true)
+        val called = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, "The school's mail, for: ${find.question}") { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { send() }
         val result = when (called) {
             is Called.Held -> return false
             is Called.Failed -> {
@@ -864,34 +869,39 @@ class Conversation(
             val noted = felix.value
             // The conversation up to your message: what he wrote unasked after it isn't what it answers.
             fun upTo(messages: List<ChatMessage>) = messages.take(messages.indexOfFirst { it.id == waiting.id } + 1)
-            // When the plan he was last shown was made: a piece he keeps is kept as of it (G1).
+            // When the latest context shown to Felix was assembled.
             var shownAt = clock.now()
             // His answer, with what a web search he asked for found ([found]), the tasks whose whole
             // text he asked to [read] (D-93), and the week's numbers and the calendar further out where he asked
             // for them ([stats], [calendar]), as of the moment it's asked, why a search he asked for couldn't be made ([notLooked]),
             // so he doesn't ask for it again; at the [last] round a message has, told so.
-            suspend fun ask(found: Found?, read: List<TaskItem> = emptyList(), stats: Boolean = false, calendar: List<String> = emptyList(), last: Boolean = false, notLooked: String? = null, seen: List<String> = emptyList(), looked: Map<String, String> = emptyMap()) = gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, waiting.said) { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { at ->
-                // Being asked now: whatever it said before (a failed call) is gone.
-                chat.update { s -> s.copy(messages = s.messages.map { if (it.id == waiting.id) it.copy(note = null, stuck = false) else it }) }
-                sentAt.value = at
-                shownAt = at
-                try {
-                    val sent = upTo(chat.value.messages)
-                    // What a message of yours quotes from the archive, past the window: told to him all the same.
-                    val quoted = sent.mapNotNull { m -> m.replyTo?.takeIf { r -> sent.none { it.id == r } }?.let { outbox.find(it) } }
-                    // The files he read that are PDFs or pictures (D-191), sent as Claude reads them itself, [MAX_ATTACHED] in all at most, as a
-                    // request has a size: one past it is said to him as not sent, for him to ask for on its own.
-                    var room = MAX_ATTACHED
-                    val readable = looked.keys.mapNotNull { (LookUp.of(it) as? LookUp.File)?.id }.mapNotNull { reach.attached(it) }
-                    val attached = readable.filter { f -> (f.bytes.size <= room).also { fits -> if (fits) room -= f.bytes.size } }
-                    val unsent = readable.filter { f -> attached.none { it === f } }.map { ReachText.fileNot(it.id, it.name, "it didn't fit with the other files sent this round: ask for it on its own") }
-                    val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
-                        calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + looked.values + unsent + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
-                    // The photos that can go with it (6.8.0): those whose messages need them still, their files here, read as it's sent.
-                    val context = chatContext(at, state, time, instructions.value.applied, noted, sent)
-                    ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there).answer(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto, attached = attached)
-                } finally {
-                    sentAt.value = null
+            suspend fun ask(found: Found?, read: List<TaskItem> = emptyList(), stats: Boolean = false, calendar: List<String> = emptyList(), last: Boolean = false, notLooked: String? = null, seen: List<String> = emptyList(), looked: Map<String, String> = emptyMap()): Called<ChatReader.Result> {
+                val at = clock.now()
+                val sent = upTo(chat.value.messages)
+                // What a message of yours quotes from the archive, past the window: told to him all the same.
+                val quoted = sent.mapNotNull { m -> m.replyTo?.takeIf { r -> sent.none { it.id == r } }?.let { outbox.find(it) } }
+                // Read one file at a time. Count its label, media and raw bytes before admitting the next.
+                val media = ChatMedia()
+                val results = looked.map { (key, words) ->
+                    val id = (LookUp.of(key) as? LookUp.File)?.id ?: return@map words
+                    val file = reach.attached(id) ?: return@map words
+                    media.include(file, words)
+                }
+                val brought = listOfNotNull(ChatPrompts.statsBlock(Stats.weekLines(log.value, settings.value.classMap, at, clock.zone())).takeIf { stats }) +
+                    calendar.map { ChatPrompts.calendarBlock(time.events, it, at, clock.zone(), time.read) } + results + listOfNotNull(ChatPrompts.LOOKED_OUT.takeIf { looked.size >= ChatRounds.MAX_LOOKS })
+                val context = chatContext(at, state, time, instructions.value.applied, noted, sent)
+                val send = ChatReader(chatClient, clock.zone(), profile = profile(at), settings = settings.value, reach = reach.there)
+                    .prepare(sent, state.tasks, time.events, context, at, found, read, quoted, noted, brought, last, notLooked, live = context.photos, seen = seen, photo = owners::chatPhoto, media = media)
+                return gateway.call(interactive = true, record = ModelCalls.OnRecord(ModelEffort.Job.Chat, waiting.said) { r: ChatReader.Result -> r.usage to ModelCalls.outcome(r.refused, r.reading == null) }, cost = { r: ChatReader.Result -> r.costUsd to r.refused }) { began ->
+                    // Being asked now: whatever it said before (a failed call) is gone.
+                    chat.update { s -> s.copy(messages = s.messages.map { if (it.id == waiting.id) it.copy(note = null, stuck = false) else it }) }
+                    sentAt.value = began
+                    shownAt = at
+                    try {
+                        send()
+                    } finally {
+                        sentAt.value = null
+                    }
                 }
             }
             // The tasks of [ids], as they are in the snapshot his answers are checked against.
@@ -1123,7 +1133,7 @@ class Conversation(
         val made = chat.value.messages.firstOrNull { it.id == reply.id }?.proposals.orEmpty().filter { it.instant && it.state == ProposalState.Applied }
         val noted = keep(reading.reminders, reading.notes, ChatAnswers.deadlines(made.flatMap { it.changes }))
         under(noted)
-        // A reminder set or moved into his window is written for at once, not at the next plan or look.
+        // A reminder set or moved into his window is written for at once.
         if (noted.any { it.action?.type == ChatAction.Type.SetReminder || it.action?.type == ChatAction.Type.MoveReminder }) scope.launch { draftReminders(clock.now()) }
         // One that couldn't be made after all, said under the answer that says it was.
         under(
@@ -1482,8 +1492,9 @@ class Conversation(
      * a task not there, or [com.thomaswcode.decrastination.core.Notes.PER_TASK] on it already.
      */
     suspend fun addNote(taskId: String, text: String): String? {
-        val words = text.trim().take(Notes.MAX_TEXT)
+        val words = text.trim()
         if (words.isEmpty()) return "A note needs some words"
+        if (words.length > Notes.MAX_TEXT) return "A note can have at most ${Notes.MAX_TEXT} characters"
         if (tasks.value.tasks.none { it.id == taskId }) return "That task isn't there now"
         var full = false
         felix.update { s ->
@@ -1667,6 +1678,7 @@ class Conversation(
         // rebalance, answered none: what it made names it.
         val asked = messages.take(messages.indexOf(message)).lastOrNull { it.from == Speaker.You }?.takeIf { message.kind == MessageKind.Chat }
         var made: String? = null
+        var created: String? = null
         var note: String? = null
         var before = emptyMap<String, OwnTask>()
         // The days off and half-days it puts in the school calendar (PL-16), for its Undo.
@@ -1676,7 +1688,11 @@ class Conversation(
         val task = proposal.task?.let { edited ?: it }
         if (task != null) {
             val id = Ids.next()
-            if (owners.saveOwnTask(id, task)) made = TaskItem.id(Source.Own, id) else note = OwnTaskRules.problem(task) ?: "It couldn't be added"
+            val saved = owners.createOwnTask(id, task)
+            if (saved == null) note = OwnTaskRules.problem(task) ?: "It couldn't be added" else {
+                made = saved.id
+                created = TaskEdit.fingerprint(saved)
+            }
         } else if (proposal.changes.isNotEmpty()) {
             val id = Ids.next()
             // Your own tasks it changes, as they are: made on them, the changes are undone by putting them back.
@@ -1711,7 +1727,7 @@ class Conversation(
                             p
                         } else if (note == null) {
                             // As added: changed first, it's yours that the card shows and the chat recalls.
-                            p.copy(state = ProposalState.Applied, made = made, before = before, note = null, task = task ?: p.task, schoolBefore = schoolBefore, schoolAfter = schoolAfter)
+                            p.copy(state = ProposalState.Applied, made = made, created = created, before = before, note = null, task = task ?: p.task, schoolBefore = schoolBefore, schoolAfter = schoolAfter)
                         } else {
                             p.copy(note = note)
                         }
@@ -1730,8 +1746,8 @@ class Conversation(
         val made = proposal.made
         if (made == null && proposal.before.isEmpty() && proposal.schoolBefore == null) return@withLock
         val note = if (proposal.task != null) {
-            made?.let { owners.deleteOwnTask(it) }
-            null
+            val created = proposal.created
+            if (made != null && created != null && owners.undoCreatedTask(made, created)) null else TaskEdit.CANNOT_UNDO
         } else {
             // What it changed on your own tasks put back as it was (no instruction held those changes):
             // only the fields that still hold what it set, so a later change of yours stands. One that
@@ -1764,7 +1780,7 @@ class Conversation(
                 messages = s.messages.map { m ->
                     m.copy(proposals = m.proposals.map { p ->
                         when {
-                            m.id == messageId && p.id == proposalId -> if (note == null) p.copy(state = ProposalState.Proposed, made = null, before = emptyMap(), schoolBefore = null, schoolAfter = null) else p.copy(note = note)
+                            m.id == messageId && p.id == proposalId -> if (note == null) p.copy(state = ProposalState.Proposed, made = null, created = null, before = emptyMap(), schoolBefore = null, schoolAfter = null) else p.copy(note = note)
                             // Undone, its values are gone from the tasks: a card applied after it, which
                             // replaced them, puts back what this one replaced instead, if it's undone too.
                             note == null && p.state == ProposalState.Applied && p.before.keys.any { it in proposal.before } ->
@@ -1801,8 +1817,6 @@ class Conversation(
         /** Files a message of yours carries at most (D-191), and the longest name kept of one. */
         const val MAX_FILES = 8
 
-        /** The most a round's PDFs and pictures come to (D-191): base64 makes it about 27 MB, under the API's 32 MB for a request. */
-        private const val MAX_ATTACHED = 20 * 1024 * 1024
         private const val MAX_FILE_NAME = 200
 
         /** Completions kept for his evening question, at most: the newest. */

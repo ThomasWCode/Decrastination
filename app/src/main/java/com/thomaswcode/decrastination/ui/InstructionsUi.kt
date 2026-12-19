@@ -1,7 +1,5 @@
 package com.thomaswcode.decrastination.ui
 
-import android.app.Activity
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +17,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -28,16 +27,14 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.thomaswcode.decrastination.AppGraph
-import com.thomaswcode.decrastination.core.About
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionRules
 import com.thomaswcode.decrastination.core.InstructionStatus
 import com.thomaswcode.decrastination.core.TaskItem
+import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.sync.protocol.ApplyInstruction
 import com.thomaswcode.decrastination.sync.protocol.DeleteInstruction
 import com.thomaswcode.decrastination.sync.protocol.RereadInstruction
-import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 
@@ -46,20 +43,33 @@ const val INSTRUCTION_EXAMPLES = "For example: “I can't do anything on Saturda
     "“this email is just an email”, “this can't be done until Moments Prep is done”, “the due date should be Friday”."
 
 /**
- * The box you write an instruction in, about [about] ([what] says it in words). [initial]: the
- * words of one being written again.
+ * The box you write an instruction in again. [initial] is its earlier wording.
  */
 @Composable
-fun InstructionDialog(what: String, initial: String = "", onDismiss: () -> Unit, onSend: (String) -> Unit) {
+fun InstructionDialog(what: String, initial: String, onDismiss: () -> Unit, onSend: suspend (String) -> String?) {
     // Kept through the screen being made again (a turn of the phone), as a long one can be.
     var text by rememberSaveable { mutableStateOf(initial) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var problem by rememberSaveable { mutableStateOf<String?>(null) }
+    val length = text.trim().length
+    val tooLong = length > InstructionPrompts.MAX_TEXT
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Instruction") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(what, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                OutlinedTextField(text, { text = it }, label = { Text("In your words") }, minLines = 3, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    text, { text = it; problem = null },
+                    label = { Text("In your words") },
+                    readOnly = saving,
+                    isError = tooLong || problem != null,
+                    supportingText = { Text(problem ?: "$length of ${InstructionPrompts.MAX_TEXT} characters") },
+                    minLines = 3,
+                    maxLines = 8,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Text(
                     "Claude reads it and makes the changes at once, each said with its Undo. $INSTRUCTION_EXAMPLES",
                     style = MaterialTheme.typography.bodySmall,
@@ -67,7 +77,19 @@ fun InstructionDialog(what: String, initial: String = "", onDismiss: () -> Unit,
                 )
             }
         },
-        confirmButton = { TextButton(enabled = text.isNotBlank(), onClick = { onSend(text) }) { Text("Send to Claude") } },
+        confirmButton = {
+            TextButton(enabled = length > 0 && !tooLong && !saving, onClick = {
+                saving = true
+                scope.launch {
+                    try {
+                        problem = onSend(text)
+                        if (problem == null) onDismiss()
+                    } finally {
+                        saving = false
+                    }
+                }
+            }) { Text("Send to Claude") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -122,19 +144,7 @@ fun InstructionContent(graph: AppGraph, instruction: Instruction, tasks: Map<Str
     }
     if (rewriting) {
         InstructionDialog(aboutLine(instruction.about, now, zone), initial = instruction.text, onDismiss = { rewriting = false }) { text ->
-            rewriting = false
-            scope.launch { graph.act(RereadInstruction(instruction.id, text)) }
+            graph.act(RereadInstruction(instruction.id, text))
         }
     }
 }
-
-/**
- * Your words about [about] said to Claude, in the chat (Q29), which opens: Claude answers
- * there, with cards of what he's made. One of yours still waiting is answered with them (D-98).
- */
-fun sendInstruction(activity: Activity, text: String, about: About) {
-    activity.startActivity(AskActivity.intent(activity, about, text))
-}
-
-/** [time] as a day, where you are. */
-fun dayOf(time: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()

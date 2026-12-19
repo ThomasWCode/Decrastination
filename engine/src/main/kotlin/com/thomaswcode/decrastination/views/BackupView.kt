@@ -6,10 +6,10 @@ import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Reset
-import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.messages.MessagesHeld
+import com.thomaswcode.decrastination.sync.ServiceKeys
 import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.ResetData
 import com.thomaswcode.decrastination.ui.BackupPage
@@ -35,6 +35,8 @@ data class BackupView(
     /** What's said of a file too big to take. */
     val tooBig: String,
     val canChange: Boolean,
+    val assessmentFailed: Boolean = false,
+    val resetNote: String = BackupPage.RESET,
 )
 
 /** A reset's copy to restore, by its name. */
@@ -76,7 +78,7 @@ data class SetupAnswer(val label: String, val action: Action)
 
 /** Setup as the website draws it (UI-18): what the server couldn't read at its start, the sources and Claude. */
 @Serializable
-data class SetupView(val saved: List<SetupLine>, val sources: List<SetupLine>, val claude: SetupLine)
+data class SetupView(val saved: List<SetupLine>, val sources: List<SetupLine>, val claude: SetupLine, val keys: ServiceKeys? = null)
 
 object SetupViews {
     /** The sign-ins were sealed under another key than this box's: a phone's words for that would name its keystore. */
@@ -87,19 +89,23 @@ object SetupViews {
      * each goes by how its source reads ([writable] false). Once this server reads them, by [held] and [keyHeld]. Teams and AnkiDroid are the phone's either way.
      * Gmail's writes given up ([givenUp]) are this server's once it makes them. WhatsApp is the phone's to read, and [messages] what's held of it.
      */
-    fun of(tasks: TaskState, unreadable: List<JsonStore.Unreadable>, holds: (String) -> Boolean, settings: Settings, usage: AiUsage, held: Set<String>, keyHeld: Boolean, now: Long, zone: ZoneId, writable: Boolean, givenUp: List<GmailWrite> = emptyList(), messages: MessagesHeld? = null) = SetupView(
-        saved = unreadable.map { found -> SetupLine("Found unreadable ${Format.at(found.at, now, zone)}", false, if (found.file == SECRETS) SECRETS_LOST else found.says(holds)) },
-        sources = listOfNotNull(
-            SetupPage.teams(tasks.status(Source.Teams)),
-            SetupPage.powerPlanner(tasks.status(Source.PowerPlanner), !writable || Secret.PowerPlannerPassword.name in held),
-            // An empty timetable held back (D-165): answered here once this server applies what's sent, said either way.
-            SetupPage.timetable(tasks.emptyTimetable, now, zone)?.let { if (writable) it else it.copy(answers = emptyList()) },
-            SetupPage.anki(tasks.status(Source.Anki), allowed = true),
-            SetupPage.gmail(tasks.status(Source.Gmail), !writable || Secret.GmailAppPassword.name in held, settings.gmailFinishes, givenUp),
-            messages?.let { MessagesPage.server(it, now, zone) },
-        ).map(::line),
-        claude = line(SetupPage.claude(!writable || keyHeld, settings, usage, onBox = writable)),
-    )
+    fun of(tasks: TaskState, unreadable: List<JsonStore.Unreadable>, holds: (String) -> Boolean, settings: Settings, usage: AiUsage, held: Set<String>, keyHeld: Boolean, now: Long, zone: ZoneId, writable: Boolean, givenUp: List<GmailWrite> = emptyList(), messages: MessagesHeld? = null): SetupView {
+        val keys = if (writable) ServiceKeys.of(held, keyHeld) else null
+        return SetupView(
+            saved = unreadable.map { found -> SetupLine("Found unreadable ${Format.at(found.at, now, zone)}", false, if (found.file == SECRETS) SECRETS_LOST else found.says(holds)) },
+            sources = listOfNotNull(
+                SetupPage.teams(tasks.status(Source.Teams)),
+                SetupPage.powerPlanner(tasks.status(Source.PowerPlanner), keys?.powerPlanner ?: true),
+                // An empty timetable held back (D-165): answered here once this server applies what's sent, said either way.
+                SetupPage.timetable(tasks.emptyTimetable, now, zone)?.let { if (writable) it else it.copy(answers = emptyList()) },
+                SetupPage.anki(tasks.status(Source.Anki), allowed = true),
+                SetupPage.gmail(tasks.status(Source.Gmail), keys?.gmail ?: true, settings.gmailFinishes, givenUp),
+                messages?.let { MessagesPage.server(it, now, zone) },
+            ).map(::line),
+            claude = line(SetupPage.claude(!writable || keyHeld, settings, usage, onBox = writable)),
+            keys = keys,
+        )
+    }
 
     private fun line(line: SetupPage.Line) = SetupLine(line.title, line.done, line.detail, line.answers.map { SetupAnswer(it.label, it.action) })
 

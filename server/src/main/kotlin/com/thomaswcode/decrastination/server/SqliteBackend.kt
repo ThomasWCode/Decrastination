@@ -123,6 +123,16 @@ class SqliteBackend(private val db: Database, private val clock: () -> Long = Sy
     override fun letGoOfCopies(of: (String) -> Boolean) {
         db.writing(COPIES) {
             db.transaction { c ->
+                // A completed PC reply awaiting chat delivery is another copy. A clear must not let it reappear later.
+                if (of("chat.json")) {
+                    c.prepareStatement("UPDATE work SET state = ?, payload = '', keys = '', outcome = 'cleared', done_at = ? WHERE kind = ? AND state = ?").use {
+                        it.setString(1, WorkQueue.DONE)
+                        it.setLong(2, clock())
+                        it.setString(3, PcWork.PC)
+                        it.setString(4, WorkQueue.DELIVERING)
+                        it.executeUpdate()
+                    }
+                }
                 val names = c.prepareStatement("SELECT DISTINCT name FROM store_history").use { q ->
                     q.executeQuery().use { r -> buildList { while (r.next()) add(r.getString(1)) } }
                 }
@@ -134,7 +144,7 @@ class SqliteBackend(private val db: Database, private val clock: () -> Long = Sy
                 }
                 // The commands on record are a copy of what you said: their words go with what they went to.
                 KEPT_WORDS.filterKeys(of).values.forEach { kinds ->
-                    c.prepareStatement("UPDATE commands SET payload = '{}' WHERE json_extract(payload, '$.action.type') IN ($kinds)").use { it.executeUpdate() }
+                    c.prepareStatement("UPDATE commands SET payload = '{}', undo = NULL, said = NULL, why = NULL WHERE json_extract(payload, '$.action.type') IN ($kinds)").use { it.executeUpdate() }
                 }
                 // Said to a phone at its next pull, which lets go of its own copies of them too: any store the two share, one this
                 // server's never written among them, as the phone's copies are its own migrations'.
@@ -161,7 +171,7 @@ class SqliteBackend(private val db: Database, private val clock: () -> Long = Sy
     /** Nothing to do: `store_history` is trimmed by its own rule ([trimHistory]). */
     override fun letGoOfOldShapes(before: Long, of: (String) -> Boolean) = Unit
 
-    /** The commands on record from before [before] let go: they're kept to answer a repeat, and what they hold is in the stores by then. */
+    /** The commands on record from before [before] let go. Only their id, outcome and revision stay in command_receipts. */
     fun trimCommands(before: Long) {
         db.transaction { c ->
             c.prepareStatement("DELETE FROM commands WHERE received_at < ?").use { q ->
@@ -237,7 +247,11 @@ class SqliteBackend(private val db: Database, private val clock: () -> Long = Sy
         private val LET_GO_RECORD = MapSerializer(String.serializer(), Long.serializer())
 
         /** The commands that hold your words, by the store they went to. */
-        private val KEPT_WORDS = mapOf("chat.json" to "'SendMessage', 'ReplyFromNotification', 'RateMessage'", "log.json" to "'RecordCheckIn'")
+        private val KEPT_WORDS = mapOf(
+            "chat.json" to "'SendMessage', 'ReplyFromNotification', 'RateMessage', 'MarkAnswered', 'UnmarkAnswered'",
+            "log.json" to "'RecordCheckIn', 'UndoTidy'",
+            "memory.json" to "'UndoTidy'",
+        )
 
         /** The rows of a store's history kept however old they are. */
         const val HISTORY_KEPT = 20

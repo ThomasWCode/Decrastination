@@ -11,6 +11,25 @@ import kotlin.test.assertTrue
 
 /** Weekly work (D-124): the rules in force, each week's task, and what's closed, kept and made as the weeks turn. */
 class WeeklyRulesTest {
+
+    @Test
+    fun `only the Monday roll closes the earlier weekly task and makes its successor once`() {
+        val original = roll().tasks.single().copy(workedMin = 17)
+        val sunday = Fixtures.at("2026-11-01T23:59")
+        val before = roll(listOf(original), now = sunday)
+        assertEquals(original, before.tasks.single())
+        val boundary = Fixtures.at("2026-11-02T00:00")
+        val after = roll(before.tasks, before.weeksDeleted, now = boundary)
+        val ended = after.tasks.single { it.id == original.id }
+        assertEquals(Status.Missed, ended.status)
+        assertEquals(sunday, ended.doneAt)
+        assertEquals(17, ended.workedMin)
+        val next = after.tasks.single { it.isOpen }
+        assertEquals(nextWeek.toString(), next.weekly?.week)
+        assertEquals(180, next.sourceEffortMin)
+        assertEquals(after, roll(after.tasks, after.weeksDeleted, now = boundary))
+    }
+
     private val friday = Fixtures.at("2026-10-30T12:00")
     private val thisWeek = LocalDate.parse("2026-10-26")
     private val nextWeek = LocalDate.parse("2026-11-02")
@@ -44,7 +63,7 @@ class WeeklyRulesTest {
     }
 
     @Test
-    fun `a task of a week is your own, for home as the rule says, with a plan's date`() {
+    fun `a weekly task is your own, for home as the rule says, with a soft deadline`() {
         val task = roll().tasks.first()
         assertEquals(Source.Own, task.source)
         assertEquals(Kind.Revision, task.kind)
@@ -57,7 +76,7 @@ class WeeklyRulesTest {
     }
 
     @Test
-    fun `changing a week's task keeps its date a plan`() {
+    fun `changing a weekly task keeps its deadline soft`() {
         val task = roll().tasks.first()
         val edited = OwnTaskRules.edited(task, OwnTaskRules.draftOf(task).copy(minutes = 90))
         assertEquals(90, edited.sourceEffortMin)
@@ -133,13 +152,6 @@ class WeeklyRulesTest {
         assertEquals(listOf(75), roll(first.tasks, first.weeksDeleted, rules = changed).tasks.map { it.sourceEffortMin })
         val monday = roll(first.tasks, first.weeksDeleted, rules = changed, now = Fixtures.at("2026-11-02T09:00"))
         assertEquals(listOf(240), monday.tasks.filter { it.isOpen }.map { it.sourceEffortMin })
-    }
-
-    @Test
-    fun `a week is over from the Monday after it`() {
-        val task = roll().tasks.first()
-        assertFalse(WeeklyRules.over(task, LocalDate.parse("2026-11-01")))
-        assertTrue(WeeklyRules.over(task, LocalDate.parse("2026-11-02")))
     }
 
     @Test

@@ -105,7 +105,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
         )
         server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(body.toString()).setHeadersDelay(delayMs, TimeUnit.MILLISECONDS))
     }
-    override val ownTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, owners, scope) { settled.incrementAndGet() }
+    override val ownTasks = OwnTasks(stores.tasks, stores.instructions, stores.chat, owners, scope, timing = { stores.session.value.timer?.taskId == it }) { settled.incrementAndGet() }
 
     override val tasks get() = stores.tasks
     override val conversation: Conversation get() = error("No conversation here")
@@ -161,7 +161,7 @@ class TasksHarness(start: String = "2026-10-19T16:00", private val claude: Boole
     }
 
     /** A screen's changes, as `AppGraph`'s: only the owners here have any. */
-    val commands = Commands(this, owners, stores.outbox, queuing = { stores.sync.value.mode == SyncState.COMMANDS }, unfinished = { stores.sync.update { it.copy(revision = 0) } })
+    val commands = Commands(this, owners, stores.outbox, queuing = { stores.sync.value.mode == SyncState.COMMANDS }, unfinished = { stores.sync.update { it.copy(fullPull = true) } })
 
     /** A source's task, made up: Teams homework due on [due], taking [minutes]. */
     fun teams(id: String, due: Long? = Fixtures.at("2026-10-23T09:00"), minutes: Int = 60) = TaskItem(

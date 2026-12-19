@@ -8,7 +8,7 @@ import kotlinx.serialization.Serializable
 data class DaySpend(val day: String, val usd: Double = 0.0, val calls: Int = 0)
 
 /**
- * Whether a day's spend on Claude looks wrong (D-188): there's no monthly cap, so something going round in circles is told by its
+ * Whether a day's spend on Claude looks wrong (D-188). Independent of the optional monthly cap, a loop is flagged by its
  * cost. A day is unusual past [TIMES] what a day usually comes to, and [LEAST_USD] at least, so a cheap week doesn't make an
  * ordinary day look like a fault; or with more calls in an hour than a whole reading of the tasks again takes. Pure.
  */

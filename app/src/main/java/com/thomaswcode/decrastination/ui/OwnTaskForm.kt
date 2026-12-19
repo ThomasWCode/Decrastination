@@ -39,12 +39,14 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.thomaswcode.decrastination.AppGraph
 import com.thomaswcode.decrastination.R
+import com.thomaswcode.decrastination.calendar.DeadlineEvents
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnStep
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.tasks.TaskEdit
 import java.time.Instant
 import java.time.LocalTime
 import java.util.UUID
@@ -69,7 +71,12 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
     val zone = graph.clock.zone()
     val now = graph.clock.now()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val start = editing?.let(OwnTaskRules::draftOf) ?: initial ?: OwnTask(title = "")
+    // Keep the starting rows and their ids together across a pull, a rotation or a process restart.
+    val original = rememberSaveable {
+        STEPS.encodeToString(OwnTask.serializer(), editing?.let(OwnTaskRules::draftOf) ?: initial ?: OwnTask(title = ""))
+    }
+    val start = STEPS.decodeFromString(OwnTask.serializer(), original)
+    val base = rememberSaveable { editing?.let(TaskEdit::fingerprint).orEmpty() }.ifEmpty { null }
     val id = rememberSaveable { editing?.sourceId ?: UUID.randomUUID().toString() }
     var title by rememberSaveable { mutableStateOf(start.title) }
     var notes by rememberSaveable { mutableStateOf(start.notes) }
@@ -77,8 +84,10 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
     var subject by rememberSaveable { mutableStateOf(start.className.orEmpty()) }
     var due by rememberSaveable { mutableStateOf(start.dueAt) }
     var from by rememberSaveable { mutableStateOf(start.startFrom) }
-    var hours by rememberSaveable { mutableStateOf((start.minutes / 60).toString()) }
-    var minutes by rememberSaveable { mutableStateOf((start.minutes % 60).toString()) }
+    val estimate = if (start.kind == Kind.Event) Kind.Homework.defaultEffortMin else start.minutes
+    var hours by rememberSaveable { mutableStateOf((estimate / 60).toString()) }
+    var minutes by rememberSaveable { mutableStateOf((estimate % 60).toString()) }
+    var duration by rememberSaveable { mutableStateOf(eventDuration(start)) }
     // Its steps as you change them (UI-15), kept through a turn of the phone as their words.
     var stepsText by rememberSaveable { mutableStateOf(STEPS.encodeToString(ListSerializer(StepRow.serializer()), rowsOf(start, editing != null))) }
     val rows = STEPS.decodeFromString(ListSerializer(StepRow.serializer()), stepsText)
@@ -89,7 +98,10 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
     // A save under way, this form's or the one before a turn of the phone: closed once it's kept, Save back if it isn't.
     LaunchedEffect(saving) {
         if (saving) {
-            if (FormSaves.result(id) == true) onClose() else saving = false
+            if (FormSaves.result(id) == true) onClose() else {
+                problem = if (base != null) TaskEdit.CHANGED else "Couldn't confirm the save. Check Work before trying again."
+                saving = false
+            }
         }
     }
     val chosen = Kind.valueOf(kind)
@@ -101,12 +113,9 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
         kind = chosen,
         className = subject,
         dueAt = due,
-        startFrom = from.takeUnless { event },
-        // With steps, its minutes are theirs together.
-        minutes = if (rows.isEmpty()) (hours.toIntOrNull() ?: 0) * 60 + (minutes.toIntOrNull() ?: 0) else rows.sumOf { it.min },
-        steps = stepsOf(rows, start),
+        startFrom = from,
         fromForm = true,
-    )
+    ).withFormTimes(hours, minutes, rows, duration)
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
@@ -119,13 +128,16 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(enabled = !saving, onClick = {
-                        val made = draft()
+                        val made = draft() ?: run {
+                            problem = "Give the duration in whole minutes from ${OwnTaskRules.MINUTES.first} to ${OwnTaskRules.MINUTES.last}, or leave it blank."
+                            return@TextButton
+                        }
                         problem = OwnTaskRules.problem(made)
                         if (problem == null) {
                             saving = true
                             // In the app's scope, past this form's: a turn of the phone mid-save doesn't stop it (a photo's
                             // attaching with it), and the form made again waits for how it went (U-02).
-                            FormSaves.start(graph.scope, id) { onSave?.invoke(made) ?: graph.act(SaveOwnTask.of(id, made)) }
+                            FormSaves.start(graph.scope, id) { onSave?.invoke(made) ?: graph.act(SaveOwnTask.of(id, made, base)) }
                         }
                     }) { Text("Save", fontWeight = FontWeight.Bold) }
                 }
@@ -158,7 +170,17 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
                         onPick = { picking = "due" },
                         onClear = if (due != null && !event) ({ due = null }) else null,
                     )
-                    if (!event) {
+                    if (event) {
+                        OutlinedTextField(
+                            duration,
+                            { duration = it },
+                            label = { Text("Duration (minutes)") },
+                            supportingText = { Text("Leave blank for ${DeadlineEvents.EVENT_MIN} minutes.") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
                         // Its steps, each changed here (UI-15): in order, with the total.
                         Text("Steps", style = MaterialTheme.typography.titleSmall)
                         rows.forEachIndexed { i, row ->
@@ -215,7 +237,8 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
                     )
                     problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
                     Text(
-                        "It's planned and blocks like any task. Done, on its page, finishes it but earns no free time; its slots kept earn theirs.",
+                        if (event) "With a calendar set up, the event goes there at the time you choose."
+                        else "Start a timer on the task or a step to begin a focus session. Blocking lasts until you stop the timer or finish the work.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -246,6 +269,20 @@ fun OwnTaskForm(graph: AppGraph, editing: TaskItem?, initial: OwnTask? = null, o
             from = day.atStartOfDay(zone).toInstant().toEpochMilli()
         }
     }
+}
+
+/** Only a length already given for an event belongs in its duration field. */
+internal fun eventDuration(start: OwnTask): String =
+    if (start.kind == Kind.Event && start.minutes > 0) start.minutes.toString() else ""
+
+/** A blank duration leaves the calendar to use its default. Hidden work fields never set an event's times. */
+internal fun OwnTask.withFormTimes(hours: String, minutes: String, rows: List<StepRow>, duration: String): OwnTask? {
+    if (kind == Kind.Event) {
+        val length = if (duration.isBlank()) 0 else duration.toIntOrNull()?.takeIf { it in OwnTaskRules.MINUTES } ?: return null
+        return copy(minutes = length, steps = emptyList(), startFrom = null)
+    }
+    val effort = if (rows.isEmpty()) (hours.toIntOrNull() ?: 0) * 60 + (minutes.toIntOrNull() ?: 0) else rows.sumOf { it.min }
+    return copy(minutes = effort, steps = stepsOf(rows, this))
 }
 
 /**

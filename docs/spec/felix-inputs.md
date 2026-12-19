@@ -1,6 +1,6 @@
 # What Felix is sent
 
-Everything the app sends the model as Felix, call by call, and how it changes with the circumstances. How he behaves is in [felix.md](felix.md).
+Examples of the chat, web search and Felix's own messages. The separate morning look round can make an initial call and one more with requested material. Its inputs and golden prompt are covered by `LookRoundPrompts` and `GoldenPromptsTest`. See [Felix](felix.md) for when he reads and writes.
 
 The exact prompts and schemas are the golden copies in [`engine/src/test/resources/prompts/`](../../engine/src/test/resources/prompts/), which `GoldenPromptsTest` holds the code to; the prompts below are those copies, with his default name and line, but the web search's, which has none: it's written from the code (`FelixInputsDocTest`). Every other example here is made up, as the repository is public, but each was made by the app's own code from that made-up data, so its shape is exact.
 
@@ -12,7 +12,7 @@ The exact prompts and schemas are the golden copies in [`engine/src/test/resourc
 |---|---|---|---|
 | [The chat](#the-chat) | you send a message, or reply to his notification | the chat's prompt, the profile, the conversation, and with your newest message what the app knows, each task's own text and what the message is about, in full | a reply, and what to make: tasks, changes, actions, memories; his messages your words answered |
 | [A web search](#a-web-search) | the chat's answer asks to look something up, with searches on | the search's prompt, what to look up, the web search tool | what it found, in words |
-| [His own messages](#his-own-messages) | in the morning, for a reading's question, for the evening's completions, and just before a reminder of yours comes | his prompt, the profile, one message: today's story, his diary, then why and what's on | how he feels, three texts and the one he sends, replies, when to look again, memories |
+| [His own messages](#his-own-messages) | Morning, question, completions, reply, check-in, reminder, weekly review, start, moved deadline and Needs you (`FelixPrompts.Reason`) | his prompt, the profile, today's story, diary and the reason for writing | message choices and the selection, possible replies, when to look again and memories |
 
 Messages in his name that no call writes, and what becomes of your replies, are [at the end](#in-his-name-but-not-his-words).
 
@@ -242,7 +242,9 @@ Actually, can question 5 wait till Thursday?
 
 ### Reading a task in full, and what else he asks for
 
-Where he needs more of a task's text than the context gives, his answer names it in `details` (three at most, listed and open, never the one the message is about, which came whole) and says only that he's reading it. Beside the tasks' ids (4.1.4, G6 and G7), `details` takes `stats`, for the week's numbers (this week so far and last week, each with its subjects, in 20 lines: `Stats.weekLines`), and `calendar`, for the four weeks after the fortnight, or `calendar:YYYY-MM` for a month: up to 60 events with their keys, as the fortnight's are listed, saying how many more there are and from when, and where the calendar's read begins and ends (`ChatPrompts.calendarBlock`). Each comes once, after your words under its own heading, and is said under his answer ("Read: the week's numbers.", "Read: the calendar for December 2026."); an unknown word asks for nothing. He's then asked again, as before, with their whole texts after your words (each an even share of 16,000 characters, 8,000 at most), and that answer is his, with "Read in full: …" under it. Asked for a web search as well, he's asked once with both. Where the texts show a need for a search, or a search for a text, he's asked once more, never more (`ChatRounds`), and never for the same search or text twice. Two spans of the calendar a message at most; the last round is told it's the last, and what he still asks for after it is said under his answer ("Not brought: …"); a search that couldn't be made is told to the next round. What he read is kept till he's answered with it, so a failed answer is asked again with it, not for it. Asked again with the trip's form:
+After the first answer, `ChatRounds` allows up to four follow-ups. Each can combine new requests with earlier results. Across those rounds he can ask for the full text of up to three open tasks, the week's numbers, two calendar spans, saved photos and up to six look-ups, including mail and WhatsApp. One web search can be tried if enabled. A repeated request alone starts no new round. The final call is told to answer with what it has. The chat notes requests it couldn't fulfil.
+
+In this example he has asked to read the form included below.
 
 <!-- generated: chat turn with read -->
 ```text

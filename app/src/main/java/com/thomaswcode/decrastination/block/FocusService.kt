@@ -30,8 +30,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
@@ -87,21 +85,11 @@ class FocusService : AccessibilityService() {
     private var lastUrlCheckAt = 0L
     private var urlCheckPending: String? = null
 
-    /**
-     * The blocked site each checked browser last showed in front (null: a page that isn't), for when Android hides its
-     * address (picture-in-picture, a video full screen). Only what this connection has seen: while no service watched, any
-     * browser may have moved on, so a browser not in it isn't known.
-     */
-    private val lastSite = mutableMapOf<String, Focus.Target.Site?>()
-
-    /** What each browser's picture-in-picture video shows: the page it showed in front as it went into the corner, kept while it's there. */
-    private val pipSite = mutableMapOf<String, Focus.Target.Site?>()
-
-    /** Browsers given Back this connection, to show an address they hid ([lookForAddress]). */
-    private val lookedFor = mutableSetOf<String>()
-
-    /** Browsers brought forward this connection, from beside another app, to be looked at ([bringForward]). */
-    private val broughtForward = mutableSetOf<String>()
+    private val browsers = BrowserChecks { graph.focus.blocking() }
+    private val lastSite get() = browsers.lastSite
+    private val pipSite get() = browsers.pipSite
+    private val lookedFor get() = browsers.lookedFor
+    private val broughtForward get() = browsers.broughtForward
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -134,7 +122,7 @@ class FocusService : AccessibilityService() {
         active = true
         if (!scope.isActive) scope = newScope()
         banner = CountdownBanner(this)
-        whatsApp = WhatsAppScreen(this, scope) { graph.messages.heard(it) }
+        whatsApp = WhatsAppScreen(this, scope, graph.messages)
         ContextCompat.registerReceiver(
             this,
             screenReceiver,
@@ -151,10 +139,7 @@ class FocusService : AccessibilityService() {
         val keyguard = getSystemService(KeyguardManager::class.java)
         if (power?.isInteractive == true && keyguard?.isKeyguardLocked != true) unlockedAt = SystemClock.elapsedRealtime()
         // Nothing known of what browsers show: while no service watched, any may have moved on.
-        lastSite.clear()
-        pipSite.clear()
-        lookedFor.clear()
-        broughtForward.clear()
+        browsers.clear()
         _connected.value = true
         Log.i(TAG, "Focus service connected")
         closeBlockedPictureInPicture()
@@ -163,7 +148,10 @@ class FocusService : AccessibilityService() {
         handler.post(ticker)
         // A session started (here, on the widget or the website): what's on screen judged at once, not at its next change.
         scope.launch {
-            graph.stores.session.state.map { it.timer?.running == true }.distinctUntilChanged().collect { on -> if (on) lookAtScreen() }
+            graph.stores.session.state.map { it.timer?.takeIf { timer -> timer.running }?.startedAt }.distinctUntilChanged().collect {
+                urlCheckPending = null
+                if (browsers.active()) lookAtScreen()
+            }
         }
         // Teams' notice of assignments, as the widget saw it: offered now, not at the next half-minute's look (D-169).
         scope.launch {
@@ -233,6 +221,7 @@ class FocusService : AccessibilityService() {
 
     /** Address bars change with every keystroke and scroll: read at most every [URL_CHECK_MS]. */
     private fun checkAddressLater(browser: String) {
+        if (!browsers.active()) return
         val wait = URL_CHECK_MS - (SystemClock.uptimeMillis() - lastUrlCheckAt)
         if (wait <= 0) return checkAddress(browser)
         if (urlCheckPending == null) handler.postDelayed({ urlCheckPending?.let(::checkAddress); urlCheckPending = null }, wait)
@@ -240,6 +229,7 @@ class FocusService : AccessibilityService() {
     }
 
     private fun checkAddress(browser: String) {
+        if (!browsers.active() || !graph.focus.isCheckedBrowser(browser)) return
         lastUrlCheckAt = SystemClock.uptimeMillis()
         if (frontPackage() != browser) return
         // The window in use first: a browser can have others (picture-in-picture, a pop-up).
@@ -247,8 +237,9 @@ class FocusService : AccessibilityService() {
             ?: windows.firstOrNull { it.isActive && it.root?.packageName == browser }?.root
             ?: windows.mapNotNull { it.root }.firstOrNull { it.packageName == browser }
             ?: return
-        val text = root.findAccessibilityNodeInfosByViewId(Blocklist.urlBarId(browser)).firstOrNull()?.text?.toString()
-        // Its address hidden, and no page of it seen since the service connected: Back, once, to leave full screen so it shows.
+        val text = address(root, browser)
+        if (!browsers.active()) return
+        // No address seen this session: try Back once to leave full screen.
         if (text == null && browser !in lastSite && lookForAddress(browser)) return
         // No address bar (a video full screen hides it): still the page it last showed.
         val site = if (text != null) graph.focus.siteTarget(browser, text) else remembered(browser)
@@ -256,9 +247,13 @@ class FocusService : AccessibilityService() {
         if (site != null) act(site)
     }
 
+    private fun address(root: AccessibilityNodeInfo, browser: String) = browsers.address {
+        root.findAccessibilityNodeInfosByViewId(Blocklist.urlBarId(browser)).firstOrNull()?.text?.toString()
+    }
+
     /**
-     * [browser] is in front with its address hidden (a video full screen) and no page of it seen since the service
-     * connected, so what it shows isn't known. In a session: Back, once per browser per connection, to leave full screen, so
+     * [browser] is in front with its address hidden (a video full screen) and no page of it seen this
+     * session, so what it shows isn't known. Try Back once per browser per session, to leave full screen, so
      * the address shows and is read. One that still hides it is left unknown, as not blocked: Back again and again would make
      * a browser whose address bar can't be read at all (a new version) unusable. Says whether it pressed Back.
      */
@@ -267,7 +262,7 @@ class FocusService : AccessibilityService() {
         // Refused (Android can): not counted, so the next look tries again.
         if (!performGlobalAction(GLOBAL_ACTION_BACK)) return false
         lookedFor += browser
-        Log.i(TAG, "$browser hides its address, and no page of it has been seen since connecting: Back, to see it")
+        Log.i(TAG, "$browser hides its address, and no page of it has been seen this session: Back, to see it")
         return true
     }
 
@@ -282,6 +277,7 @@ class FocusService : AccessibilityService() {
      * the next window change covers it.
      */
     private fun closeBlockedPictureInPicture() {
+        if (!browsers.active()) return
         val inCorner = mutableSetOf<String>()
         for (window in windows) {
             if (!window.isInPictureInPictureMode) continue
@@ -291,14 +287,14 @@ class FocusService : AccessibilityService() {
             val browser = app == null && graph.focus.isCheckedBrowser(pkg)
             if (app == null && !browser) continue
             if (browser) {
-                // Its page as it went into the corner, noted whether or not a session runs: its other windows may show other pages since.
+                // Its page as it went into the corner during this session. Its other windows may show other pages since.
                 inCorner += pkg
                 if (pkg !in pipSite && pkg in lastSite) pipSite[pkg] = lastSite[pkg]
             }
             if (graph.focus.blocking() == null) continue
             // A browser's video: its address, where Android still shows it, says whether it's a blocked site; where it
             // doesn't, the page it showed as it went into the corner. Neither known (it went there unseen), it's brought back to look.
-            val address = if (browser) root.findAccessibilityNodeInfosByViewId(Blocklist.urlBarId(pkg)).firstOrNull()?.text?.toString() else null
+            val address = if (browser) address(root, pkg) else null
             val known = app != null || address != null || pkg in pipSite
             val target = app ?: if (address != null) graph.focus.siteTarget(pkg, address) else pipSite[pkg]?.takeIf(::stillBlocked)
             if (known && target == null) continue
@@ -318,37 +314,37 @@ class FocusService : AccessibilityService() {
 
     /** A blocked app, or a blocked site in a checked browser, beside another app (split screen, a pop-up window): in a session, both left and it's covered. */
     private fun coverBlockedSideWindows() {
-        if (graph.focus.blocking() == null) return
+        if (!browsers.active()) return
         val appWindows = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && !it.isInPictureInPictureMode }
         if (appWindows.size < 2) return
         val target = appWindows.filter { !it.isActive }.firstNotNullOfOrNull { windowTarget(it) }
         if (target == null) {
-            // A browser there hiding its address, with no page of it seen since the service connected: brought forward, where
+            // A browser there hiding its address, with no page of it seen this session: brought forward, where
             // its address is read (or Back shows it).
             appWindows.filter { !it.isActive }.firstNotNullOfOrNull { unknownBrowser(it) }?.let(::bringForward)
             return
         }
         Log.i(TAG, "${target.name} is on screen beside another app: leaving both")
         performGlobalAction(GLOBAL_ACTION_HOME)
-        handler.postDelayed({ block(target) }, 300)
+        handler.postDelayed({ if (stillBlocked(target)) act(target) }, 300)
     }
 
-    /** The checked browser in [window], if it hides its address and no page of it has been seen since the service connected. */
+    /** The checked browser in [window], if it hides its address and no page of it has been seen this session. */
     private fun unknownBrowser(window: AccessibilityWindowInfo): String? {
         val root = window.root ?: return null
         val pkg = root.packageName?.toString() ?: return null
         if (!graph.focus.isCheckedBrowser(pkg) || pkg in lastSite) return null
-        return pkg.takeIf { root.findAccessibilityNodeInfosByViewId(Blocklist.urlBarId(pkg)).firstOrNull()?.text?.toString() == null }
+        return pkg.takeIf { address(root, pkg) == null && browsers.active() }
     }
 
     /**
      * Brings [browser] forward from beside another app, as tapping its icon does, so what it shows is judged in front. Once
-     * per browser per connection: one that doesn't come forward is left unknown, as not blocked, rather than launched again
+     * per browser per session: one that doesn't come forward is left unknown, as not blocked, rather than launched again
      * and again.
      */
     private fun bringForward(browser: String) {
         if (!broughtForward.add(browser)) return
-        Log.i(TAG, "$browser is beside another app hiding its address, with no page of it seen since connecting: bringing it forward to look")
+        Log.i(TAG, "$browser is beside another app hiding its address, with no page of it seen this session: bringing it forward to look")
         packageManager.getLaunchIntentForPackage(browser)?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
@@ -358,7 +354,7 @@ class FocusService : AccessibilityService() {
         val pkg = root.packageName?.toString() ?: return null
         graph.focus.target(pkg)?.let { return it }
         if (!graph.focus.isCheckedBrowser(pkg)) return null
-        val address = root.findAccessibilityNodeInfosByViewId(Blocklist.urlBarId(pkg)).firstOrNull()?.text?.toString()
+        val address = address(root, pkg)
         // No address bar (a video full screen in its pane): the page it last showed in front.
         return if (address != null) graph.focus.siteTarget(pkg, address) else remembered(pkg)
     }
@@ -490,6 +486,9 @@ class FocusService : AccessibilityService() {
         if (!active) return
         active = false
         handler.removeCallbacksAndMessages(null)
+        browsers.clear()
+        urlCheckPending = null
+        whatsApp = null
         runCatching { unregisterReceiver(screenReceiver) }
         banner.cancel()
         _connected.value = false
@@ -514,9 +513,6 @@ class FocusService : AccessibilityService() {
         const val ACTION_OFFER_TEAMS_SYNC = "com.thomaswcode.decrastination.action.OFFER_TEAMS_SYNC"
 
         private val _connected = MutableStateFlow(false)
-
-        /** This process's instance has a working connection: events reach it. */
-        val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
         /** An instance lives in this process (Android created it and hasn't destroyed it). */
         @Volatile

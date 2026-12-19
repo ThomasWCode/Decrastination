@@ -84,6 +84,8 @@ object MadeUpBackup {
         val file = Files.createTempFile("msgstore", ".db").toFile()
         try {
             DriverManager.getConnection("jdbc:sqlite:${file.path}").use { c ->
+                // The fixture is read only when complete. Flush the whole database once, not once per message.
+                c.autoCommit = false
                 c.createStatement().use { s ->
                     s.execute("CREATE TABLE jid(_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT)")
                     s.execute("CREATE TABLE jid_map(lid_row_id INTEGER PRIMARY KEY, jid_row_id INTEGER)")
@@ -135,6 +137,7 @@ object MadeUpBackup {
                         q.executeUpdate()
                     }
                 }
+                c.commit()
             }
             return seal(file.readBytes())
         } finally {

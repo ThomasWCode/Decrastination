@@ -10,15 +10,11 @@
   --band: #e9e4f8;
   --slab: #ebe5ff;
   --on-slab: #3b2a73;
-  --slab-strong: #2a1a5e;
-  --slab-rule: rgb(91 63 160 / 25%);
   --accent: #5b3fa0;
   --button: #5b3fa0;
   --on-button: #ffffff;
   --pale: #cdbdff;
   --on-pale: #1b0f40;
-  --block: #ddd3ff;
-  --on-block: #1b0f40;
   --error: #b3261e;
   --font: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
 }
@@ -33,15 +29,11 @@
     --band: #26262b;
     --slab: #1f1f23;
     --on-slab: #e6e6ea;
-    --slab-strong: #c9b8ff;
-    --slab-rule: rgb(255 255 255 / 14%);
     --accent: #c9b8ff;
     --button: #c9b8ff;
     --on-button: #1a1a1a;
     --pale: #c9b8ff;
     --on-pale: #1a1a1a;
-    --block: #a898e3;
-    --on-block: #1a1a1a;
     --error: #ff8a80;
   }
 }
@@ -137,6 +129,7 @@ button {
 .site {
   height: 100%;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 
@@ -147,8 +140,9 @@ button {
 
 .bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
-  gap: 28px;
+  gap: 6px 28px;
   padding: 10px 24px;
   border-bottom: 1px solid var(--line);
 }
@@ -156,10 +150,6 @@ button {
 .bar .name {
   font-weight: 700;
   color: var(--accent);
-}
-
-.bar:has(.still-in) {
-  flex-wrap: wrap;
 }
 
 .bar .still-in {
@@ -170,8 +160,9 @@ button {
 
 .bar nav {
   display: flex;
-  gap: 20px;
-  flex: 1;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  flex: 1 1 max-content;
 }
 
 .bar nav .group-start {
@@ -183,6 +174,7 @@ button {
 }
 
 .bar nav a {
+  white-space: nowrap;
   text-decoration: none;
   color: var(--quiet);
   padding-bottom: 2px;
@@ -193,81 +185,6 @@ button {
   color: var(--ink);
   font-weight: 600;
   border-bottom-color: var(--accent);
-}
-
-.week {
-  display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  border-bottom: 1px solid var(--line);
-}
-
-.week a {
-  display: grid;
-  padding: 8px 12px;
-  text-decoration: none;
-  border-left: 1px solid var(--line);
-}
-
-.week a:first-child {
-  border-left: 0;
-}
-
-.week a[aria-current="page"] {
-  background: var(--pale);
-  color: var(--on-pale);
-}
-
-.hours {
-  position: relative;
-}
-
-.hours span {
-  position: absolute;
-  right: 8px;
-  transform: translateY(-50%);
-  font-size: 12px;
-  color: var(--quiet);
-}
-
-.hours span:first-child {
-  transform: none;
-}
-
-.day {
-  position: relative;
-  border-left: 1px solid var(--line);
-  margin-right: 16px;
-}
-
-.window {
-  position: absolute;
-  left: 0;
-  right: 0;
-  background: var(--wash);
-  padding: 2px 6px;
-  font-size: 12px;
-  color: var(--quiet);
-  text-align: right;
-}
-
-.now {
-  position: absolute;
-  left: -5px;
-  right: 0;
-  height: 0;
-  border-top: 2px solid var(--error);
-  z-index: 1;
-}
-
-.now::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: -6px;
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--error);
 }
 
 /* Work: a column for each stretch of time, left to right. */
@@ -506,6 +423,15 @@ button {
   font-weight: 700;
 }
 
+.revoked-stop {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.revoked-stop .button {
+  white-space: normal;
+}
+
 .code {
   font-size: 48px;
   font-weight: 700;
@@ -605,8 +531,23 @@ button {
 }
 
 @media (max-width: 860px) {
-  .week a {
-    padding: 6px 4px;
+  .bar {
+    gap: 6px 14px;
+    padding: 10px 16px;
+  }
+
+  .bar nav {
+    flex-basis: 100%;
+    column-gap: 14px;
+  }
+
+  .bar nav .group-start,
+  .bar nav .group-start.last {
+    margin-left: 0;
+  }
+
+  .ways {
+    flex-wrap: wrap;
   }
 
   .work-page > header .fresh {
@@ -684,10 +625,6 @@ button {
 
 .sheet .detail {
   white-space: pre-wrap;
-}
-
-.sheet .next {
-  font-weight: 600;
 }
 
 .sheet .actions,
@@ -780,8 +717,7 @@ button {
 
 .new-task select,
 .new-task textarea,
-.field input,
-.move input {
+.field input {
   padding: 6px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -870,55 +806,6 @@ button {
   margin: 8px 0;
 }
 
-.move {
-  margin: 8px 0;
-  padding: 12px 14px;
-  background: var(--band);
-  border-radius: 6px;
-}
-
-.move .days {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0;
-}
-
-.move .days button {
-  padding: 4px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
-  background: var(--paper);
-  color: inherit;
-  font: inherit;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-.move .days button[aria-pressed="true"] {
-  background: var(--pale);
-  color: var(--on-pale);
-  border-color: var(--accent);
-}
-
-.move .days button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.move .notes {
-  color: var(--quiet);
-  font-size: 13px;
-}
-
-.move .going {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 8px;
-}
-
 label.button {
   cursor: pointer;
 }
@@ -932,16 +819,6 @@ label.button {
 
 .photo-tasks {
   flex: 1 0 100%;
-}
-
-/* A photo check's door, a label as a button (6.7.0): one that can't be pressed now looks it. */
-.action.disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.action.disabled:hover {
-  background: none;
 }
 
 .photo-tasks .new-task {
@@ -1088,6 +965,12 @@ label.button {
 .settings-page .note {
   margin: 4px 0 0;
   color: var(--quiet);
+  font-size: 13px;
+}
+
+.setting .problem {
+  padding: 4px 0 0;
+  color: var(--error);
   font-size: 13px;
 }
 
@@ -1366,6 +1249,11 @@ section.waiting h2 {
 .chosen-photo img {
   height: 64px;
   border-radius: 6px;
+}
+
+.chosen-photo .preparing {
+  padding-right: 24px;
+  color: var(--quiet);
 }
 
 .chosen-photo button {
@@ -1779,6 +1667,18 @@ section.waiting h2 {
   background: none;
 }
 
+.chat-pending {
+  max-height: 24vh;
+  overflow-y: auto;
+  padding: 8px var(--gutter);
+  overflow-wrap: anywhere;
+  background: var(--band);
+}
+
+.chat-pending > div + div {
+  margin-top: 12px;
+}
+
 .chat-box {
   display: grid;
   gap: 6px;
@@ -2108,7 +2008,8 @@ section.waiting h2 {
 }
 
 /* A file input is hidden behind its label: the label shows where the keyboard is. */
-label.button:has(input:focus-visible) {
+label.button:has(input:focus-visible),
+label.photo-button:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -2198,6 +2099,7 @@ label.button:has(input:focus-visible) {
 
 /* The storage near a free allowance's end, among the bar's notices (6.10.0). */
 .storage-notice {
+  overflow-wrap: anywhere;
   color: var(--error);
   font-size: 14px;
 }

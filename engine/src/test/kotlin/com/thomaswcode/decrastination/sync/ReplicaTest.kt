@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.data.CalendarRead
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
 import com.thomaswcode.decrastination.data.Stores
+import com.thomaswcode.decrastination.data.SyncState
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.enrich.PhotoTasks
 import com.thomaswcode.decrastination.learn.CalendarEvent
@@ -22,7 +23,6 @@ import com.thomaswcode.decrastination.views.SwitchesChange
 import com.thomaswcode.decrastination.views.SwitchesView
 import java.io.IOException
 import java.nio.file.Files
-import java.util.Base64
 import java.util.Collections
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -82,7 +82,7 @@ class ReplicaTest {
             threads += Thread.currentThread()
             failure?.let { return it(url) }
             if (url.endsWith("/claim")) return HttpResponse(200, """{"id":"device-1","token":"secret-token"}""")
-            if (url.endsWith("/api/backup/import")) return HttpResponse(200, Json.encodeToString(Asked.serializer(), Asked(true, "Restored.")))
+            if (url.endsWith("/api/backup/import/keep-controls")) return HttpResponse(200, Json.encodeToString(Asked.serializer(), Asked(true, "Restored.")))
             if (url.endsWith("/api/chat/try-again")) return HttpResponse(204, "")
             if (url.endsWith("/read-again")) {
                 readAgains += url.substringAfter("/api/")
@@ -143,6 +143,27 @@ class ReplicaTest {
         assertEquals("secret-token", stores.secrets[Secret.DeviceToken])
         assertEquals("device-1", replica.state.value.deviceId)
         assertFalse("secret-token" in stores.sync.text())
+    }
+
+    @Test
+    fun `service keys come from authenticated pulls and setup and are forgotten on unpair`() = runBlocking {
+        paired()
+        stores.sync.update { it.copy(mode = SyncState.COMMANDS) }
+        val configured = ServiceKeys(true, false, true)
+        server.failure = { url ->
+            when {
+                "/api/state" in url -> HttpResponse(200, Json.encodeToString(PulledState.serializer(), PulledState(1, emptyList(), SyncState.COMMANDS, keys = configured)))
+                "/api/views/setup" in url -> HttpResponse(200, """{"saved":[],"sources":[],"claude":{"title":"Claude","detail":"missing"},"keys":{"claude":false,"powerPlanner":true,"gmail":true}}""")
+                else -> error("Unexpected request")
+            }
+        }
+        assertTrue(replica.upload())
+        assertEquals(configured, replica.keys.value)
+        replica.refreshKeys()
+        assertEquals(ServiceKeys(false, true, true), replica.keys.value)
+        assertFalse("powerPlanner" in stores.sync.text())
+        replica.forget()
+        assertNull(replica.keys.value)
     }
 
     @Test

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The photo check's pages, up to three, in the cache, deleted once checked; and the record exported to share (PL-11). -->
+<!-- Camera captures, exported records and saved downloads shared by content URI. -->
 <paths>
     <cache-path name="photos" path="photos/" />
     <cache-path name="exports" path="exports/" />
+    <external-files-path name="downloads" path="Download/" />
 </paths>

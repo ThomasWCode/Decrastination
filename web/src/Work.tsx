@@ -132,14 +132,19 @@ function Folded({ view, only, open }: { view: WorkView; only: string | null; ope
   );
 }
 
-export function WorkPage({ go }: { go: Go }) {
+export function WorkPage({ url, go }: { url: URL; go: Go }) {
   const load = useCallback(() => api.work(), []);
   const { value: view, failed } = useLive(load);
   const [bySubject, setBySubject] = useState(false);
   const [only, setOnly] = useState<string | null>(null);
-  const [opened, setOpened] = useState<string | null>(() => new URLSearchParams(location.search).get("task"));
+  const opened = url.searchParams.get("task");
   const [adding, setAdding] = useState(false);
-  const shut = useCallback(() => setOpened(null), []);
+  const select = (id: string | null) => {
+    const next = new URL(url);
+    if (id) next.searchParams.set("task", id);
+    else next.searchParams.delete("task");
+    go(next.pathname + next.search + next.hash);
+  };
   if (!view) return failed ? <p className="problem">Work couldn't be read. It tries again with the next change.</p> : null;
   const groups = bySubject ? view.bySubject : view.byDue;
   const shown = groups.some((group) => group.tasks.some((task) => only === null || task.source === only));
@@ -178,14 +183,14 @@ export function WorkPage({ go }: { go: Go }) {
       {shown ? (
         <div className="columns">
           {groups.map((group) => (
-            <Column key={group.title} group={group} only={only} open={setOpened} />
+            <Column key={group.title} group={group} only={only} open={select} />
           ))}
         </div>
       ) : (
         <p className="empty">Nothing to do. New tasks appear as the sources are read, or add your own.</p>
       )}
-      <Folded view={view} only={only} open={setOpened} />
-      {opened ? <TaskSheet key={opened} id={opened} form={view.form ?? null} go={go} close={shut} /> : null}
+      <Folded view={view} only={only} open={select} />
+      {opened ? <TaskSheet key={opened} id={opened} form={view.form ?? null} go={go} close={() => select(null)} /> : null}
     </main>
   );
 }

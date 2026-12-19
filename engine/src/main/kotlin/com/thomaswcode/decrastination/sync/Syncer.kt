@@ -2,6 +2,7 @@ package com.thomaswcode.decrastination.sync
 
 import com.thomaswcode.decrastination.core.AnkiRules
 import com.thomaswcode.decrastination.core.Merge
+import com.thomaswcode.decrastination.core.PowerPlannerItems
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.core.Timetables
@@ -28,7 +29,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 
-/** What one sync found, for the log, the credit and the self-assessment prompts. */
+/** What one sync found, for the activity log and self-assessment prompts. */
 data class SyncReport(
     val failures: Map<Source, String> = emptyMap(),
     val completed: List<TaskItem> = emptyList(),
@@ -182,7 +183,11 @@ class Syncer(
     suspend fun answerTimetable(keep: Boolean) {
         tasks.update { state ->
             val kept = Timetables.answered(state.timetable, state.emptyTimetable, keep)
-            state.copy(timetable = kept.timetable, emptyTimetable = kept.empty)
+            val accepted = state.emptyTimetable?.read?.takeUnless { keep }
+            state.copy(
+                timetable = kept.timetable, emptyTimetable = kept.empty,
+                tasks = if (accepted == null) state.tasks else state.tasks.map { PowerPlannerItems.withoutLessons(it, accepted) },
+            )
         }
     }
 
@@ -236,8 +241,11 @@ class Syncer(
         var report = SyncReport()
         tasks.update { current ->
             val now = clock.now()
+            // Choose the timetable before merging the times it determines, in the same update as any answer to the question.
+            val kept = read.timetable?.let { Timetables.after(current.timetable, current.emptyTimetable, it, now) }
+            val rows = if (source == Source.PowerPlanner) read.items.map { PowerPlannerItems.withLessons(it, kept?.timetable, clock.zone()) } else read.items
             // Merged, and what was finished a fortnight ago kept as its record (C-Q3), whichever source it's from.
-            val merged = Merge.apply(current.tasks, source, read.items, now).let { it.copy(tasks = Merge.trimmed(it.tasks, now, GmailThreads.TEXT_EXTRAS)) }
+            val merged = Merge.apply(current.tasks, source, rows, now).let { it.copy(tasks = Merge.trimmed(it.tasks, now, GmailThreads.TEXT_EXTRAS)) }
             report = SyncReport(
                 completed = merged.completed,
                 reopened = merged.reopened,
@@ -248,8 +256,6 @@ class Syncer(
             // A deck topic an assignment names, come or changed (DX-10): its reading is out of date, so
             // it's read again with the decks as they are, and its vocabulary isn't planned twice.
             val topics = read.deckTopics?.takeIf { it != current.deckTopics }
-            // A timetable read with no lessons isn't taken over one that has them (D-165): held back, yours to keep or take.
-            val kept = read.timetable?.let { Timetables.after(current.timetable, current.emptyTimetable, it, now) }
             current.copy(
                 tasks = if (topics == null) {
                     merged.tasks
@@ -259,8 +265,7 @@ class Syncer(
                         if (named) t.copy(enrichment = t.enrichment?.copy(inputHash = "")) else t
                     }
                 },
-                // Their free time and record are given after; saved here, they can't be lost.
-                // An email that's just an email, or a task you've said isn't one, finished isn't work done: nothing to reward.
+                // Keep visible completions until they're recorded. Hidden work doesn't count.
                 unrewarded = current.unrewarded + merged.completed.filterNot { it.hidden },
                 sources = current.sources + (source to SourceStatus(lastSuccessAt = now, lastAttemptAt = startedAt, dataAsOf = read.dataAsOf, note = read.note)),
                 ankiDay = read.ankiDay ?: current.ankiDay,

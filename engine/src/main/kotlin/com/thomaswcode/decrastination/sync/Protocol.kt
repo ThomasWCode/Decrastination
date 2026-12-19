@@ -1,5 +1,6 @@
 package com.thomaswcode.decrastination.sync
 
+import com.thomaswcode.decrastination.data.Secret
 import java.security.MessageDigest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -15,6 +16,11 @@ object Protocol {
 
     /** The phone's time zone, said with each exchange once it's sending commands, as a seed says it in its body. */
     const val ZONE_HEADER = "X-Zone"
+
+    /** The server must be at least this far along before applying a checked batch, even on a full pull. */
+    const val MIN_REVISION = "X-Min-Revision"
+    const val PREPARED_RESET = "X-Prepared-Reset"
+    const val MAX_COMMANDS_BYTES = 32 * 1024 * 1024
 
     /** A store's text as a hash, as both ends count it. */
     fun hash(text: String): String = MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).joinToString("") { "%02x".format(it) }
@@ -61,7 +67,19 @@ data class PulledStore(val name: String, val version: Int, val revision: Long, v
  * them go, so the phone lets go of its own, once.
  */
 @Serializable
-data class PulledState(val revision: Long, val stores: List<PulledStore>, val mode: String? = null, val letGo: Map<String, Long> = emptyMap())
+data class PulledState(val revision: Long, val stores: List<PulledStore>, val mode: String? = null, val letGo: Map<String, Long> = emptyMap(), val keys: ServiceKeys? = null)
+
+/** Only whether each sign-in is configured. No credential, account name or key fragment crosses here. */
+@Serializable
+data class ServiceKeys(val claude: Boolean, val powerPlanner: Boolean, val gmail: Boolean) {
+    companion object {
+        fun of(held: Set<String>, claude: Boolean) = ServiceKeys(
+            claude,
+            Secret.PowerPlannerUsername.name in held && Secret.PowerPlannerPassword.name in held,
+            Secret.GmailAddress.name in held && Secret.GmailAppPassword.name in held,
+        )
+    }
+}
 
 /** What a client can ask of the server with no sign-in: its version, the protocol and each store's version. */
 @Serializable

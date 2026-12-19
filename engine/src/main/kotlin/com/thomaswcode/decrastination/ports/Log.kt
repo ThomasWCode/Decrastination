@@ -24,6 +24,4 @@ object Log {
     fun i(tag: String, message: String, error: Throwable? = null) = sink?.write(Level.Info, tag, message, error)
 
     fun w(tag: String, message: String, error: Throwable? = null) = sink?.write(Level.Warn, tag, message, error)
-
-    fun e(tag: String, message: String, error: Throwable? = null) = sink?.write(Level.Error, tag, message, error)
 }

@@ -13,7 +13,6 @@ import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
 import com.thomaswcode.decrastination.data.BackupService
-import com.thomaswcode.decrastination.data.Backups
 import com.thomaswcode.decrastination.data.JsonStore
 import com.thomaswcode.decrastination.data.Secret
 import com.thomaswcode.decrastination.data.SecretCipher
@@ -22,10 +21,12 @@ import com.thomaswcode.decrastination.net.HttpResponse
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
+import com.thomaswcode.decrastination.views.SwitchesChange
 import java.io.File
 import java.nio.file.Files
 import java.sql.DriverManager
 import java.sql.SQLException
+import java.time.Instant
 import java.time.LocalDate
 import java.util.Collections
 import kotlin.test.AfterTest
@@ -36,13 +37,15 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -78,6 +81,40 @@ class ServerJobsTest {
     }
 
     @Test
+    fun `a failed metadata read backs off and the same scheduler resumes from its last completed turn`() = runBlocking {
+        var ran = 0
+        val loop = jobs(ServerJob.every("test", 1) { ran++ })
+        loop.tick()
+        val before = clock.time.toString()
+        assertEquals(before, db.meta("scheduler-turn"))
+        clock.time++
+        fun rename(from: String, to: String) {
+            db.transaction { c -> c.createStatement().use { it.execute("ALTER TABLE $from RENAME TO $to") } }
+        }
+        rename("meta", "unreadable")
+        loop.tick()
+        assertEquals(120_000L, loop.waitMs)
+        repeat(3) { loop.tick() }
+        assertEquals(300_000L, loop.waitMs)
+        assertEquals(1, ran)
+        rename("unreadable", "meta")
+        assertEquals(before, db.meta("scheduler-turn"))
+        loop.tick()
+        assertEquals(2, ran)
+        assertEquals(clock.time.toString(), db.meta("scheduler-turn"))
+        assertEquals(60_000L, loop.waitMs)
+    }
+
+    @Test
+    fun `cancellation during a due check or the job is never retried`() = runBlocking<Unit> {
+        val checking = jobs(ServerJob("check", due = { _, _ -> throw CancellationException() }) {})
+        val working = jobs(ServerJob.every("work", 1) { throw CancellationException() })
+        assertFailsWith<CancellationException> { checking.tick() }
+        assertFailsWith<CancellationException> { working.tick() }
+        assertEquals(null, db.meta("scheduler-turn"))
+    }
+
+    @Test
     fun `the heartbeat goes only from a box that can still write, as one that can't still answers its health check`() {
         val beats = mutableListOf<String>()
         val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = "https://beat.example/made-up", http = Http { url, _, _ -> beats += url; HttpResponse(200, "") })
@@ -90,7 +127,7 @@ class ServerJobsTest {
     }
 
     @Test
-    fun `a box still mirroring runs the heartbeat and nothing else, as a stopped one is worth hearing of before the switch too`() = runBlocking {
+    fun `while mirroring only heartbeat and storage run on the schedule`() = runBlocking {
         val url = "https://beat.example/made-up"
         val asked = Collections.synchronizedList(mutableListOf<String>())
         val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = url, http = Http { to, _, _ -> asked += to; HttpResponse(200, "") })
@@ -154,7 +191,7 @@ class ServerJobsTest {
         db.setMeta("mode", ServerGraph.COMMANDS)
         val url = "https://beat.example/made-up"
         val asked = Collections.synchronizedList(mutableListOf<String>())
-        val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = url, http = Http { to, _, _ -> asked += to; HttpResponse(200, "") })
+        val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = url, http = Http { to, _, _ -> asked += to; HttpResponse(200, "") }, nightlyEnabled = false)
         graph.jobs.tick()
         assertEquals(1, asked.count { it == url })
         db.transaction { c -> c.createStatement().use { it.execute("DELETE FROM meta WHERE key = 'job:heartbeat'") } }
@@ -324,7 +361,7 @@ class ServerJobsTest {
         assertTrue(graph.stores.tasks.value.tasks.single { it.id == id }.isOpen)
         graph.stores.tasks.update { state -> state.copy(tasks = state.tasks.map { task -> task.copy(subSteps = task.subSteps.map { it.copy(done = true) }) }) }
         withTimeout(5_000) { graph.stores.tasks.state.first { state -> state.tasks.single { it.id == id }.status == Status.Done } }
-        scope.cancel()
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     @Test
@@ -368,6 +405,34 @@ class ServerJobsTest {
     }
 
     @Test
+    fun `an asleep startup and a second sleep defer observers and retention until wake`() = runBlocking {
+        db.setMeta("mode", ServerGraph.COMMANDS)
+        Switches(db, dir).sleep(true)
+        val graph = ServerGraph(db, dir, Plain, "test")
+        val scope = CoroutineScope(Dispatchers.Default)
+        try {
+            graph.start(scope)
+            val old = FileStore(File(dir, "files"), FixedClock(0))
+            repeat(2) { index ->
+                val file = old.put("old", "text/plain", "test", 1, "a".byteInputStream())
+                val task = TaskItem("own:$index", Source.Own, "$index", "A", kind = Kind.Homework, subSteps = listOf(SubStep("B", 30, done = true)), firstSeenAt = 0, lastSeenAt = 0)
+                graph.stores.tasks.update { it.copy(tasks = listOf(task)) }
+                graph.maintain()
+                delay(200)
+                assertTrue(graph.stores.tasks.value.tasks.single().isOpen)
+                assertNotNull(old.kept(file.id))
+                graph.switch(SwitchesChange(asleep = false))
+                assertEquals(null, old.kept(file.id))
+                withTimeout(5_000) { graph.stores.tasks.state.first { !it.tasks.single().isOpen } }
+                graph.switch(SwitchesChange(asleep = true))
+            }
+        } finally {
+            scope.coroutineContext.job.cancelAndJoin()
+            graph.stopForATest()
+        }
+    }
+
+    @Test
     fun `in mirror mode nothing watches the stores`() = runBlocking {
         val graph = ServerGraph(db, dir, Plain, "test")
         val scope = CoroutineScope(Dispatchers.Default)
@@ -375,7 +440,7 @@ class ServerJobsTest {
         graph.stores.tasks.update { it.copy(tasks = listOf(TaskItem("own:a", Source.Own, "a", "A", kind = Kind.Homework, subSteps = listOf(SubStep("B", 30, done = true)), firstSeenAt = 0, lastSeenAt = 0))) }
         delay(200)
         assertTrue(graph.stores.tasks.value.tasks.single().isOpen)
-        scope.cancel()
+        scope.coroutineContext.job.cancelAndJoin()
     }
 
     @Test(timeout = STUCK_MS)
@@ -530,6 +595,24 @@ class ServerJobsTest {
         assertEquals("mirror", graph.mode)
         assertFalse(graph.backend.writable)
         assertEquals(ServerGraph.COMMANDS, ServerGraph(db, dir, Plain, "test").mode)
+    }
+
+    @Test
+    fun `missing B2 trips the heartbeat after its retry window while R2 is switched off`() = runBlocking {
+        val url = "https://beat.example/made-up"
+        val beats = mutableListOf<String>()
+        val graph = ServerGraph(db, dir, Plain, "test", heartbeatUrl = url, http = Http { to, _, _ -> beats += to; HttpResponse(200, "") })
+        graph.commandsForATest()
+        graph.switches.r2(false)
+        val before = Instant.parse("2001-01-02T03:59:00Z").toEpochMilli()
+        graph.heartbeat(before)
+        graph.heartbeat(before + 60_000)
+        graph.switches.sleep(true)
+        graph.heartbeat(before + 120_000)
+        graph.switches.sleep(false)
+        graph.heartbeat(before + 180_000)
+        assertEquals(listOf(url, "$url/fail", url, "$url/fail"), beats)
+        graph.stopForATest()
     }
 
     @Test

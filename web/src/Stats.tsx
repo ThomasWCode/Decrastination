@@ -58,7 +58,7 @@ export function StatsPage() {
       </section>
       <section className="stat-section" aria-labelledby="stat-days">
         <h2 id="stat-days">
-          Day by day <span className="count">bars: focus time</span>
+          Day by day <span className="count">Bars show tasks completed</span>
         </h2>
         <ul className="stat-days">
           {days.map((day) => (

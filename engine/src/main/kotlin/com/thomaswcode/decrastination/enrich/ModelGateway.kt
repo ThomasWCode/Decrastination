@@ -15,7 +15,7 @@ import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.data.plusCall
 import com.thomaswcode.decrastination.ports.Log
 import java.time.Instant
-import java.util.concurrent.ConcurrentHashMap
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
@@ -123,7 +123,7 @@ class ModelGateway(
     }
 
     /** What's asking Claude now (D-189): the tasks under way ([task]) and the calls sent outside one, the oldest first. */
-    private val under = ConcurrentHashMap<Any, Running>()
+    private val under = Collections.synchronizedMap(mutableMapOf<Any, Running>())
 
     /** The tasks let finish when Claude was last switched off (D-189): the only calls sent while it's off are theirs. */
     @Volatile
@@ -140,23 +140,30 @@ class ModelGateway(
         try {
             return withContext(task) { block() }
         } finally {
-            under.remove(task)
-            finishing = finishing - task
+            synchronized(under) {
+                under.remove(task)
+                finishing = finishing - task
+            }
         }
     }
 
     /** What's asking Claude now (D-189), the oldest first: what the switches ask about before they turn it off. */
-    fun running(): List<Running> = under.values.sortedBy { it.since }
+    fun running(): List<Running> = synchronized(under) {
+        // Sorting a singleton reads its size and then its first item. A task can finish between those reads.
+        under.values.sortedBy { it.since }
+    }
 
     /** Whether anything let finish (D-189) is still running. */
     fun finishingNow(): Boolean = finishing.isNotEmpty()
 
     /**
-     * Claude switched off, or the box put to sleep (D-189), with what's running [finish]ed: its tasks' calls go on to their end. Cut
+     * Claude switched off with what's running [finish]ed: its tasks' calls can continue while awake. Cut
      * off, nothing more is sent: a call already sent comes back, as it's paid for, and the next is held as Claude's off.
      */
     fun stopping(finish: Boolean) {
-        finishing = if (finish) under.keys.filterIsInstance<ModelTask>().toSet() else emptySet()
+        synchronized(under) {
+            finishing = if (finish) under.keys.filterIsInstance<ModelTask>().toSet() else emptySet()
+        }
     }
 
     /**
@@ -284,7 +291,8 @@ class ModelGateway(
         // A task let finish as Claude was switched off (D-189) goes on as if it were on: its rests and the cap still hold it.
         val mine = currentCoroutineContext()[ModelTask]
         val held = calling.withLock {
-            val finishes = mine != null && mine in finishing && savedKey()?.isNotBlank() == true
+            // Let finish can outlive Claude's switch. Sleep still blocks any new paid request.
+            val finishes = !asleep() && mine != null && mine in finishing && savedKey()?.isNotBlank() == true
             val hold = (if (finishes) ModelHold.of(true, model.value.aiUsage, clock.now(), clock.zone(), settings.value.aiMonthlyCapUsd, interactive) else hold(interactive))
                 ?: ModelHold.Capped.takeIf {
                     !model.value.aiUsage.forMonth(AiUsage.monthOf(clock.now(), clock.zone())).allows(settings.value.aiMonthlyCapUsd, inFlight.get())

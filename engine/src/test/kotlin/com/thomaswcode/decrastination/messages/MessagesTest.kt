@@ -48,6 +48,7 @@ class MessagesTest {
         val asked = mutableListOf<String>()
         var down = false
         var code = 200
+        var canMerge = true
 
         /** What happens on the phone as a part of a backup's on its way, once. */
         var meanwhile: (() -> Unit)? = null
@@ -74,7 +75,10 @@ class MessagesTest {
             } else {
                 val batch = json.decodeFromString(MessageBatch.serializer(), body)
                 batch.days.forEach {
-                    if (it.messages.isEmpty()) days.remove(it.day) else days[it.day] = if (it.more) MessageDay(it.day, days.getValue(it.day).messages + it.messages) else it
+                    if (url.endsWith("/merge")) {
+                        val old = days[it.day]?.messages.orEmpty()
+                        days[it.day] = MessageDay(it.day, (it.messages + old).distinctBy { message -> Triple(message.chat, message.id, message.mine) })
+                    } else if (it.messages.isEmpty()) days.remove(it.day) else days[it.day] = if (it.more) MessageDay(it.day, days.getValue(it.day).messages + it.messages) else it
                 }
                 batch.names?.let { named ->
                     names = named
@@ -90,6 +94,7 @@ class MessagesTest {
             if (down) throw IOException("down")
             assertEquals("Bearer token", headers["Authorization"])
             asked += url.substringAfter("/api/messages").ifEmpty { "held" }
+            if (!canMerge && url.endsWith("/merge")) return HttpResponse(404, "")
             return if (code == 200) HttpResponse(200, of()) else HttpResponse(code, "")
         }
     }
@@ -130,6 +135,36 @@ class MessagesTest {
     private fun notice(vararg lines: NoticeSeen.Line, tag: String? = HeardRules.tag(group), title: String = "The netball group", isGroup: Boolean = true) = NoticeSeen(tag, title, isGroup, lines.toList())
 
     private fun line(text: String, at: Long = clock.time, from: String? = "Aunt Example") = NoticeSeen.Line(from, text, at)
+
+    @Test
+    fun `a notification already posted cannot cross a switch or either kind of reset`() = runBlocking<Unit> {
+        val pending = notice(line("Delayed"))
+        val enabled = messages.activeRead
+        messages.read(false)
+        assertNull(messages.activeRead)
+        messages.read(true)
+        messages.heard(pending, enabled)
+        val beforeClear = messages.activeRead
+        messages.clear()
+        messages.heard(pending, beforeClear)
+        val beforeReset = messages.activeRead
+        messages.resetByServer(clock.time)
+        messages.heard(pending, beforeReset)
+        assertTrue(store.value.heard.isEmpty())
+        messages.heard(notice(line("Now")))
+        assertEquals(listOf("Now"), store.value.heard.map { it.text })
+    }
+
+    @Test
+    fun `a confirmed server reset cannot ask the server again or clear a newer notice`() = runBlocking<Unit> {
+        messages.heard(notice(line("Before")))
+        val reset = clock.time
+        clock.time += 60_000
+        messages.heard(notice(line("After")))
+        repeat(2) { messages.resetByServer(reset) }
+        assertFalse(store.value.clearing)
+        assertEquals(listOf("After"), store.value.heard.map { it.text })
+    }
 
     @Test
     fun `a backup's sent a day at a time, then only the days that differ, and read once`() = runBlocking<Unit> {
@@ -391,14 +426,61 @@ class MessagesTest {
     }
 
     @Test
+    fun `a missing increment or a bad intermediate count leaves history and provisional messages until a retry`() = runBlocking<Unit> {
+        val base = whole()
+        val first = file("msgstore-increment-1.db.crypt15", night + day, MadeUpBackup.increment(emptyList(), holds = 4))
+        val middle = file("msgstore-increment-2.db.crypt15", night + 2 * day, MadeUpBackup.increment(listOf(
+            Change(5, group, "new", night + day, mine = true, content = says("Newer")),
+        ), holds = 5))
+        val last = file("msgstore-increment-3.db.crypt15", night + 3 * day, MadeUpBackup.increment(emptyList(), holds = 5))
+        messages.heard(notice(line("Provisional", at = night - day)))
+        clock.time += 3 * day
+        folder = mapOf(base, first, last)
+        messages.step()
+        assertNotNull(store.value.problem)
+        assertNull(store.value.backup)
+        assertTrue(server.days.isEmpty())
+        assertEquals(1, store.value.heard.size)
+        assertEquals(1, server.heard.size)
+        // The final count would fit, but the one before it does not.
+        val wrong = file(first.first.name, night + day, MadeUpBackup.increment(emptyList(), holds = 7))
+        folder = mapOf(base, wrong, middle, last)
+        messages.step()
+        assertNotNull(store.value.problem)
+        assertNull(store.value.backup)
+        assertTrue(server.days.isEmpty())
+        folder = mapOf(base, first, middle, last)
+        messages.step()
+        assertNull(store.value.problem)
+        assertEquals(4, store.value.backup?.count)
+        assertTrue(server.days.values.flatMap { it.messages }.any { it.text == "Newer" })
+        val before = server.days.toMap()
+        folder = mapOf(base, first)
+        messages.step()
+        assertNotNull(store.value.problem)
+        assertEquals(before, server.days)
+    }
+
+    @Test
     fun `a backup of far fewer messages than the server holds takes none of them away, and says so`() = runBlocking<Unit> {
         folder = mapOf(whole((2L..11L).map { Row(it, group, "k$it", night - 3 * day + it * 1000, "Message $it", sender = sender) }))
         messages.step()
         folder = mapOf(whole(listOf(Row(2, group, "new", night + day - 60_000, "Set up afresh", sender = sender)), at = night + day))
         clock.time += day
+        messages.heard(notice(line("Not covered", at = night - day)))
+        server.canMerge = false
         messages.step()
+        assertNotNull(store.value.problem)
+        assertEquals(10, server.days.values.sumOf { it.messages.size })
+        assertEquals(10, store.value.backup?.count)
+        server.canMerge = true
+        messages.step()
+        assertNull(store.value.problem)
+        assertEquals(1, store.value.heard.size)
+        assertEquals(1, server.heard.size)
         assertEquals(11, server.days.values.sumOf { it.messages.size })
         assertEquals(true, store.value.backup?.shrunk)
+        assertTrue("/merge" in server.asked)
         assertTrue("far fewer" in MessagesPage.backup(store.value, hasKey = true, filesAllowed = true, paired = true, now = clock.time, zone = clock.zone()).detail)
     }
 

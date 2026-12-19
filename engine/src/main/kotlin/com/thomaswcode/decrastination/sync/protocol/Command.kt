@@ -48,7 +48,7 @@ data class Command(val id: String, val at: Long, val action: Action)
 @Serializable
 data class CommandBatch(val commands: List<Command>)
 
-/** What came of a command: [state] one of [APPLIED], [DROPPED]; why, if it was dropped; and the revision it left the state at. */
+/** The command's outcome ([APPLIED], [REFUSED] or [DROPPED]), any reason and the resulting revision. */
 @Serializable
 data class Outcome(
     val id: String,
@@ -59,6 +59,8 @@ data class Outcome(
     val undo: Action? = null,
     /** What's said of it, where its owner's words are the answer ([Action.said]), which went through or not. */
     val said: String? = null,
+    /** On a retry, only what's left of the original time for Undo. */
+    val undoForMs: Long? = null,
 ) {
     companion object {
         const val APPLIED = "applied"
@@ -80,7 +82,7 @@ sealed interface Action {
     /** Why this can't be applied to the state as it now is, or null: what it's about has gone since it was made (docs/spec/sync.md §Stale commands). */
     fun stale(owners: Owners): String? = null
 
-    /** Why it came to nothing, by the [answer] its owner gave, or null: reported as a stale one is, what it did standing, a wrong code's count among it. */
+    /** Why the owner refused it, by the [answer] it gave, or null. Any changes the owner did make stand. */
     fun refused(answer: Any?): String? = null
 
     /** What takes this back, by the [answer] its owner gave, or null: for a client that hears only the [Outcome]. */
@@ -93,6 +95,12 @@ sealed interface Action {
 /** An action's answer, typed, for the screen that asked it. */
 interface Answers<out R> {
     suspend fun run(owners: Owners): R
+
+    /** A local refusal that must never be queued, checked under the same gate as an upload's snapshot. */
+    fun beforeQueue(owners: Owners): R? = null
+
+    /** A reset on a phone sending commands saves its copy before entering the queue. Only the server applies it. */
+    suspend fun prepare(owners: Owners): R = run(owners)
 }
 
 /** The owners an action can reach: a graph's own. */
@@ -150,7 +158,9 @@ class Commands(
     /** What's waiting in the outbox, to be sent, read with no command let in. */
     suspend fun sending(): List<Command> = gate.withLock { outbox?.value?.commands.orEmpty() }
 
-    suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action) { action.run(owners) }
+    suspend fun <R, A> act(action: A): R where A : Action, A : Answers<R> = made(action, { action.beforeQueue(owners) }) { prepare ->
+        if (prepare) action.prepare(owners) else action.run(owners)
+    }
 
     /**
      * [action], what it answers left aside: one decided on elsewhere, whichever it is. One made while another's being applied (an
@@ -162,10 +172,14 @@ class Commands(
             applying.after += action
             return
         }
-        made(action) { action.run(owners) }
+        when (action) {
+            is ResetData -> act(action)
+            is SaveOwnTask -> act(action)
+            else -> made(action) { action.run(owners) }
+        }
     }
 
-    private suspend fun <R> made(action: Action, run: suspend () -> R): R {
+    private suspend fun <R> made(action: Action, beforeQueue: () -> R? = { null }, run: suspend (prepare: Boolean) -> R): R {
         val command = Command(Ids.next(), clock.now(), action)
         if (outbox == null || !queuing()) {
             // Counted while it runs, as it takes no gate: the switch waits for none to be under way ([switching]). Counted before the
@@ -176,10 +190,10 @@ class Commands(
             if (drain != null) {
                 running.decrementAndGet()
                 drain.await()
-                return made(action, run)
+                return made(action, beforeQueue, run)
             }
             try {
-                return withContext(Unqueued()) { replaying(command) { run() } }
+                return withContext(Unqueued()) { replaying(command) { run(false) } }
             } finally {
                 running.decrementAndGet()
             }
@@ -188,10 +202,24 @@ class Commands(
         val after = Applying()
         try {
             return gate.withLock {
+                // A deliberate return to mirroring may have held this gate while the command waited.
+                if (!queuing()) return@withLock withContext(Unqueued()) { replaying(command) { run(false) } }
+                // A restart between enqueue and local refusal must not turn a stale form into a server edit.
+                beforeQueue()?.let { return@withLock it }
+                if (action is ResetData) return@withLock withContext(NonCancellable) {
+                    val result = run(true)
+                    if (action.refused(result) == null) {
+                        outbox.update { it.copy(commands = it.commands + command, preparedReset = command.id, resetResult = null) }
+                    }
+                    result
+                }
                 // On the disk first, so it's sent whatever stops this process: the server's copy then brings what it made (`Replica`).
                 outbox.update { it.copy(commands = it.commands + command) }
                 try {
-                    withContext(after) { replaying(command) { run() } }
+                    val result = withContext(after) { replaying(command) { run(false) } }
+                    // The owner checks again in its write. A task can have changed since the first check.
+                    if (action is SaveOwnTask && result == false) withContext(NonCancellable) { outbox.update { it.without(command.id) } }
+                    result
                 } catch (failed: Throwable) {
                     withContext(NonCancellable) { unfinished() }
                     throw failed

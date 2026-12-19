@@ -84,11 +84,13 @@ class MessageStore(private val file: File) {
      * under the chat ([HeardRules.placed]), and then what was heard that the backup stands for let go.
      */
     @Synchronized
-    fun take(batch: MessageBatch): MessagesHeld {
+    fun take(batch: MessageBatch, merge: Boolean = false): MessagesHeld {
         transaction {
-            batch.days.forEach(::take)
+            // A backup from a fresh installation may overlap a day with a different set of messages. Merge every piece,
+            // including the first, by the message key. It cannot prove earlier messages or names disappeared.
+            batch.days.forEach { take(if (merge) it.copy(more = true) else it) }
             batch.names?.let { names ->
-                take(names)
+                take(names, merge)
                 for (one in heard()) HeardRules.placed(one, names.chats).let { placed ->
                     if (placed.id != one.id) {
                         drop(listOf(one))
@@ -96,7 +98,7 @@ class MessageStore(private val file: File) {
                     }
                 }
             }
-            batch.through?.let { through ->
+            batch.through?.takeUnless { merge }?.let { through ->
                 drop(heard().filter { HeardRules.covered(it.at, it.heardAt, through.newest, through.at) })
             }
         }
@@ -139,8 +141,8 @@ class MessageStore(private val file: File) {
         }
     }
 
-    private fun take(names: MessageNames) {
-        connection.createStatement().use { s -> listOf("chats", "people").forEach { s.executeUpdate("DELETE FROM $it") } }
+    private fun take(names: MessageNames, merge: Boolean) {
+        if (!merge) connection.createStatement().use { s -> listOf("chats", "people").forEach { s.executeUpdate("DELETE FROM $it") } }
         connection.prepareStatement("INSERT OR REPLACE INTO chats(chat, name, grouped) VALUES(?, ?, ?)").use { q ->
             names.chats.forEach { q.setString(1, it.chat); q.setString(2, it.name); q.setInt(3, if (it.group) 1 else 0); q.addBatch() }
             q.executeBatch()
@@ -235,7 +237,7 @@ class MessageStore(private val file: File) {
         q.setLong(1, since)
         q.setLong(2, since)
         q.executeQuery().use { r ->
-            buildList { while (r.next()) add(ChatHeld(r.getString(1), ChatNow(ChatNeeds.key(hash(r.getString(1))), r.getString(2), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6)))) }
+            buildList { while (r.next()) add(ChatHeld(r.getString(1), ChatNow(ChatNeeds.key(hash(r.getString(1))), label(r.getString(2)), r.getLong(3), r.getLong(4), r.getLong(5), r.getLong(6)))) }
         }
     }
 
@@ -265,7 +267,7 @@ class MessageStore(private val file: File) {
     ).use { q ->
         set(q)
         q.executeQuery().use { r ->
-            buildList { while (r.next()) add(FoundMessage(r.getString(1), r.getInt(2) == 1, r.getString(3), r.getInt(4) == 1, r.getLong(5), WhatsAppKind.valueOf(r.getString(6)), r.getString(7), r.getInt(8) == 1)) }
+            buildList { while (r.next()) add(FoundMessage(label(r.getString(1)), r.getInt(2) == 1, label(r.getString(3)), r.getInt(4) == 1, r.getLong(5), WhatsAppKind.valueOf(r.getString(6)), r.getString(7), r.getInt(8) == 1)) }
         }
     }
 
@@ -277,9 +279,19 @@ class MessageStore(private val file: File) {
     fun named(name: String): List<Pair<String, String>> {
         fun words(s: String) = s.lowercase().split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotEmpty() }
         val all = chats(since = 0).map { it.chat to it.now.name }.filter { it.second.isNotBlank() }
-        val whole = all.filter { it.second.trim().equals(name.trim(), ignoreCase = true) }
-        val asked = words(name)
+        val sought = label(name)
+        val whole = all.filter { it.second.trim().equals(sought.trim(), ignoreCase = true) }
+        val asked = words(sought)
         return whole.ifEmpty { if (asked.isEmpty()) emptyList() else all.filter { (_, n) -> words(n).containsAll(asked) } }
+    }
+
+    /** Only display labels cross into Needs and Felix. Leave the local ids and names alone for matching incoming messages. */
+    internal fun label(name: String): String {
+        val digits = name.filter { it.isDigit() }
+        if (digits.isEmpty() || (name.any { it.isLetter() } && !name.contains('@') && !name.contains('+'))) return name
+        // A notification may add formatting and use different digits from the backup for the very same number.
+        val number = digits.map { it.digitToInt() }.joinToString("")
+        return "Unknown contact " + hash("contact:$number").take(8)
     }
 
     private fun hash(chat: String): String = MessageDigest.getInstance("SHA-256").digest(chat.encodeToByteArray()).take(8).joinToString("") { "%02x".format(it) }

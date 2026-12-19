@@ -5,7 +5,10 @@ import java.sql.Connection
 import java.sql.DriverManager
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asContextElement
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -18,6 +21,8 @@ import kotlinx.coroutines.withContext
  * back till it closes ([writing]).
  */
 class Database(path: String) : AutoCloseable {
+    /** A graph may still have work in flight after its caller returns, including a non-cancellable store write. */
+    internal val lifetime = SupervisorJob()
     private val connection: Connection = DriverManager.getConnection("jdbc:sqlite:$path")
     private val lock = ReentrantLock()
 
@@ -70,6 +75,12 @@ class Database(path: String) : AutoCloseable {
             if ("kind" !in device) s.execute("ALTER TABLE devices ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'")
             val codes = s.executeQuery("PRAGMA table_info(pairing_codes)").use { r -> buildList { while (r.next()) add(r.getString("name")) } }
             if ("kind" !in codes) s.execute("ALTER TABLE pairing_codes ADD COLUMN kind TEXT NOT NULL DEFAULT 'phone'")
+            // A command's words go after 90 days, unlike the receipt that keeps a retry from applying it again. Include those
+            // already here before the first tidy. This also covers a command received while running an earlier release.
+            val commands = s.executeQuery("PRAGMA table_info(commands)").use { r -> buildList { while (r.next()) add(r.getString("name")) } }
+            if ("undo" !in commands) s.execute("ALTER TABLE commands ADD COLUMN undo TEXT")
+            if ("said" !in commands) s.execute("ALTER TABLE commands ADD COLUMN said TEXT")
+            s.execute("INSERT OR IGNORE INTO command_receipts(id, outcome, revision) SELECT id, outcome, revision FROM commands")
         }
         connection.autoCommit = true
         if (reader !== connection) {
@@ -81,7 +92,7 @@ class Database(path: String) : AutoCloseable {
      * [block], which can suspend and change thread on the way, all of it committed or, if it throws, none of it. Everything
      * written while it runs is part of it, whichever thread writes it.
      */
-    suspend fun <T> command(block: suspend () -> T): T = commanding.withLock { attempt(block) }
+    internal suspend fun <T> command(block: suspend () -> T): T = commanding.withLock { attempt(block) }
 
     /**
      * A [command] that [recover] answers for if it fails, a transaction of its own, with no other let in between the two and no
@@ -325,6 +336,8 @@ class Database(path: String) : AutoCloseable {
     fun <T> transactionless(block: (Connection) -> T): T = lock.withLock { block(connection) }
 
     override fun close() {
+        // Let those writes finish before either connection goes away. They may still need the database lock.
+        runBlocking { lifetime.cancelAndJoin() }
         if (reader !== connection) reader.close()
         connection.close()
     }
@@ -346,6 +359,7 @@ class Database(path: String) : AutoCloseable {
             """CREATE TABLE IF NOT EXISTS commands(
                 id TEXT PRIMARY KEY, device TEXT NOT NULL, protocol INTEGER NOT NULL, payload TEXT NOT NULL,
                 received_at INTEGER NOT NULL, at INTEGER NOT NULL, outcome TEXT NOT NULL, why TEXT, revision INTEGER NOT NULL)""",
+            "CREATE TABLE IF NOT EXISTS command_receipts(id TEXT PRIMARY KEY, outcome TEXT NOT NULL, revision INTEGER NOT NULL) WITHOUT ROWID",
             "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS push_subscriptions(endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, channels TEXT NOT NULL, created_at INTEGER NOT NULL)",
             """CREATE TABLE IF NOT EXISTS work(

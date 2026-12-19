@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Resizable from 2x1 (the "Do:" line alone) to the whole page (today's list); NextWidget lays
-     out each size. Redraws come from WidgetUpdater, not a period. -->
+<!-- NextWidget shows deadlines in the space available. WidgetUpdater schedules redraws. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_description"

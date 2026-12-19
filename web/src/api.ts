@@ -1,4 +1,4 @@
-import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
+import type { Action, Asked, BackupView, ChatFile, ChatView, DeviceLine, FilesView, ImportResult, NoticesView, Outcome, PairingCode, PhotoRead, ReviewsView, RevokedStop, SettingsView, SetupView, StatsView, SwitchesChange, SwitchesView, TaskAsk, TaskView, WeekView, WorkView } from "./types";
 
 /** A request the server answered with a refusal. */
 export class ApiError extends Error {
@@ -15,8 +15,41 @@ const UNREACHED = "That didn't reach the server. Try again.";
 /** The event the site hears the box is asleep by (Q211): every page but the switches is refused while it is. */
 export const ASLEEP = "decrastination-asleep";
 
-async function read<T>(path: string, init?: RequestInit): Promise<T> {
+/** This page never signs in again. Following the sign-in link loads a new page. */
+export const SIGNED_OUT = "decrastination-signed-out";
+let ended = false;
+
+export function sessionEnded() {
+  return ended;
+}
+
+export function endSession(tellOthers = true) {
+  if (ended) return;
+  ended = true;
+  sessionStorage.clear();
+  document.title = "Decrastination";
+  window.dispatchEvent(new Event(SIGNED_OUT));
+  // The storage event reaches the other tabs. No part of the session or draft leaves the tab.
+  if (tellOthers) {
+    try {
+      localStorage.setItem(SIGNED_OUT, crypto.randomUUID());
+    } catch {
+      // Storage may be full or blocked. Each tab also checks the session on return.
+    }
+  }
+}
+
+/** A refusal ends the session for file and photo transfers too. */
+export async function sessionFetch(path: string, init?: RequestInit): Promise<Response> {
+  if (ended) throw new ApiError(401);
   const response = await fetch(path, { credentials: "same-origin", ...init });
+  if (response.status === 401) endSession();
+  if (ended) throw new ApiError(401);
+  return response;
+}
+
+async function read<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await sessionFetch(path, init);
   if (response.status === 503) window.dispatchEvent(new Event(ASLEEP));
   if (!response.ok) throw new ApiError(response.status);
   return (response.status === 204 ? undefined : await response.json()) as T;
@@ -42,6 +75,8 @@ export const api = {
   switch: (change: SwitchesChange) => read<SwitchesView>("/api/switches", posting(change)),
   setCredentials: (given: Record<string, string>) => read<{ held: string[] }>("/api/credentials", posting(given)),
   devices: () => read<DeviceLine[]>("/api/devices"),
+  revokedStops: () => read<RevokedStop[]>("/api/devices/stops"),
+  confirmStop: ({ job, worker, since }: RevokedStop) => read<undefined>(`/api/devices/stops/${encodeURIComponent(job)}`, posting({ worker, since, stoppedAndChecked: true })),
   pair: (kind: "phone" | "worker" = "phone") => read<PairingCode>(`/api/devices/pair?kind=${kind}`, { method: "POST", headers: CHANGING }),
   revoke: (id: string) => read<undefined>(`/api/devices/${encodeURIComponent(id)}`, { method: "DELETE", headers: CHANGING }),
   signOut: () => read<{ signedIn: boolean }>("/api/auth/logout", { method: "POST", headers: CHANGING }),
@@ -63,9 +98,8 @@ export const FILE_TOO_BIG = "A file is 200 MB at most";
 export async function putFile(file: File): Promise<ChatFile | { why: string }> {
   if (file.size > MAX_FILE_BYTES) return { why: FILE_TOO_BIG };
   try {
-    const answer = await fetch(`/api/files?name=${encodeURIComponent(file.name)}`, {
+    const answer = await sessionFetch(`/api/files?name=${encodeURIComponent(file.name)}`, {
       method: "POST",
-      credentials: "same-origin",
       headers: { ...CHANGING, "Content-Type": file.type || "application/octet-stream" },
       body: file,
     });
@@ -87,23 +121,23 @@ export function readPhoto(jpeg: Blob): Promise<PhotoRead> {
 
 /** A chat photo to the server by its name (6.8.0), ahead of the message that names it, as the phone's goes ahead of its commands. */
 export async function sendChatPhoto(hash: string, jpeg: Blob): Promise<void> {
-  const answer = await fetch(`/api/chat-photos/${hash}`, { method: "POST", headers: { "X-Requested-With": "decrastination", "Content-Type": "image/jpeg" }, body: jpeg, credentials: "same-origin" });
+  const answer = await sessionFetch(`/api/chat-photos/${hash}`, { method: "POST", headers: { "X-Requested-With": "decrastination", "Content-Type": "image/jpeg" }, body: jpeg });
   if (!answer.ok) throw new ApiError(answer.status);
 }
 
 /** [action] as a command, made here: the server applies it through its owner, and says what came of it (D-140). */
-export async function send(action: Action): Promise<Outcome> {
-  const commands = [{ id: crypto.randomUUID(), at: Date.now(), action }];
+export async function send(action: Action, original?: { id: string; at: number }): Promise<Outcome> {
+  const commands = [{ id: original?.id ?? crypto.randomUUID(), at: original?.at ?? Date.now(), action }];
   const outcomes = await read<Outcome[]>("/api/commands", posting({ commands }));
   const outcome = outcomes[0];
-  if (!outcome) throw new Error("No answer for the command");
+  if (!outcome || (original && outcome.id !== original.id)) throw new Error("No answer for the command");
   return outcome;
 }
 
 /** What came of [action], for the line under the buttons: nothing, if it went through. */
-export async function saying(action: Action): Promise<string | null> {
+export async function saying(action: Action, original?: { id: string; at: number }): Promise<string | null> {
   try {
-    const outcome = await send(action);
+    const outcome = await send(action, original);
     return outcome.state === "applied" ? null : (outcome.why ?? "That couldn't be done.");
   } catch {
     return UNREACHED;
@@ -121,21 +155,20 @@ export async function telling(action: Action): Promise<string | null> {
 }
 
 /** The backup [file] taken in, in what the server says of it: [tooBig] for one past what it reads, as nothing that size is sent back to say so. */
-export async function importing(file: Blob, tooBig: string): Promise<string> {
+export async function importing(file: Blob, tooBig: string): Promise<ImportResult> {
   try {
-    const answer = await read<Asked>("/api/backup/import", { method: "POST", headers: { ...CHANGING, "Content-Type": "application/octet-stream" }, body: file });
-    return answer.said ?? UNREACHED;
+    return await read<ImportResult>("/api/backup/import/keep-controls", { method: "POST", headers: { ...CHANGING, "Content-Type": "application/octet-stream" }, body: file });
   } catch (failure) {
-    return failure instanceof ApiError && failure.status === 413 ? tooBig : UNREACHED;
+    return { said: failure instanceof ApiError && failure.status === 413 ? tooBig : UNREACHED };
   }
 }
 
 /** The reset's copy [name] taken in, in what the server says of it. */
-export async function restoring(name: string): Promise<string> {
+export async function restoring(name: string): Promise<ImportResult> {
   try {
-    return (await read<Asked>("/api/backup/copy", posting({ name }))).said ?? UNREACHED;
+    return await read<ImportResult>("/api/backup/copy/keep-controls", posting({ name }));
   } catch {
-    return UNREACHED;
+    return { said: UNREACHED };
   }
 }
 
@@ -154,7 +187,7 @@ export async function checkIn(ask: { week: string; feel: number } & Record<strin
  */
 export function readTo(at: number) {
   const commands = [{ id: crypto.randomUUID(), at: Date.now(), action: { type: "ReadChat", now: at } }];
-  void fetch("/api/commands", { credentials: "same-origin", keepalive: true, ...posting({ commands }) }).catch(() => undefined);
+  void sessionFetch("/api/commands", { keepalive: true, ...posting({ commands }) }).catch(() => undefined);
 }
 
 /** Your message that waits, asked for again: why not, if it couldn't be. */

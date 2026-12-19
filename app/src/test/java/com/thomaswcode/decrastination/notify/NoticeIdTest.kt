@@ -1,5 +1,7 @@
 package com.thomaswcode.decrastination.notify
 
+import com.thomaswcode.decrastination.sync.ReplicaWorker
+import com.thomaswcode.decrastination.sync.SyncWorker
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -7,6 +9,17 @@ import kotlin.test.assertTrue
 
 /** Every notification named once (docs/plan_v4/architecture.md §`Notifier`): no two ids, nor two ranges of request codes, alike. */
 class NoticeIdTest {
+    @Test
+    fun `before Android 12 either foreground job can finish without removing the other notice`() {
+        val jobs = listOf(SyncWorker.progress, ReplicaWorker.progress)
+        for ((first, last) in listOf(jobs, jobs.reversed())) {
+            val showing = jobs.associateBy { it.id }.toMutableMap()
+            assertEquals(2, showing.size)
+            showing.remove(first.id)
+            assertEquals(last, showing[last.id])
+        }
+    }
+
     @Test
     fun `no two notifications share an id`() {
         val ids = NoticeId.entries.map { it.id }
@@ -37,16 +50,19 @@ class NoticeIdTest {
     }
 
     @Test
-    fun `those retired are his messages now, and the check-in's reminder and the app's own stay`() {
-        assertEquals(setOf(NoticeId.Briefing, NoticeId.Review, NoticeId.Summary, NoticeId.Assessment, NoticeId.FelixMessage, NoticeId.CalendarQuestion), NoticeId.RETIRED)
-        assertTrue(NoticeId.Felix !in NoticeId.RETIRED && NoticeId.CheckIn !in NoticeId.RETIRED && NoticeId.CalendarMove !in NoticeId.RETIRED)
+    fun `the retired ids stay reserved and separate from all live notifications`() {
+        assertEquals(
+            setOf(2003, 2004, 3001, 4001, 4003, 4004, 4100, 4200, 4300, 4400),
+            NoticeId.RETIRED.map { it.id }.toSet(),
+        )
+        assertEquals(setOf(Channels.WEEKLY, Channels.MODEL), NotifyRules.CEILINGED)
     }
 
     @Test
     fun `those that stay keep the ids a notification may be showing under, and the calendar's questions leave Felix's`() {
         assertEquals(
             mapOf(
-                "Sync" to 1001, "Readings" to 1002, "ReviewWork" to 1003, "ReplyWork" to 1004, "FelixWork" to 1005, "ReminderWork" to 1006, "FreeTime" to 2003, "FreeTimeEnding" to 2004, "Timer" to 2005, "TimerOver" to 2007,
+                "Sync" to 1001, "Readings" to 1002, "ReviewWork" to 1003, "ReplyWork" to 1004, "FelixWork" to 1005, "ReminderWork" to 1006, "ReplicaWork" to 1007, "FreeTime" to 2003, "FreeTimeEnding" to 2004, "Timer" to 2005, "TimerOver" to 2007,
                 "Protection" to 3001, "Briefing" to 4001, "CheckIn" to 4002, "Review" to 4003, "Summary" to 4004, "Assessment" to 4100, "FelixMessage" to 4200,
                 "CalendarMove" to 4300, "CalendarQuestion" to 4400, "GmailWrite" to 4500, "ModelDropped" to 5001, "ModelKey" to 5002, "Storage" to 5100, "Spend" to 5110, "PcAsk" to 5120, "Felix" to 6000,
             ),

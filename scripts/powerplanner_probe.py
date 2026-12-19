@@ -16,7 +16,9 @@ can be read back without pasting them.
 The username and password are read from DECRASTINATION_PP_USERNAME and
 DECRASTINATION_PP_PASSWORD when set, and asked for otherwise.
 
-Run:  python scripts/powerplanner_probe.py [--save]
+Run:  python scripts/powerplanner_probe.py [--save] [--discover]
+The default checks the app's selected-semester field and local timestamps.
+Discovery can try alternate names and never reports a proven read.
 
 Endpoints and request shapes come from the open-source web app
 (github.com/powerplanner/powerplannerwebapp, src/src/api/util.ts and index.ts)
@@ -27,6 +29,7 @@ import argparse
 import getpass
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -55,8 +58,24 @@ def post(path: str, body: dict) -> dict:
         with urllib.request.urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
-        print(f"HTTP {e.code} from {path}: {e.read()[:300]!r}")
+        print(f"HTTP {e.code} from {path}")
         sys.exit(1)
+
+
+def selected_semester(response: dict, discover: bool = False) -> str | None:
+    """Only SelectedSemesterId is a field of the app's SemesterResponse."""
+    if response.get("Error") is not None:
+        return None
+    names = ("SelectedSemesterId", "SemesterIdentifier", "Identifier") if discover else ("SelectedSemesterId",)
+    return next((response[name] for name in names if isinstance(response.get(name), str) and response[name].strip()), None)
+
+
+def local_time(value: str) -> datetime:
+    """PowerPlannerItems.parse uses LocalDateTime and removes a trailing Z. Never accept a date prefix alone."""
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}(:[0-9]{2}(\.[0-9]{0,9})?)?Z?", value):
+        raise ValueError("Invalid Power Planner local time")
+    instant, _, fraction = value.removesuffix("Z").partition(".")
+    return datetime.fromisoformat(instant).replace(microsecond=int(fraction[:6].ljust(6, "0")))
 
 
 def time_option(item: dict, semester_id: str) -> str:
@@ -66,10 +85,10 @@ def time_option(item: dict, semester_id: str) -> str:
     all day. A task with no class, whose UpperIdentifier is the semester's id: 4 a custom time,
     anything else all day. Events (MegaItemType 1 and 4) use their end time instead."""
     date = item.get("Date") or ""
-    if item.get("MegaItemType") not in TASKS or len(date) < 19:
+    if item.get("MegaItemType") not in TASKS or not date:
         return "see EndTime" if item.get("MegaItemType") in EVENTS else "?"
-    second = int(date[17:19])
-    if item.get("UpperIdentifier") == semester_id:
+    second = local_time(date).second
+    if item.get("UpperIdentifier") in (None, semester_id):
         return "custom time" if second == 4 else "all day"
     return {0: "start of class", 1: "before class", 2: "during class", 3: "end of class", 4: "custom time"}.get(
         second, "all day"
@@ -80,12 +99,15 @@ def on_agenda(item: dict, today: date) -> bool:
     """As the app makes the agenda of the semester's items (PowerPlannerItems.onAgenda, the web app's isOld):
     a task until it's complete and its day has passed, an event until its day has. Another type (a holiday, a
     class's time, one the answer leaves out) is never on it, as the app reads none as a task (PowerPlannerItems.fetched)."""
+    value = item.get("Date")
+    day = local_time(value).date() if value is not None else None
     kind = item.get("MegaItemType")
     if kind not in TASKS and kind not in EVENTS:
         return False
-    day = (item.get("Date") or "")[:10]
-    past = bool(day) and day < today.isoformat()
+    past = day is not None and day < today
     if kind in EVENTS:
+        if not past and day is not None and day > date(1999, 12, 31) and item.get("EndTime") is not None:
+            local_time(item["EndTime"])
         return not past
     return not (past and (item.get("PercentComplete") or 0) >= 1)
 
@@ -102,24 +124,28 @@ def scrub(value):
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--save", action="store_true", help=f"also write the responses to {SAVE_PATH}")
+    parser.add_argument("--discover", action="store_true", help="try alternate semester fields for exploration only")
     args = parser.parse_args()
+    print("Discovery only. This run cannot prove app compatibility." if args.discover else "Checking app-compatible semester selection and agenda timestamps.")
 
     username = os.environ.get("DECRASTINATION_PP_USERNAME") or input("Power Planner username: ").strip()
     password = os.environ.get("DECRASTINATION_PP_PASSWORD") or getpass.getpass("Power Planner password: ")
 
     login = post("/LoginWeb", {"Username": username, "Password": password})
     if login.get("Error"):
-        print("Login failed:", login["Error"])
+        print("Login failed.")
         sys.exit(1)
     creds = {"AccountId": login["AccountId"], "Username": username, "Password": login["Session"]}
-    print(f"Logged in. AccountId={login['AccountId']}")
+    print("Logged in.")
     print("LoginWeb response keys:", sorted(login.keys()))
 
     sem = post("/GetSelectedSemesterId", {"Login": creds})
     print("GetSelectedSemesterId ->", json.dumps(scrub(sem))[:300])
-    semester_id = sem.get("SelectedSemesterId") or sem.get("SemesterIdentifier") or sem.get("Identifier")
+    semester_id = selected_semester(sem, args.discover)
     years = None
-    if not semester_id:
+    if not semester_id and not args.discover:
+        print("No valid SelectedSemesterId. Use --discover to inspect alternatives.")
+    if not semester_id and args.discover:
         years = post("/GetYearsAndSemesters", {"Login": creds})
         print("GetYearsAndSemesters ->", json.dumps(scrub(years), indent=1)[:1500])
         print("Couldn't find a selected semester id automatically; see the raw response above.")
@@ -130,8 +156,8 @@ def main() -> None:
         # One call for the classes, the timetable's slots (a list of their own, each naming its class) and every
         # item of the semester: the agenda is made of them here, as the app makes it.
         semester = post("/GetClassesSchedulesAndMegaItems", {"Login": creds, "SemesterIdentifier": semester_id})
-        if semester.get("Error"):
-            print("GetClassesSchedulesAndMegaItems error:", semester["Error"])
+        if semester.get("Error") is not None:
+            print("GetClassesSchedulesAndMegaItems returned an error.")
             failed = True
         else:
             print("GetClassesSchedulesAndMegaItems response:", {k: type(v).__name__ + (f"[{len(v)}]" if isinstance(v, list) else "") for k, v in semester.items()})
@@ -152,7 +178,19 @@ def main() -> None:
                 print("GetClassesSchedulesAndMegaItems error: the answer had no list of items")
                 failed = True
                 items = []
-            agenda = [it for it in items if on_agenda(it, date.today())]
+            try:
+                if any(not isinstance(it, dict) or not isinstance(it.get("Identifier"), str) for it in items):
+                    raise ValueError("Missing item identifier")
+                for slot in slots:
+                    local_time(slot["StartTime"])
+                    local_time(slot["EndTime"])
+                if semester.get("WeekOneStartsOn") is not None:
+                    local_time(semester["WeekOneStartsOn"])
+                agenda = [it for it in items if on_agenda(it, date.today())]
+            except (KeyError, TypeError, ValueError):
+                print("The app-compatible check failed on an item or timetable field. No agenda was produced.")
+                failed = True
+                agenda = []
             print(f"\n{len(items)} item(s) in the semester, {len(agenda)} on the agenda:")
             for it in agenda:
                 print(
@@ -174,6 +212,9 @@ def main() -> None:
         SAVE_PATH.write_text(json.dumps(payload, indent=1, ensure_ascii=False), encoding="utf-8")
         print(f"\nSaved to {SAVE_PATH} (git-ignored).")
 
+    if args.discover:
+        print("\nDiscovery finished. Use the default mode to check app compatibility.")
+        sys.exit(2)
     if failed:
         print("\nNot proven: see the error above.")
         sys.exit(2)

@@ -13,9 +13,10 @@ A personal, sideloaded app for one phone, with its own server and website; its v
 | [`docs/spec/`](docs/spec/) | How the app works now, an area a file: sources, Claude's readings, the calendar, blocking, Felix (and everything he's sent), learning, storage and backups, privacy, what's waiting on you in your mail, the server, how the phone and the server talk, the website, the hosting; and the requirement ids the code cites |
 | [`docs/decisions.md`](docs/decisions.md) | The owner's decisions that govern how the app is developed, numbered |
 | [`docs/development.md`](docs/development.md) | How changes are made, reviewed, checked on the phone and shipped; the public repository's rules |
-| [`docs/plan_v4/`](docs/plan_v4/README.md) | The 4.x plan's record (done, Oct 2026): what was built release by release and what's left to check; the structure the code has and its conventions; the stores and their migrations; every question put to the owner, with their answer and the choices made in building, a section a release (4.4.0 to 4.11.0, 6.3.0 to 6.12.0) |
+| [`docs/plan_v4/`](docs/plan_v4/README.md) | The 4.x plan, architecture, store migration history and [decisions by release](docs/plan_v4/answers.md) |
 | [`docs/plan_web/`](docs/plan_web/README.md) | The website's plan's record (31 Oct 2026; built 4.12.0 to 5.11.0, switched on 4 Nov 2026): what it set out to do, what was built otherwise than planned, its W-numbers and questions (Q129 to Q145), and what's still open. How it works is in `docs/spec/` |
-| [`docs/plan_assistant/`](docs/plan_assistant/README.md) | The plan for the app as an assistant, without its timed plan (10 Dec 2026): its decisions (A-1 to A-13), its questions (Q174 to Q186) and its stages |
+| [`docs/plan_assistant/`](docs/plan_assistant/README.md) | The assistant plan, its decisions A-1 to A-15 and questions Q174 to Q219 |
+| [December review plan](docs/plan_astra-review-14-12-26/README.md) | Implementation stages, dependencies and verification for the December reviews |
 | [`docs/astra-review-4.3.13/`](docs/astra-review-4.3.13/README.md) | An outside review of 4.3.13 (23 Oct 2026), each finding with what became of it |
 | [`docs/astra-review-29-10-26/`](docs/astra-review-29-10-26/README.md) | The review of 4.9.1 (29 Oct 2026), its 53 findings with what became of each |
 | [`docs/felix-feedback/`](docs/felix-feedback/README.md) | Felix's rated messages, read to tune his prompts |
@@ -39,7 +40,7 @@ Every prompt and schema Claude is sent has a golden copy in `engine/src/test/res
 ./gradlew :engine:test -PupdateGolden=true --tests '*GoldenPromptsTest*'
 ```
 
-The API compiles every schema into a grammar and refuses one too large, which no test can tell from the schema alone. After any change to a schema, have it compile them all before merging (the week's summary's, one plain string, isn't among them; one call for each schema, about a cent each; a refused one costs nothing; the key from the environment):
+After changing an API schema, check that the API can compile its grammar before merging. This costs about a cent per schema and reads the key from the environment. The PC job schema runs only through the worker. Check its golden copy and run the worker tests separately.
 
 ```bash
 ./gradlew :engine:test --tests '*SchemaCompileTest*' -PcheckSchemas=true
@@ -67,7 +68,9 @@ adb shell am start -n com.thomaswcode.decrastination/.debug.Command --es cmd enr
 
 ## Backups
 
-Every night the app saves all it keeps to `Documents/Decrastination` on the phone as `decrastination-<date>.json`, the newest fortnight kept (one too big for Import to read back isn't written, nor older ones let go for it); Settings → Backup says when it last did, and Import reads one back. A Reset saves `reset-<date>-<time>.json` there first, never pruned (and, where the chat goes and that copy has no room for its earliest messages, `chat-archive-<date>-<time>.json` beside it). Keeping a copy of these files off the phone is yours to do; the server keeps its own copies ([`hosting.md`](docs/spec/hosting.md) §The copies).
+On Android 10 or later, nightly copies go to `Documents/Decrastination`. The phone keeps the newest fortnight of `decrastination-<date>.json` files and skips a backup it cannot restore. Settings → Backup lists the last successful copy and offers Import and Export. Keep exported files private. They contain personal tasks, Felix chat, archive messages and memories.
+
+Resetting WhatsApp messages saves no copy. Other resets keep `reset-<date>-<time>-<id>.json` without WhatsApp history. A chat archive that does not fit goes beside the reset copy when that chat is cleared. If Documents is unavailable, restore the app's own copy from Settings → Backup. The server keeps [its own copies](docs/spec/hosting.md#the-copies).
 
 ## Setting up the focus service
 

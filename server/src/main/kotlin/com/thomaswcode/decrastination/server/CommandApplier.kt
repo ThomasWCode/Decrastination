@@ -9,6 +9,7 @@ import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands
 import com.thomaswcode.decrastination.sync.protocol.Outcome
 import com.thomaswcode.decrastination.sync.protocol.Owners
+import com.thomaswcode.decrastination.ui.ChatRows
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -16,7 +17,7 @@ import kotlinx.serialization.json.Json
 
 /**
  * Commands applied to the state, each through its owner, one at a time, in the order they arrive: all of one or none of it,
- * in one transaction that takes one revision (docs/spec/server.md). A repeat of an id answers with what came of it the first
+ * in one [Database.commandOr] transaction that takes one revision (docs/spec/server.md). A repeat of an id answers with what came of it the first
  * time, applying nothing, as a client retries until it hears back and a lost answer mustn't turn an applied command into a
  * dropped one. A command's moment is the server's where a client's clock would decide something ([stamped]).
  */
@@ -39,7 +40,15 @@ class CommandApplier(
      * there are few of them. A failure stops it there, thrown ([one]): the client sends all of it again, and what's gone through
      * answers as it did.
      */
-    suspend fun apply(batch: CommandBatch, device: String): List<Outcome> = withContext(NonCancellable + Dispatchers.IO) { batch.commands.map { one(it, device) } }
+    suspend fun apply(batch: CommandBatch, device: String, minimum: Long = 0, unknownBefore: Long = Long.MIN_VALUE): List<Outcome> =
+        withContext(NonCancellable + Dispatchers.IO) {
+            if (db.currentRevision() < minimum) throw Behind()
+            batch.commands.map { one(it, device, minimum, unknownBefore) }
+        }
+
+    /** No acknowledgement in either case: the phone keeps what it's made and the commands still waiting. */
+    class Behind : Exception()
+    class Unknown : Exception()
 
     /**
      * [block], a change too wide for a command (a backup taken in, whose file doesn't belong on record), held as a command is: all
@@ -68,13 +77,16 @@ class CommandApplier(
      * first would have been, and it's thrown for the client to send again, as giving up on it would lose what only the phone has.
      * One that never goes through waits for the release that mends it.
      */
-    private suspend fun one(sent: Command, device: String): Outcome {
+    private suspend fun one(sent: Command, device: String, minimum: Long, unknownBefore: Long): Outcome {
         val command = stamped(sent, device)
         var before = 0L
         val outcome = db.commandOr(reload, { failed -> Result.failure(failed) }) {
             before = db.currentRevision()
+            if (before < minimum) return@commandOr Result.failure(Behind())
             // Inside, not ahead of it: a retry racing its first send waits here, and finds what came of it.
             recorded(command.id)?.let { return@commandOr Result.success(it) }
+            // A much older id could already have been pruned before permanent receipts. Don't guess at its effects.
+            if (command.at < unknownBefore) return@commandOr Result.failure(Unknown())
             backend.cause = command.id
             var undo: Action? = null
             var said: String? = null
@@ -97,24 +109,42 @@ class CommandApplier(
 
     /**
      * [command] at the moment it's read as. The website's is this one: it has no queue to send late, and a browser can say
-     * anything. A phone's may be earlier, as one made offline is, but never later: the moment decides a code's lock and a wait.
+     * anything. A phone's may be earlier, as one made offline is, but never later than the server's clock.
      */
     private fun stamped(command: Command, device: String): Command {
         val now = clock.now()
         return command.copy(at = if (device == Client.WEBSITE) now else minOf(command.at, now))
     }
 
-    private fun recorded(id: String): Outcome? = db.read { c ->
-        c.prepareStatement("SELECT outcome, why, revision FROM commands WHERE id = ?").use { q ->
+    private fun recorded(id: String): Outcome? = db.transactionless { c ->
+        c.prepareStatement(
+            """SELECT r.outcome, r.revision, c.why, c.said, c.undo, c.received_at
+               FROM command_receipts r LEFT JOIN commands c ON c.id = r.id WHERE r.id = ?""",
+        ).use { q ->
             q.setString(1, id)
-            q.executeQuery().use { r -> if (r.next()) Outcome(id, r.getString(1), r.getString(2), r.getLong(3)) else null }
+            q.executeQuery().use { r ->
+                if (!r.next()) return@transactionless null
+                val age = clock.now() - r.getLong(6)
+                val kept = age in 0..SqliteBackend.COMMANDS_MS
+                val undo = if (age in 0 until ChatRows.UNDO_BAR_MS) r.getString(5)?.let { json.decodeFromString(Action.serializer(), it) } else null
+                Outcome(
+                    id, r.getString(1), r.getString(3).takeIf { kept }, r.getLong(2), undo, r.getString(4).takeIf { kept },
+                    undoForMs = undo?.let { ChatRows.UNDO_BAR_MS - age },
+                )
+            }
         }
     }
 
     private fun record(command: Command, device: String, outcome: Outcome) {
         db.transaction { c ->
+            c.prepareStatement("INSERT INTO command_receipts(id, outcome, revision) VALUES(?, ?, ?)").use { q ->
+                q.setString(1, command.id)
+                q.setString(2, outcome.state)
+                q.setLong(3, outcome.revision)
+                q.executeUpdate()
+            }
             c.prepareStatement(
-                "INSERT INTO commands(id, device, protocol, payload, received_at, at, outcome, why, revision) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO commands(id, device, protocol, payload, received_at, at, outcome, why, revision, undo, said) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             ).use { q ->
                 q.setString(1, command.id)
                 q.setString(2, device)
@@ -125,6 +155,8 @@ class CommandApplier(
                 q.setString(7, outcome.state)
                 q.setString(8, outcome.why)
                 q.setLong(9, outcome.revision)
+                q.setString(10, outcome.undo?.let { json.encodeToString(Action.serializer(), it) })
+                q.setString(11, outcome.said)
                 q.executeUpdate()
             }
         }
