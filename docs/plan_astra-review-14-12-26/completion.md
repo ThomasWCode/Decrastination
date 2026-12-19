@@ -61,7 +61,7 @@ Split deployment, scheduler and switch changes so failures can be isolated. Keep
 
 **O08.** The owner wants alerts for a stopped box or server and declined an independent website monitor. The running service has its heartbeat configured and recorded a recent beat. See [monitoring](../spec/hosting.md#monitoring). A web-only outage can still go unnoticed. The provider’s delivery settings and recipient were not verified.
 
-**W11 · Switches**. The browser tests change R2, Claude and sleep from another client. A delayed read finishes after a local change. A stand-in job finishes while the page stays open. These tests cover the displayed settings. Deployment and replication need their own checks.
+**W11 · Switches**. The browser tests change R2, Claude and sleep from another client. A delayed read finishes after a local change. A stand-in job finishes while the page stays open. These tests cover the displayed settings. Deployment and replication need their own checks. A repeated wake test also caught the last task finishing while its list was being sorted. `ModelGatewayTest` reads the switches during 10,000 task starts and completions. It reproduced the exception before the fix.
 
 **O04, O07 and docs/D21.** `bash deploy/test-replication.sh` exercises a held update, failed stop, changed request, lost inspection, simulated restart and recovery isolation. `StreamWatchTest` covers missing observations, drift in either direction and SQLite reopen through a stalled, zero and increasing counter. `ApiTest` checks the switch response. Verify the host timer and its fresh observation at handover.
 

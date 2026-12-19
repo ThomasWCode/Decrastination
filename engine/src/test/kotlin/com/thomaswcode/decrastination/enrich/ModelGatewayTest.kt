@@ -80,6 +80,22 @@ class ModelGatewayTest {
 
     private val chat = ModelCalls.OnRecord<String>(ModelEffort.Job.Chat, "A question") { ModelCalls.Usage(1_200, 80, 900, "end_turn") to "used" }
 
+    @Test
+    fun `the switches can read a single task while it starts and ends`() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val writer = async(Dispatchers.Default) {
+            repeat(10_000) {
+                gateway.task(ModelEffort.Job.Chat, "One") {
+                    if (it == 0) started.complete(Unit)
+                }
+            }
+        }
+        started.await()
+        while (!writer.isCompleted) assertTrue(gateway.running().size <= 1)
+        writer.await()
+        assertTrue(gateway.running().isEmpty())
+    }
+
     private suspend fun ask(interactive: Boolean = false, task: TaskItem? = null, send: suspend (Long) -> String = { "an answer" }) =
         gateway.call(interactive, task, chat, cost = { 0.05 to false }, send = send)
 
