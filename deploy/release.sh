@@ -39,12 +39,13 @@ preview_pair() (
 )
 
 choose_pair() {
-  local tag version server web image refs ref revision
+  local tag version server web image refs ref revision current unchanged=false pinned=false
   tag="$(awk -F= '/^IMAGE_TAG=/{print $2}' .env)"
   tag="${tag:-latest}"
   [[ "$tag" =~ ^[A-Za-z0-9_.-]+$ ]] || refuse_pair "Invalid IMAGE_TAG"
   if [ -f pair.pin ]; then
     # For a verified rollback, including an older pair from before the revision labels.
+    pinned=true
     read -r version server web < pair.pin
     [ "$tag" = "$version" ] || refuse_pair "Check pair.pin against IMAGE_TAG"
     verify_pins
@@ -69,20 +70,30 @@ choose_pair() {
     [[ "$revision" =~ ^[0-9a-f]{40}$ ]] || refuse_pair "Missing revision"
   fi
 
-  if [ -e "$override" ] && ! grep -q '^# Decrastination pair ' "$override"; then
-    refuse_pair "Preserve the existing Compose override before installing a release"
+  if [ -e "$override" ]; then
+    current="$(awk '/^# Decrastination pair /{print $4}' "$override")"
+    [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || refuse_pair "Preserve the existing Compose override before installing a release"
+    if [ "$pinned" = false ]; then
+      printf '%s\n%s\n' "$current" "$version" | sort -V -C || refuse_pair "An older release needs an explicit pair.pin"
+    fi
   fi
   printf '# Decrastination pair %s\nservices:\n  server:\n    image: %s-server@%s\n  web:\n    image: %s-web@%s\n' \
     "$version" "$registry" "$server" "$registry" "$web" > .next-pair
-  if cmp -s .next-pair "$override"; then return; fi
+  if cmp -s .next-pair "$override"; then
+    # A local prune can leave the selection intact but remove the images. The web image was pulled above.
+    if docker image inspect --format '{{.Id}}' "$registry-server@$server" "$registry-web@$web" >/dev/null 2>&1; then return; fi
+    unchanged=true
+  fi
   timeout 150 docker pull -q "$registry-server@$server" >/dev/null
-  if [ ! -f pair.pin ]; then
+  if [ "$pinned" = false ]; then
     [ "$(label "$registry-server@$server" org.opencontainers.image.revision)" = "$revision" ] || refuse_pair "Revision mismatch"
     [ "$(label "$registry-server@$server" org.opencontainers.image.version)" = "$version" ] || refuse_pair "Version mismatch"
   fi
   docker compose -f compose.yaml -f .next-pair config --quiet
   preview_pair
   [ ! -e .hold ] && [ ! -e data/.recovering ] || refuse_pair "Deployment held"
+  # Recovering this same pair must not replace the last rollback target with itself.
+  if [ "$unchanged" = true ]; then return; fi
   if [ -f "$override" ]; then cp "$override" previous-pair.yaml; fi
   chmod 0644 .next-pair
   mv .next-pair "$override"
