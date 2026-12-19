@@ -46,7 +46,8 @@ export default defineConfig({
       reuseExistingServer: !process.env.CI,
     },
     {
-      command: "npx vite preview --port 4176 --strictPort",
+      // Vite refuses a second preview of one project unless told otherwise.
+      command: "npx vite preview --port 4176 --strictPort --bypass-lock",
       url: "http://127.0.0.1:4176/",
       env: { API_TARGET: "http://127.0.0.1:8091" },
       reuseExistingServer: !process.env.CI,
