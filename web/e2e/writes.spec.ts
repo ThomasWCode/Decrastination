@@ -1248,6 +1248,30 @@ test("switches follow a second client on return and every half minute, including
   }
 });
 
+test("sleep blocks further calls even when the current job can finish while awake", async ({ page }) => {
+  const state = { claude: true, r2: true, asleep: false, finishing: false, running: [{ words: "A chat answer", since: 1 }] };
+  const changes: unknown[] = [];
+  await page.route("**/api/switches", (route) => {
+    if (route.request().method() === "POST") {
+      const change = route.request().postDataJSON();
+      changes.push(change);
+      if (change.running) state.asleep = true;
+      else return route.fulfill({ json: { ...state, ask: true } });
+    }
+    return route.fulfill({ json: { ...state, ask: false } });
+  });
+  await settingsPage(page, /^Switches/);
+  const asking = page.getByRole("alertdialog", { name: "Claude's busy" });
+  await page.getByLabel("Claude", { exact: true }).click();
+  await expect(asking.getByRole("button", { name: "Let it finish" })).toBeVisible();
+  await asking.getByRole("button", { name: "Don't switch" }).click();
+  await page.getByLabel("The box awake").click();
+  await expect(asking).toContainText("Sleep stops further calls on the box");
+  await expect(asking.getByRole("button", { name: "Let it finish" })).toHaveCount(0);
+  await asking.getByRole("button", { name: "Sleep now" }).click();
+  await expect.poll(() => changes).toEqual([{ claude: false }, { asleep: true }, { asleep: true, running: "finish" }]);
+});
+
 test("a stale switch read cannot reverse a change or bring a finished job back", async ({ page }) => {
   await page.clock.install();
   let reads = 0;
