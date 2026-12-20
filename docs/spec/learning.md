@@ -31,7 +31,7 @@ Each multiplier starts at 1 and moves only by what you say, worked out afresh fr
 - An answer teaches its kind's figure.
 - A class's own figure would count once it rests on three timed pieces (`Calibrator.MIN_CLASS_TIMED`, IMP-P2-016), and no piece is timed: the timer's minutes are your word you're on it, not a measure (D-112). So its kind's figure stands for every class you've said nothing of.
 - **What you tell Felix** (D-186, `Learning.sayPace`): "longer" or "shorter" of a task's work, with a figure or none (1.1 or 0.9 then), moves its kind and class's figure by it at once. A class's own starts from where its kind's stands, and from then each answer to "How was it?" about that class moves it as well as its kind's. Of a task with no class, the kind's figure moves. Undo under his answer takes the word off the record and works the pace out without it (`takeBackPace`).
-- The pace stretches only the app's own estimates (`Calibration.multiplierFor`): a timer's minutes, the widget's, the task's sheet ("About 1 h at your pace") and what Felix is told ([felix.md](felix.md) §Minutes he sets, and your pace).
+- The pace stretches only the app's own estimates (`Calibration.multiplierFor`): a timer's minutes, the widget's, the task's sheet ("About 1 h at your pace"), a task's start-by day (D-173, `StartBy.day`) and what Felix is told ([felix.md](felix.md) §Minutes he sets, and your pace).
 
 ## What a completion teaches
 
@@ -61,8 +61,8 @@ While AnkiDroid is in front, the decks' counts are read as it comes and goes (`b
 
 **Forget** (LR-06): Stats lists what's been learned, in words (`Stats.calibrationRows`). A class's own figure, where one's kept, has *Forget*: asked first, it goes at once (`Learning.forgetCalibration`), what you'd told Felix of it with it, and its kind's stands in. That class's work from before then teaches nothing at the weeks' records after, its kind's figure included (`Calibration.forgotten`, `Calibrator.remembered`). A kind's figure has no *Forget*.
 
-**Reset** (LR-08, Settings → Reset): Stats (the record, and what's learned from it), what the app has learned (learned afresh from now: `Calibration.learnFrom`), what Felix remembers, the chat and Felix's history, your changes, or everything learned.
-Each is asked first, and a copy of all the app keeps is saved first (`reset-<date>-<time>.json`); a week's record still being made when the record is reset isn't kept.
+**Reset** (LR-08, Settings → Reset): Stats (the record, and what's learned from it), what the app has learned (learned afresh from now: `Calibration.learnFrom`), what Felix remembers, the chat and Felix's history, your changes, WhatsApp's messages ([messages.md](messages.md) §Resets and backups), or everything learned.
+Each is asked first, and a copy of all the app keeps is saved first (`reset-<date>-<time>.json`), but for WhatsApp's messages, cleared with no copy, as WhatsApp's own backup gives them back; a week's record still being made when the record is reset isn't kept.
 
 ## The Sunday check-in
 
@@ -102,11 +102,11 @@ What the Stats, check-in and Reviews pages say is in `ui/StatsPage.kt` and `ui/R
 
 ## The daily jobs
 
-Once the phone sends commands (D-141, D-142), the server runs all three (`ServerJobs`' `morning`, `check-in` and `review`, [server.md](server.md) §Jobs), by the same `Briefing`, `Conversation` and `Learning`: Felix's morning message, the check-in's questions and the week's record are made there and reach the phone as it pulls. The phone's alarms still ring: its briefing still posts what the night held back, reads the calendar and offers the Teams sync, and its record's job does nothing (`Learning.review`, `byServer`). What follows is how each runs, wherever it runs.
+Once the phone sends commands (D-141, D-142), the server runs all three (`ServerJobs`' `morning`, `check-in` and `review`, [server.md](server.md) §Jobs), by the same `Briefing`, `Conversation` and `Learning`: Felix's morning message, the check-in's questions and the week's record are made there and reach the phone as it pulls. The phone's alarms still ring: its briefing still posts the routine notifications held back past the day's four (LR-07, D-73), reads the calendar and offers the Teams sync, and its record's job does nothing (`Learning.review`, `byServer`). What follows is how each runs, wherever it runs.
 
 `learn/DailyAlarms.kt` keeps three alarms at the times `learn/Daily.kt` works out, each set again once it has run: one that ran today stands for today, and one that failed is tried again 10 minutes later, up to three times (`Daily.failed`).
 - **The morning briefing** (`learn/Briefing.kt`): 07:00 on a school day by the school calendar, 08:30 on any other, a weekday off included (`briefingWeekdayMin`, `briefingWeekendMin`; D-74); set again when the school calendar changes. A change that moves today's time to one already gone by, its briefing not yet run (a day off taken out after 07:15 and before its 08:30, or the time set earlier in Settings), leaves today without one: the next is tomorrow's; one gone by within the last quarter of an hour runs at once (`Daily.from`, D-104).
-  What's run out of what Felix remembers is let go of first (`Conversation.forgetExpired`, D-103) and a new week's weekly work is made (D-124); then it posts what the night held back, reads the calendar, offers the morning's Teams sync for 90 minutes, then sends Felix's message or the list of what's due, with what's past its start-by day untouched (D-173); after it, Felix's notes and reminders no longer wanted are let go (`Conversation.pruneFelix`).
+  What's run out of what Felix remembers is let go of first (`Conversation.forgetExpired`, D-103) and a new week's weekly work is made (D-124); then it posts the routine notifications held back past the day's four (LR-07, D-73), reads the calendar, offers the morning's Teams sync for 90 minutes, then sends Felix's message or the list of what's due, with what's past its start-by day untouched (D-173); after it, Felix's notes and reminders no longer wanted are let go (`Conversation.pruneFelix`).
 - **The check-in**, on Sundays at `checkInMin`, above.
 - **The week's record**, 90 minutes after it, above.
 

@@ -1,6 +1,6 @@
 # The structure, and the conventions
 
-The code's structure, as the 4.x plan left the app's (4.3.2, D-107) and the website's plan added to it (D-125 to D-149), and the conventions every change keeps to. Each concern has one home, owns its data, and is tested without a phone; Felix's features are built inside his. How each area behaves is in [spec/](../spec/); how a change is made, reviewed and shipped is in [development.md](../development.md).
+The code's structure, as the 4.x plan left the app's (4.3.2, D-107) and the website's plan added to it (D-125 to D-149) and the assistant plan changed it (D-170 to D-191), and the conventions every change keeps to. Each concern has one home, owns its data, and is tested without a phone; Felix's features are built inside his. How each area behaves is in [spec/](../spec/); how a change is made, reviewed and shipped is in [development.md](../development.md).
 
 ## The shape
 
@@ -103,7 +103,7 @@ One class for every call to Claude (`enrich/ModelGateway.kt`): whether Claude ca
 
 ### `Notifier`
 
-One object posts every notification: `NoticeId`, the registry of ids with their request-code ranges (no two alike, held by a test); the channels (`Channels`); `NotifyRules`, the policy that holds or sends, by channel for the app's own and by the kind of his message for Felix's; and his one notification, built by the outbox from the chat's unread ([spec/felix.md](../spec/felix.md) §Notifications and replies). Nothing else calls Android's notification manager but `AndroidChannels`, which makes the channels.
+One object posts every notification: `NoticeId`, the registry of ids with their request-code ranges (no two alike, held by a test); the channels (`Channels`); `NotifyRules`, the policy that holds or sends: the check-in's reminder and Claude's alerts share a daily ceiling, and Felix's messages are never held (D-194); and his one notification, built by the outbox from the chat's unread ([spec/felix.md](../spec/felix.md) §Notifications and replies). Nothing else calls Android's notification manager but `AndroidChannels`, which makes the channels.
 
 ### Ports
 
@@ -117,7 +117,7 @@ Small interfaces for what Android does, so services are tested without it:
 | `StoreBackend` (`data/`) | where a store's text is kept, with the copies that outlast a change | `FileBackend`, a file a store; `SqliteBackend` on the server, a row | `FileBackend` on a temporary folder |
 | `SecretCipher` (`data/`) | seals the secrets' file | `KeystoreCipher`; `MasterKeyCipher` on the server | |
 | `Http` (`net/`) | one HTTP request | its own, over `HttpURLConnection` | canned responses |
-| `CalendarProvider` | read the calendar's events, and remove the app's own | `PhoneCalendar` | events in memory |
+| `CalendarProvider` | read the calendar's events; write, change and remove the app's own in one batch; watch its changes | `PhoneCalendar` | events in memory |
 | `FelixPorts` | his notification, his look's alarm, the work that outlives what asked, a task opened where it lives | `AndroidFelixPorts` | `FelixHarness`'s |
 | `SyncPorts` | a sync as a job, the Teams widget asked, watched and its state read, the calendar read, the widget drawn | `AndroidSyncPorts` | `SyncTest`'s |
 | `GmailWriter` | the writes a finished email needs | `ImapGmailWriter`, over `ImapWriter`'s commands on the socket | a fake writer, with the commands it was sent |
@@ -129,7 +129,7 @@ Small interfaces for what Android does, so services are tested without it:
 ## The data model
 
 - **Your values in one place.** `TaskItem.mine: Mine` holds every value you or Felix set, each wrapped with who set it (`SetBy<T>(value, by)`: `By.You` from the instructions screen or a sheet's quick change, `By.Felix` from the chat), which an `Instruction` records too. `yourMinutes`, `yourSteps`, `pacedMinutes` and `pacedTeaches` are short functions of `mine`.
-- **Steps with an id and an origin.** `SubStep.id` (made once, kept through edits) and `SubStep.origin` (`Source`, `Reading`, `Rules`, `Yours`, `Felix`, `OwnTask`); "are these the reading's steps?" asks the origin, not the titles; a tick follows the id. `OwnStep` carries an id too, so laying an instruction again keeps its steps' ticks. Slot keys are still by a step's place (`taskId#stepIndex`; a sitting before its last `taskId#stepIndex#n`; a piece of time with no step `taskId#-1#part`, its parts numbered on from those done, D-163).
+- **Steps with an id and an origin.** `SubStep.id` (made once, kept through edits) and `SubStep.origin` (`Source`, `Reading`, `Rules`, `Yours`, `Felix`, `OwnTask`); "are these the reading's steps?" asks the origin, not the titles; a tick follows the id. `OwnStep` carries an id too, so laying an instruction again keeps its steps' ticks. A timer is on a task or one of its steps (`TaskTimer.taskId`, `stepIndex`); a Start is held to the step it was shown for by that step's id, or its title where an older step has none (`Focus.timerStepKey`).
 - **The conversation**: every message with a kind, who wrote it, what it answers; the read position; his state; the window and the archive. **Notes and reminders**, **memory with an until**, **the Gmail write journal**: each a small versioned store or a field with a default ([data-and-migrations.md](data-and-migrations.md)).
 
 ## Conventions
@@ -152,7 +152,7 @@ Small interfaces for what Android does, so services are tested without it:
 
 - **Services are built like `Focus`**: stores, the clock and ports in the constructor; no `AppGraph` inside.
 - **A store is written by its named writers**; others read its flow or call its owner.
-- **Pure where it can be**: rules and calculations in `core/`, tested directly; services hold the effects. A feature's rules (`ChatSummary`, `Replies.route`, `Reminders`, `Memories.expired`, `GmailFinish`, `Rebalance`) land first, with their tests, then the code that uses them.
+- **Pure where it can be**: rules and calculations in `core/`, tested directly; services hold the effects. A feature's rules (`ChatSummary`, `Replies.route`, `Reminders`, `Memories.expired`, `GmailFinish`, `WeeklyRules`) land first, with their tests, then the code that uses them.
 - **State holders for the largest screens**: plain classes holding a screen's state and actions, tested without Compose; the composables only draw.
 - **Stored types**: `@Serializable` with defaults, a version, migrations for any change of shape. A field kept only so old files read is migrated away and deleted, not kept with a "from before" note.
 - **Errors**: a failed effect logged (`Log.w`) and the rest carried on; a store's `update` never throws away what it couldn't write.
@@ -160,7 +160,7 @@ Small interfaces for what Android does, so services are tested without it:
 ### Comments
 
 - **What and why, in the present.** A comment says what the code does and why it must; how it came to be is git's and the PRs'.
-- **Requirement ids stay** (PL-12, AI-19, BL-08): they tie the code to the spec ([spec/requirement-ids.md](../spec/requirement-ids.md)).
+- **Requirement ids stay** (PL-14, AI-19, AI-14): they tie the code to the spec ([spec/requirement-ids.md](../spec/requirement-ids.md)).
 - **Your decisions are referenced, not retold**: "(D-14)", pointing to `docs/decisions.md`, in place of "your call, 17 Oct" and a paraphrase.
 - **No review history**: "#48's second review" and "since 3.1.2" go; the PR that made a change is in `git blame`. A "since" that explains a rule still needed (an older file's shape a migration reads) stays.
 - **The voice stays**: plain British English, short sentences.

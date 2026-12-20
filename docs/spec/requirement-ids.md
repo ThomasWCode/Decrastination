@@ -58,7 +58,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - BUG-P2-010: An automatic Teams sync checks again when its countdown ends that it may still take the screen: in a call or locked, it's offered again in five minutes; with automatic syncs switched off, not at all.
 - BUG-P2-013: Settings being edited and an instruction being written survive the screen being made again.
 - BUG-P2-014: Saving Settings writes only the fields changed, over what is set then, so a change made elsewhere meanwhile stands.
-- BUG-P2-015: Every job's input is held to one maximum size, so the dearest possible call bounds them all and a monthly cap is never passed by a call it let through.
+- BUG-P2-015: Every job's input is held to one maximum size, so each call is held against the cap at one estimated worst cost; media, tools and prices can still take a call past it (`Pricing.kt`).
 - BUG-P2-018: The Anki day turns over at the right local time on the days the clocks change.
 - BUG-P2-019: A slow Gmail read keeps what it has: conversations are fetched within a time budget, each whole or not at all, and the rest wait for the reads after.
 - BUG-P2-020: A source read that overruns is cancelled and left to wind down, and no other read of that source starts until it has, so a stuck provider holds one read, not one a sync.
@@ -72,7 +72,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 - DX-01: An email's attachments (name, type, size) are kept with its task, named to the model and shown on the sheet.
 - DX-02: A calendar invite in an email gives its task the invite's exact time and place, the email something to see to (Admin) due at the invite's start unless Claude reads work to do by a date the email gives; the sheet shows it with *Add to calendar*.
-- DX-03: Only starred Gmail conversations are read: a starred message makes its whole conversation one task, its newest 20 messages read, starred or not, within 16,000 characters (those left out said), the student's own replies included; unstarring finishes it (the star is the state).
+- DX-03: A starred Gmail message makes its whole conversation one task (the rest of the mail is read only for what's waiting on you, D-178), its newest 20 messages read, starred or not, within 16,000 characters (those left out said), the student's own replies included; unstarring finishes it (the star is the state).
 - DX-06: In a conversation, each message after the oldest one read has its quotes of earlier messages and its signature cut before the model sees it, and the cut is said; the oldest, a single email among them, is read whole. A forward keeps what it forwards.
 - DX-07: A Gmail sync fetches only what's new: a known conversation with nothing new is built from what's stored, and a full read follows when the folder's validity changes.
 - DX-08: A Teams assignment's attached files and links (as the Teams widget gives them) are shown on its sheet, links opening in the browser, and named to the model.
@@ -100,7 +100,6 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - IMP-P1-007: The app and the widget show when the list is less than the whole picture (a source failing, Teams not synced for a day; in the app, Claude's key too), the widget in a strip of its own over its list.
 - IMP-P2-001: A task can be changed without Claude (not a task, can't start before, due on, minutes), kept as a quick change already read and applied at once.
 - IMP-P2-009: Settings lists the blocked apps first, then a search over the other installed apps.
-- IMP-P2-011: Gone with earned free time (D-171): a silent notification counted free time down while it was spent, and a heads-up came a minute before it ran out.
 - IMP-P2-014: A photo is turned upright by its EXIF orientation before it's sent.
 - IMP-P2-016: A class's own estimate multiplier is used only from its third timed piece, its kind's until then; nothing is timed now (D-170), so each class uses its kind's, and Stats says what each figure rests on.
 - IMP-P2-019: Notifications go on separate channels by purpose, so a routine one can be silenced and a question kept.
@@ -109,12 +108,12 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 - LR-01: A Reviews page shows each week's record, its check-in, and the memory tidy with its Undo.
 - LR-02: Felix asks the Sunday check-in in the chat, a question a message, each reply its answer (1 to 5 first, then what was put off, offered from the week's record); the form stays for answering all at once.
-- LR-03: Felix writes unasked only for a reason of his rules (a reading's question, the evening's completions, the morning, the day to start something, a deadline moved, something new that needs the student: D-184), at any hour (D-194), at the pace he sets himself, with no daily ceiling; the Sunday check-in at the time it's set for; and a reminder the student set at its moment, whatever the hour (D-100).
+- LR-03: Felix writes unasked only for a reason of his rules (a reading's question, the evening's completions, the morning, the day to start something, a deadline moved, something new that needs the student: D-184; his note on the week, once its record is kept: D-176), at any hour (D-194), at the pace he sets himself, with no daily ceiling; the Sunday check-in at the time it's set for; and a reminder the student set at its moment, whatever the hour (D-100).
 - LR-04: The morning briefing is Felix's message on what's due by the end of tomorrow or overdue, whole (up to 480 characters), with no list under it; without his words, that list as his message in the app's words.
 - LR-05: "How did it go?" is Felix's question, once an evening from 19:00, about homework and revision a source says is done, his replies the three answers; with Claude off, a message of his in the app's words for each homework or revision completion.
 - LR-06: Stats says what the calibration has learned and what each figure rests on, and a class's figure (or one still coming) can be forgotten, its kind's standing in while it starts afresh.
 - LR-07: The app's routine notifications (the check-in's reminder, Claude's) go at most four a day, those held back going in the morning; Felix's sit outside that ceiling.
-- LR-08: Settings → Reset clears, one at a time or all together (*Everything learned*): the record and what was learned from it, what was learned only, what Felix remembers with the profile lines, the chat and Felix's history, and the changes in use; it saves a full copy to Documents/Decrastination first, and never touches the key or the sources.
+- LR-08: Settings → Reset clears, one at a time or all together (*Everything learned*): the record and what was learned from it, what was learned only, what Felix remembers with the profile lines, the chat and Felix's history, every change of the student's, and WhatsApp's messages; each but the last saves a full copy to Documents/Decrastination first, and none touches the key or the sources.
 - LR-09: Your answers to "How was it?" are the learning signal: each *harder* or *easier* on work the app estimated moves its kind's multiplier by 10 %, within 0.5 and 3.0; what you tell Felix of your pace moves its kind and class's at once, by your figure or as *harder* does (D-186); minutes worked teach nothing.
 
 ## NF: new features
@@ -130,7 +129,6 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 - PL-08: Stats shows each subject's work finished, and its deadlines met of those it had.
 - PL-10: Each recorded week's totals are kept as a rollup past the log's retention, so Stats can show longer periods such as a term.
 - PL-11: The record can be exported as CSV files (what was finished, Felix's messages, the calibration), in local time, to share.
-- PL-12: Gone with the plan (D-170): every piece of work was laid as a slot, a time of its own, in the day's windows.
 - PL-14: Only a real deadline can be overdue: a source's own, a due date given in the app (by hand or through Felix), or an email's own quoted date or invite's time; dates the app or Claude set are plans, never shown as overdue: one gone by gives way to the real deadline behind it, if there is one.
 - PL-15: Each step, and a task of the student's own, says where it can be done: "home" (the laptop, books or quiet) or "anywhere" (a free period at school too), as its reading or the form gives it; its sheet says so.
 - PL-16: A school calendar of days off and half-days, told to Felix or added in Settings: a day off takes the weekend's briefing time (D-74) and has no lessons, a half-day none from its early finish, and the days off coming are in the profile (AI-05).
@@ -138,7 +136,7 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 ## Q: decisions from the first build's questions (no hyphen)
 
-These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 below. An id written with its answer's letter, as "(Q31: A)" or "(Q13: B)", is the 4.x plan's own question, not one of these, and so is any from Q32 on, with its letter or without (these stop at Q31): Q1 to Q31, and Q32 on, asked while the plan was built, are in [plan_v4/answers.md](../plan_v4/answers.md). The cleanup's questions, C-Q1 to C-Q12 in the same file, are cited by number alone, as "(C-Q3)".
+These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 below. An id written with its answer's letter, as "(Q31: A)" or "(Q13: B)", is the 4.x plan's own question, not one of these, and so is any from Q32 on, with its letter or without (these stop at Q31): Q1 to Q31, and Q32 on, asked while the plan was built, are in [plan_v4/answers.md](../plan_v4/answers.md), but for Q129 to Q145, in [plan_web/README.md](../plan_web/README.md), and Q174 to Q219, in [plan_assistant/README.md](../plan_assistant/README.md). The cleanup's questions, C-Q1 to C-Q12 in the same file, are cited by number alone, as "(C-Q3)".
 
 - Q6: There are no quiet hours (D-194) and no working hours, as nothing is planned into time (D-170).
 - Q7: The phone's calendar is read for Felix, who's told its events; nothing is judged or asked of them (D-193); the app writes only the deadlines' events and yours to it (NF-07).
@@ -147,7 +145,6 @@ These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 be
 - Q13: The morning briefing comes at set times (Settings), earlier on a school day, by the school calendar, than on any other day, a weekday off included (D-74).
 - Q17: Gone with protection (D-171): the override was a one-time code from an authenticator app (TOTP), its secret scanned at arming.
 - Q18: A current-textbook setting says which textbook's deck a section number means: homework's sections, and a topic a deck's description names (DX-10), are found in the current textbook's decks only; the daily quota walks the current textbook first.
-- Q19: Gone with the watchdog (D-171): WRITE_SECURE_SETTINGS, granted once over adb, let the armed watchdog switch the focus service back on itself.
 - Q21: Teams syncs come on a tap; at the first unlock after a set evening time and every three hours after, a school day's hours as any other's (D-105); and at the first unlock in the hour and a half after the morning briefing; only while the phone is in use, at any hour (D-194); each automatic one first shows a 10-second banner with *Delay 5* and *Skip today*, the second offering none till the next day, a tap on its message starting the sync at once (D-11); and soon after Teams notifies you of assignments, any read of Teams putting off the timed ones for their interval, and dropping one offered before it and put off (D-169).
 - Q28: Tasks of the student's own are made in the app, with the form or through Felix; only they have *All of it done*.
 - Q29: One chat, Felix, for everything about the work (adding and changing tasks, days off, questions answered from the work as it stands), in place of an Instructions page.
@@ -161,7 +158,7 @@ These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 be
 
 ## UI: the screens and the widget
 
-- UI-01: Times are picked on a clock, and a stretch of the day as its two ends with its length shown, never typed.
+- UI-01: A time of day is picked on a clock, never typed.
 - UI-04: Gone with the Day (D-170): a piece was moved by hand to another time or day, dragged on the Day's grid or by the move sheet.
 - UI-05: The widget is a list of deadlines (D-170): the open tasks by due day, the overdue first and in red, each with ▶ to start the timer on it (■ to stop the one running on it), and ↻; what's wrong is said first, in a strip of its own; a tap on a task opens it where it lives, and the count over the list opens the app.
 - UI-06: Felix offers up to three quick replies under his last message; a tap sends one.
