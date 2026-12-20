@@ -9,6 +9,7 @@ icon in the taskbar's tray says when a job is running, so the lid isn't closed o
     python worker/worker.py pair --server https://your.server    type the code the website's Phone page shows for the PC
         --chrome-device <id>                                    choose this PC's browser for reading, searching and drafting school mail
         --clear-chrome-device                                   remove the choice. Omit both options to keep the current choice.
+    python worker/worker.py chrome-profile <name> | --clear      the Chrome profile the worker starts Chrome in, by its name in Chrome or its folder's
     python worker/worker.py run                                  the loop, with the tray icon (pythonw for no console)
     python worker/worker.py once                                 one job at most, polling for a stop until it ends
     python worker/worker.py status                               what's paired, and whether the server answers
@@ -398,14 +399,48 @@ CHROME_SETTLE_S = 10
 """How long a Chrome the worker has just started is given to come up, its extension with it, before the job goes on."""
 
 
-def open_browser() -> bool:
+PROFILE_NAMES = ("name", "gaia_given_name", "gaia_name")
+"""Where Chrome keeps the names it may show for a profile: its own, then its account's given and whole names."""
+
+
+def chrome_profiles() -> dict[str, list[str]]:
+    """Chrome's profiles on this PC, each folder's name with the names Chrome may show for it: none where they can't be read."""
+    try:
+        state = json.loads((Path(os.environ["LOCALAPPDATA"]) / "Google" / "Chrome" / "User Data" / "Local State").read_text(encoding="utf-8"))
+        return {
+            folder: list(dict.fromkeys(str(profile[key]) for key in PROFILE_NAMES if profile.get(key)))
+            for folder, profile in state["profile"]["info_cache"].items()
+        }
+    except (KeyError, OSError, ValueError, AttributeError, TypeError):
+        return {}
+
+
+def profile_folder(given: str, profiles: dict[str, list[str]]) -> str | None:
+    """The folder of the one profile [given] names, by its folder's name or a name Chrome shows for it, in any case: none where it names no one profile."""
+    wanted = given.casefold()
+    for folder in profiles:
+        if folder.casefold() == wanted:
+            return folder
+    named = [folder for folder, names in profiles.items() if any(name.casefold() == wanted for name in names)]
+    return named[0] if len(named) == 1 else None
+
+
+def open_browser(profile: str = "") -> bool:
     """Chrome started on this PC, minimised, where it's shut: whether it's running [CHROME_SETTLE_S] on.
 
-    The job still picks the browser by the id the config holds, and stops where that one isn't connected, so starting
-    this PC's own Chrome reaches nobody else's (D-199). Where it can't be started it's shut still, and the job waits.
+    Started in [profile], the folder's name of the one chosen for the worker, where there is one: a Chrome with several
+    profiles otherwise stops at its picker, with no profile open and no extension to answer. The job still picks the
+    browser by the id the config holds, and stops where that one isn't connected, so starting this PC's own Chrome
+    reaches nobody else's (D-199). Where it can't be started it's shut still, and the job waits.
     """
+    # A profile since removed from Chrome isn't named: Chrome would make a new, empty one in its folder. A list that
+    # can't be read says nothing either way, and the choice stands.
+    if profile and (listed := chrome_profiles()) and profile not in listed:
+        logger().warning("Chrome has no profile %s any more: started with none named", profile)
+        profile = ""
+    named = {"arguments": f'--profile-directory="{profile}"'} if profile else {}
     try:
-        os.startfile("chrome.exe", show_cmd=7)  # type: ignore[attr-defined]  # minimised, and what's in front left there
+        os.startfile("chrome.exe", show_cmd=7, **named)  # type: ignore[attr-defined]  # minimised, and what's in front left there
     except (OSError, AttributeError):
         return False
     time.sleep(CHROME_SETTLE_S)
@@ -426,11 +461,11 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
         return pc.run_pc_job(job, config, cut, server, home(), claude_command(config), env, flags, stopped)
     # A browser job runs in this PC's own browser or not at all (D-199): never in whichever one happens to be connected.
-    # With Chrome shut the worker starts it, and the job goes on only once it's running.
+    # With Chrome shut the worker starts it, in the profile chosen for it, and the job goes on only once it's running.
     if job.get("chrome"):
         if not config.get("chrome_device"):
             return False, "", NO_BROWSER
-        if not browser_open() and not open_browser():
+        if not browser_open() and not open_browser(config.get("chrome_profile", "")):
             return False, "", BROWSER_SHUT
     # A process just stopped can hold its folder a moment on Windows: one left behind is the temp folder's to clear.
     with tempfile.TemporaryDirectory(prefix="decrastination-job-", ignore_cleanup_errors=True) as folder:
@@ -768,6 +803,13 @@ def chosen_browser(config: dict) -> str:
     return "No browser chosen. Reading, searching and drafting school mail need --chrome-device."
 
 
+def chosen_profile(config: dict) -> str:
+    """The profile the worker starts Chrome in, as the config holds it: shown on request and as it's chosen."""
+    if config.get("chrome_profile"):
+        return f"Chrome profile the worker starts Chrome in: {config['chrome_profile']}"
+    return "No Chrome profile chosen. Where Chrome has several, the worker's start of it stops at Chrome's own picker: choose one with chrome-profile."
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="The PC's worker for Decrastination.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -777,6 +819,9 @@ def main(argv: list[str] | None = None) -> int:
     browser = pair.add_mutually_exclusive_group()
     browser.add_argument("--chrome-device", help="choose this PC's Claude in Chrome deviceId for school mail, omitted to keep any existing choice")
     browser.add_argument("--clear-chrome-device", action="store_true", help="remove the choice and disable school mail jobs")
+    profile = commands.add_parser("chrome-profile", help="choose the Chrome profile the worker starts Chrome in, or show the choice")
+    profile.add_argument("name", nargs="?", help="the profile's name as Chrome shows it, or its folder's (Default, Profile 1, …); omitted to show the choice")
+    profile.add_argument("--clear", action="store_true", help="remove the choice")
     confirm = commands.add_parser("confirm-stopped", help="confirm a stopped job only after checking its process and effects")
     confirm.add_argument("--job", required=True, help="the exact job id from status")
     for name, text in (("run", "the loop, with the tray icon"), ("once", "one job at most, polling while it runs"), ("status", "what's paired, and whether the server answers"),
@@ -808,9 +853,31 @@ def main(argv: list[str] | None = None) -> int:
         print("Paired. Start it with: python worker/worker.py run")
         return 0
 
+    if args.command == "chrome-profile":
+        given = (args.name or "").strip()
+        if (args.clear and given) or (args.name is not None and not given):
+            profile.error("Give a profile's name or use --clear.")
+        config = load_config()
+        if args.clear:
+            config.pop("chrome_profile", None)
+        elif given:
+            profiles = chrome_profiles()
+            folder = profile_folder(given, profiles)
+            if folder is None:
+                listed = ", ".join(f"{' / '.join(names) or 'no name'} ({each})" for each, names in profiles.items()) or "none found"
+                sys.exit(f"Chrome has no one profile of that name on this PC. Its profiles, each with its folder: {listed}.")
+            config["chrome_profile"] = folder
+        if args.clear or given:
+            save_config(config)
+        print(chosen_profile(config))
+        if args.clear or given:
+            print("A worker that's running takes it up when it's next started.")
+        return 0
+
     if args.command == "status":
         server, config = paired()
         print(chosen_browser(config))
+        print(chosen_profile(config))
         try:
             server.poll(busy=True)
             print(f"Paired with {config['server']}; the server answers.")

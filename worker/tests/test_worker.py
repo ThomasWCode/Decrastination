@@ -83,7 +83,7 @@ class WorkerTest(unittest.TestCase):
         # No test starts a real Chrome: one found shut stays shut unless the test says it opens.
         self.opened = []
         before = self.real_open_browser = worker.open_browser
-        worker.open_browser = lambda: bool(self.opened.append(True))
+        worker.open_browser = lambda profile="": bool(self.opened.append(profile))
         self.addCleanup(setattr, worker, "open_browser", before)
 
     def tearDown(self):
@@ -102,7 +102,7 @@ class WorkerTest(unittest.TestCase):
         """Chrome taken as open or shut on this PC, for this test alone, and whether the worker's start of it [opens] it."""
         before, before_open = worker.browser_open, worker.open_browser
         worker.browser_open = lambda: is_open
-        worker.open_browser = lambda: self.opened.append(True) or opens
+        worker.open_browser = lambda profile="": self.opened.append(profile) or opens
         self.addCleanup(setattr, worker, "browser_open", before)
         self.addCleanup(setattr, worker, "open_browser", before_open)
 
@@ -317,11 +317,12 @@ class WorkerTest(unittest.TestCase):
     def test_a_browser_job_starts_chrome_where_its_shut_and_goes_on_in_this_pcs_own(self):
         self.browser(False, opens=True)
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
-        made = self.made(chrome_device="a-made-up-device")
+        made = self.made(chrome_device="a-made-up-device", chrome_profile="Profile 7")
         made.step()
         made.job.join()
         self.assertTrue(self.server.answers[-1][1]["ok"])
-        self.assertEqual(1, len(self.opened))
+        # Once, and in the profile chosen for the worker.
+        self.assertEqual(["Profile 7"], self.opened)
         # Still by its id alone: a Chrome just started is no leave to take whichever browser is connected (D-199).
         self.assertTrue(self.asked()["prompt"].endswith("The browser's deviceId: a-made-up-device"))
         # One that's open already isn't started again, and a job with no browser starts none.
@@ -337,7 +338,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_chrome_is_started_minimised_and_given_time_to_come_up(self):
         calls, slept = [], []
-        started = patch.object(os, "startfile", lambda name, show_cmd=1: calls.append((name, show_cmd)), create=True)
+        started = patch.object(os, "startfile", lambda name, show_cmd=1: calls.append((name, show_cmd)), create=True)  # no profile, so no arguments
         with started, patch.object(worker.time, "sleep", slept.append), patch.object(worker, "browser_open", lambda: True):
             self.assertTrue(self.real_open_browser())
         self.assertEqual([("chrome.exe", 7)], calls)
@@ -351,6 +352,75 @@ class WorkerTest(unittest.TestCase):
         with patch.object(os, "startfile", refused, create=True), patch.object(worker.time, "sleep", slept.append):
             self.assertFalse(self.real_open_browser())
         self.assertEqual([], slept)
+
+    def test_chrome_is_started_in_the_profile_chosen_for_the_worker(self):
+        calls = []
+
+        def started(name, arguments=None, show_cmd=1):
+            calls.append((name, arguments, show_cmd))
+
+        listed = {"Profile 7": ["Homework"]}
+        with patch.object(os, "startfile", started, create=True), patch.object(worker.time, "sleep", lambda seconds: None), patch.object(worker, "browser_open", lambda: True), \
+                patch.object(worker, "chrome_profiles", lambda: listed):
+            self.assertTrue(self.real_open_browser("Profile 7"))
+            self.assertTrue(self.real_open_browser())
+            # One since removed from Chrome isn't named, as Chrome would make a new, empty profile in its folder.
+            self.assertTrue(self.real_open_browser("Profile 9"))
+            # A list that can't be read says nothing either way: the choice stands.
+            listed.clear()
+            self.assertTrue(self.real_open_browser("Profile 9"))
+        # Named, Chrome opens in it and not at its picker; with none chosen it's started as it was.
+        self.assertEqual(
+            [("chrome.exe", '--profile-directory="Profile 7"', 7), ("chrome.exe", None, 7), ("chrome.exe", None, 7), ("chrome.exe", '--profile-directory="Profile 9"', 7)], calls,
+        )
+
+    def test_the_profile_is_chosen_by_its_name_in_chrome_or_its_folders_and_kept(self):
+        profiles = {"Default": ["A Made-up Name", "Made-up", "Made-up Person"], "Profile 7": ["Homework"], "Profile 8": ["Twin"], "Profile 9": ["twin"], "Profile 10": []}
+        self.addCleanup(setattr, worker, "chrome_profiles", worker.chrome_profiles)
+        worker.chrome_profiles = lambda: profiles
+
+        def choose(*options):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                self.assertEqual(0, worker.main(["chrome-profile", *options]))
+            return out.getvalue()
+
+        self.assertIn("No Chrome profile chosen", choose())
+        self.assertNotIn("chrome_profile", worker.load_config())
+        # By the name Chrome shows, whatever its case, and it's the folder's name that's kept.
+        self.assertIn("Default", choose("a made-up name"))
+        self.assertEqual("Default", worker.load_config()["chrome_profile"])
+        # By the account's name too, which Chrome shows for a profile left with its first name.
+        choose("--clear")
+        self.assertIn("Default", choose("made-up person"))
+        self.assertEqual("Default", worker.load_config()["chrome_profile"])
+        # By its folder's name, in any case, kept as the folder has it.
+        self.assertIn("Profile 7", choose("profile 7"))
+        self.assertEqual("Profile 7", worker.load_config()["chrome_profile"])
+        self.assertIn("Profile 7", choose())
+        # A name no profile has, one two have, a blank one, and a name beside --clear: refused, the choice as it was.
+        for options in (["Nobody"], ["Twin"], ["  "], ["Homework", "--clear"]):
+            with self.subTest(options=options), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as refused:
+                worker.main(["chrome-profile", *options])
+            self.assertNotEqual(0, refused.exception.code)
+            self.assertEqual("Profile 7", worker.load_config()["chrome_profile"])
+        self.assertIn("No Chrome profile chosen", choose("--clear"))
+        self.assertNotIn("chrome_profile", worker.load_config())
+        # Choosing one asks nothing of the server.
+        self.assertEqual([], self.server.claims)
+
+    def test_chromes_profiles_are_read_from_its_own_list_and_none_where_it_cant_be_read(self):
+        data = Path(self.folder.name) / "local"
+        state = data / "Google" / "Chrome" / "User Data" / "Local State"
+        with patch.dict(os.environ, {"LOCALAPPDATA": str(data)}):
+            self.assertEqual({}, worker.chrome_profiles())
+            state.parent.mkdir(parents=True)
+            cache = {"Default": {"name": "A Made-up Name", "gaia_given_name": "Made-up", "gaia_name": "Made-up Person"}, "Profile 7": {}, "Profile 8": {"name": "Same", "gaia_name": "Same"}}
+            state.write_text(json.dumps({"profile": {"info_cache": cache}}), encoding="utf-8")
+            # Its own name, then its account's, each once.
+            self.assertEqual({"Default": ["A Made-up Name", "Made-up", "Made-up Person"], "Profile 7": [], "Profile 8": ["Same"]}, worker.chrome_profiles())
+            state.write_text("not JSON", encoding="utf-8")
+            self.assertEqual({}, worker.chrome_profiles())
 
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
@@ -382,8 +452,8 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(why, self.server.answers[-1][1]["why"])
             self.assertFalse(self.server.answers[-1][1]["ok"])
             self.assertFalse(Path(self.record).exists())
-            # Chrome is started only for a browser that's been chosen.
-            self.assertEqual(tried, len(self.opened))
+            # Chrome is started only for a browser that's been chosen, and with no profile chosen in none.
+            self.assertEqual([""] * tried, self.opened)
         # A job with no browser isn't held by either.
         self.server.jobs.append(dict(JOB))
         made = self.made()

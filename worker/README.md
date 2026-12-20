@@ -25,13 +25,21 @@ It holds no prompt: a job carries the words it's run from. Its only rules are a 
    python worker/worker.py pair --server https://your.server --chrome-device <id>
    ```
 
-   Replace `<id>` with this PC's Claude in Chrome browser ID. Type the pairing code when asked. Reading, searching and drafting replies in school mail require that browser, signed in to Outlook. Where Chrome is shut, the worker starts it minimised before such a job. The worker never picks a different connected browser (D-199).
+   Replace `<id>` with this PC's Claude in Chrome browser ID. Type the pairing code when asked. Reading, searching and drafting replies in school mail require that browser, signed in to Outlook. Where Chrome is shut, the worker starts it minimised before such a job, in the profile chosen for it (step 3). The worker never picks a different connected browser (D-199).
 
    - Omit `--chrome-device` to pair a new worker without a browser. On repeat pairing, omitting it keeps the saved choice.
    - Use `--clear-chrome-device` instead to remove the saved choice when pairing. School mail jobs then stay unavailable.
    - The worker shows the saved choice after pairing and with `python worker/worker.py status`. This is the local setting. It does not prove Chrome is connected.
 
-3. Start the worker again after pairing.
+3. If Chrome has more than one profile, choose the one that browser ID belongs to, by a name Chrome shows for it (the profile's own or its account's) or its folder's:
+
+   ```
+   python worker/worker.py chrome-profile "<name>"
+   ```
+
+   Without a choice, a Chrome the worker starts stops at Chrome's own picker, and school mail isn't read until you pick a profile there. The choice is kept as the folder's name. A profile later removed from Chrome is no longer used, and the worker's log says so. `chrome-profile` alone shows it, and `--clear` removes it. This needs no pairing code.
+
+4. Start the worker again after pairing, or after choosing a profile.
 
 A worker's token opens the queue's routes (`/api/worker/`) and nothing else. Revoke it on the Phone page.
 
@@ -40,6 +48,7 @@ A worker's token opens the queue's routes (`/api/worker/`) and nothing else. Rev
 ```
 pythonw worker/worker.py run          the loop, with the tray icon and no console
 python worker/worker.py status        what it's paired with, and whether the server answers
+python worker/worker.py chrome-profile the Chrome profile the worker starts Chrome in: a name chooses it, --clear removes it
 python worker/worker.py once          at most one job, polling until it finishes
 python worker/worker.py selftest      a live Claude Code check, with no result sent to the box
 python worker/worker.py autostart     start it at sign-in (this account's Run key, no administrator needed)
