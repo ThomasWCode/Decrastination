@@ -31,6 +31,8 @@ class DecrastinationApp : Application() {
         // The watchdog's periodic work, gone with protection (7.0.0): cancelled by its name, as WorkManager otherwise goes on
         // trying every 15 minutes to make a class that no longer exists.
         WorkManager.getInstance(this).cancelUniqueWork(WATCHDOG_WORK)
+        // Retire a Sunday report that an older build queued while offline (D-203).
+        WorkManager.getInstance(this).cancelUniqueWork("review")
         BackupWorker.schedule(this)
         DailyAlarms.schedule(this)
         // Coming to the front, the server hears at once (the phone's to tell it, in mirror mode).

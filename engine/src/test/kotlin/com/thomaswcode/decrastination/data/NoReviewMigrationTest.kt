@@ -27,13 +27,14 @@ class NoReviewMigrationTest {
         check(
             NoReviewMigration.OUTBOX,
             """{"version":8,"commands":[
-                {"action":{"type":"RecordCheckIn"}},
+                {"id":"done","action":{"type":"RecordCheckIn","checkIn":{"feel":3}}},
                 {"action":{"type":"EndCheckInFlow"}},
                 {"action":{"type":"ChangeSettings","fields":{"checkInMin":1110}}},
                 {"id":"other","action":{"type":"ChangeSettings","fields":{"checkInMin":1110,"briefingWeekdayMin":450}}},
                 {"action":{"type":"ReadChat","now":1}}
             ]}""",
             """{"version":9,"commands":[
+                {"id":"done","action":{"type":"RecordCheckIn","checkIn":{"feel":3}}},
                 {"id":"other","action":{"type":"ChangeSettings","fields":{"briefingWeekdayMin":450}}},
                 {"action":{"type":"ReadChat","now":1}}
             ]}""",

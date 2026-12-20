@@ -130,6 +130,19 @@ class Learning(
         return if (done) "What's remembered is back as it was before the tidy." else "What's remembered has changed since: left as it is."
     }
 
+    /** Keep a completed form still queued at upgrade, once per week, without prompting or generating a report. */
+    suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean {
+        val at = minOf(now, clock.now())
+        var added = false
+        log.update { l ->
+            if (l.checkIns.any { it.weekOf == checkIn.weekOf }) l else {
+                added = true
+                l.copy(checkIns = l.checkIns + checkIn).trimmed(at)
+            }
+        }
+        return added
+    }
+
     /** Whether what's been learned about [key] can be forgotten: it's shown with its Forget. */
     fun canForget(key: String): Boolean = Stats.calibrationRows(learning.value.calibration).any { it.forget == key }
 

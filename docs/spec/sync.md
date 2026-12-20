@@ -133,6 +133,7 @@ The server applies commands in the order they arrive, and the owners are the con
 | `StartSession`, `StopSession` | the session shown has changed, or the task to start has gone | The timer, task or step has changed. Check it before trying again. (or That task had gone) |
 | `SaveOwnTask` | invalid fields, missing base for an edit, task changed or removed, or inconsistent step ids | the form's error or a request to review the task. The phone keeps rejected offline drafts in its outbox |
 | `ChangeSettings` | a value the screen wouldn't take (`SettingsLimits`), or the settings' `version` | what's wrong with it |
+| `RecordCheckIn` (completed offline before D-203, saved without a review) | invalid week or rating outside 1 to 5 | That isn't a week, or How the week felt is from 1 to 5 |
 | `ForgetCalibration` | it isn't one that can be forgotten now | That's nothing it's learned now |
 | any other | never: its owner takes a stale call as it does today, doing nothing | |
 
@@ -149,6 +150,7 @@ A command that ran and came to nothing is `refused`, by what its owner answered 
 | `StartSession`, `StopSession` | The timer, task or step has changed. Check it before trying again. |
 | `ApplyInstruction` | It couldn't be applied |
 | `FinishGmail` | That email can't be finished now |
+| `RecordCheckIn` | That week's check-in is done |
 | `DismissNeed` | That's no longer waiting on you |
 | `ReopenNeed` | That can't be brought back now |
 | `AskDraft` | A draft can't be written for that now |

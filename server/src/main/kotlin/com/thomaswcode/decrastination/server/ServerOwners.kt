@@ -96,11 +96,9 @@ private object NoDevice : FelixPorts {
 
     override fun scheduleReminders() = Unit
 
-
     override fun answerLater() = Unit
 
     override fun readLater() = Unit
-
 
     override suspend fun openSource(task: TaskItem): Pair<Boolean, String?> = false to null
 }

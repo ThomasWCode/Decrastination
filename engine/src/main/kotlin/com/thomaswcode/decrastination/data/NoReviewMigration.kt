@@ -22,7 +22,8 @@ object NoReviewMigration {
         val kept = commands.mapNotNull { command ->
             val action = (command as? JsonObject)?.get("action") as? JsonObject ?: return@mapNotNull command
             when ((action["type"] as? JsonPrimitive)?.content) {
-                "RecordCheckIn", "EndCheckInFlow" -> null
+                // RecordCheckIn carries completed answers. It must reach the server before the next pull.
+                "EndCheckInFlow" -> null
                 "ChangeSettings" -> {
                     val fields = action["fields"] as? JsonObject ?: return@mapNotNull command
                     if ("checkInMin" !in fields) return@mapNotNull command
