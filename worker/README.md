@@ -25,7 +25,7 @@ It holds no prompt: a job carries the words it's run from. Its only rules are a 
    python worker/worker.py pair --server https://your.server --chrome-device <id>
    ```
 
-   Replace `<id>` with this PC's Claude in Chrome browser ID. Type the pairing code when asked. Reading, searching and drafting replies in school mail require that browser, open and signed in to Outlook. The worker never picks a different connected browser (D-199).
+   Replace `<id>` with this PC's Claude in Chrome browser ID. Type the pairing code when asked. Reading, searching and drafting replies in school mail require that browser, signed in to Outlook. Where Chrome is shut, the worker starts it minimised before such a job. The worker never picks a different connected browser (D-199).
 
    - Omit `--chrome-device` to pair a new worker without a browser. On repeat pairing, omitting it keeps the saved choice.
    - Use `--clear-chrome-device` instead to remove the saved choice when pairing. School mail jobs then stay unavailable.

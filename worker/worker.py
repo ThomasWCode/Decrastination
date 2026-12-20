@@ -394,6 +394,24 @@ def browser_open() -> bool:
     return "chrome.exe" in listed.stdout.lower()
 
 
+CHROME_SETTLE_S = 10
+"""How long a Chrome the worker has just started is given to come up, its extension with it, before the job goes on."""
+
+
+def open_browser() -> bool:
+    """Chrome started on this PC, minimised, where it's shut: whether it's running [CHROME_SETTLE_S] on.
+
+    The job still picks the browser by the id the config holds, and stops where that one isn't connected, so starting
+    this PC's own Chrome reaches nobody else's (D-199). Where it can't be started it's shut still, and the job waits.
+    """
+    try:
+        os.startfile("chrome.exe", show_cmd=7)  # type: ignore[attr-defined]  # minimised, and what's in front left there
+    except (OSError, AttributeError):
+        return False
+    time.sleep(CHROME_SETTLE_S)
+    return browser_open()
+
+
 def run_job(job: dict, config: dict, cut: threading.Event | None = None, server: "Server | None" = None) -> tuple[bool, str, str]:
     """[job] run headless: whether it worked, its answer (the JSON its schema asks for) and, where it didn't, why in a few words.
 
@@ -408,10 +426,11 @@ def run_job(job: dict, config: dict, cut: threading.Event | None = None, server:
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0  # type: ignore[attr-defined]
         return pc.run_pc_job(job, config, cut, server, home(), claude_command(config), env, flags, stopped)
     # A browser job runs in this PC's own browser or not at all (D-199): never in whichever one happens to be connected.
+    # With Chrome shut the worker starts it, and the job goes on only once it's running.
     if job.get("chrome"):
         if not config.get("chrome_device"):
             return False, "", NO_BROWSER
-        if not browser_open():
+        if not browser_open() and not open_browser():
             return False, "", BROWSER_SHUT
     # A process just stopped can hold its folder a moment on Windows: one left behind is the temp folder's to clear.
     with tempfile.TemporaryDirectory(prefix="decrastination-job-", ignore_cleanup_errors=True) as folder:
