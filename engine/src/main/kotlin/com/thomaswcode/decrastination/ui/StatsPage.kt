@@ -17,7 +17,7 @@ object StatsPage {
 
     val PERIODS: List<Pair<Int, String>> = listOf(Stats.DAYS to "2 weeks", SIX_WEEKS to "6 weeks", TERM to "This term")
 
-    const val NOTHING_LEARNED = "Nothing yet: it learns from your answers to how work went, each Sunday."
+    const val NOTHING_LEARNED = "Nothing yet: it learns from your answers to how work went, each Sunday, and from what you tell Felix of your pace."
 
     /** One number to skim: what it is, the number, and a word on it, [warn] where it needs a look. */
     data class Tile(val label: String, val value: String, val note: String, val warn: Boolean = false)
