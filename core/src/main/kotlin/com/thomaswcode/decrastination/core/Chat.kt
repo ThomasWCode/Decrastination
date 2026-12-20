@@ -15,14 +15,14 @@ data class ChatState(
     val messages: List<ChatMessage> = emptyList(),
     /** When you last left the chat, or opened it from his notification: his messages after it are unread. */
     val readAt: Long = 0,
-    /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked, the check-in's answers so far. */
+    /** His state between looks (LR-03): his next check, what he wrote ahead, what waits to be asked. */
     val felix: FelixState = FelixState(),
     /** The shape this is in ([com.thomaswcode.decrastination.data.Migration]): raised with each change of it. */
-    val version: Int = 22,
+    val version: Int = 23,
 ) {
     /**
      * Your newest message still waiting for his answer: a message of his written since, unasked, doesn't
-     * answer it, nor does a reply of yours taken with no call (a check-in's answer), which comes answered.
+     * answer it, nor does a reply of yours taken with no call (an assessment), which comes answered.
      */
     val unanswered: ChatMessage? get() = messages.lastOrNull { it.from == Speaker.You && it.answeredAt == null }
 }
@@ -39,7 +39,7 @@ enum class Speaker {
 /**
  * Why a message was written (docs/spec/felix.md §His messages): [Chat] for yours and his answers to you;
  * else why he wrote unasked: the morning, a reading's question, how the day's completions went, the week's
- * check-in; a reminder and a note of the app's; his note on the week (D-176); and what he speaks up
+ * legacy check-in and weekly note, a reminder and a note of the app's, and what he speaks up
  * about (D-184): work whose day to start it has come, a deadline its source moved, something new that needs you; what a job on your PC
  * did ([Pc]), and a step of one asked of you ([Ask], D-190).
  */
@@ -56,7 +56,7 @@ data class ChatMessage(
     val about: About = About(),
     /** Why it was written: a message of his written unasked has a kind of its own; yours answering his question (not a turn of the chat), its question's. */
     val kind: MessageKind = MessageKind.Chat,
-    /** His, in the app's own words, with no call made (a check-in's question, the morning's list, how work went with Claude off). */
+    /** His, in the app's own words, with no call made (the morning's list, how work went with Claude off). */
     val byApp: Boolean = false,
     /** The message this one answers: a reply from his notification, one of his chips, or a swipe or Reply on a message in the chat. */
     val replyTo: String? = null,
@@ -69,7 +69,7 @@ data class ChatMessage(
     /** Claude's: what it would do, each on a card. */
     val proposals: List<Proposal> = emptyList(),
     /**
-     * Yours: when Claude answered it; null while it waits. His question (a check-in's, a reading's, how
+     * Yours: when Claude answered it; null while it waits. His question (a reading's, how
      * work went, a calendar event's): when it was answered, here or elsewhere, so it leaves his notification.
      */
     val answeredAt: Long? = null,

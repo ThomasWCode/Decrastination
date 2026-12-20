@@ -2,17 +2,11 @@ package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.core.ChatMessage
-import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.data.ActivityLog
-import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.Stats
-import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.ForgetCalibration
-import com.thomaswcode.decrastination.sync.protocol.UndoTidy
-import com.thomaswcode.decrastination.ui.Format
-import com.thomaswcode.decrastination.ui.ReviewPage
 import com.thomaswcode.decrastination.ui.StatsPage
 import java.time.Instant
 import java.time.ZoneId
@@ -55,47 +49,6 @@ data class DayBar(val label: String, val today: Boolean, val share: Double, val 
 @Serializable
 data class LearnedLine(val line: String, val forget: ChatButton? = null)
 
-/** This week on the website: the check-in's form, or that it's done, and the latest week's record. [week] goes back with what's sent, so a check-in's kept for the week the page showed. */
-@Serializable
-data class WeekView(
-    val week: String,
-    val done: Boolean,
-    val doneWords: String,
-    val feel: String,
-    val feelNote: String,
-    val questions: List<QuestionView>,
-    val save: String,
-    val latest: LatestReview? = null,
-    val canChange: Boolean = false,
-)
-
-@Serializable
-data class QuestionView(val name: String, val label: String)
-
-@Serializable
-data class LatestReview(val heading: String, val lines: List<String>)
-
-/** The week's check-in as the page sends it: the server makes it the one the phone's form makes. */
-@Serializable
-data class CheckInAsk(val week: String, val feel: Int, val avoided: String = "", val inTheWay: String = "", val change: String = "", val energy: String = "")
-
-/** The weeks' records on the website, newest first, or what's said with none. */
-@Serializable
-data class ReviewsView(val cards: List<ReviewCard>, val none: String? = null)
-
-@Serializable
-data class ReviewLine(val text: String, val undo: Action? = null)
-
-/** A week's record as a card. */
-@Serializable
-data class ReviewCard(
-    val id: Long,
-    val week: String,
-    val lines: List<String>,
-    val tidy: ReviewLine? = null,
-    val checkIn: String? = null,
-)
-
 object StatsViews {
     private val DAY = DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)
 
@@ -128,45 +81,6 @@ object StatsViews {
             nothingLearned = StatsPage.NOTHING_LEARNED.takeIf { learned.isEmpty() },
             inFull = StatsPage.inFull(stats, today, days, chosen.second == StatsPage.TERM),
             canChange = writable,
-        )
-    }
-
-    /** The week's form and the latest week's record, at [now]. */
-    fun week(log: ActivityLog, settings: Settings, now: Long, zone: ZoneId, writable: Boolean): WeekView {
-        val week = Daily.checkInWeek(now, zone, settings.checkInMin)
-        return WeekView(
-            week = week,
-            done = log.checkIns.any { it.weekOf == week },
-            doneWords = ReviewPage.CHECK_IN_DONE,
-            feel = ReviewPage.FEEL,
-            feelNote = ReviewPage.FEEL_NOTE,
-            questions = listOf(
-                QuestionView("avoided", ReviewPage.AVOIDED),
-                QuestionView("inTheWay", ReviewPage.IN_THE_WAY),
-                QuestionView("change", ReviewPage.CHANGE),
-                QuestionView("energy", ReviewPage.ENERGY),
-            ),
-            save = ReviewPage.SAVE,
-            latest = log.reviews.maxByOrNull { it.at }?.let { review -> LatestReview("The week's record, ${Format.at(review.at, now, zone)}", review.lines) },
-            canChange = writable,
-        )
-    }
-
-    /** The weeks' records as they stand, each with what can still be undone. */
-    fun reviews(log: ActivityLog, memory: MemoryState, zone: ZoneId, writable: Boolean): ReviewsView {
-        val cards = ReviewPage.cards(log, memory, zone)
-        return ReviewsView(
-            cards.map { card ->
-                val at = card.review.at
-                ReviewCard(
-                    at,
-                    card.week,
-                    card.lines,
-                    card.tidy?.let { ReviewLine(it, UndoTidy(at).takeIf { writable && card.tidyUndoable }) },
-                    card.checkIn,
-                )
-            },
-            ReviewPage.NONE_YET.takeIf { cards.isEmpty() },
         )
     }
 }

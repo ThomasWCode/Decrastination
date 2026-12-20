@@ -32,7 +32,6 @@ object FelixSettings {
         number("felixDefaultCheckMin", "Felix checks again after (minutes)", SettingsLimits.FELIX_CHECK_MIN, { it.felixDefaultCheckMin }) { s, v -> s.copy(felixDefaultCheckMin = v) },
         time("briefingWeekdayMin", "Morning briefing, school days", { it.briefingWeekdayMin }) { s, v -> s.copy(briefingWeekdayMin = v) },
         time("briefingWeekendMin", "Morning briefing, weekends and days off", { it.briefingWeekendMin }) { s, v -> s.copy(briefingWeekendMin = v) },
-        time("checkInMin", "Sunday check-in", { it.checkInMin }) { s, v -> s.copy(checkInMin = v) },
         // A list, said in words: the names with commas between them, or "nobody".
         Field("felixLeaves", "Who Felix doesn't message you about unasked (senders' or chats' names, commas between; \"nobody\" for none)", Shape.Words, { it.felixLeaves.joinToString(", ").ifEmpty { NOBODY } }) { s, v ->
             s.copy(felixLeaves = names(v))

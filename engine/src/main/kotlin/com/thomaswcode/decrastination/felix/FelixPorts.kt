@@ -26,17 +26,11 @@ interface FelixPorts {
     /** The reminders' alarms at their times, as the Settings screen sets them (`DailyAlarms.schedule`). */
     fun scheduleReminders()
 
-    /** The week's review, unless the week has had it (`ReviewWorker.enqueue`). */
-    fun review()
-
     /** The answer to a reply from his notification, as work of its own (`FelixReplyWorker.enqueue`). */
     fun answerLater()
 
     /** Your answer to his question from his notification, read by Claude as work of its own (`FelixReplyWorker.enqueue`). */
     fun readLater()
-
-    /** The reminder to open the week's check-in form, where he can't ask it himself. */
-    fun remindForm()
 
     /** [task] opened where it lives, as its sheet's Open does (`TaskOpener.opened`, G3): whether it was, and what to say. */
     suspend fun openSource(task: TaskItem): Pair<Boolean, String?>

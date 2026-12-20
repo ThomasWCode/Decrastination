@@ -15,7 +15,6 @@ import com.thomaswcode.decrastination.core.PcAsk
 import com.thomaswcode.decrastination.core.PcJobs
 import com.thomaswcode.decrastination.core.PcStep
 import com.thomaswcode.decrastination.core.ChatState
-import com.thomaswcode.decrastination.core.CheckInDraft
 import com.thomaswcode.decrastination.core.DueKind
 import com.thomaswcode.decrastination.core.Duplicates
 import com.thomaswcode.decrastination.core.Fact
@@ -65,11 +64,8 @@ import com.thomaswcode.decrastination.enrich.ModelGateway
 import com.thomaswcode.decrastination.enrich.ModelHold
 import com.thomaswcode.decrastination.enrich.Profile
 import com.thomaswcode.decrastination.enrich.WebResearcher
-import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Stats
-import com.thomaswcode.decrastination.notify.Channels
 import com.thomaswcode.decrastination.notify.Notices
 import com.thomaswcode.decrastination.ports.Log
 import com.thomaswcode.decrastination.sync.GmailFinishes
@@ -100,12 +96,11 @@ import kotlinx.serialization.Serializable
  * call sends it ([profile]); the chat, your messages and his answers, their cards and acts made at
  * once with their Undo ([ask], [answerChat], [applyProposal], [undoAct]); what he remembers
  * ([remember]); a reply to one of his messages, from the chat, his chips or his notification, routed
- * by what it answers ([ask], [Replies]); the week's
- * check-in as he asks it ([remindCheckIn]); and what the app says in his name, each through his
+ * by what it answers ([ask], [Replies]); and what the app says in his name, each through his
  * [outbox] (docs/spec/felix.md §His messages): the morning's list and how work
  * went. Built like [com.thomaswcode.decrastination.block.Focus]: its
  * stores, the clock and small interfaces in its constructor, for what others own ([Owners]: your own
- * tasks, your instructions, the settings, the week's check-in on record, and
+ * tasks, your instructions, the settings, and
  * Gmail's finishes) and what Android does
  * ([FelixPorts]), so it's tested on temporary stores.
  */
@@ -167,7 +162,7 @@ class Conversation(
 ) {
     /**
      * What the chat changes through those who own it: your own tasks,
-     * your instructions, the settings, the calendar's answers, the week's check-in on record, and Gmail's finishes.
+     * your instructions, the settings, the calendar's answers, and Gmail's finishes.
      */
     interface Owners {
         suspend fun saveOwnTask(sourceId: String, task: OwnTask): Boolean
@@ -180,9 +175,6 @@ class Conversation(
         suspend fun deleteInstruction(id: String)
         suspend fun layTaskOverrides()
         suspend fun changeSettings(change: (Settings) -> Settings)
-
-        /** The week's [checkIn] on record, once a week ([com.thomaswcode.decrastination.learn.Learning.recordCheckIn]): whether it was kept. */
-        suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean
 
         /** A starred email of [taskId] finished by his `done`: unstarred and archived in Gmail, after the grace. */
         suspend fun finishGmail(taskId: String): GmailFinishes.Finish = GmailFinishes.Finish.Off
@@ -250,88 +242,7 @@ class Conversation(
     private val LEFT_OUT = "Left out of his answer, as more waited than go in one: Try again"
 
     /**
-     * The week's check-in begun (LR-02): Felix asks its first question in the chat, the rest as each
-     * is answered ([checkInReply]); the form, This week, takes them all at once.
-     * The reminder to open the form, where his notifications can't be shown.
-     */
-    suspend fun remindCheckIn() {
-        if (askCheckIn()) return
-        ports.remindForm()
-    }
-
-    /**
-     * The week's check-in asked by Felix (LR-02): its first question, unless the week has its check-in
-     * already, at any hour (D-194). With his notifications off it's asked in the chat all the same (D-95), and false, so the form's reminder
-     * says so. A week before's questions never finished are settled first: an answer to one isn't this week's.
-     */
-    suspend fun askCheckIn(): Boolean {
-        val now = clock.now()
-        val week = Daily.checkInWeek(now, clock.zone(), settings.value.checkInMin)
-        if (log.value.checkIns.any { it.weekOf == week }) return true
-        // Once the server says what he says his question's its own (D-142), reaching this phone as it's pulled: whether
-        // his notification can show it is still this phone's to say, so the form's reminder goes from here where it can't.
-        if (byServer()) return notices.shown(Channels.FELIX)
-        chat.update { s -> s.copy(messages = s.messages.map { if (it.from == Speaker.Felix && it.kind == MessageKind.CheckIn && it.answeredAt == null) it.copy(answeredAt = now) else it }) }
-        askNext(CheckInDraft(week), now)
-        return notices.shown(Channels.FELIX)
-    }
-
-    /** [draft]'s question as his message, in the app's words, with its replies, the draft kept with it: so its reply comes back here. */
-    private suspend fun askNext(draft: CheckInDraft, now: Long, again: Boolean = false) {
-        val text = (if (again) FelixWords.CHECK_IN_AGAIN else "") + CheckInFlow.question(draft)
-        val question = ChatMessage(Ids.next(), Speaker.Felix, text, now, kind = MessageKind.CheckIn, byApp = true, suggestedReplies = CheckInFlow.replies(draft, log.value, clock.zone()))
-        outbox.send(question) { it.copy(checkInDraft = draft) }
-    }
-
-    /**
-     * [words], the answer to the check-in [question] he asked (LR-02): kept under it, and the next asked;
-     * after the last, the week's check-in kept and its review begun. The form filled meanwhile, or the
-     * week moved on, ends it.
-     */
-    private suspend fun checkInReply(question: ChatMessage, words: String, id: String): Boolean {
-        val now = clock.now()
-        val flow = CheckInFlow
-        keepReply(question, words, now, id)
-        val draft = chat.value.felix.checkInDraft
-        val week = Daily.checkInWeek(now, clock.zone(), settings.value.checkInMin)
-        if (draft == null || draft.week != week || log.value.checkIns.any { it.weekOf == draft.week }) {
-            chat.update { it.copy(felix = it.felix.copy(checkInDraft = null)) }
-            outbox.delivered()
-            return true
-        }
-        val next = flow.answered(draft, words) ?: run {
-            askNext(draft, now, again = true)
-            return true
-        }
-        if (!flow.done(next)) {
-            askNext(next, now)
-            return true
-        }
-        val added = owners.recordCheckIn(flow.checkIn(next, now), now)
-        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, FelixWords.CHECK_IN_THANKS, now, kind = MessageKind.CheckIn, byApp = true)) { it.copy(checkInDraft = null) }
-        // Its review, unless the week has had it (the evening's ran first).
-        if (added) ports.review()
-        return true
-    }
-
-    /**
-     * Felix's check-in let go (LR-02), the form having taken the week's answers: its answers so far,
-     * and his questions, answered there, out of his notification.
-     */
-    suspend fun endCheckInFlow() {
-        if (chat.value.felix.checkInDraft == null) return
-        val now = clock.now()
-        chat.update { s ->
-            s.copy(
-                felix = s.felix.copy(checkInDraft = null),
-                messages = s.messages.map { if (it.from == Speaker.Felix && it.kind == MessageKind.CheckIn && it.answeredAt == null) it.copy(answeredAt = now) else it },
-            )
-        }
-        outbox.notify(now)
-    }
-
-    /**
-     * [words], your reply to his [message] that's an answer, not a turn of the chat (a check-in's, a reading's
+     * [words], your reply to his [message] that's an answer, not a turn of the chat (a reading's
      * question's, how work went), kept under it, answered as it came; and his
      * question, answered, out of his notification. Shown there by the outbox after.
      */
@@ -348,7 +259,7 @@ class Conversation(
 
     /**
      * [ids], messages of his, marked answered by you (D-99): no longer waiting for your answer, nor on his
-     * notification. A check-in's question while the check-in is under way isn't: the check-in waits on it.
+     * notification.
      */
     suspend fun markAnswered(ids: Collection<String>): Marked = withContext(NonCancellable) {
         val now = clock.now()
@@ -357,15 +268,14 @@ class Conversation(
         Marked(marked, now)
     }
 
-    /** His messages of [ids] still waiting marked answered at [now], but a check-in's question under way: those marked. */
+    /** His messages of [ids] still waiting marked answered at [now]: those marked. */
     private suspend fun mark(ids: Collection<String>, now: Long): Set<String> {
         val wanted = ids.toSet()
         val marked = HashSet<String>()
         chat.update { s ->
-            val underWay = s.felix.checkInDraft != null
             s.copy(
                 messages = s.messages.map {
-                    if (it.id in wanted && it.from == Speaker.Felix && it.answeredAt == null && !(underWay && it.kind == MessageKind.CheckIn)) it.copy(answeredAt = now).also { m -> marked += m.id } else it
+                    if (it.id in wanted && it.from == Speaker.Felix && it.answeredAt == null) it.copy(answeredAt = now).also { m -> marked += m.id } else it
                 },
             )
         }
@@ -551,18 +461,13 @@ class Conversation(
     /**
      * [words], your reply to [message], kept as message [id], taken as its answer where it's the answer to a question of his
      * ([Replies.route]), with no call but the first: a reading's question, an instruction read by Claude, or
-     * how work went with one of its three ([answered]); a check-in's question, its next asked ([checkInReply]); a reminder's Done or
+     * how work went with one of its three ([answered]); a reminder's Done or
      * snooze ([replyToReminder]); each kept under it.
      * False for a turn of the chat.
      */
     private suspend fun routed(message: ChatMessage, words: String, id: String): Boolean {
         val now = clock.now()
-        // A check-in's question takes its answer only while it's the one the check-in under way asked last:
-        // one from a week long gone, scrolled back to in the archive, is a turn of the chat.
-        val checkIn = chat.value.felix.checkInDraft != null && message.id == chat.value.messages.lastOrNull { it.from == Speaker.Felix && it.kind == MessageKind.CheckIn }?.id
-        when (val route = Replies.route(message, words, checkInUnderWay = checkIn)) {
-            // An answer to a check-in question (LR-02): the next asked, or the check-in kept.
-            Replies.Route.CheckIn -> return checkInReply(message, words, id)
+        when (val route = Replies.route(message, words)) {
             // A reading's question's answer (AI-10), or one of the three to how work went (LR-05): on them, and that's all.
             Replies.Route.Question, is Replies.Route.Completions -> if (!answered(message, words)) return false
             // A reminder's Done or snooze: on it; gone (pruned), a turn of the chat.
@@ -620,7 +525,7 @@ class Conversation(
         val today = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
         // Today's story and his diary, as his messages are told them (D-120): the chat's own exchanges are its turns.
         val story = Story.today(log.value.completions, messages, today.atStartOfDay(clock.zone()).toInstant().toEpochMilli(), clock.zone(), chat = true)
-        val diary = log.value.let { Story.diary(it.completions, it.checkIns, today, clock.zone()) }
+        val diary = log.value.let { Story.diary(it.completions, today, clock.zone()) }
         val lessons = lessons(state, now)
         val waiting = waiting(now, messages)
         val needs = needs().takeIf { reach.there }
@@ -639,11 +544,11 @@ class Conversation(
     /**
      * His nudges of [messages] still waiting for your answer at [now] (D-99): the newest [ChatPrompts.MAX_WAITING], oldest
      * first, which the chat's answer may name as answered by your words. Not a question whose answer the app keeps
-     * (a reading's, how work went, the check-in's), nor a reminder (its *Done*): marked so, its answer
+     * (a reading's, how work went), nor a reminder (its *Done*): marked so, its answer
      * would be lost, so each waits for its reply as before ([ANSWERS_KEPT]).
      */
     private fun waiting(now: Long, messages: List<ChatMessage>): List<ChatMessage> {
-        val ids = Replies.awaitingIds(messages, chat.value.felix.checkInDraft != null, now, clock.zone())
+        val ids = Replies.awaitingIds(messages, now, clock.zone())
         return messages.filter { it.id in ids && it.kind !in ANSWERS_KEPT }.takeLast(ChatPrompts.MAX_WAITING)
     }
 

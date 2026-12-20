@@ -55,7 +55,7 @@ class NoticeIdTest {
             setOf(2003, 2004, 3001, 4001, 4003, 4004, 4100, 4200, 4300, 4400),
             NoticeId.RETIRED.map { it.id }.toSet(),
         )
-        assertEquals(setOf(Channels.WEEKLY, Channels.MODEL), NotifyRules.CEILINGED)
+        assertEquals(setOf(Channels.MODEL), NotifyRules.CEILINGED)
     }
 
     @Test

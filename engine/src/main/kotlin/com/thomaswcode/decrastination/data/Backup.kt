@@ -253,7 +253,7 @@ object Backups {
             if (log.completions.any { it.estimateMin < 0 || it.workedMin < 0 }) add("a finished task's minutes")
             if (log.checkIns.any { it.feel !in 1..5 }) add("a check-in's answer")
             if (log.reviews.any { review -> review.week?.let { runCatching { LocalDate.parse(it) }.isFailure } == true }) add("a review's week")
-            // The weeks' rollups (PL-10), as a week's record writes them: each from its Monday, no count below nothing.
+            // The weeks' rollups (PL-10), as Stats writes them: each from its Monday, no count below nothing.
             if (log.weeks.any { w ->
                     runCatching { LocalDate.parse(w.week) }.getOrNull()?.dayOfWeek != DayOfWeek.MONDAY ||
                         listOf(w.finished, w.onTime, w.dated).any { it < 0 } || w.onTime > w.finished || w.dated > w.finished
@@ -536,6 +536,7 @@ object Backups {
     fun mergeLog(current: ActivityLog, imported: ActivityLog, now: Long): ActivityLog = ActivityLog(
         completions = (current.completions + imported.completions).distinctBy { it.taskId to it.doneAt }.sortedBy { it.doneAt },
         checkIns = (current.checkIns + imported.checkIns).distinctBy { it.weekOf }.sortedBy { it.at },
+        tidies = (current.tidies + imported.tidies).distinctBy { it.at }.sortedBy { it.at },
         reviews = (current.reviews + imported.reviews).distinctBy { it.at }.sortedBy { it.at },
         weeks = (current.weeks + imported.weeks).distinctBy { it.week }.sortedBy { it.week },
         sessions = (current.sessions + imported.sessions).distinctBy { it.taskId to it.startedAt }.sortedBy { it.startedAt },

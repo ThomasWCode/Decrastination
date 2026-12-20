@@ -281,12 +281,31 @@ class RehearsalTest {
 
     private fun List<Read>.json(file: String): JsonObject? = firstOrNull { it.file == file }?.json
 
-    /** Before outbox v7 there was no list of rejected drafts. It must start empty. */
+    /** New lists must start empty in older files. Retired commands leave the queue at D-203. */
     private fun expectedLists(reads: List<Read>): Map<String, Int> {
-        val counts = keyed(reads)
-        val outbox = reads.json("outbox.json") ?: return counts
-        if (Migration.versionOf(outbox) >= 7 || "taskDrafts" in outbox) return counts
-        return counts + ("outbox.json taskDrafts" to 0)
+        val counts = keyed(reads).toMutableMap()
+        reads.json("log.json")?.let { log ->
+            if (Migration.versionOf(log) < 8 && "tidies" !in log) counts["log.json tidies"] = 0
+        }
+        reads.json("outbox.json")?.let { outbox ->
+            if (Migration.versionOf(outbox) < 7 && "taskDrafts" !in outbox) counts["outbox.json taskDrafts"] = 0
+            if (Migration.versionOf(outbox) < 9 && "commands" in outbox) {
+                counts["outbox.json commands"] = NoReviewMigration.OUTBOX.apply(outbox).list("commands").size
+            }
+        }
+        return counts
+    }
+
+    @Test
+    fun `only older logs without a tidy list expect it to start empty`() {
+        fun expected(text: String): Int? {
+            val log = JsonStore.json.parseToJsonElement(text) as JsonObject
+            val read = Read("log.json", null, null, true, lists = lists(log), json = log)
+            return expectedLists(listOf(read))["log.json tidies"]
+        }
+        assertEquals(0, expected("""{"version":7}"""))
+        assertEquals(1, expected("""{"version":7,"tidies":[{}]}"""))
+        assertEquals(null, expected("""{"version":8}"""))
     }
 
     @Test
@@ -360,8 +379,7 @@ class RehearsalTest {
         val runtime = reads.json("runtime.json")
         val state = chat["felix"] as? JsonObject ?: runtime?.get("felix") as? JsonObject ?: JsonObject(emptyMap())
         val asks = (chat["felix"] as? JsonObject)?.let { size(it, "assessLater") } ?: runtime?.let { size(it, "assessLater") } ?: 0
-        val draft = ((chat["felix"] as? JsonObject)?.get("checkInDraft") ?: runtime?.get("checkInDraft"))?.let { it !is JsonNull } == true
-        appendLine("  his state: questions ${size(state, "questions")}, completions to ask about $asks, check-in under way $draft, tasks seen worked on ${(state["activity"] as? JsonObject)?.size ?: 0}, written ahead ${state["draft"].let { it != null && it !is JsonNull }}, to try again ${state["retry"].let { it != null && it !is JsonNull }}")
+        appendLine("  his state: questions ${size(state, "questions")}, completions to ask about $asks, tasks seen worked on ${(state["activity"] as? JsonObject)?.size ?: 0}, written ahead ${state["draft"].let { it != null && it !is JsonNull }}, to try again ${state["retry"].let { it != null && it !is JsonNull }}")
     }
 
     /** No keystore off the phone: the secrets aren't copied, so it's never asked. */

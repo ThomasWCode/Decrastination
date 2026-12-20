@@ -18,7 +18,6 @@ import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.learn.CheckIn
 import java.time.Instant
-import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.test.AfterTest
@@ -228,24 +227,6 @@ class LooksTest {
     }
 
     @Test
-    fun `his note on the week is a message of its own, told what was finished against its due day and what's due next week (D-176)`() = runBlocking {
-        val at = Fixtures.at("2026-10-19T15:00")
-        stores.log.update { it.copy(completions = it.completions + CompletionRecord("teams:essay", "Essay", Source.Teams, Kind.Homework, null, 30, 0, Fixtures.at("2026-10-19T09:00"), 0, at)) }
-        stores.tasks.update {
-            it.copy(tasks = listOf(TaskItem(id = "teams:quiz", source = Source.Teams, sourceId = "quiz", title = "Quiz", dueAt = Fixtures.at("2026-10-27T08:30"), kind = Kind.Homework, sourceEffortMin = 60, firstSeenAt = now, lastSeenAt = now)))
-        }
-        felix.answers("""{"texts":["essay in late but in","quiz tuesday, start it monday"],"send":2,"replies":[],"nextCheckMin":null,"memories":[]}""")
-        felix.looks.week(LocalDate.parse("2026-10-19"))
-        val asked = felix.server.takeRequest().body.readUtf8()
-        assertTrue("Reason: Week" in asked, asked)
-        assertTrue("Finished this week: Essay, due Mon 19 Oct, 09:00, done Mon 19 Oct: late" in asked, asked)
-        assertTrue("Due next week: Quiz, due Tue 27 Oct, 08:30, start by Mon 26 Oct" in asked, asked)
-        val message = stores.chat.value.messages.single()
-        assertEquals(MessageKind.Week to "quiz tuesday, start it monday", message.kind to message.text)
-        assertFalse(message.byApp)
-    }
-
-    @Test
     fun `the morning is written for work past its start-by day untouched, with nothing due soon (D-173)`() = runBlocking {
         // Due next Monday, ten hours of it: its start-by day was Friday, and nothing's done.
         stores.tasks.update {
@@ -256,21 +237,6 @@ class LooksTest {
         val asked = felix.server.takeRequest().body.readUtf8()
         assertTrue("Past the day to start by, nothing done yet: Project, due Mon 26 Oct, 09:00, start by Fri 16 Oct" in asked, asked)
         assertEquals(MessageKind.Morning, stores.chat.value.messages.single().kind)
-    }
-
-    @Test
-    fun `with Claude off, his note on the week is in the app's words, and none on the phone while the server writes it`() = runBlocking {
-        felix.byServer = true
-        felix.failFast()
-        felix.looks.week(LocalDate.parse("2026-10-19"))
-        assertTrue(stores.chat.value.messages.isEmpty())
-        felix.byServer = false
-        stores.settings.update { it.copy(aiEnabled = false) }
-        felix.looks.week(LocalDate.parse("2026-10-19"))
-        val message = stores.chat.value.messages.single()
-        assertEquals(MessageKind.Week to true, message.kind to message.byApp)
-        assertEquals("the week: 0 finished\nnothing due next week", message.text)
-        assertEquals(0, felix.server.requestCount)
     }
 
     @Test
@@ -311,7 +277,7 @@ class LooksTest {
     }
 
     @Test
-    fun `his call is told today's story and his diary of the week from the stores, the check-in in your words (D-120)`() = runBlocking {
+    fun `his call is told today's story and his diary of the week from the stores, without old check-in answers (D-120)`() = runBlocking {
         questionWaiting()
         val now = felix.clock.time
         val yesterday = Instant.ofEpochMilli(now).atZone(Fixtures.LONDON).toLocalDate().minusDays(1)
@@ -336,7 +302,7 @@ class LooksTest {
         val asked = felix.server.takeRequest().body.readUtf8()
         val day = yesterday.format(DateTimeFormatter.ofPattern("EEE d MMM", Locale.UK)).lowercase(Locale.UK)
         assertTrue("- $day: finished: Essay" in asked, asked)
-        assertTrue("in their words: the week felt 2 of 5; put off: “the sheet”; energy: “low”" in asked, asked)
+        assertFalse("in their words: the week felt 2 of 5; put off: “the sheet”; energy: “low”" in asked, asked)
         // Today's message in the story; yesterday's among his texts before today.
         assertTrue("you texted about Forces worksheet: “sheet's due tomorrow”" in asked, asked)
         assertTrue("you texted: sheet's still not started" in asked, asked)

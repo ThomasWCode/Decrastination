@@ -21,10 +21,8 @@ import com.thomaswcode.decrastination.data.BackupService
 import com.thomaswcode.decrastination.data.TaskTimer
 import com.thomaswcode.decrastination.data.Reset
 import com.thomaswcode.decrastination.felix.Conversation
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.tasks.TaskEdit
-import java.time.LocalDate
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -328,12 +326,6 @@ data class UndoMemory(val messageId: String, val index: Int) : Action, Answers<S
     override fun refused(answer: Any?) = answer as? String
 }
 
-@Serializable
-@SerialName("EndCheckInFlow")
-data object EndCheckInFlow : Action, Answers<Unit> {
-    override suspend fun run(owners: Owners) = owners.conversation.endCheckInFlow()
-}
-
 // What Felix keeps.
 
 @Serializable
@@ -408,23 +400,6 @@ data class ChangeSettings(val fields: Map<String, JsonElement>) : Action, Answer
         /** The settings' shape, raised by a migration, never by a change. */
         const val VERSION = "version"
     }
-}
-
-// The week's check-in and its record.
-
-@Serializable
-@SerialName("RecordCheckIn")
-data class RecordCheckIn(val checkIn: CheckIn, val now: Long) : Action, Answers<Boolean> {
-    override suspend fun run(owners: Owners): Boolean = owners.learning.recordCheckIn(checkIn, now)
-
-    // As a backup holds them: one that isn't would stop every backup after it.
-    override fun stale(owners: Owners) = when {
-        checkIn.feel !in 1..5 -> "How the week felt is from 1 to 5"
-        runCatching { LocalDate.parse(checkIn.weekOf) }.isFailure -> "That isn't a week"
-        else -> null
-    }
-
-    override fun refused(answer: Any?) = "That week's check-in is done".takeIf { answer == false }
 }
 
 @Serializable

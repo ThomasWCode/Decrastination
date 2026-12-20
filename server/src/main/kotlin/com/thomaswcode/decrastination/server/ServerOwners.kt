@@ -30,7 +30,6 @@ import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.felix.Reach
 import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.learn.Briefing
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Learning
 import com.thomaswcode.decrastination.needs.Needs
@@ -97,13 +96,11 @@ private object NoDevice : FelixPorts {
 
     override fun scheduleReminders() = Unit
 
-    override fun review() = Unit
 
     override fun answerLater() = Unit
 
     override fun readLater() = Unit
 
-    override fun remindForm() = Unit
 
     override suspend fun openSource(task: TaskItem): Pair<Boolean, String?> = false to null
 }
@@ -154,8 +151,6 @@ class ServerOwners(
      * at once, as the phone's workers do it.
      */
     val ports: FelixPorts = object : FelixPorts by NoDevice {
-        override fun review() = reviewSoon()
-
         override fun show(notice: Outbox.Notice) {
             if (notice.alert) told(notice)
         }
@@ -252,7 +247,6 @@ class ServerOwners(
             override suspend fun deleteInstruction(id: String) { instructions.deleteInstruction(id) }
             override suspend fun layTaskOverrides() { instructions.layTaskOverrides() }
             override suspend fun changeSettings(change: (Settings) -> Settings) { preferences.change(change) }
-            override suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean = learning.recordCheckIn(checkIn, now)
             override suspend fun finishGmail(taskId: String): GmailFinishes.Finish = gmailFinishes.finish(taskId, explicit = true)
             override suspend fun unfinishGmail(taskId: String, writeId: String?): Boolean = gmailFinishes.unfinish(taskId, writeId)
             override fun gmailWriteOf(taskId: String): String? = gmailFinishes.latestFinish(taskId)
@@ -289,11 +283,10 @@ class ServerOwners(
     override val preferences: Preferences = Preferences(stores.settings)
 
     override val learning: Learning = Learning(
-        stores.log, stores.learning, stores.settings, stores.memory, clock, gateway,
+        stores.log, stores.learning, stores.memory, clock, gateway,
         resets = { backups.resets.get() },
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
-        noteWeek = { week, now -> looks.week(week, now) },
     )
 
     /**
@@ -414,18 +407,6 @@ class ServerOwners(
         onFailure = { source, error -> Log.w(Log.TAG, "Reading ${source.label} failed: ${error::class.simpleName}") },
         ankiRates = { stores.learning.value.calibration.ankiSecondsPerCard },
     )
-
-    /** The week's record, unless the week's had it: on its own time, as it can take a minute, and never inside a command. */
-    fun reviewSoon() {
-        scope.launch {
-            try {
-                awaitWake()
-                learning.review(ifDue = true)
-            } catch (failed: IOException) {
-                Log.w(Log.TAG, "The week's review failed: ${failed::class.simpleName}")
-            }
-        }
-    }
 
     /**
      * What watches the stores, as `AppGraph` starts it, less what's the phone's: an own task with its steps done is finished; Gmail's

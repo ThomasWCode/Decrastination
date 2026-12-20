@@ -21,12 +21,12 @@ class SpeaksMigrationTest {
             Fixtures.file("stores/2026-12-12-7.3.0").listFiles()!!.forEach { it.copyTo(File(dir, it.name)) }
             val stores = Stores(dir, Plain)
             val chat = stores.chat.value
-            assertEquals(22, chat.version)
+            assertEquals(23, chat.version)
             assertTrue(chat.messages.size > 10 && chat.felix.assessLater.isNotEmpty())
             assertTrue(chat.felix.events.isEmpty() && chat.felix.told.isEmpty() && chat.felix.found.isEmpty())
             assertTrue(chat.messages.flatMap { it.proposals }.all { it.session == null })
-            assertEquals(10 to emptyList<String>(), stores.settings.value.let { it.version to it.felixLeaves })
-            assertEquals(7 to emptyList<PaceWord>(), stores.log.value.let { it.version to it.paces })
+            assertEquals(11 to emptyList<String>(), stores.settings.value.let { it.version to it.felixLeaves })
+            assertEquals(8 to emptyList<PaceWord>(), stores.log.value.let { it.version to it.paces })
             assertTrue(stores.log.value.completions.isNotEmpty())
             assertEquals(3, stores.model.value.version)
             assertTrue(stores.model.value.days.isEmpty() && stores.model.value.unusual == null && stores.model.value.calls.isNotEmpty())

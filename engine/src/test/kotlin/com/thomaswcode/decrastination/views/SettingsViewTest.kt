@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.data.CallRecord
 import com.thomaswcode.decrastination.data.TaskState
 import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
+import com.thomaswcode.decrastination.sync.protocol.UndoTidy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,7 +32,16 @@ class SettingsViewTest {
         memory: MemoryState = MemoryState(),
         held: Set<String> = emptySet(),
         writable: Boolean = true,
-    ) = SettingsViews.of(settings, TaskState(), school, memory, AiUsage(), held, LONDON, writable)
+        tidyAt: Long? = null,
+    ) = SettingsViews.of(settings, TaskState(), school, memory, AiUsage(), held, LONDON, writable, tidyAt = tidyAt)
+
+    @Test
+    fun `memory Undo belongs to writable settings and no Sunday questionnaire is offered`() {
+        assertEquals(UndoTidy(123L), view(tidyAt = 123L).undoTidy)
+        assertNull(view(writable = false, tidyAt = 123L).undoTidy)
+        assertNull(view().undoTidy)
+        assertFalse(view().pages.flatMap { it.fields }.any { it.name == "checkInMin" })
+    }
 
     private fun SettingsView.field(name: String) = pages.flatMap { it.fields }.single { it.name == name }
 

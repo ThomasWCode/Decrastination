@@ -8,7 +8,7 @@ package com.thomaswcode.decrastination.notify
  * named still, so one left showing from before is taken away.
  */
 enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
-    /** Work under way, shown by WorkManager (on older Android versions): a sync, readings, the review, a reply answered, Felix's look, your reminder's words. */
+    /** Work under way, shown by WorkManager (on older Android versions): a sync, readings, maintenance, a reply answered, Felix's look, your reminder's words. */
     Sync(1001),
     Readings(1002),
     ReviewWork(1003),
@@ -28,7 +28,7 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     /** Retired. The watchdog's warning (D-171). */
     Protection(3001, 3001..3001),
 
-    /** The check-in's form reminder: its tap. The morning's list, the week's review and its summary, retired: Felix's messages. */
+    /** Retired notifications. Their numbers stay reserved. */
     Briefing(4001, 4001..4001),
     CheckIn(4002, 4002..4002),
     Review(4003, 4003..4003),
@@ -76,7 +76,7 @@ enum class NoticeId(val id: Int, val codes: IntRange = IntRange.EMPTY) {
     companion object {
         /** No longer made. Remove any still showing or held for the morning at startup (`Notifier.retire`). */
         val RETIRED: Set<NoticeId> = setOf(
-            FreeTime, FreeTimeEnding, Protection, Briefing, Review, Summary, Assessment, FelixMessage, CalendarMove, CalendarQuestion,
+            FreeTime, FreeTimeEnding, Protection, Briefing, CheckIn, Review, Summary, Assessment, FelixMessage, CalendarMove, CalendarQuestion,
         )
     }
 }

@@ -80,20 +80,6 @@ test("Stats shows the record, by period, with nothing to press while the phone w
   await expect(page.getByRole("button", { name: "Forget" })).toHaveCount(0);
 });
 
-test("This week says the check-in's the phone's while it writes, and shows the latest review", async ({ page }) => {
-  await page.goto("/week");
-  await expect(page.getByRole("heading", { name: "This week" })).toBeVisible();
-  await expect(page.getByRole("form", { name: "This week's check-in" })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: /^The week's record, / })).toBeVisible();
-});
-
-test("the reviews are there to read, with no Undo while the phone writes", async ({ page }) => {
-  await page.goto("/reviews");
-  const review = page.getByTestId("review").first();
-  await expect(review.getByRole("heading", { name: /^Week of / })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Undo" })).toHaveCount(0);
-});
-
 test("a backup can be had while the phone writes, with nothing else to press", async ({ page }) => {
   await page.goto("/backup");
   await expect(page.getByRole("heading", { name: "Back up" })).toBeVisible();
@@ -318,7 +304,7 @@ test("a task's sheet takes the keyboard as it opens, and gives it back to the ta
 });
 
 // Keep the list independent of App.tsx so both an untested page and a missing link show up.
-const paths = ["/", "/work", "/files", "/stats", "/week", "/reviews", "/settings", "/backup", "/setup", "/phone"];
+const paths = ["/", "/work", "/files", "/stats", "/settings", "/backup", "/setup", "/phone"];
 
 test("the layout checks cover every page in the bar", async ({ page }) => {
   await page.goto("/");

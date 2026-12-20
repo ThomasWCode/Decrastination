@@ -27,7 +27,7 @@ object Pricing {
 
     /**
      * The most text any call sends, every call's cut to it: room for an email's [ReadingPrompts.MAX_TEXT]
-     * characters and its lines, an instruction's open tasks and fortnight of events, a week's record.
+     * characters and its lines, an instruction's open tasks and fortnight of events.
      */
     const val MAX_INPUT_CHARS = 40_000
 

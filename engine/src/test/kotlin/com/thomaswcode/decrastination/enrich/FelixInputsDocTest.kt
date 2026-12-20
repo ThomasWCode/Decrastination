@@ -45,7 +45,6 @@ import com.thomaswcode.decrastination.felix.Story
 import com.thomaswcode.decrastination.learn.CalendarEvent
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.TaskTimer
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.sources.gmail.GmailThreads
 import com.thomaswcode.decrastination.sources.gmail.Mime
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
@@ -144,13 +143,12 @@ class FelixInputsDocTest {
         val byId = tasks.associateBy { it.id }
         // His calls' (D-120): the year out of its first line.
         out["profile"] = Profile.block(settings, tasks, null, school, memory, now, LONDON, year = false)
-        // His diary as of the 13th (D-120): yesterday's finished work and the week's check-in.
+        // His diary as of the 13th (D-120): yesterday's finished work.
         val yesterday = listOf(
             CompletionRecord(returned.id, returned.title, Source.Own, Kind.Admin, null, 10, 0, null, seen, Fixtures.at("2026-10-12T18:10")),
         )
-        val checkIn = CheckIn("2026-10-05", Fixtures.at("2026-10-11T18:00"), 3, "the statement", "football ran late", "start straight after school", "ok")
         val dayStart = Fixtures.at("2026-10-13T00:00")
-        val diary = Story.diary(yesterday, listOf(checkIn), LocalDate.parse("2026-10-13"), LONDON)
+        val diary = Story.diary(yesterday, LocalDate.parse("2026-10-13"), LONDON)
         // The chat: a message about a task, after an earlier exchange.
         val earlier = ChatMessage("m1", Speaker.You, "What's due this week?", Fixtures.at("2026-10-12T19:02"))
         val reply = ChatMessage(

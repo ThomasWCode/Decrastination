@@ -388,39 +388,6 @@ class Looks(
         true
     }
 
-    /**
-     * His note on the week from [monday] (D-176), at its record on Sunday evening (or one made midweek, of the week so far, or
-     * after midnight, of the week before, D-123): what was finished in it against its due day, then what's due the week after
-     * with the day to start each by. Where he can't write it (Claude
-     * off, no answer), the same in the app's words ([WeekNote.appWords]), so every week has one. Not on the phone while the
-     * server writes his messages (D-142).
-     */
-    suspend fun week(monday: LocalDate, now: Long = clock.now()) {
-        if (byServer()) return
-        val written = runCatching { writingWeek(monday, now) }.onFailure { Log.w(Log.TAG, "Felix's note on the week failed", it) }.getOrDefault(false)
-        if (!written) outbox.send(ChatMessage(Ids.next(), Speaker.Felix, WeekNote.appWords(log.value.completions, tasks.value.tasks, calibration(), monday, now, clock.zone()), now, kind = MessageKind.Week, byApp = true))
-    }
-
-    private suspend fun writingWeek(monday: LocalDate, now: Long): Boolean = writing.withLock {
-        val caller = gateway.client(ModelEffort.Job.Felix)?.let { FelixCaller(it) } ?: return@withLock false
-        val zone = clock.zone()
-        val open = tasks.value.tasks
-        val user = FelixPrompts.describe(
-            FelixPrompts.Reason.Week, null, chat.value.messages, null, now, zone, tasks = open,
-            finished = WeekNote.finished(log.value.completions, monday, zone), ahead = WeekNote.ahead(open, calibration(), monday, now, zone),
-            timer = focus.timer, story = story(now), diary = diary(now), since = dayStart(now),
-        )
-        val settings = this.settings.value
-        val profile = this.profile(now)
-        val called = gateway.call(interactive = false, record = ModelCalls.OnRecord(ModelEffort.Job.Felix, "Week") { r: FelixCaller.Result -> r.usage to ModelCalls.outcome(r.refused, r.answer == null) }, cost = { r: FelixCaller.Result -> r.costUsd to r.refused }) {
-            caller.say(FelixPrompts.system(settings), profile.felix, user, maxMessage = FelixAnswers.MAX_MORNING)
-        }
-        val answer = (called as? Called.Answered)?.value?.answer?.takeIf { it.message.isNotBlank() } ?: return@withLock false
-        outbox.send(ChatMessage(Ids.next(), Speaker.Felix, answer.message, now, kind = MessageKind.Week, suggestedReplies = answer.replies, unsent = answer.unsent))
-        answer.memories.takeIf { it.isNotEmpty() }?.let { remember(it) }
-        true
-    }
-
     /** The day [now] is in, where you are. */
     private fun today(now: Long): LocalDate = Instant.ofEpochMilli(now).atZone(clock.zone()).toLocalDate()
 
@@ -430,8 +397,8 @@ class Looks(
     /** Today's story as of [now] (D-120): what's been finished and said today, his notes with his. */
     private fun story(now: Long): List<String> = Story.today(log.value.completions, chat.value.messages, dayStart(now), clock.zone())
 
-    /** His diary as of [now] (D-120): the week's days, the week before, and the week's check-in. */
-    private fun diary(now: Long): List<String> = log.value.let { Story.diary(it.completions, it.checkIns, today(now), clock.zone()) }
+    /** His diary as of [now] (D-120): the week's days and the week before. */
+    private fun diary(now: Long): List<String> = log.value.let { Story.diary(it.completions, today(now), clock.zone()) }
 
     private fun due(now: Long): FelixRules.Trigger? {
         // Claude off: he has no voice, nothing's asked of the model, and nothing's put in the chat, so

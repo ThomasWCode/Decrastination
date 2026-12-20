@@ -88,7 +88,7 @@ object FelixAnswers {
 
     /**
      * [message]'s words as the texts they're shown as (D-120): each line a text of its own, for his messages written
-     * unasked from his prompt, the morning's greeting and its briefing among them, and his note on the week (D-176); whole for the rest (his chat's answers,
+     * unasked from his prompt, the morning's greeting and its briefing among them, and older weekly notes; whole for the rest (his chat's answers,
      * which can list, what's in the app's words, yours), which keep their lines in one.
      */
     fun texts(message: ChatMessage): List<String> =

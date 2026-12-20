@@ -231,10 +231,10 @@ class ServerBackupTest {
     }
 
     @Test
-    fun `a review that was out when the record was reset isn't kept, so what went stays gone`() = runBlocking<Unit> {
+    fun `maintenance under way when the record was reset isn't kept, so what went stays gone`() = runBlocking<Unit> {
         val inside = CompletableDeferred<Unit>()
         val letGo = CompletableDeferred<Unit>()
-        // What's remembered held, which a review comes to after it's noted how many resets there have been.
+        // What's remembered held, which maintenance reaches after it's noted how many resets there have been.
         val holder = launch(Dispatchers.Default) {
             graph.stores.memory.update {
                 inside.complete(Unit)
@@ -243,13 +243,13 @@ class ServerBackupTest {
             }
         }
         inside.await()
-        val review = launch(Dispatchers.Default) { graph.owners.learning.review(ifDue = false) }
+        val review = launch(Dispatchers.Default) { graph.owners.learning.maintain() }
         delay(1_000)
         assertEquals(Outcome.APPLIED, send(ResetData(Reset.Stats)).state)
         letGo.complete(Unit)
         holder.join()
         review.join()
-        assertTrue(graph.stores.log.value.reviews.isEmpty(), "it would have put back what the reset took")
+        assertTrue(graph.stores.log.value.weeks.isEmpty(), "it would have put back what the reset took")
     }
 
     @Test

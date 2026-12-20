@@ -319,7 +319,7 @@ class BackupService(
         Triple(applied, added.count { it.state == InstructionStatus.Unclear && it.id in inUse }, added.count { it.id !in inUse })
     }
 
-    /** Raised at each reset of the record (LR-08), so a review already out when it came doesn't put back what it took. */
+    /** Raised at each reset of the record (LR-08), so maintenance cannot put back what the reset took. */
     val resets = AtomicInteger()
 
     /**
@@ -381,7 +381,7 @@ class BackupService(
             changeSettings { it.copy(profileLines = emptyList()) }
         }
         if (all || what == Reset.Chat) {
-            // The chat, its earlier messages, and his state with it: what he's waiting to say, the check-in's answers so far.
+            // The chat, its earlier messages, and his state with it: what he's waiting to say.
             val copied = (whole.chat.messages + whole.archive.messages).mapTo(HashSet()) { it.id }
             stores.replace(stores.chat) { c -> ChatState(messages = c.messages.filterNot { it.id in copied }) }
             // Read and written under the archive's own lock; cleared whole, its months' copies with it, where nothing's left.
@@ -391,7 +391,7 @@ class BackupService(
             val notes = whole.felixStore.notes.mapTo(HashSet()) { it.id }
             val reminders = whole.felixStore.reminders.mapTo(HashSet()) { it.id }
             stores.replace(stores.felix) { f -> FelixStore(notes = f.notes.filterNot { it.id in notes }, reminders = f.reminders.filterNot { it.id in reminders }) }
-            // His notification too, a check-in's question among them: nothing's left to answer it.
+            // His notification too: nothing's left to answer it.
             cancelFelix()
         }
         if (all || what == Reset.Instructions) {

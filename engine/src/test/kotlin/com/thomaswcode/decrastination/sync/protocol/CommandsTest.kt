@@ -35,7 +35,6 @@ import com.thomaswcode.decrastination.felix.Conversation
 import com.thomaswcode.decrastination.felix.Looks
 import com.thomaswcode.decrastination.learn.AnkiReading
 import com.thomaswcode.decrastination.learn.CalendarEvent
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.DeckCount
 import com.thomaswcode.decrastination.learn.Learning
 import com.thomaswcode.decrastination.needs.Needs
@@ -89,10 +88,10 @@ class CommandsTest {
         TickBlock("t", 1, "a step"), StartTimer("t", 1), StopTimer, NoteActivity(listOf("t")),
         StartSession("t", 1, "previous", "step"), StopSession("session"),
         SendMessage("hello", About(taskId = "t"), "m", "r", false), SendMessage("", id = "m", files = listOf(ChatFile("0a1b2c3d4e5f6a7b8c9d", "notes.pdf", 5L, "application/pdf"))), AnswerPcAsk("m", true), ReplyFromNotification("hello", "m"), WithdrawQuestion("m"), CancelAnswer, MarkAnswered(listOf("m")), UnmarkAnswered(Conversation.Marked(setOf("m"), 5L)),
-        RateMessage("m", true, "good", "this one"), ReadChat(5L), ClearChat, ApplyProposal("m", "p", OwnTask(title = "t")), UndoProposal("m", "p"), DiscardProposal("m", "p", false), UndoAct("m", 1), UndoMemory("m", 1), EndCheckInFlow,
+        RateMessage("m", true, "good", "this one"), ReadChat(5L), ClearChat, ApplyProposal("m", "p", OwnTask(title = "t")), UndoProposal("m", "p"), DiscardProposal("m", "p", false), UndoAct("m", 1), UndoMemory("m", 1),
         Remember(listOf(Given(text = "a rule", kind = Given.RULE))), DeleteRule(Rule("a rule", 5L)), DeleteFact(Fact("topic", "a fact", 5L)), AddNote("t", "a note"), DeleteNote("n"),
         ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(30))),
-        RecordCheckIn(CheckIn("2026-W44", 5L, 3, "", "", "", ""), 5L), ForgetCalibration("k"), ResetData(Reset.Chat), UndoTidy(5L),
+        ForgetCalibration("k"), ResetData(Reset.Chat), UndoTidy(5L),
         ObserveSources(listOf(SourceObserved(Source.Teams, 5L, SourceRead(listOf(Fetched("a", "an essay", Kind.Homework, subSteps = listOf(SubStep("plan", 10)))), dataAsOf = 4L, note = "a note")), SourceObserved(Source.Anki, 5L, failed = "no answer"), SourceObserved(Source.Teams, 6L))),
         NoteSource(Source.Teams, "a note"), ObserveCalendar(CalendarRead(events = listOf(CalendarEvent(1, "an event", 5L, 6L, allDay = false)))),
         AnkiCame(5L, AnkiReading(5L, mapOf(1L to DeckCount(1, 2, 3)), entering = true)), AnkiWent(6L), AnkiReset, TimerOver,

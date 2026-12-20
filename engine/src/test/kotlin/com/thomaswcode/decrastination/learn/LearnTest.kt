@@ -51,7 +51,7 @@ class CalibratorTest {
         assertNull(Calibrator.upgraded(now, one))
         assertNull(Calibrator.upgraded(Calibration(multipliers = mapOf("Homework|" to 1.1), counted = true), one))
         assertNull(Calibrator.upgraded(Calibration(), one))
-        assertTrue(Calibrator.learn(ActivityLog(), Calibration()).calibration.counted)
+        assertTrue(Calibrator.learn(ActivityLog(), Calibration()).counted)
     }
 
     @Test
@@ -69,11 +69,11 @@ class CalibratorTest {
         val earlier = done("earlier", doneAt = Fixtures.at("2026-10-10T19:00"), className = "Other")
         val log = ActivityLog(completions = listOf(earlier), paces = listOf(word(2.0, className = "Group")))
         val key = "Homework|Group"
-        val before = Calibrator.learn(log, Calibration()).calibration
+        val before = Calibrator.learn(log, Calibration())
         assertEquals(2.0, before.multipliers[key])
         val later = Assessment.answered(log, earlier.taskId, earlier.doneAt, Calibrator.HARDER, null)
         // The other class's assessment changes the kind before Group takes its own starting value.
-        assertEquals(2.2, Calibrator.learn(later, before).calibration.multipliers.getValue(key), 1e-9)
+        assertEquals(2.2, Calibrator.learn(later, before).multipliers.getValue(key), 1e-9)
         assertEquals(2.0, before.multipliers[key])
     }
 
@@ -102,11 +102,11 @@ class CalibratorTest {
     fun `a class forgotten, or a reset, forgets what you'd said of it, not what you say after`() {
         val log = ActivityLog(paces = listOf(word(2.0)))
         val key = "Homework|12.1 Physics"
-        assertEquals(2.0, Calibrator.learn(log, Calibration()).calibration.multipliers[key])
-        assertEquals(null, Calibrator.learn(log, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).calibration.multipliers[key])
-        assertEquals(null, Calibrator.learn(log, Calibration(learnFrom = Fixtures.at("2026-10-12T00:00"))).calibration.multipliers[key])
+        assertEquals(2.0, Calibrator.learn(log, Calibration()).multipliers[key])
+        assertEquals(null, Calibrator.learn(log, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).multipliers[key])
+        assertEquals(null, Calibrator.learn(log, Calibration(learnFrom = Fixtures.at("2026-10-12T00:00"))).multipliers[key])
         val again = log.copy(paces = log.paces + word(1.5, at = "2026-10-13T19:00"))
-        assertEquals(1.5, Calibrator.learn(again, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).calibration.multipliers[key])
+        assertEquals(1.5, Calibrator.learn(again, Calibration(forgotten = mapOf(key to Fixtures.at("2026-10-12T00:00")))).multipliers[key])
         val rows = Stats.calibrationRows(Calibration(multipliers = mapOf(key to 3.0)), paces = again.paces)
         assertEquals("Homework, 12.1 Physics: takes 3× the estimate (you told Felix 2×, 1.5×)", rows.single().line)
         // Said on a figure that stood elsewhere: what you said beside what it comes to.
@@ -115,10 +115,10 @@ class CalibratorTest {
     }
 
     @Test
-    fun `a multiplier gone back to its fallback is said`() {
+    fun `a multiplier goes back to its fallback`() {
         val previous = Calibration(multipliers = mapOf("Homework|12.1 Physics" to 1.5))
         val learned = Calibrator.learn(ActivityLog(), previous)
-        assertTrue(learned.changes.any { "Homework in 12.1 Physics takes ×1.00" in it }, learned.changes.toString())
+        assertTrue(learned.multipliers.isEmpty())
     }
 
     @Test
@@ -129,11 +129,10 @@ class CalibratorTest {
     }
 
     @Test
-    fun `what changed is said in words`() {
+    fun `an answer changes the kind only`() {
         val learned = Calibrator.learn(ActivityLog(completions = listOf(done("a", assessment = Calibrator.HARDER))), Calibration())
         // The kind's figure, never the class's own, which needed timed pieces (IMP-P2-016).
-        assertTrue(learned.changes.any { "Homework, any class takes ×1.10" in it }, learned.changes.toString())
-        assertTrue(learned.changes.none { "12.1 Physics" in it }, learned.changes.toString())
+        assertEquals(mapOf("Homework|" to 1.1), learned.multipliers)
     }
 }
 
@@ -177,7 +176,7 @@ class ForgetTest {
         assertEquals(emptyList(), Calibrator.remembered(before, forgetting))
         val after = before + listOf("2026-10-05T18:00", "2026-10-06T18:00", "2026-10-07T18:00").map { done(it, 30).copy(assessment = Calibrator.EASIER) }
         assertEquals(3, Calibrator.remembered(after, forgetting).size)
-        val learned = Calibrator.learn(ActivityLog(completions = after), forgetting).calibration
+        val learned = Calibrator.learn(ActivityLog(completions = after), forgetting)
         // The kind's own, from what came after alone: three easier.
         assertEquals(0.9 * 0.9 * 0.9, learned.multipliers.getValue("Homework|"), 1e-9)
         assertEquals(forgetting.forgotten, learned.forgotten)
@@ -192,10 +191,9 @@ class ForgetTest {
         val reset = Calibration(learnFrom = Fixtures.at("2026-10-04T00:00"))
         val log = ActivityLog(completions = listOf(done("2026-10-01T18:00", 90).copy(assessment = Calibrator.HARDER), done("2026-10-05T18:00", 30).copy(assessment = Calibrator.EASIER)))
         assertEquals(listOf("t2026-10-05T18:00"), Calibrator.remembered(log.completions, reset).map { it.taskId })
-        val learned = Calibrator.learn(log, reset).calibration
+        val learned = Calibrator.learn(log, reset)
         assertEquals(0.9, learned.multipliers.getValue("Homework|"), 1e-9)
         assertEquals(reset.learnFrom, learned.learnFrom)
     }
 
 }
-

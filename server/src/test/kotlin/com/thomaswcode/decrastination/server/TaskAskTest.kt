@@ -1,6 +1,5 @@
 package com.thomaswcode.decrastination.server
 
-import com.thomaswcode.decrastination.core.CheckInDraft
 import com.thomaswcode.decrastination.core.Kind
 import com.thomaswcode.decrastination.core.OwnTask
 import com.thomaswcode.decrastination.core.OwnTaskRules
@@ -13,7 +12,6 @@ import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.SaveOwnTask
 import com.thomaswcode.decrastination.sync.protocol.SESSION_CHANGED
-import com.thomaswcode.decrastination.views.CheckInAsk
 import com.thomaswcode.decrastination.views.TaskAsk
 import java.io.File
 import java.io.IOException
@@ -188,54 +186,12 @@ class TaskAskTest {
         assertEquals("Refresh the task before starting a timer.", graph.ask(own, TaskAsk(TaskAsk.TIMER)).said)
     }
 
-    @Test
-    fun `the week's check-in is kept as the phone's form keeps it, trimmed, once, and sets off the review`() = runBlocking<Unit> {
-        val week = graph.week().week
-        val kept = graph.checkIn(CheckInAsk(week, 4, avoided = "  the essay  ", energy = "evenings"))
-        assertTrue(kept.done, kept.said)
-        val checkIn = graph.stores.log.value.checkIns.single()
-        assertEquals("the essay", checkIn.avoided)
-        assertEquals("evenings", checkIn.energy)
-        assertEquals(4, checkIn.feel)
-        assertTrue(graph.week().done)
-        withTimeout(10_000) { graph.stores.log.state.first { it.reviews.isNotEmpty() } }
-        val again = graph.checkIn(CheckInAsk(week, 2))
-        assertFalse(again.done)
-        assertEquals("That week's check-in is done", again.said)
-        assertEquals(4, graph.stores.log.value.checkIns.single().feel)
-    }
-
-    @Test
-    fun `a check-in finished in the chat sets off the review too`() = runBlocking<Unit> {
-        graph.owners.ports.review()
-        withTimeout(10_000) { graph.stores.log.state.first { it.reviews.isNotEmpty() } }
-    }
-
-    @Test
-    fun `a check-in ends Felix's questions, should he have begun them`() = runBlocking<Unit> {
-        graph.stores.chat.update { it.copy(felix = it.felix.copy(checkInDraft = CheckInDraft(graph.week().week))) }
-        assertTrue(graph.checkIn(CheckInAsk(graph.week().week, 3)).done)
-        assertNull(graph.stores.chat.value.felix.checkInDraft)
-    }
-
     /** Store [name] can't be written, as with a bug: what writes it fails, and what's gone before it stands. */
     private fun noWriting(name: String) = db.transaction { c ->
         c.createStatement().use { it.execute("CREATE TRIGGER no_writing BEFORE INSERT ON store_history WHEN NEW.name = '$name' BEGIN SELECT RAISE(ABORT, 'made up'); END") }
     }
 
     private fun writing() = db.transaction { c -> c.createStatement().use { it.execute("DROP TRIGGER no_writing") } }
-
-    @Test
-    fun `a check-in kept is said to be, whatever comes of what follows it, and its review is set off all the same`() = runBlocking<Unit> {
-        graph.stores.chat.update { it.copy(felix = it.felix.copy(checkInDraft = CheckInDraft(graph.week().week))) }
-        noWriting("chat.json")
-        val kept = graph.checkIn(CheckInAsk(graph.week().week, 3))
-        writing()
-        assertTrue(kept.done, kept.said)
-        assertEquals(1, graph.stores.log.value.checkIns.size)
-        assertEquals(graph.week().week, graph.stores.chat.value.felix.checkInDraft?.week, "what failed is put right, not half done")
-        withTimeout(10_000) { graph.stores.log.state.first { it.reviews.isNotEmpty() } }
-    }
 
     @Test
     fun `a step failing after one that stood says part of it went through, not that nothing did`() = runBlocking<Unit> {
@@ -255,14 +211,6 @@ class TaskAskTest {
         assertFailsWith<SQLException> { graph.ask(own, TaskAsk(TaskAsk.SESSION)) }
         writing()
         assertNull(graph.stores.session.value.timer)
-    }
-
-    @Test
-    fun `a feeling off the scale isn't kept, and nothing follows it`() = runBlocking<Unit> {
-        graph.stores.chat.update { it.copy(felix = it.felix.copy(checkInDraft = CheckInDraft(graph.week().week))) }
-        assertEquals("How the week felt is from 1 to 5", graph.checkIn(CheckInAsk(graph.week().week, 0)).said)
-        assertTrue(graph.stores.log.value.checkIns.isEmpty())
-        assertNotNull(graph.stores.chat.value.felix.checkInDraft)
     }
 
     @Test

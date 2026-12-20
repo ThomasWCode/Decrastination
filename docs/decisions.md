@@ -107,6 +107,8 @@ How the app works in detail is in [spec/](spec/); how the work is done is in [de
 
 ## Learning and review
 
+- **D-203. No Sunday check-in or weekly review** (7.11.0). Felix neither asks about the week nor writes a summary. The app keeps weekly totals, learns pace from completion answers and tidies memory in the background. You can undo a tidy in Settings. This replaces the check-in and review parts of D-58, D-68, D-73, D-95, D-98, D-99, D-120, D-123, D-176 and D-194.
+
 - **D-68. The app measures and calibrates**: a self-assessment after each completion and a Sunday check-in; the self-assessments are what it learns from (D-170).
 - **D-69. Only what you say teaches the pace: your answers to "how was it?", and what you tell Felix of it (D-186)** (3.1.4, 17 Oct; 7.0.0, 10 Dec; 7.4.0, 13 Dec): your own reckoning, a total Felix works out at your pace and minutes worked teach nothing. Steps you or Felix give without a new total are kept as given.
 - **D-70. A class's own multiplier counts from its third timed piece**; its kind's until then (IMP-P2-016). Nothing is timed since D-170, so each class uses its kind's, till you say something of that class's pace (D-186).

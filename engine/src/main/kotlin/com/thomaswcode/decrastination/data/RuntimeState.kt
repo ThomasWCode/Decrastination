@@ -18,7 +18,7 @@ data class RuntimeState(
     val notifiedToday: Map<String, Int> = emptyMap(),
     /** Those held back by the day's ceiling (LR-07), to go at the next briefing. */
     val heldNotifications: List<HeldNotification> = emptyList(),
-    /** When each of the daily alarms (briefing, check-in, the week's record) last ran, so a late one isn't run twice. */
+    /** When each of the daily alarms (briefing and maintenance) last ran, so a late one isn't run twice. */
     val dailyRanAt: Map<String, Long> = emptyMap(),
     /** Daily alarms whose last run failed, to be tried again ([DailyRetry]). */
     val dailyRetries: Map<String, DailyRetry> = emptyMap(),
@@ -64,6 +64,8 @@ data class ActivityLog(
     val completions: List<CompletionRecord> = emptyList(),
     val checkIns: List<CheckIn> = emptyList(),
     val reviews: List<WeeklyReview> = emptyList(),
+    /** Memory tidies since D-203. No weekly report is needed to undo one. */
+    val tidies: List<RecordedTidy> = emptyList(),
     /** Each recorded week's totals (PL-10), kept [WEEKS_KEPT] weeks, past the [KEEP_DAYS] the rest is kept: Stats' longer periods read them. */
     val weeks: List<WeekRollup> = emptyList(),
     /** Each focus session's minutes on its task (D-175), as the timer counted them: Stats' minutes by subject. */
@@ -71,14 +73,22 @@ data class ActivityLog(
     /** What you've told Felix of your pace (D-186): the pace learns from it beside your answers. */
     val paces: List<PaceWord> = emptyList(),
     /** The shape this is in ([Migration]): raised with each change of it, a migration bringing older files to it. */
-    val version: Int = 7,
+    val version: Int = 8,
 ) {
+    /** Include tidies saved with older reviews until those records expire. */
+    fun memoryTidies(): List<RecordedTidy> = tidies + reviews.mapNotNull { review ->
+        review.memoryTidy?.let { RecordedTidy(review.at, it) }
+    }
+
+    fun undoableTidy(facts: List<Fact>): RecordedTidy? = memoryTidies().filter { it.tidy.after == facts }.maxByOrNull { it.at }
+
     fun trimmed(now: Long): ActivityLog {
         val since = now - KEEP_DAYS * 24 * 3_600_000L
         return ActivityLog(
             completions = completions.filter { it.doneAt >= since },
             checkIns = checkIns.filter { it.at >= since },
             reviews = reviews.filter { it.at >= since },
+            tidies = tidies.filter { it.at >= since },
             weeks = weeks.sortedBy { it.week }.takeLast(WEEKS_KEPT),
             sessions = sessions.filter { it.startedAt >= since },
             paces = paces.filter { it.at >= since },
@@ -97,6 +107,7 @@ data class ActivityLog(
             completions = completions - copied.completions.toSet(),
             checkIns = checkIns - copied.checkIns.toSet(),
             reviews = reviews - copied.reviews.toSet(),
+            tidies = tidies - copied.tidies.toSet(),
             weeks = weeks.filterNot { it.week in reviewed },
             sessions = sessions - copied.sessions.toSet(),
             paces = paces - copied.paces.toSet(),
@@ -159,14 +170,17 @@ data class CompletionRecord(
     val hardDeadline: Boolean = true,
 )
 
-/** A week's record, written on its Sunday evening: what the pace learned, in a few lines, and the week's tidy of what's remembered. */
+@Serializable
+data class RecordedTidy(val at: Long, val tidy: MemoryTidyRecord)
+
+/** A historical review from before D-203. */
 @Serializable
 data class WeeklyReview(
     val at: Long,
     val lines: List<String>,
-    /** The week it records (its Monday), so each week has one, whenever the check-in is moved to. */
+    /** The Monday of the recorded week. */
     val week: String? = null,
-    /** What's remembered before and after the week's tidy, when there was one (AI-21): for the Reviews page to show, and undo. */
+    /** What's remembered before and after the week's tidy, when there was one (AI-21): for Undo in Settings. */
     val memoryTidy: MemoryTidyRecord? = null,
 )
 

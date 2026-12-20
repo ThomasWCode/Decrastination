@@ -12,11 +12,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
-/** The alarms for [Daily]'s times: the morning briefing, the Sunday check-in's reminder, and the weekly review after it. */
+/** The alarms for [Daily]'s times: the morning briefing and silent maintenance. */
 object DailyAlarms {
     private const val RETRY_CODE = 1
 
-    /** Sets the three alarms for their next times; each replaces the one before. */
+    /** Sets the alarms for their next times; each replaces the one before. */
     fun schedule(context: Context) {
         val graph = AppGraph.get(context)
         val now = graph.clock.now()
@@ -25,13 +25,21 @@ object DailyAlarms {
         val ran = graph.runtime.value.dailyRanAt
         fun from(action: String) = Daily.from(ran[action], now, zone)
         set(context, Daily.ACTION_BRIEFING, Daily.nextBriefing(from(Daily.ACTION_BRIEFING), zone, settings, graph.school.value))
-        set(context, Daily.ACTION_CHECK_IN, Daily.nextSunday(from(Daily.ACTION_CHECK_IN), zone, settings.checkInMin))
-        set(context, Daily.ACTION_REVIEW, Daily.nextSunday(from(Daily.ACTION_REVIEW), zone, settings.checkInMin + Daily.REVIEW_AFTER_MIN))
+        // Alarms and retries held by Android across the upgrade must not bring back the Sunday questions.
+        for (retired in listOf("com.thomaswcode.decrastination.action.CHECK_IN", "com.thomaswcode.decrastination.action.REVIEW")) {
+            cancel(context, retired, 0)
+            cancel(context, retired, RETRY_CODE)
+        }
+        if (!graph.sendsCommands()) {
+            set(context, Daily.ACTION_MAINTENANCE, Daily.nextSunday(from(Daily.ACTION_MAINTENANCE), zone, Daily.MAINTENANCE_MIN))
+        } else {
+            cancel(context, Daily.ACTION_MAINTENANCE, 0)
+        }
         // One whose run failed: tried again at its time too, on an alarm of its own, so its next
         // occurrence stands; none waiting, any such alarm is cancelled.
         val retries = graph.runtime.value.dailyRetries
-        for (action in listOf(Daily.ACTION_BRIEFING, Daily.ACTION_CHECK_IN, Daily.ACTION_REVIEW)) {
-            val retry = retries[action]
+        for (action in listOf(Daily.ACTION_BRIEFING, Daily.ACTION_MAINTENANCE)) {
+            val retry = retries[action]?.takeUnless { action == Daily.ACTION_MAINTENANCE && graph.sendsCommands() }
             if (retry != null) set(context, action, retry.at, RETRY_CODE) else cancel(context, action, RETRY_CODE)
         }
     }
@@ -58,10 +66,11 @@ object DailyAlarms {
     }
 }
 
-/** The briefing, the check-in's reminder and the review, each when its alarm goes off; then the next. */
+/** The briefing and maintenance, each when its alarm goes off; then the next. */
 class DailyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
+        if (action != Daily.ACTION_BRIEFING && action != Daily.ACTION_MAINTENANCE) return
         val pending = goAsync()
         CoroutineScope(Dispatchers.Default).launch {
             val graph = AppGraph.get(context)
@@ -79,9 +88,7 @@ class DailyReceiver : BroadcastReceiver() {
                         // failure, so not one that runs it again.
                         runCatching { graph.conversation.pruneFelix() }.onFailure { Log.w(AppGraph.TAG, "Pruning Felix's notes and reminders failed", it) }
                     }
-                    Daily.ACTION_CHECK_IN -> AppGraph.get(context).conversation.remindCheckIn()
-                    // As a job: a model call can outlast what a receiver is let run.
-                    Daily.ACTION_REVIEW -> ReviewWorker.enqueue(context, ifDue = true)
+                    Daily.ACTION_MAINTENANCE -> if (!graph.sendsCommands()) MaintenanceWorker.enqueue(context)
                 }
                 // Done: no retry of it left waiting.
                 graph.runtime.update { it.copy(dailyRetries = it.dailyRetries - action) }

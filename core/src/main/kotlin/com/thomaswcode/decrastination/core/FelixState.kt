@@ -18,8 +18,6 @@ data class FelixState(
     val retry: FelixRetry? = null,
     /** Completions waiting to be asked how they went, in his evening question (LR-05). */
     val assessLater: List<AssessLater> = emptyList(),
-    /** The week's check-in as he asks it (LR-02), its answers so far: null when none is being asked. */
-    val checkInDraft: CheckInDraft? = null,
     /** What's come that he may speak up about (D-184), till he has or it's no longer so. */
     val events: List<FelixEvent> = emptyList(),
     /** When each thing he may speak up about was last put to him ([FelixEvent.key]): none twice in a day. */
@@ -80,7 +78,3 @@ data class FelixQuestion(val taskId: String, val question: String, val at: Long)
 /** A finished task's "how was it?" (LR-05): what he asks about, and when it was finished. */
 @Serializable
 data class AssessLater(val taskId: String, val title: String, val doneAt: Long? = null)
-
-/** The week's answers so far, and the question asked last ([step], from 0). */
-@Serializable
-data class CheckInDraft(val week: String, val step: Int = 0, val feel: Int = 0, val avoided: String = "", val inTheWay: String = "", val change: String = "", val energy: String = "")

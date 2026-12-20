@@ -104,16 +104,15 @@ class ChatMigrationTest {
     }
 
     @Test
-    fun `his state is the chat's, with what waits to be asked and the check-in's answers, and the log and runtime keep none of it`() {
+    fun `his state is the chat's, with the assessments still to ask, and the log and runtime keep none of it`() {
         val stores = start()
         val runtime = json(File(before, "runtime.json"))
         val felix = stores.chat.value.felix
-        assertEquals(JsonStore.json.decodeFromJsonElement(FelixState.serializer(), runtime.getValue("felix")).copy(assessLater = felix.assessLater, checkInDraft = felix.checkInDraft), felix)
+        assertEquals(JsonStore.json.decodeFromJsonElement(FelixState.serializer(), runtime.getValue("felix")).copy(assessLater = felix.assessLater), felix)
         assertEquals(1, felix.assessLater.size)
-        assertEquals(4, felix.checkInDraft?.step)
         // The log and the runtime in their new shapes, without them.
         val log = json(File(dir, "log.json"))
-        assertEquals(7, Migration.versionOf(log))
+        assertEquals(ActivityLog().version, Migration.versionOf(log))
         assertFalse("felix" in log)
         val written = json(File(dir, "runtime.json"))
         assertTrue(listOf("felix", "assessLater", "checkInDraft").none { it in written })
@@ -140,7 +139,6 @@ class ChatMigrationTest {
         val stores = Stores(dir, Reverse)
         val records = (json(File(before, "log.json"))["felix"] as JsonArray).map { (it.jsonObject["id"] as JsonPrimitive).content }
         assertTrue(stores.chat.value.messages.map { it.id }.containsAll(records))
-        assertTrue(stores.chat.value.felix.checkInDraft != null || json(File(before, "runtime.json"))["checkInDraft"] == null)
         assertEquals(1, dir.listFiles { f -> f.name.startsWith("chat.json.unreadable-") }!!.size)
         assertEquals("{ not json", dir.listFiles { f -> f.name.startsWith("chat.json.unreadable-") }!!.single().readText())
     }
@@ -189,7 +187,7 @@ class ChatMigrationTest {
         // Its chat as the phone's became, but the tasks' names (a backup holds only your own tasks) and what a backup never held.
         fun named(state: ChatState) = state.messages.map { it.copy(about = it.about.copy(taskTitle = null)) }
         assertEquals(named(stores.chat.value), named(backup.chat))
-        assertEquals(stores.chat.value.felix.copy(assessLater = emptyList(), checkInDraft = null), backup.chat.felix)
+        assertEquals(stores.chat.value.felix.copy(assessLater = emptyList()), backup.chat.felix)
         assertEquals(stores.log.value.completions, backup.log.completions)
     }
 

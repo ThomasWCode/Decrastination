@@ -71,7 +71,7 @@ object ChatPrompts {
      * What of [messages] the conversation sent with a new one is made from (D-97): its last [HISTORY]
      * messages of the conversation (yours, and his answers to you), and his last [NUDGES] nudges (a
      * message he wrote unasked), each with your reply to it, in their order; nothing with no words (his
-     * silences). A reply of yours to a nudge that went to no call (a check-in's answer, how work went)
+     * silences). A reply of yours to a nudge that went to no call (how work went)
      * goes only with its nudge; one he answered is the conversation's, as are the newest and yours still
      * waiting for his answer, which are what's being answered.
      */
@@ -565,7 +565,7 @@ object ChatPrompts {
 
     /**
      * One message as it's sent: yours with what it was about; Felix's with its cards and what became of
-     * them, and one the app wrote in his name (a check-in's question, the morning's list) said as such.
+     * them, and one the app wrote in his name (the morning's list) said as such.
      */
     private fun text(m: ChatMessage, tasks: Map<String, TaskItem>, zone: ZoneId, shown: Map<String, Int> = emptyMap(), live: Set<String> = emptySet(), newest: Boolean = true): String = when (m.from) {
         Speaker.You -> aboutLine(m.about) + (listOf(photoLines(m, shown, live, newest), fileLines(m)) + m.text.trim().take(MAX_TEXT)).filter { it.isNotEmpty() }.joinToString("\n")

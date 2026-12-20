@@ -51,7 +51,6 @@ import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.learn.Assessment
 import com.thomaswcode.decrastination.learn.Briefing
 import com.thomaswcode.decrastination.learn.Calibrator
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.DailyAlarms
 import com.thomaswcode.decrastination.learn.Learning
@@ -207,7 +206,7 @@ class AppGraph private constructor(context: Context) : Owners {
             }
         }
         // A calibration from before 1.8.0, kept by a class's first timed piece: under its rule now
-        // (IMP-P2-016), not only from the next weekly review.
+        // (IMP-P2-016), not only from the next calibration.
         if (Calibrator.upgraded(stores.learning.value.calibration, log.value.completions) != null) {
             scope.launch { stores.learning.update { state -> Calibrator.upgraded(state.calibration, log.value.completions)?.let { state.copy(calibration = it) } ?: state } }
         }
@@ -364,7 +363,7 @@ class AppGraph private constructor(context: Context) : Owners {
 
     /**
      * Felix's conversation ([Conversation]): the chat, his answers and what they make, what he
-     * remembers, the replies from his notification, the week's check-in, and what the app says in his name.
+     * remembers, the replies from his notification, and what the app says in his name.
      */
     override val conversation: Conversation = Conversation(
         tasks, settings, stores.learning, log, stores.instructions, chat, school, memory, stores.felix, clock, scope, gateway, notifier, focus, felixPorts, outbox,
@@ -385,7 +384,6 @@ class AppGraph private constructor(context: Context) : Owners {
             override suspend fun deleteInstruction(id: String) { instructions.deleteInstruction(id) }
             override suspend fun layTaskOverrides() { instructions.layTaskOverrides() }
             override suspend fun changeSettings(change: (Settings) -> Settings) { preferences.change(change) }
-            override suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean = learning.recordCheckIn(checkIn, now)
             override suspend fun finishGmail(taskId: String): GmailFinishes.Finish = gmailFinishes.finish(taskId, explicit = true)
             override suspend fun unfinishGmail(taskId: String, writeId: String?): Boolean = gmailFinishes.unfinish(taskId, writeId)
             override fun gmailWriteOf(taskId: String): String? = gmailFinishes.latestFinish(taskId)
@@ -494,16 +492,14 @@ class AppGraph private constructor(context: Context) : Owners {
     override val preferences: Preferences = Preferences(settings)
 
     /**
-     * What's learned from the log ([Learning]): the week's record, a figure forgotten, a tidy put back;
-     * and the check-ins and completions' answers recorded.
+     * What's learned from the log ([Learning]): pace, completion answers and memory tidies.
      */
     override val learning: Learning = Learning(
-        log, stores.learning, settings, memory, clock, gateway,
+        log, stores.learning, memory, clock, gateway,
         resets = { backups.resets.get() },
         profile = { now, remembered -> conversation.profile(now, remembered) },
         forgetExpired = { now -> conversation.forgetExpired(now) },
         byServer = sendsCommands,
-        noteWeek = { week, now -> looks.week(week, now) },
     )
 
     init {
@@ -741,12 +737,12 @@ class AppGraph private constructor(context: Context) : Owners {
      */
     suspend fun switchOver(): String {
         GmailWriteWorker.stop(app)
-        // With no write to Gmail, no read of a source, no answer of the chat's, no review and no task's or instruction's reading
+        // With no write to Gmail, no read of a source, no answer of the chat's, no weekly maintenance and no task's or instruction's reading
         // under way, nor any begun, as each writes the stores unqueued while mirroring: those that waited go as commands,
         // or are the server's, once the switch is made. In that order, as a read's own work answers the chat and reads the instructions
         // inside it. A minute at most for one under way to finish; the switch, once begun, is made whole, however long it takes, so what
-        // it says is what it did. The jobs' last runs are read inside, so a morning or a review just made is among them.
-        var why: String? = "Nothing switched: a write to Gmail, a read of a source, an answer, the review or a reading didn't finish within a minute; try again"
+        // it says is what it did. The jobs' last runs are read inside, so a morning just sent is among them.
+        var why: String? = "Nothing switched: a write to Gmail, a read of a source, an answer, weekly maintenance or a reading didn't finish within a minute; try again"
         withTimeoutOrNull(60_000) {
             gmailFinishes.quiet {
                 syncer.quiet {
@@ -755,9 +751,8 @@ class AppGraph private constructor(context: Context) : Owners {
                             readings.quiet {
                                 instructions.quiet {
                                     withContext(NonCancellable) {
-                                        val runtime = runtime.value
                                         val morningAt = chat.value.messages.lastOrNull { it.kind == MessageKind.Morning }?.at
-                                        val ran = Daily.ranBeforeSwitch(runtime.dailyRanAt, runtime.dailyRetries, morningAt, log.value.reviews.maxOfOrNull { it.at })
+                                        val ran = Daily.ranBeforeSwitch(morningAt)
                                         why = replica.switchOver(backup = { backups.switchCopy() }, ran = ran)
                                     }
                                 }

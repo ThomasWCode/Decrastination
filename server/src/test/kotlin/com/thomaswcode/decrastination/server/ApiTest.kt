@@ -1209,35 +1209,22 @@ class ApiTest {
     }
 
     @Test
-    fun `a check-in's the website's, and not while mirroring`() = server {
+    fun `the weekly form and reviews are retired even for a signed-in website`() = server {
         val cookie = signIn()
-        val phone = paired()
-        val week = graph.week().week
-        suspend fun checkIn(signed: HttpRequestBuilder.() -> Unit) = plain().post("/api/week/check-in") {
-            signed()
-            contentType(ContentType.Application.Json)
-            setBody("""{"week":"$week","feel":3}""")
+        graph.commandsForATest()
+        for (path in listOf("/api/views/week", "/api/views/reviews")) {
+            assertEquals(HttpStatusCode.NotFound, plain().get(path) { header(HttpHeaders.Cookie, cookie) }.status)
         }
-        val website: HttpRequestBuilder.() -> Unit = {
+        assertEquals(HttpStatusCode.NotFound, plain().post("/api/week/check-in") {
             header(HttpHeaders.Cookie, cookie)
             header("X-Requested-With", "test")
-        }
-        assertEquals(HttpStatusCode.Conflict, checkIn(website).status)
-        graph.commandsForATest()
-        assertEquals(
-            HttpStatusCode.Forbidden,
-            checkIn {
-                bearerAuth(phone.token)
-                header(Protocol.HEADER, Protocol.VERSION.toString())
-            }.status,
-        )
-        assertEquals(HttpStatusCode.OK, checkIn(website).status)
+        }.status)
     }
 
     @Test
-    fun `Stats, This week and the reviews are a client's`() = server {
+    fun `Stats is a client's`() = server {
         val cookie = signIn()
-        for (path in listOf("/api/views/stats", "/api/views/stats?period=nonsense", "/api/views/week", "/api/views/reviews")) {
+        for (path in listOf("/api/views/stats", "/api/views/stats?period=nonsense")) {
             assertEquals(HttpStatusCode.Unauthorized, plain().get(path).status, path)
             assertEquals(HttpStatusCode.OK, plain().get(path) { header(HttpHeaders.Cookie, cookie) }.status, path)
         }

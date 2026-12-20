@@ -134,14 +134,6 @@
         </service>
 
         <activity
-            android:name=".ui.CheckInActivity"
-            android:exported="false"
-            android:label="This week" />
-        <activity
-            android:name=".ui.ReviewsActivity"
-            android:exported="false"
-            android:label="Reviews" />
-        <activity
             android:name=".ui.DebugActivity"
             android:exported="false"
             android:label="Debug" />

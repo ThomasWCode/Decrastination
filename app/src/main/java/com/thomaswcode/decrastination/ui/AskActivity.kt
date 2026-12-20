@@ -481,11 +481,7 @@ class AskActivity : ComponentActivity() {
         val claudeOn = serviceAccess(graph).active(settings, model.aiUsage.keyProblem)
         val toCheck = instructions.instructions.filter { it.state != InstructionStatus.Applied }.sortedByDescending { it.at }
         val inUse = instructions.applied.reversed()
-        // His messages waiting for your answer (D-99), shown so: all but a check-in's under way can be
-        // marked answered, each or all at once, with an Undo for a moment.
-        val checkIn = chat.felix.checkInDraft != null
-        val awaiting = Replies.awaitingIds(chat.messages, checkIn, now, zone)
-        val markable = Replies.markable(chat.messages, checkIn, awaiting)
+        val awaiting = Replies.awaitingIds(chat.messages, now, zone)
         val snackbar = remember { SnackbarHostState() }
         fun mark(ids: Collection<String>) {
             scope.launch {
@@ -533,9 +529,9 @@ class AskActivity : ComponentActivity() {
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(painterResource(R.drawable.ic_more_vert), contentDescription = "Menu") }
                             DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                                DropdownMenuItem(text = { Text("Mark all answered") }, enabled = markable.isNotEmpty(), onClick = {
+                                DropdownMenuItem(text = { Text("Mark all answered") }, enabled = awaiting.isNotEmpty(), onClick = {
                                     menu = false
-                                    mark(markable)
+                                    mark(awaiting)
                                 })
                                 DropdownMenuItem(text = { Text("What ${settings.felixName} remembers") }, onClick = {
                                     menu = false
@@ -569,21 +565,21 @@ class AskActivity : ComponentActivity() {
                     })
                 }
                 if (tab == 0) {
-                    Chat(graph, screen, chat.messages, archive, quotes, unread, reading, byId, now, zone, claudeOn, awaiting, markable, onMark = ::mark, onQuoted = { quoted = quoted + it }, onEdit = { m, p -> editing = "$m|$p" })
+                    Chat(graph, screen, chat.messages, archive, quotes, unread, reading, byId, now, zone, claudeOn, awaiting, onMark = ::mark, onQuoted = { quoted = quoted + it }, onEdit = { m, p -> editing = "$m|$p" })
                     // His replies to offer (UI-06), under his last message: a tap answers it, as a reply to
-                    // it from anywhere does (a check-in's answer, an event's, with no call).
+                    // it from anywhere does (a completion's answer, with no call).
                     // His newest message still waiting for your answer since your last turn, a question or a nudge (with
                     // several asked together, the one before it once that's answered): the box and the chips answer it
                     // (D-98); else his last message's replies, where it's his. One of his you chose to reply to (a swipe,
                     // its waiting line tapped) shows its own. A nudge just above the box takes it with no strip, your
                     // words its reply ([quiet]); one further up has its strip, as a question has.
-                    val turn = Replies.turn(chat.messages, checkIn, now, zone)
+                    val turn = Replies.turn(chat.messages, now, zone)
                     val pending = turn.pending
                     val nudge = turn.nudge
                     val quiet = turn.quiet
-                    val chosen = screen.replyingTo?.takeIf { it.from == Speaker.Felix && it.answeredAt == null && it.suggestedReplies.isNotEmpty() }
+                    val chosen = screen.replyingTo?.takeIf { it.from == Speaker.Felix && !Replies.retired(it) && it.answeredAt == null && it.suggestedReplies.isNotEmpty() }
                     val last = chosen ?: turn.last
-                    LaunchedEffect(pending?.id, checkIn, quiet?.id) { screen.offer(pending?.takeIf { quiet == null }, checkIn, nudge) }
+                    LaunchedEffect(pending?.id, quiet?.id) { screen.offer(pending?.takeIf { quiet == null }, nudge) }
                     if (last != null && last.suggestedReplies.isNotEmpty()) {
                         FlowRow(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             last.suggestedReplies.forEach { reply ->
@@ -795,7 +791,6 @@ private fun ColumnScope.Chat(
     zone: ZoneId,
     claudeOn: Boolean,
     awaiting: Set<String>,
-    markable: Set<String>,
     onMark: (Collection<String>) -> Unit,
     onQuoted: (Set<String>) -> Unit,
     onEdit: (messageId: String, proposalId: String) -> Unit,
@@ -906,7 +901,7 @@ private fun ColumnScope.Chat(
                                 if (!screen.reveal(id, all, archive)) lookup = scope.launch { withContext(Dispatchers.IO) { graph.chatArchive.back(id) }?.let { screen.revealBack(id, it) } }
                             }) { screen.replyTo(message) }
                         } else {
-                            val markIt = if (!row.archived && message.id in markable) { { onMark(listOf(message.id)) } } else null
+                            val markIt = if (!row.archived && message.id in awaiting) { { onMark(listOf(message.id)) } } else null
                             Claudes(graph, screen, message, tasks, flash, now, zone, onEdit, live = !row.archived, waiting = !row.archived && message.id in awaiting, onMarkAnswered = markIt, onRate = { up -> ratingId = message.id; ratingUp = up }) { screen.replyTo(message) }
                         }
                     }
@@ -1258,7 +1253,6 @@ private fun Claudes(graph: AppGraph, screen: ChatScreenState, message: ChatMessa
         // What a job on your PC asks of you, with Allow and Deny, and the files it sent (D-190, D-191): the point of the message, never folded.
         PcAskCard(graph, message, live, now)
         MessageFiles(graph, message)
-        // A message in the app's words carries its own button: the week's review to open, its summary to send.
         // A task he shows you (AI-14), the point of the message: never folded.
         message.proposals.filter { it.open != null }.forEach { ProposalCard(graph, message.id, it, tasks, now, zone, onEdit, live) }
         AnimatedVisibility(folds && open) {
@@ -1694,4 +1688,3 @@ private fun InputBar(
         }
     }
 }
-

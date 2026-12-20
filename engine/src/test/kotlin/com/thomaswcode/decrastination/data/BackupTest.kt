@@ -351,7 +351,7 @@ class BackupTest {
     @Test
     fun `a backup from version 6 with its day's slots and what photo checks saw reads with them let go`() {
         val older = """{"app":"Decrastination","format":12,"exportedAt":0,"settings":{"boxMin":30,"armed":true},"log":{"slots":[]},"slots":{"date":"2026-10-15"},"checkNotes":[{"taskId":"teams:a"}],"versions":{"session.json":5}}"""
-        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS)))
+        val shapes = mapOf("settings.json" to Shape(Settings().version, listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS, NoReviewMigration.SETTINGS)))
         val read = assertNotNull(Backups.decode(older, shapes))
         assertNull(Backups.problem(read))
         assertEquals(Settings(), read.settings)
@@ -499,4 +499,3 @@ class BackupTest {
         assertTrue(Backups.encode(backup.copy(archive = backup.archive.copy(messages = backup.archive.messages.drop(left - 1)))).toByteArray().size > whole / 2)
     }
 }
-

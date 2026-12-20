@@ -263,7 +263,7 @@ class StoresDecodeTest {
         val reasons = FelixPrompts.Reason.entries.map { it.name }.filter { it != FelixPrompts.Reason.Reply.name }.toSet() + MessageKind.Chat.name
         assertTrue(kinds.containsAll(reasons), "no message of his of the kinds ${reasons - kinds}")
         assertTrue(chat.messages.count { it.from == Speaker.You && it.replyTo != null } >= 4)
-        assertTrue(chat.felix.checkInDraft != null && chat.felix.assessLater.isNotEmpty() && chat.readAt > 0)
+        assertTrue(chat.felix.assessLater.isNotEmpty() && chat.readAt > 0)
         // A card of Felix's that made an instruction in use.
         assertTrue("i-felix-steps" in chat.messages.flatMap { it.proposals }.mapNotNull { it.made })
         assertTrue((read(store("chat-archive.json"), now).first as ChatArchive).messages.isNotEmpty())
@@ -295,7 +295,6 @@ class StoresDecodeTest {
          */
         val LEFT_AT_DEFAULT: Map<String, Set<String>> = mapOf(
             // A check-in's last answer is never in its draft: given, the check-in is kept and the draft goes.
-            "com.thomaswcode.decrastination.core.CheckInDraft" to setOf("energy"),
         )
     }
 }

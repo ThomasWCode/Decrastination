@@ -20,29 +20,8 @@ object AndroidChannels {
 
     fun create(context: Context) {
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        // The two of the four that were one still made start as you'd set it (silenced, say): Android keeps a channel's
-        // settings once it's made, so this is their one chance.
-        val old = manager.getNotificationChannel(DAILY)
-        val was = old?.importance ?: NotificationManager.IMPORTANCE_DEFAULT
-        // Its sound (or none), vibration, light, badge and lock-screen showing too: each is a setting
-        // of its own, so a quiet one isn't made to ring or buzz.
-        fun NotificationChannel.asWas() = apply {
-            old ?: return@apply
-            setSound(old.sound, old.audioAttributes)
-            enableVibration(old.shouldVibrate())
-            vibrationPattern = old.vibrationPattern
-            enableLights(old.shouldShowLights())
-            lightColor = old.lightColor
-            setShowBadge(old.canShowBadge())
-            lockscreenVisibility = old.lockscreenVisibility
-        }
-        manager.createNotificationChannels(
-            listOf(
-                NotificationChannel(Channels.WEEKLY, "Weekly check-in", was).apply {
-                    description = "The Sunday check-in's reminder, where Felix can't ask it"
-                }.asWas(),
-            ),
-        )
+        // The retired form's reminder also goes if it is still showing.
+        if (manager.getNotificationChannel(Channels.WEEKLY) != null) manager.deleteNotificationChannel(Channels.WEEKLY)
         // The old one goes once nothing's left on it: deleting a channel takes its notifications with
         // it (a calendar question, a "How was it?"), and nothing would post them again. Till then
         // it's kept, with nothing new on it, and a later start deletes it.

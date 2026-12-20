@@ -19,7 +19,6 @@ import com.thomaswcode.decrastination.core.Speaker
 import com.thomaswcode.decrastination.core.Status
 import com.thomaswcode.decrastination.core.SubStep
 import com.thomaswcode.decrastination.core.TaskItem
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.needs.PcPrompts
 import com.thomaswcode.decrastination.sources.teams.TeamsRows
 import java.time.LocalDate
@@ -57,8 +56,8 @@ class FelixTest {
         val old = Regex("""\b(tbh|ngl|gonna|mate|bro|bud|dude|yo|hey|cheek|cheeky|stern|boyfriend|wind-up|nightmare)\b""", RegexOption.IGNORE_CASE)
         for (text in listOf(FelixPrompts.system(settings), ChatPrompts.system(), ChatPrompts.system(reach = false), PcPrompts.SYSTEM)) assertEquals(null, old.find(text)?.value)
         // The app's lines in his name are sentences as his are: a capital to start each.
-        val said = FelixWords.CHECK_IN + FelixWords.REMINDER_REPLIES + FelixWords.HOW_IT_WENT_REPLIES + listOf(
-            FelixWords.CHECK_IN_AGAIN, FelixWords.CHECK_IN_THANKS, FelixWords.howItWent("Essay"), FelixWords.reminder("Bus pass"), FelixWords.PC_CUT, FelixWords.PC_DONE,
+        val said = FelixWords.REMINDER_REPLIES + FelixWords.HOW_IT_WENT_REPLIES + listOf(
+            FelixWords.howItWent("Essay"), FelixWords.reminder("Bus pass"), FelixWords.PC_CUT, FelixWords.PC_DONE,
             FelixWords.pcFailed("it stopped"), FelixWords.pcDropped("Tidy the folder"), FelixWords.notDrafted(null, "it couldn't be read"), FelixWords.schoolNotSearched("form", "the PC is off"), FelixWords.schoolNotAnswered("form", "nothing came back"),
         )
         for (line in said) assertTrue(line.first().isUpperCase() && old.find(line) == null, line)
@@ -236,22 +235,20 @@ class FelixTest {
         )
         // For the chat, its own exchanges are its turns.
         assertEquals(2, Story.today(today, messages, start, LONDON, chat = true).size)
-        // The diary: a line a day with work finished, the week before in a line, the week's check-in.
+        // The diary: a line a day with work finished, the week before in a line.
         val finishes = listOf(
             finished("a", "Physics sheet", "2026-10-10T18:00"),
             finished("b", "Essay", "2026-10-11T18:00"),
             finished("c", "Maths", "2026-10-11T19:00"),
             finished("d", "Old", "2026-10-02T18:00"),
         )
-        val checkIn = CheckIn("2026-10-05", Fixtures.at("2026-10-11T18:00"), 3, "the essay", "", "", "low")
         assertEquals(
             listOf(
                 "sat 10 oct: finished: Physics sheet",
                 "sun 11 oct: finished: Essay, Maths",
                 "the week before: 1 finished",
-                "their check-in, sun 11 oct, in their words: the week felt 3 of 5; put off: “the essay”; energy: “low”",
             ),
-            Story.diary(finishes, listOf(checkIn), monday, LONDON),
+            Story.diary(finishes, monday, LONDON),
         )
     }
 

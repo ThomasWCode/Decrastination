@@ -114,7 +114,7 @@ On a phone that makes its own calls, `enrich/EnrichWorker.kt` runs it after a sy
 
 A task is lesson work (`TaskItem.inLesson`) where every step still to do was read as done in a lesson (`SubStep.inLesson`), or where you've said so; your word is over the reading's either way (`Mine.inLesson`, D-4). While its date is still ahead (`TaskItem.lessonAhead`):
 - **No start-by day** (`StartBy.day`), so it's never late to start and never today's to start (`WeekNote.lateStarts`, `startsToday`), and Felix writes no Start message for it.
-- **Felix's lists** leave it out until its day: his morning's "due soon" has it on its day alone, as "done in today's lesson, not homework" (`FelixPrompts.dueSoon`); his note on the week says its day and no day to start by (`WeekNote.ahead`); the chat's list marks it "done in its lesson then, not homework", and his prompt says not to raise it before its day.
+- **Felix's lists** leave it out until its day: his morning's "due soon" has it on its day alone, as "done in today's lesson, not homework" (`FelixPrompts.dueSoon`); the chat's list marks it "done in its lesson then, not homework", and his prompt says not to raise it before its day.
 - **Work and a task's sheet** say "In class Mon" where a deadline would be (`Format.inClass`); the sheet has a *Lesson work* line with *It's homework*, a quick change of yours with its Undo (`TaskViews.lesson`), on the phone and the website alike.
 - **The widget** lists it on its day alone, "in class" where its time would be, and counts it in no day before (`WidgetModel.from`).
 - **The calendar** has one event for it, on its day ([calendar.md](calendar.md) §The deadlines' events).

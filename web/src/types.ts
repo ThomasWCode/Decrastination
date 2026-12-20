@@ -223,6 +223,7 @@ export interface SettingsView {
   rules: ListLine[];
   facts: ListLine[];
   factsRoom?: string | null;
+  undoTidy?: Action | null;
   maxRule?: number;
   credentials: CredentialGroup[];
   canChange: boolean;
@@ -650,34 +651,4 @@ export interface StatsView {
   nothingLearned?: string | null;
   inFull: string[];
   canChange: boolean;
-}
-
-export interface WeekView {
-  week: string;
-  done: boolean;
-  doneWords: string;
-  feel: string;
-  feelNote: string;
-  questions: { name: string; label: string }[];
-  save: string;
-  latest?: { heading: string; lines: string[] } | null;
-  canChange: boolean;
-}
-
-export interface ReviewLine {
-  text: string;
-  undo?: Action | null;
-}
-
-export interface ReviewCard {
-  id: number;
-  week: string;
-  lines: string[];
-  tidy?: ReviewLine | null;
-  checkIn?: string | null;
-}
-
-export interface ReviewsView {
-  cards: ReviewCard[];
-  none?: string | null;
 }

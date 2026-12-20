@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 /** What can be reset (LR-08), and what each takes. */
 @Serializable
 enum class Reset(val title: String, val takes: String) {
-    Stats("Stats", "the record of what got done (completions, focus sessions, what you told Felix of your pace, the weeks' records and the check-ins), and what the app learned from it"),
+    Stats("Stats", "the record of what got done (completions, focus sessions, what you told Felix of your pace, weekly totals, memory tidies and past reviews and check-ins), and what the app learned from it"),
     Calibration("What the app has learned", "how long your work takes, learned afresh from now"),
     Memories("What Felix remembers", "his facts about you and how you'd have him behave, and your lines for the profile"),
     Chat("The chat and Felix's history", "the chat's messages, Felix's messages and what he was waiting to say, and his notes and reminders"),

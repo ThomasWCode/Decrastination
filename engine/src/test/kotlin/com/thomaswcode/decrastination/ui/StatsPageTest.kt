@@ -2,11 +2,9 @@ package com.thomaswcode.decrastination.ui
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.Fact
-import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.MemoryTidyRecord
 import com.thomaswcode.decrastination.data.WeeklyReview
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Stats
 import java.time.LocalDate
 import java.time.ZoneId
@@ -75,21 +73,8 @@ class StatsPageTest {
     fun `a tidy can be undone only while what's remembered is as it left it`() {
         val after = listOf(Fact("school", "Takes the bus", 1L))
         val review = WeeklyReview(1L, emptyList(), memoryTidy = MemoryTidyRecord(after + after, after))
-        fun card(memory: MemoryState) = ReviewPage.cards(ActivityLog(reviews = listOf(review)), memory, zone).single()
-        assertEquals("What's remembered tidied: 2 facts into 1", card(MemoryState(facts = after)).tidy)
-        assertTrue(card(MemoryState(facts = after)).tidyUndoable)
-        assertFalse(card(MemoryState()).tidyUndoable)
-    }
-
-    @Test
-    fun `the weeks' records come newest first, each with its week's check-in, and a week that can't be read goes by its moment`() {
-        val at = Fixtures.at("2026-10-14T12:00")
-        val older = WeeklyReview(at - 7 * 86_400_000L, emptyList(), week = "2026-10-05")
-        val newer = WeeklyReview(at, emptyList(), week = "not a week")
-        val checkIn = CheckIn("2026-10-05", at, 4, "", "people", "", "")
-        val cards = ReviewPage.cards(ActivityLog(reviews = listOf(older, newer), checkIns = listOf(checkIn)), MemoryState(), zone)
-        assertEquals(listOf("Week of Wed 14 Oct", "Week of Mon 5 Oct"), cards.map { it.week })
-        assertNull(cards[0].checkIn)
-        assertEquals("The week felt 4/5. Avoided: -. In the way: people. Would change: -. Most energy: -.", cards[1].checkIn)
+        val log = ActivityLog(reviews = listOf(review))
+        assertEquals(1L, log.undoableTidy(after)?.at)
+        assertNull(log.undoableTidy(emptyList()))
     }
 }
