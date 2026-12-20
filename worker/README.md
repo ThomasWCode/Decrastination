@@ -31,13 +31,13 @@ It holds no prompt: a job carries the words it's run from. Its only rules are a 
    - Use `--clear-chrome-device` instead to remove the saved choice when pairing. School mail jobs then stay unavailable.
    - The worker shows the saved choice after pairing and with `python worker/worker.py status`. This is the local setting. It does not prove Chrome is connected.
 
-3. If Chrome has more than one profile, choose the one that browser ID belongs to, by the name Chrome shows for it or its folder's:
+3. If Chrome has more than one profile, choose the one that browser ID belongs to, by a name Chrome shows for it (the profile's own or its account's) or its folder's:
 
    ```
    python worker/worker.py chrome-profile "<name>"
    ```
 
-   Without a choice, a Chrome the worker starts stops at Chrome's own picker, and school mail isn't read until you pick a profile there. The choice is kept as the folder's name. `chrome-profile` alone shows it, and `--clear` removes it. This needs no pairing code.
+   Without a choice, a Chrome the worker starts stops at Chrome's own picker, and school mail isn't read until you pick a profile there. The choice is kept as the folder's name. A profile later removed from Chrome is no longer used, and the worker's log says so. `chrome-profile` alone shows it, and `--clear` removes it. This needs no pairing code.
 
 4. Start the worker again after pairing, or after choosing a profile.
 

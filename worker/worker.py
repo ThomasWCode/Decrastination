@@ -399,20 +399,29 @@ CHROME_SETTLE_S = 10
 """How long a Chrome the worker has just started is given to come up, its extension with it, before the job goes on."""
 
 
-def chrome_profiles() -> dict[str, str]:
-    """Chrome's profiles on this PC, each folder's name with the name Chrome shows for it: none where they can't be read."""
+PROFILE_NAMES = ("name", "gaia_given_name", "gaia_name")
+"""Where Chrome keeps the names it may show for a profile: its own, then its account's given and whole names."""
+
+
+def chrome_profiles() -> dict[str, list[str]]:
+    """Chrome's profiles on this PC, each folder's name with the names Chrome may show for it: none where they can't be read."""
     try:
         state = json.loads((Path(os.environ["LOCALAPPDATA"]) / "Google" / "Chrome" / "User Data" / "Local State").read_text(encoding="utf-8"))
-        return {folder: str(profile.get("name", "")) for folder, profile in state["profile"]["info_cache"].items()}
+        return {
+            folder: list(dict.fromkeys(str(profile[key]) for key in PROFILE_NAMES if profile.get(key)))
+            for folder, profile in state["profile"]["info_cache"].items()
+        }
     except (KeyError, OSError, ValueError, AttributeError, TypeError):
         return {}
 
 
-def profile_folder(given: str, profiles: dict[str, str]) -> str | None:
-    """The folder of the one profile [given] names, by its folder's name or the name Chrome shows for it: none where it names no one profile."""
-    if given in profiles:
-        return given
-    named = [folder for folder, name in profiles.items() if name.casefold() == given.casefold()]
+def profile_folder(given: str, profiles: dict[str, list[str]]) -> str | None:
+    """The folder of the one profile [given] names, by its folder's name or a name Chrome shows for it, in any case: none where it names no one profile."""
+    wanted = given.casefold()
+    for folder in profiles:
+        if folder.casefold() == wanted:
+            return folder
+    named = [folder for folder, names in profiles.items() if any(name.casefold() == wanted for name in names)]
     return named[0] if len(named) == 1 else None
 
 
@@ -424,6 +433,11 @@ def open_browser(profile: str = "") -> bool:
     browser by the id the config holds, and stops where that one isn't connected, so starting this PC's own Chrome
     reaches nobody else's (D-199). Where it can't be started it's shut still, and the job waits.
     """
+    # A profile since removed from Chrome isn't named: Chrome would make a new, empty one in its folder. A list that
+    # can't be read says nothing either way, and the choice stands.
+    if profile and (listed := chrome_profiles()) and profile not in listed:
+        logger().warning("Chrome has no profile %s any more: started with none named", profile)
+        profile = ""
     named = {"arguments": f'--profile-directory="{profile}"'} if profile else {}
     try:
         os.startfile("chrome.exe", show_cmd=7, **named)  # type: ignore[attr-defined]  # minimised, and what's in front left there
@@ -850,7 +864,7 @@ def main(argv: list[str] | None = None) -> int:
             profiles = chrome_profiles()
             folder = profile_folder(given, profiles)
             if folder is None:
-                listed = ", ".join(f"{name} ({each})" for each, name in profiles.items()) or "none found"
+                listed = ", ".join(f"{' / '.join(names) or 'no name'} ({each})" for each, names in profiles.items()) or "none found"
                 sys.exit(f"Chrome has no one profile of that name on this PC. Its profiles, each with its folder: {listed}.")
             config["chrome_profile"] = folder
         if args.clear or given:

@@ -359,14 +359,23 @@ class WorkerTest(unittest.TestCase):
         def started(name, arguments=None, show_cmd=1):
             calls.append((name, arguments, show_cmd))
 
-        with patch.object(os, "startfile", started, create=True), patch.object(worker.time, "sleep", lambda seconds: None), patch.object(worker, "browser_open", lambda: True):
+        listed = {"Profile 7": ["Homework"]}
+        with patch.object(os, "startfile", started, create=True), patch.object(worker.time, "sleep", lambda seconds: None), patch.object(worker, "browser_open", lambda: True), \
+                patch.object(worker, "chrome_profiles", lambda: listed):
             self.assertTrue(self.real_open_browser("Profile 7"))
             self.assertTrue(self.real_open_browser())
+            # One since removed from Chrome isn't named, as Chrome would make a new, empty profile in its folder.
+            self.assertTrue(self.real_open_browser("Profile 9"))
+            # A list that can't be read says nothing either way: the choice stands.
+            listed.clear()
+            self.assertTrue(self.real_open_browser("Profile 9"))
         # Named, Chrome opens in it and not at its picker; with none chosen it's started as it was.
-        self.assertEqual([("chrome.exe", '--profile-directory="Profile 7"', 7), ("chrome.exe", None, 7)], calls)
+        self.assertEqual(
+            [("chrome.exe", '--profile-directory="Profile 7"', 7), ("chrome.exe", None, 7), ("chrome.exe", None, 7), ("chrome.exe", '--profile-directory="Profile 9"', 7)], calls,
+        )
 
     def test_the_profile_is_chosen_by_its_name_in_chrome_or_its_folders_and_kept(self):
-        profiles = {"Default": "A Made-up Name", "Profile 7": "Homework", "Profile 8": "Twin", "Profile 9": "twin"}
+        profiles = {"Default": ["A Made-up Name", "Made-up", "Made-up Person"], "Profile 7": ["Homework"], "Profile 8": ["Twin"], "Profile 9": ["twin"], "Profile 10": []}
         self.addCleanup(setattr, worker, "chrome_profiles", worker.chrome_profiles)
         worker.chrome_profiles = lambda: profiles
 
@@ -381,7 +390,12 @@ class WorkerTest(unittest.TestCase):
         # By the name Chrome shows, whatever its case, and it's the folder's name that's kept.
         self.assertIn("Default", choose("a made-up name"))
         self.assertEqual("Default", worker.load_config()["chrome_profile"])
-        self.assertIn("Profile 7", choose("Profile 7"))
+        # By the account's name too, which Chrome shows for a profile left with its first name.
+        choose("--clear")
+        self.assertIn("Default", choose("made-up person"))
+        self.assertEqual("Default", worker.load_config()["chrome_profile"])
+        # By its folder's name, in any case, kept as the folder has it.
+        self.assertIn("Profile 7", choose("profile 7"))
         self.assertEqual("Profile 7", worker.load_config()["chrome_profile"])
         self.assertIn("Profile 7", choose())
         # A name no profile has, one two have, a blank one, and a name beside --clear: refused, the choice as it was.
@@ -401,8 +415,10 @@ class WorkerTest(unittest.TestCase):
         with patch.dict(os.environ, {"LOCALAPPDATA": str(data)}):
             self.assertEqual({}, worker.chrome_profiles())
             state.parent.mkdir(parents=True)
-            state.write_text(json.dumps({"profile": {"info_cache": {"Default": {"name": "A Made-up Name"}, "Profile 7": {}}}}), encoding="utf-8")
-            self.assertEqual({"Default": "A Made-up Name", "Profile 7": ""}, worker.chrome_profiles())
+            cache = {"Default": {"name": "A Made-up Name", "gaia_given_name": "Made-up", "gaia_name": "Made-up Person"}, "Profile 7": {}, "Profile 8": {"name": "Same", "gaia_name": "Same"}}
+            state.write_text(json.dumps({"profile": {"info_cache": cache}}), encoding="utf-8")
+            # Its own name, then its account's, each once.
+            self.assertEqual({"Default": ["A Made-up Name", "Made-up", "Made-up Person"], "Profile 7": [], "Profile 8": ["Same"]}, worker.chrome_profiles())
             state.write_text("not JSON", encoding="utf-8")
             self.assertEqual({}, worker.chrome_profiles())
 
