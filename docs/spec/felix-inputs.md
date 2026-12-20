@@ -73,7 +73,7 @@ One answer at a time: a message sent while he answers another of yours lets that
    4. your words, after a line saying what they're about;
    5. after a web search, [what it found](#a-web-search); after he asked to read a task in full, [its whole text](#reading-a-task-in-full-and-what-else-he-asks-for), and the week's numbers or the calendar he asked for.
 
-Within the 40,000 characters: your newest words whole; the earlier turns, newest first, in up to a quarter of what's left, the oldest dropped; the context and today's in the rest, where both can't be whole today's keeping at least a third of their room, cut at its end, and the context losing its end (the tasks' own text first). What a round brings beside the texts (the week's numbers, the calendar past the fortnight) has a room of its own, 12,000 characters at most, a block past its share cut at a whole line.
+Within the 40,000 characters: your newest words whole; the earlier turns, newest first, in up to a quarter of what's left, the oldest dropped; the context and today's in the rest, where both can't be whole today's keeping at least a third of their room, cut at its end, and the context losing its end (the tasks' own text first). What a round brings beside the texts (the week's numbers, the calendar past the fortnight) has a room of its own, 16,000 characters at most, a block past its share cut at a whole line.
 
 ### Where you asked from
 
@@ -626,6 +626,6 @@ It names Reply among its reasons, but no message of his is asked for with it ([b
 - **How work went, with Claude off** (LR-05): a message for each completion, its answers kept as below.
 - **Your reply to his Question**: read by the instructions reader, shown his question, as an instruction on that task (AI-10); not by him. Kept as its answer, the task read again, where it answers it, or where Claude declined it or gave nothing usable; one that doesn't is answered in the chat, or, where it made a change, done with as that, and either way his question waits again (D-19, 4.3.16).
 - **An answer to Completions** (*harder*, *about right*, *easier*, or the app's *Harder*, *As expected*, *Easier*): kept on each of those completions (LR-05), with no call.
-- **A reminder he has no words for** (4.1.0): yours as you set it ("reminder: …"), marked late where it is; its *done*, *snooze 15 min* and *snooze 1 h* kept on it, with no call.
+- **A reminder he has no words for** (4.1.0): yours as you set it ("Reminder: …"), marked late where it is; its *Done*, *Snooze 15 min* and *Snooze 1 h* kept on it, with no call.
 - **A reminder let go, or back** (4.1.0), and **what a read he asked for changed** (4.1.1: "Teams says “…” is handed in."): notes in the app's words.
 - **Any other reply**, from his notification, his chips or the chat: answered in the chat, as above; his answer is his next message, and in his notification while the chat isn't on screen.

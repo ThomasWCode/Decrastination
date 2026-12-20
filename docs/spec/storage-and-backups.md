@@ -57,7 +57,7 @@ Beside them:
 - `<name>.v<n>`: the file a migration came from, kept a week (above), a month of the chat's archive's among them (`chat-archive-<yyyy-MM>.json.v<n>`);
 - the debug commands' files: `credentials.import` (only until it's imported), `ai-prompts.json`, `chat-context.txt` and `chat-turns.txt`.
 
-The cache holds the record exported from Stats to share (PL-11) and WhatsApp's backup while it's read (`whatsapp/`, [messages.md](messages.md)). Where the picker gives no size, `files/BoxFiles.kt` stages the file in the cache so the server knows the length before the upload starts. Reading stops at the first byte past 200 MB. Chat and Files share a limit of two concurrent uploads. Files sends a selection in order. A list refresh leaves a transfer error visible until dismissed.
+The cache holds the record exported from Stats to share (PL-11) and WhatsApp's backup while it's read (`whatsapp/`, [messages.md](messages.md)), the camera's last shot of each kind (`photos/`), and the photos waiting to go with your next message (`chat-draft/`). Where the picker gives no size, `files/BoxFiles.kt` stages the file in the cache so the server knows the length before the upload starts. Reading stops at the first byte past 200 MB. Chat and Files share a limit of two concurrent uploads. Files sends a selection in order. A list refresh leaves a transfer error visible until dismissed.
 
 ## A file that can't be read
 
@@ -120,7 +120,7 @@ Nothing goes until its copy is saved. What the copy holds is what goes: what lan
 
 | Reset | What goes |
 |---|---|
-| Stats | The record (completions, the weeks' records, check-ins and the weeks' totals), and the whole calibration; Felix's messages stay |
+| Stats | The record (completions, focus sessions' minutes, what you've told Felix of your pace, the weeks' records, check-ins and the weeks' totals), and the whole calibration; Felix's messages stay |
 | What the app has learned | The calibration, learned afresh from now; the decks' seconds a card from AnkiDroid's last readings, at its next visit |
 | What Felix remembers | His facts and standing instructions, and your profile lines |
 | The chat and Felix's history | The chat and its earlier messages, Felix's among them, what he's waiting to say, and his notes and reminders (Q12: A) |
