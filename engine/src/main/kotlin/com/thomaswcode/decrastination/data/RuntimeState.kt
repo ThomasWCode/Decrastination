@@ -9,7 +9,7 @@ import kotlinx.serialization.Serializable
 
 /**
  * What's left of the app's state from moment to moment once each owner has its own file: the
- * notifier's counts and held list, the daily runs, the last backup, Teams' syncs, duplicates told apart,
+ * notifier's counts and held list, the daily runs, the last backup, Teams' syncs,
  * the files found unreadable. Kept in `runtime.json`.
  */
 @Serializable

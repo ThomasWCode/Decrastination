@@ -24,7 +24,7 @@ object Daily {
 
     /**
      * The next morning briefing after [now]: at the school days' time on a school day by [school]'s
-     * calendar, as blocking reads it (BL-02), and at the weekends' on any other, a weekday off
+     * calendar, and at the weekends' on any other, a weekday off
      * included (D-74).
      */
     fun nextBriefing(now: Long, zone: ZoneId, settings: Settings, school: SchoolCalendar): Long {

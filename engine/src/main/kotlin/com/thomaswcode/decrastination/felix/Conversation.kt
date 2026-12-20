@@ -332,7 +332,7 @@ class Conversation(
 
     /**
      * [words], your reply to his [message] that's an answer, not a turn of the chat (a check-in's, a reading's
-     * question's, how work went, a calendar event's), kept under it, answered as it came; and his
+     * question's, how work went), kept under it, answered as it came; and his
      * question, answered, out of his notification. Shown there by the outbox after.
      */
     private suspend fun keepReply(message: ChatMessage, words: String, now: Long, id: String) {
@@ -639,7 +639,7 @@ class Conversation(
     /**
      * His nudges of [messages] still waiting for your answer at [now] (D-99): the newest [ChatPrompts.MAX_WAITING], oldest
      * first, which the chat's answer may name as answered by your words. Not a question whose answer the app keeps
-     * (a reading's, how work went, a calendar event's, the check-in's), nor a reminder (its *Done*): marked so, its answer
+     * (a reading's, how work went, the check-in's), nor a reminder (its *Done*): marked so, its answer
      * would be lost, so each waits for its reply as before ([ANSWERS_KEPT]).
      */
     private fun waiting(now: Long, messages: List<ChatMessage>): List<ChatMessage> {

@@ -228,7 +228,7 @@ object AnkiRules {
         if (!listed && today.deckId == null && reviews == 0) return null to today
         // Its deck is homework's for now, or homework's vocabulary has the day, and nothing is due:
         // no quota today, rather than one done. A quota marked done would stay done if the homework
-        // went before its cards were studied, and would earn time for new cards never studied.
+        // went before its cards were studied.
         // One listed today, its reviews now studied, is done: its new cards weren't its own.
         if (!listed && today.deckId != null && (today.deckId in homework || today.reviewsOnly) && reviews == 0) return null to today
         val shortName = today.deckName?.substringAfterLast(Deck.SEPARATOR)

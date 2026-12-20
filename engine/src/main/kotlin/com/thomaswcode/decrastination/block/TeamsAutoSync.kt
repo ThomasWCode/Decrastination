@@ -8,10 +8,9 @@ import java.time.ZoneId
 
 /**
  * When the app asks the Teams widget to sync on its own (Q21): on the first unlock after the
- * first-unlock time (16:45 by default), and every three hours (a setting), never while asleep
- * (22:30–07:00), a school day's hours as any other day's (D-105); and at an unlock in the hour and
- * a half after the morning briefing. Soon after Teams notifies you of assignments, too, within the
- * same hours (D-169). Any sync of Teams, yours or one of these, puts off every one of them but the
+ * first-unlock time (16:45 by default), and every three hours (a setting), at any hour (D-194),
+ * a school day's hours as any other day's (D-105); and at an unlock in the hour and
+ * a half after the morning briefing. Soon after Teams notifies you of assignments, too (D-169). Any sync of Teams, yours or one of these, puts off every one of them but the
  * notice's for those three hours (D-169), and drops one put off that was offered before it. Only while the phone is
  * unlocked and in use, which the focus service knows; every one is announced first by a banner
  * counting down 10 s, with Delay 5 and Skip today, the skip taken back by the banner's Undo or

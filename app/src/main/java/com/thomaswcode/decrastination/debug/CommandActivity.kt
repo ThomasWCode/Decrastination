@@ -140,7 +140,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * of it; `enrich-task` asks the server to read the task again then. Those with no command are made only
  * while mirroring ([whileMirroring]), and refused once the phone sends commands, saying what to use
  * instead: a store changed here and not by a command would be this phone's alone, and the server's copy
- * would come back at the next pull (`instruction`, `forget-task`, `test-arm`, `test-disarm`,
+ * would come back at the next pull (`instruction`, `forget-task`,
  * `memory-tidy`, and `clean-up`'s reviews and `import-credentials`' record of Claude's key).
  *
  * The manifest guards the alias with DUMP, which the adb shell holds and no ordinary app can, so

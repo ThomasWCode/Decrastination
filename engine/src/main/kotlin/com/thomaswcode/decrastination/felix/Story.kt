@@ -14,7 +14,7 @@ import java.util.Locale
 
 /**
  * What Felix is told of the day and the week as a person would know it (D-120): today's story, in order, with what
- * was said and his notes on how he felt; and his diary, a line a day for the last week of what was finished, the week
+ * was said; and his diary, a line a day for the last week of what was finished, the week
  * before in a line, and the week's check-in in their words. From the stores the app keeps, with no call. Pure.
  */
 object Story {

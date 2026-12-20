@@ -47,7 +47,6 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 ## BL: blocking and free time
 
-- BL-02: Gone with blocking by itself (D-171): blocking started at a block-from time, a school day's or a weekend's by the school calendar.
 
 ## BUG: fixes from the first repository review
 
@@ -125,7 +124,6 @@ Grouped by prefix and sorted; where a later decision changed an item, its line g
 
 ## PL: the planner and its analysis
 
-- PL-02: Gone with the plan (D-170): the app said when a task's real deadline couldn't be met by the free time before it, with *What gives?* into the chat.
 - PL-08: Stats shows each subject's work finished, and its deadlines met of those it had.
 - PL-10: Each recorded week's totals are kept as a rollup past the log's retention, so Stats can show longer periods such as a term.
 - PL-11: The record can be exported as CSV files (what was finished, Felix's messages, the calibration), in local time, to share.
@@ -159,7 +157,6 @@ These come from the questions answered for v1 and 2.0.0; Q31 here is not Q-31 be
 ## UI: the screens and the widget
 
 - UI-01: A time of day is picked on a clock, never typed.
-- UI-04: Gone with the Day (D-170): a piece was moved by hand to another time or day, dragged on the Day's grid or by the move sheet.
 - UI-05: The widget is a list of deadlines (D-170): the open tasks by due day, the overdue first and in red, each with ▶ to start the timer on it (■ to stop the one running on it), and ↻; what's wrong is said first, in a strip of its own; a tap on a task opens it where it lives, and the count over the list opens the app.
 - UI-06: Felix offers up to three quick replies under his last message; a tap sends one.
 - UI-07: The chat takes speech: the words go into the box to check, not sent.
