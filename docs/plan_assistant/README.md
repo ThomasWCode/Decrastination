@@ -1,6 +1,6 @@
 # The app as an assistant: a plan
 
-A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5b are built (7.0.0 to 7.6.0, 11 to 13 Dec 2026): what they built is D-170 to D-191, with the questions building them asked (Q187 to Q219); stage 6 is still to come. It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
+A plan written on 10 Dec 2026 against `main` at 839d87a2 (6.16.0), from your message of that day and the thirteen questions answered then (Q174 to Q186, [below](#the-questions)). Stages 0 to 5b are built (7.0.0 to 7.6.0, 11 to 13 Dec 2026): what they built is D-170 to D-191, with the questions building them asked (Q187 to Q219); stage 6, the handover, was done on 20 Dec 2026 ([below](#what-stage-6-did)). It reverses more decisions than any plan before it, D-90's "a rewrite of the app isn't wanted" among them, so each reversal is named.
 
 How the app works today is in `docs/spec/`; what it decided, in [decisions.md](../decisions.md). The plan numbers its own decisions A-1 to A-15, as the website's plan numbered its W's: each becomes a D-number in the release that builds it.
 
@@ -55,7 +55,7 @@ Three decisions among those stay as they are:
 | Blocking by itself, earned free time, and the protection that guards them | `BlockPolicy`, `Focus`'s credit, `Protection`, `Watchdog` | 1; a session's blocking is built in 2 |
 | Pace and yields learned from slots | `learning.json`'s yields, `log.json`'s slots and days | 1 |
 | The week's review as it is: what it learns from slots, and its changes to the settings | `learn/Learning.kt`'s review, `enrich/ClaudeReviewer.kt` | 1; the week's note is built in 2 |
-| The mail brief's email, starred notes and drafts | the PC's skill, outside this repository | 6, when the app is first used |
+| The mail brief's email, starred notes and drafts | the PC's skill, outside this repository | 6, when the app is first used (off since 20 Dec) |
 
 All of it in this repository is deleted in stage 1, not switched off there and deleted later: the app isn't used between the stages (Q186), so nothing is kept working only to be taken out at the end, and no later stage is built round code that's going.
 
@@ -197,7 +197,7 @@ A merge deploys the server, and the phone and the server run the same rules, so 
 | 5 | Felix's tools, help starting, what he says unasked, and the pace from what you tell him (built, 7.4.0: [below](#what-stage-5-built)) | installed before the merge; checked: a look-up, a start, a day's count, an estimate lengthened by your word |
 | 5a | The switches (Q210, 7.5.0): Claude, the box and R2 turned off, each by itself or all together, so nothing more can be spent; a call to Claude under way cut off or let finish, as you choose when it's asked (built, 7.5.0: [below](#what-stage-5a-built)) | installed before the merge; checked: each off and on again, and one turned off in the middle of an answer |
 | 5b | Felix on your PC, and files through the box (A-14, A-15; Q212 to Q214, 7.6.0): a job run as you with Bash, each risky step asked on the phone; Files on the phone and the website, both ways (built, 7.6.0: [below](#what-stage-5b-built)) | installed before the merge; checked: a file pulled from the PC to the phone, one sent to a folder on the PC, an attachment downloaded, a command denied and then allowed, a run cut off |
-| 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here | nothing new to install; the whole tried as it's meant to be used |
+| 6 | The handover: the mail brief's own email, notes and drafts stopped; the decisions and the specs read through as a whole; the app used from here (done, 20 Dec 2026: [below](#what-stage-6-did)) | nothing new to install; the whole tried as it's meant to be used |
 
 ## What stage 0 found
 
@@ -325,6 +325,24 @@ Checked on 13 Dec 2026, the phone on 7.4.0 and the box on the branch's image bef
 - **A job is never run twice.** One that fails, runs late or is cut off by the switches is over and said, where the mail's jobs are given back. It may have done part of what it was asked.
 
 Tried on 13 Dec 2026 on this PC, through `worker/pc.py` and a stand-in server: a job asked to make a folder, write a file, change one, delete one, fetch one from Files and send one back. Its delete was asked and allowed, and both files it overwrote were copied aside first. A command that also read a variable named for a key was asked and denied, and the job said what it hadn't done.
+
+## What stage 6 did
+
+20 Dec 2026, with no version raised: a change to the PC's skill, and a PR of docs.
+
+- **The mail brief writes you nothing.** Three settings of its skill are off (its email, its starred notes, its drafts), and its runner leaves the mail's write tool out of what a scheduled run may use, so one can't write to Gmail at all. A run started by hand that morning read both mailboxes, wrote its file and sent nothing.
+- **Otherwise than planned**: A-10 had the brief become the PC's worker. The worker was built as a script of its own (stage 3), so the brief's skill is still there, reading the mail twice a day into a file on the PC that nothing else reads. Whether its schedule goes too is yours.
+- **What the brief left**: a starred note of its already in Gmail is a task until it's finished or unstarred, and a draft of its in a conversation stops the app drafting there until it's sent or deleted (Q199).
+- **Chrome.** The worker reads the school's mail only while the PC's Chrome is open, and doesn't open it (D-199): with it shut a read fails and the next comes three hours on. The brief's runner opens Chrome at its two times a day, so while its schedule stands the school's mail is read from then; without it, from when you open Chrome.
+- **The decisions and the specs read through**, a file at a time against the code. Put right: what still told of questions about calendar events (D-193), of a night that holds things back (D-194), of the app's lines in his old voice (D-195) and of slots; numbers and names that had drifted (four rounds a message, 16,000 characters brought, `FelixPrompts.timerOn`); and lists that had fallen behind (the commands that refuse, the server's routes and what `meta` holds, the resets, what's sent to Claude for his messages, what the log holds, the checks CI runs).
+- **Found in the reading and left for a release of its own**, being code: comments that still speak of slots, the night and event questions; Stats' line on what's learned, which says "each Sunday" where the pace now moves at your word (D-186); and whether a Start, Moved or Needs message in two texts should show as two bubbles, as a question's does (`FelixAnswers.SPLIT`).
+
+Tried on 20 Dec 2026, the phone, the box and the PC's worker all on 7.10.7:
+
+- **The app as it opens**: the chat, with the morning's message, which told of a chat and of the calendar; Work, with Needs you over the overdue and the dated work, each with its day to start by; Stats, This week, Reviews, Files and Settings.
+- **Felix and the school's mail**: asked what's waiting there, he answered from its item; his reply's chip had the PC read Outlook, done in 93 seconds.
+- **From a week's use, by counts on the phone's stores**: items from Gmail, the school's mail and a chat; items closed by a reply seen, by an archive and as settled; a Start message and several of something new that needs you, come by themselves. These were left unchecked at stages 3 and 5.
+- Not checked: TalkBack; the week's note, whose first since the stores were reset comes that evening; a session in Stats, none having run since the reset; the tray icon's look.
 
 ## What could go wrong
 
