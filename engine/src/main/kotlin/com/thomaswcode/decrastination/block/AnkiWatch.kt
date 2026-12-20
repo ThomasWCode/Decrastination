@@ -88,7 +88,7 @@ class AnkiWatch(
         if (observing()) send(AnkiCame(now, reading)) else came(now, reading)
     }
 
-    /** AnkiDroid gone at [now]: its decks read, what's made of them made or sent, and Anki read again, so the plan shows what's left. */
+    /** AnkiDroid gone at [now]: its decks read, what's made of them made or sent, and Anki read again, so Work shows what's left. */
     private suspend fun seenGoing(now: Long) {
         if (anki.value.ankiFrontSince == null) return
         val reading = read(now, entering = false)

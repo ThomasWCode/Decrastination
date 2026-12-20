@@ -400,7 +400,7 @@ class AppGraph private constructor(context: Context) : Owners {
         byServer = sendsCommands,
     )
 
-    /** The morning: what the night held back, and his message on the day ([Briefing]). */
+    /** The morning: what the day's ceiling held back (LR-07), and his message on the day ([Briefing]). */
     val briefing: Briefing = Briefing(tasks, runtime, clock, notifier, { sync.refreshCalendar() }, looks, conversation, byServer = sendsCommands, calibration = { stores.learning.value.calibration })
 
     /**

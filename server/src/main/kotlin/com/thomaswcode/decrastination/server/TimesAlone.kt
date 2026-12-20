@@ -10,7 +10,7 @@ import kotlinx.serialization.json.JsonObject
  * Whether a store's new text says more than its last row of history did, or differs from it by nothing but the times a sync or
  * a read keeps: when a source was last tried and last read, when a source last listed a task, when the calendar's read began,
  * and where the chat's been read to. Nine in ten of `tasks.json`'s rows were such, and nearly all of `calendar-read.json`'s
- * (counted on the box, 19 Nov 2026), each a whole copy of the store. Named fields, not every time: a slot moved or a date
+ * (counted on the box, 19 Nov 2026), each a whole copy of the store. Named fields, not every time: a timer started or a date
  * changed is a time too, and what the history is there to bring back.
  */
 internal object TimesAlone {

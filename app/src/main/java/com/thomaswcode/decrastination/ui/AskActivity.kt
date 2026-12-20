@@ -221,7 +221,7 @@ class AskActivity : ComponentActivity() {
     /** Words handed in to send (the Calendar's box), or only to go in the box ([sendHanded]). */
     private val handed = mutableStateOf<String?>(null)
 
-    /** Whether [handed] is sent, or only put in the box to be changed or sent (*What gives?*, PL-02). */
+    /** Whether [handed] is sent, or only put in the box to be changed or sent. */
     private var sendHanded = true
 
     /** The screen's state beside the chat: the divider, where it opens, the earlier pages, the reply being written. */

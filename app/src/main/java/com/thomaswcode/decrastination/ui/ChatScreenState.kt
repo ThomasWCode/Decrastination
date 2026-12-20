@@ -273,7 +273,7 @@ class ChatScreenState {
         fun restoredDraft(held: Draft, saved: Draft): Draft = if (saved.at > held.at) saved else held
 
         /**
-         * The box's [draft] with [words] handed in to it (*Split with Felix*, *What gives?*) to change or send: the words,
+         * The box's [draft] with [words] handed in to it to change or send: the words,
          * a blank line, then what you'd typed (Q127); as it is where it holds them first already, handed in again.
          */
         fun withHanded(draft: String, words: String): String = when {

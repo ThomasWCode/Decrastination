@@ -72,7 +72,7 @@ object Calibrator {
     /**
      * A calibration from before 1.8.0, which counted no timed pieces: its multipliers made again from
      * [completions] as the next review would make them, so a class's own needs its [MIN_CLASS_TIMED]
-     * timed pieces from now, and Stats can say what each rests on. Its margins and boxes stand. Null
+     * timed pieces from now, and Stats can say what each rests on. The rest of it stands. Null
      * for one that isn't ([Calibration.counted]), or has no multipliers to make again.
      */
     fun upgraded(calibration: Calibration, completions: List<CompletionRecord>): Calibration? {

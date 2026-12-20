@@ -80,6 +80,11 @@ class WorkerTest(unittest.TestCase):
         os.environ.update(self.env)
         self.server = FakeServer()
         self.shown = []
+        # No test starts a real Chrome: one found shut stays shut unless the test says it opens.
+        self.opened = []
+        before = self.real_open_browser = worker.open_browser
+        worker.open_browser = lambda: bool(self.opened.append(True))
+        self.addCleanup(setattr, worker, "open_browser", before)
 
     def tearDown(self):
         self.server.close()
@@ -93,11 +98,13 @@ class WorkerTest(unittest.TestCase):
     def asked(self):
         return json.loads(Path(self.record).read_text(encoding="utf-8"))
 
-    def browser(self, is_open):
-        """Chrome taken as open or shut on this PC, for this test alone."""
-        before = worker.browser_open
+    def browser(self, is_open, opens=False):
+        """Chrome taken as open or shut on this PC, for this test alone, and whether the worker's start of it [opens] it."""
+        before, before_open = worker.browser_open, worker.open_browser
         worker.browser_open = lambda: is_open
+        worker.open_browser = lambda: self.opened.append(True) or opens
         self.addCleanup(setattr, worker, "browser_open", before)
+        self.addCleanup(setattr, worker, "open_browser", before_open)
 
     def made(self, **config):
         return worker.Worker(worker.Server(self.server.url, "the-token"), config, show=lambda state, text: self.shown.append((state, text)), sleep=lambda seconds: None)
@@ -307,6 +314,44 @@ class WorkerTest(unittest.TestCase):
                     args = self.asked()["args"]
                     self.assertEqual(expected, args[args.index("--max-turns") + 1])
 
+    def test_a_browser_job_starts_chrome_where_its_shut_and_goes_on_in_this_pcs_own(self):
+        self.browser(False, opens=True)
+        self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
+        made = self.made(chrome_device="a-made-up-device")
+        made.step()
+        made.job.join()
+        self.assertTrue(self.server.answers[-1][1]["ok"])
+        self.assertEqual(1, len(self.opened))
+        # Still by its id alone: a Chrome just started is no leave to take whichever browser is connected (D-199).
+        self.assertTrue(self.asked()["prompt"].endswith("The browser's deviceId: a-made-up-device"))
+        # One that's open already isn't started again, and a job with no browser starts none.
+        self.opened.clear()
+        self.browser(True)
+        self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
+        self.server.jobs.append(dict(JOB))
+        for _ in range(2):
+            made = self.made(chrome_device="a-made-up-device")
+            made.step()
+            made.job.join()
+        self.assertEqual([], self.opened)
+
+    def test_chrome_is_started_minimised_and_given_time_to_come_up(self):
+        calls, slept = [], []
+        started = patch.object(os, "startfile", lambda name, show_cmd=1: calls.append((name, show_cmd)), create=True)
+        with started, patch.object(worker.time, "sleep", slept.append), patch.object(worker, "browser_open", lambda: True):
+            self.assertTrue(self.real_open_browser())
+        self.assertEqual([("chrome.exe", 7)], calls)
+        self.assertEqual([worker.CHROME_SETTLE_S], slept)
+        # One that can't be started is shut still, with no wait.
+        slept.clear()
+
+        def refused(name, show_cmd=1):
+            raise OSError("no Chrome on this PC")
+
+        with patch.object(os, "startfile", refused, create=True), patch.object(worker.time, "sleep", slept.append):
+            self.assertFalse(self.real_open_browser())
+        self.assertEqual([], slept)
+
     def test_a_browser_job_gets_the_browsers_tools_alone_and_its_device(self):
         self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
         made = self.made(chrome_device="a-made-up-device")
@@ -326,9 +371,10 @@ class WorkerTest(unittest.TestCase):
         self.assertTrue(asked["prompt"].endswith("The browser's deviceId: a-made-up-device"))
 
     def test_a_browser_job_never_starts_without_this_pcs_own_browser(self):
-        # With no browser chosen, or Chrome shut, the only browser a job could reach is somebody else's (D-199).
-        for config, is_open, why in (({}, True, worker.NO_BROWSER), ({"chrome_device": "a-made-up-device"}, False, worker.BROWSER_SHUT)):
-            self.browser(is_open)
+        # With no browser chosen, or Chrome shut and not to be started, the only browser a job could reach is somebody else's (D-199).
+        for config, why, tried in (({}, worker.NO_BROWSER, 0), ({"chrome_device": "a-made-up-device"}, worker.BROWSER_SHUT, 1)):
+            self.opened.clear()
+            self.browser(False)
             self.server.jobs.append(dict(JOB, kind="school-mail", chrome=True, maxTurns=120))
             made = self.made(**config)
             made.step()
@@ -336,6 +382,8 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(why, self.server.answers[-1][1]["why"])
             self.assertFalse(self.server.answers[-1][1]["ok"])
             self.assertFalse(Path(self.record).exists())
+            # Chrome is started only for a browser that's been chosen.
+            self.assertEqual(tried, len(self.opened))
         # A job with no browser isn't held by either.
         self.server.jobs.append(dict(JOB))
         made = self.made()

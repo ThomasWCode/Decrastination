@@ -163,8 +163,8 @@ class Commands(
     }
 
     /**
-     * [action], what it answers left aside: one decided on elsewhere, whichever it is. One made while another's being applied (an
-     * event to ask about, found by a read the other set off) is made as that closes, as a command of its own: the gate it would
+     * [action], what it answers left aside: one decided on elsewhere, whichever it is. One made while another's being applied (by
+     * a read the other set off) is made as that closes, as a command of its own: the gate it would
      * wait for is that one's.
      */
     suspend fun send(action: Action) {
