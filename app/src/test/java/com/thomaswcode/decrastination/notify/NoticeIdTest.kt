@@ -52,7 +52,7 @@ class NoticeIdTest {
     @Test
     fun `the retired ids stay reserved and separate from all live notifications`() {
         assertEquals(
-            setOf(2003, 2004, 3001, 4001, 4003, 4004, 4100, 4200, 4300, 4400),
+            setOf(2003, 2004, 3001, 4001, 4002, 4003, 4004, 4100, 4200, 4300, 4400),
             NoticeId.RETIRED.map { it.id }.toSet(),
         )
         assertEquals(setOf(Channels.MODEL), NotifyRules.CEILINGED)

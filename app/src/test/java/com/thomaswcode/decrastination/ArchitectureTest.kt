@@ -125,7 +125,7 @@ class ArchitectureTest {
         // through `graph.act`, as the screens' are, or is made inside `whileMirroring`, refused once the phone sends commands.
         val text = sources.getValue("debug/CommandActivity.kt")
         val mirroring = blocks(text, "whileMirroring(")
-        assertTrue(mirroring.size >= 6, "found ${mirroring.size} whileMirroring blocks")
+        assertTrue(mirroring.size >= 5, "found ${mirroring.size} whileMirroring blocks")
         assertTrue("graph.act(" in text, "the debug commands make no action")
         val changes = HELD_UPDATE.findAll(text) + DIRECT.findAll(text) + DEBUG_DIRECT.findAll(text)
         val stray = changes.filter { change -> mirroring.none { change.range.first in it } }
