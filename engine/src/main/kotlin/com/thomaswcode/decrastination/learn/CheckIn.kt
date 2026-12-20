@@ -2,7 +2,7 @@ package com.thomaswcode.decrastination.learn
 
 import kotlinx.serialization.Serializable
 
-/** The Sunday check-in (docs/spec/learning.md): five questions, a scale or a line each. */
+/** A completed Sunday check-in saved before D-203. */
 @Serializable
 data class CheckIn(
     /** The Monday of the week it's about. */

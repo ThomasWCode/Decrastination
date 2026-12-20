@@ -2,20 +2,13 @@ package com.thomaswcode.decrastination.views
 
 import com.thomaswcode.decrastination.Fixtures
 import com.thomaswcode.decrastination.core.Calibration
-import com.thomaswcode.decrastination.core.Fact
 import com.thomaswcode.decrastination.core.Kind
-import com.thomaswcode.decrastination.core.MemoryState
 import com.thomaswcode.decrastination.core.SchoolCalendar
 import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.core.Source
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
-import com.thomaswcode.decrastination.data.MemoryTidyRecord
-import com.thomaswcode.decrastination.data.WeeklyReview
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.sync.protocol.ForgetCalibration
-import com.thomaswcode.decrastination.sync.protocol.UndoTidy
-import com.thomaswcode.decrastination.ui.ReviewPage
 import com.thomaswcode.decrastination.ui.StatsPage
 import java.time.ZoneId
 import kotlin.test.Test
@@ -85,49 +78,4 @@ class StatsViewTest {
         assertEquals(StatsPage.NOTHING_LEARNED, stats().nothingLearned)
         assertTrue(stats().learned.isEmpty())
     }
-
-    @Test
-    fun `this week's form, its week and what's next`() {
-        val view = StatsViews.week(ActivityLog(), Settings(), now, zone, writable = true)
-        assertFalse(view.done)
-        assertEquals("2026-10-05", view.week)
-        assertEquals(listOf("avoided", "inTheWay", "change", "energy"), view.questions.map { it.name })
-        assertNull(view.latest)
-        val done = StatsViews.week(ActivityLog(checkIns = listOf(CheckIn("2026-10-05", now, 3, "", "", "", ""))), Settings(), now, zone, writable = true)
-        assertTrue(done.done)
-    }
-
-    @Test
-    fun `the latest week's record is shown, newest of them`() {
-        val log = ActivityLog(reviews = listOf(WeeklyReview(now - 1, listOf("Older")), WeeklyReview(now, listOf("Newer"))))
-        val latest = assertNotNull(StatsViews.week(log, Settings(), now, zone, writable = true).latest)
-        assertEquals(listOf("Newer"), latest.lines)
-    }
-
-    private val after = listOf(Fact("school", "Takes the bus", 1L))
-    private val review = WeeklyReview(now, listOf("A made-up note."), week = "2026-10-12", memoryTidy = MemoryTidyRecord(after + after, after))
-
-    private fun reviews(memory: MemoryState = MemoryState(facts = after), writable: Boolean = true) =
-        StatsViews.reviews(ActivityLog(reviews = listOf(review)), memory, zone, writable)
-
-    @Test
-    fun `a week's record names itself by its moment, for its Undo to read it from the log`() {
-        val card = reviews().cards.single()
-        assertEquals(now, card.id)
-        assertEquals(UndoTidy(now), card.tidy?.undo)
-    }
-
-    @Test
-    fun `what can't be undone has no Undo, and mirroring nothing has`() {
-        assertNull(reviews(memory = MemoryState()).cards.single().tidy?.undo)
-        assertNull(reviews(writable = false).cards.single().tidy?.undo)
-    }
-
-    @Test
-    fun `no week's record yet says so`() {
-        val view = StatsViews.reviews(ActivityLog(), MemoryState(), zone, writable = true)
-        assertEquals(ReviewPage.NONE_YET, view.none)
-        assertNull(reviews().none)
-    }
-
 }

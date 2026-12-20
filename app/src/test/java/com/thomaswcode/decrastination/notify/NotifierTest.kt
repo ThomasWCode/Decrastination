@@ -13,6 +13,7 @@ import com.thomaswcode.decrastination.data.NeedsMigration
 import com.thomaswcode.decrastination.data.NoPlanMigration
 import com.thomaswcode.decrastination.data.AssistantMigration
 import com.thomaswcode.decrastination.data.NoQuietMigration
+import com.thomaswcode.decrastination.data.NoReviewMigration
 import com.thomaswcode.decrastination.data.NotSameMigration
 import com.thomaswcode.decrastination.data.SettingsMigration
 import com.thomaswcode.decrastination.data.RuntimeSplit
@@ -40,15 +41,15 @@ class NotifierTest {
     @Test
     fun `a new day has room again and replaces the count from yesterday`() {
         full()
-        notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY, "Yesterday"))
+        notifier.post(NoticeId.ModelDropped, notice(Channels.MODEL, "Yesterday"))
         settle()
         assertTrue(tray.posted.isEmpty())
         clock.time = Fixtures.at("2026-10-15T00:00")
-        notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY, "Today"), tag = "today")
+        notifier.post(NoticeId.ModelDropped, notice(Channels.MODEL, "Today"), tag = "today")
         settle()
         assertEquals(listOf("today"), tray.posted.map { it.second })
         assertEquals(mapOf("2026-10-15" to 1), runtime.value.notifiedToday)
-        repeat(2) { notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY), tag = "next-$it") }
+        repeat(2) { notifier.post(NoticeId.ModelDropped, notice(Channels.MODEL), tag = "next-$it") }
         settle()
         assertEquals(mapOf("2026-10-15" to 3), runtime.value.notifiedToday)
     }
@@ -56,7 +57,7 @@ class NotifierTest {
     private val dir: File = Files.createTempDirectory("notifier").toFile()
     private val clock = FixedClock(Fixtures.at("2026-10-14T18:00"), Fixtures.LONDON)
     private val runtime = JsonStore(File(dir, "runtime.json"), RuntimeState.serializer(), ::RuntimeState, migrations = listOf(ChatMigration.RUNTIME, RuntimeSplit.RUNTIME, NotSameMigration.RUNTIME, TeamsSkipMigration.RUNTIME, TeamsDelayMigration.RUNTIME))
-    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS))
+    private val settings = JsonStore(File(dir, "settings.json"), Settings.serializer(), ::Settings, migrations = listOf(SettingsMigration.SETTINGS, ZoomMigration.SETTINGS, SpeechMigration.SETTINGS, NoPlanMigration.SETTINGS, DeadlinesMigration.SETTINGS, NeedsMigration.SETTINGS, SpeaksMigration.SETTINGS, NoQuietMigration.SETTINGS, AssistantMigration.SETTINGS, NoReviewMigration.SETTINGS))
     private val job = SupervisorJob()
     private val tray = FakeTray()
     private val notifier = Notifier(tray, runtime, clock, CoroutineScope(job + Dispatchers.Default))
@@ -74,12 +75,12 @@ class NotifierTest {
     @Test
     fun `a routine one past the day's four is held with its words and tap, not posted, while Felix's goes`() {
         full()
-        notifier.post(NoticeId.Review, notice(Channels.WEEKLY, "This week's review"))
+        notifier.post(NoticeId.ModelKey, notice(Channels.MODEL, "Check the key"))
         notifier.post(NoticeId.FelixMessage, notice(Channels.FELIX))
         settle()
         assertEquals(listOf(4200), tray.posted.map { it.first })
         val held = runtime.value.heldNotifications.single()
-        assertEquals(HeldNotification(Channels.WEEKLY, 4003, null, clock.time, "This week's review", "Its words", listOf(HeldTap(null, false, 4003, "intent:#Intent;end"))), held)
+        assertEquals(HeldNotification(Channels.MODEL, 5002, null, clock.time, "Check the key", "Its words", listOf(HeldTap(null, false, 4003, "intent:#Intent;end"))), held)
     }
 
     @Test
@@ -102,30 +103,30 @@ class NotifierTest {
     @Test
     fun `what was held goes at the briefing, made again, and is let go, but not while notifications aren't allowed`() {
         full()
-        notifier.post(NoticeId.CheckIn, notice(Channels.WEEKLY))
+        notifier.post(NoticeId.ModelDropped, notice(Channels.MODEL))
         settle()
         tray.allowed = false
         runBlocking { notifier.postHeld() }
         assertEquals(1, runtime.value.heldNotifications.size, "kept for the next briefing, not lost")
         tray.allowed = true
         runBlocking { notifier.postHeld() }
-        assertEquals(listOf(4002), tray.posted.map { it.first })
-        assertEquals(listOf(4002), tray.rebuilt.map { it.id })
+        assertEquals(listOf(5001), tray.posted.map { it.first })
+        assertEquals(listOf(5001), tray.rebuilt.map { it.id })
         assertTrue(runtime.value.heldNotifications.isEmpty())
     }
 
     @Test
     fun `nothing's posted or counted while notifications aren't allowed, and a channel switched off is neither held nor counted`() {
         tray.allowed = false
-        notifier.post(NoticeId.Review, notice(Channels.WEEKLY))
+        notifier.post(NoticeId.ModelKey, notice(Channels.MODEL))
         settle()
         assertTrue(tray.posted.isEmpty() && runtime.value.notifiedToday.isEmpty())
         tray.allowed = true
-        tray.off += Channels.WEEKLY
-        notifier.post(NoticeId.Review, notice(Channels.WEEKLY))
+        tray.off += Channels.MODEL
+        notifier.post(NoticeId.ModelKey, notice(Channels.MODEL))
         settle()
         // Handed to Android, which shows nothing on a channel switched off.
-        assertEquals(listOf(4003), tray.posted.map { it.first })
+        assertEquals(listOf(5002), tray.posted.map { it.first })
         assertTrue(runtime.value.notifiedToday.isEmpty() && runtime.value.heldNotifications.isEmpty())
     }
 
@@ -162,12 +163,11 @@ class NotifierTest {
 
     @Test
     fun `an upgrade removes only retired ids from the tray and disk even without notification permission`() = runBlocking {
-        val retired = setOf(2003, 2004, 3001, 4001, 4003, 4004, 4100, 4200, 4300, 4400)
+        val retired = setOf(2003, 2004, 3001, 4001, 4002, 4003, 4004, 4100, 4200, 4300, 4400)
         val showing = NoticeId.entries.flatMap { listOf(it.id to "tag", it.id to null) }
         tray.showing += showing
         tray.allowed = false
         val live = listOf(
-            HeldNotification(Channels.WEEKLY, 4002, null, 1L, "Check in", "Today", listOf(HeldTap(null, false, 4002, "intent:#Intent;end"))),
             HeldNotification(Channels.MODEL, 5001, "tag", 2L, "Task", "Dropped"),
             HeldNotification(Channels.MODEL, 5002, null, 3L, "Key", "Check"),
         )

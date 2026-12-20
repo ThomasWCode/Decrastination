@@ -1897,7 +1897,6 @@ section.waiting h2 {
   color: var(--error);
 }
 
-/* This week and the reviews. */
 .week-page h2 {
   margin: 20px 0 6px;
   font-size: 16px;
@@ -1906,52 +1905,6 @@ section.waiting h2 {
 .week-page .note {
   font-size: 13px;
   color: var(--quiet);
-}
-
-.check-in {
-  display: grid;
-  gap: 12px;
-  max-width: 640px;
-  margin-top: 12px;
-}
-
-.check-in .question {
-  margin-bottom: 6px;
-  font-weight: 600;
-}
-
-.check-in label {
-  display: grid;
-  gap: 4px;
-}
-
-.check-in textarea {
-  width: 100%;
-  padding: 8px 10px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-  color: var(--ink);
-  font: inherit;
-  resize: vertical;
-}
-
-.check-in .button {
-  justify-self: start;
-}
-
-.review-card {
-  display: grid;
-  gap: 6px;
-  max-width: 720px;
-  margin-top: 16px;
-  padding: 12px 16px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-}
-
-.review-card h2 {
-  margin: 0;
 }
 
 .md {

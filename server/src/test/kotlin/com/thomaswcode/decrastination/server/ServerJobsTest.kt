@@ -379,9 +379,9 @@ class ServerJobsTest {
         assertTrue(graph.morningDue(at(friday, morning + 1), at(sunday, morning + 1)), "today's comes at its time")
         assertFalse(graph.morningDue(at(sunday, morning - 60), at(sunday, morning + 60)), "a run today stands for today, its time moved later since")
         val monday = sunday.plusDays(1)
-        val checkIn = graph.stores.settings.value.checkInMin
-        assertTrue(graph.sundayDue(null, at(sunday, checkIn + 1), checkIn))
-        assertFalse(graph.sundayDue(null, at(monday, 120), checkIn), "Monday's first run says nothing of Sunday")
+        val maintenance = 21 * 60
+        assertTrue(graph.sundayDue(null, at(sunday, maintenance + 1), maintenance))
+        assertFalse(graph.sundayDue(null, at(monday, 120), maintenance), "Monday's first run says nothing of Sunday")
     }
 
     @Test

@@ -9,7 +9,8 @@ for (const width of [320, 375, 768]) {
     await page.goto("/");
     const bar = page.locator(".bar");
     const links = bar.getByRole("navigation", { name: "Pages" }).getByRole("link");
-    await expect(links).toHaveCount(10);
+    await expect(links).toHaveCount(8);
+    await expect(bar.getByRole("link", { name: /^(This week|Reviews)$/ })).toHaveCount(0);
     await expect(bar.locator(".storage-notice")).toHaveCount(2);
     await page.evaluate(() => document.fonts.ready);
     const controls = bar.locator("a, button");

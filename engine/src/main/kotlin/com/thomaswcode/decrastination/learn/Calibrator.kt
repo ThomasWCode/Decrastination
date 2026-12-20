@@ -4,7 +4,6 @@ import com.thomaswcode.decrastination.core.Calibration
 import com.thomaswcode.decrastination.data.ActivityLog
 import com.thomaswcode.decrastination.data.CompletionRecord
 import com.thomaswcode.decrastination.data.PaceWord
-import java.util.Locale
 import kotlin.math.abs
 
 /**
@@ -30,9 +29,6 @@ object Calibrator {
     const val AS_EXPECTED = "as expected"
     const val EASIER = "easier"
 
-    /** The calibration the log teaches, and what changed from [previous], in words. */
-    data class Learned(val calibration: Calibration, val changes: List<String>)
-
     /** Of [paces], what you've said of your pace (D-186), those [calibration] hasn't been told to forget, as [remembered]. */
     fun rememberedPaces(paces: List<PaceWord>, calibration: Calibration): List<PaceWord> = paces.filterNot { p ->
         calibration.learnFrom?.let { p.at < it } == true || calibration.forgotten[Calibration.key(p.kind, p.className)]?.let { p.at < it } == true
@@ -44,10 +40,10 @@ object Calibrator {
             calibration.learnFrom?.let { r.doneAt < it } == true || calibration.forgotten[Calibration.key(r.kind, r.className)]?.let { r.doneAt < it } == true
         }
 
-    fun learn(whole: ActivityLog, previous: Calibration): Learned {
+    fun learn(whole: ActivityLog, previous: Calibration): Calibration {
         // What came before a reset of the calibration (LR-08) teaches nothing.
         val completions = remembered(whole.completions, previous)
-        val next = Calibration(
+        return Calibration(
             multipliers = multipliers(completions, rememberedPaces(whole.paces, previous)),
             // No piece is timed now (IMP-P2-016's count): minutes worked teach nothing.
             timed = emptyMap(),
@@ -58,7 +54,6 @@ object Calibrator {
             forgotten = previous.forgotten,
             learnFrom = previous.learnFrom,
         )
-        return Learned(next, describe(previous, next))
     }
 
     /**
@@ -71,7 +66,7 @@ object Calibrator {
 
     /**
      * A calibration from before 1.8.0, which counted no timed pieces: its multipliers made again from
-     * [completions] as the next review would make them, so a class's own needs its [MIN_CLASS_TIMED]
+     * [completions] as they are learned now, so a class's own needs its [MIN_CLASS_TIMED]
      * timed pieces from now, and Stats can say what each rests on. The rest of it stands. Null
      * for one that isn't ([Calibration.counted]), or has no multipliers to make again.
      */
@@ -111,26 +106,4 @@ object Calibrator {
     /** "Longer" or "shorter" than the app thinks with no figure, as how many times (Q180): as *harder* and *easier* go. */
     const val LONGER = 1 + NUDGE
     const val SHORTER = 1 - NUDGE
-
-    private fun describe(previous: Calibration, next: Calibration): List<String> = buildList {
-        // Every key either has, so one whose last completion aged out of the log is said to be back
-        // to what it falls back on (the kind's, or the estimate itself).
-        for (key in (previous.multipliers.keys + next.multipliers.keys).toSortedSet()) {
-            val before = previous.multipliers[key] ?: fallback(previous, key)
-            val after = next.multipliers[key] ?: fallback(next, key)
-            if (abs(after - before) >= 0.05) add("${label(key)} takes ×%.2f its estimate (was ×%.2f)".format(Locale.UK, after, before))
-        }
-    }
-
-    /** What [key] uses with no value of its own: a class its kind's, a kind the estimate itself. */
-    private fun fallback(calibration: Calibration, key: String): Double {
-        val kind = key.substringBefore('|')
-        return if (key.substringAfter('|').isEmpty()) 1.0 else calibration.multipliers["$kind|"] ?: 1.0
-    }
-
-    private fun label(key: String): String {
-        val (kind, className) = key.split('|', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-        return if (className.isEmpty()) "$kind, any class" else "$kind in $className"
-    }
-
 }

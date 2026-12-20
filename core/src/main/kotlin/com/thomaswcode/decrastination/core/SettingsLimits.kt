@@ -44,7 +44,6 @@ object SettingsLimits {
             check("how often Teams syncs", teamsSyncEveryMin in TEAMS_EVERY_MIN)
             check("the monthly cap", aiMonthlyCapUsd == null || aiMonthlyCapUsd in CAP_USD)
             check("the briefing's times", briefingWeekdayMin in MINUTE_OF_DAY && briefingWeekendMin in MINUTE_OF_DAY)
-            check("the check-in's time", checkInMin in MINUTE_OF_DAY)
         }
     }
 }

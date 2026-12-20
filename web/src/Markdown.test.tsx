@@ -15,7 +15,7 @@ const SUMMARY = `They kept less than planned.
 describe("Markdown drawn", () => {
   afterEach(cleanup);
 
-  it("draws a review's table as a table, its header as column headers", () => {
+  it("draws a message's table as a table, its header as column headers", () => {
     render(<Markdown text={SUMMARY} />);
     const table = screen.getByRole("table");
     expect(within(table).getAllByRole("columnheader").map((cell) => cell.textContent)).toEqual(["Measure", "Result"]);

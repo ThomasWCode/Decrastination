@@ -13,7 +13,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /**
- * When Felix writes unasked (LR-03), beside the morning, your reminders and the week's check-in: work whose day to start it has
+ * When Felix writes unasked (LR-03), beside the morning and your reminders: work whose day to start it has
  * come, a reading's question, a deadline its source moved, something new that needs you (D-184), and in the evening how the day's
  * completions went; at any hour, whatever's in the calendar (D-193, D-194), at the pace he
  * sets himself (Q-31). Pure: his state and what's waiting in; the reason to write, if there's one, out.

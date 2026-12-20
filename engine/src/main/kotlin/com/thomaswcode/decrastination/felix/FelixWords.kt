@@ -10,22 +10,6 @@ import com.thomaswcode.decrastination.learn.Stats
  * words in his bubble don't jar against his own. Pure.
  */
 object FelixWords {
-    /** The Sunday check-in's five questions (LR-02), one a message, as the form asks them. */
-    val CHECK_IN = listOf(
-        "From 1 to 5, how was the week?",
-        "What did you put off, and why?",
-        "What got in the way?",
-        "What would you do differently next week?",
-        "When did you have the most energy?",
-    )
-
-    /** Before the first question again, when its answer wasn't a number from 1 to 5. */
-    const val CHECK_IN_AGAIN = "I need a number for that one. "
-
-    /** After the check-in's last answer. */
-    const val CHECK_IN_THANKS = "Thanks. The week's review is next."
-
-
     /** How [title], finished, went (LR-05), asked with Claude off: the three answers its replies. */
     fun howItWent(title: String): String = "Done: $title. How did it go?"
 

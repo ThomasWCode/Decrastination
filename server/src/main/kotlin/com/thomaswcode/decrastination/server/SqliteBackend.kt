@@ -249,6 +249,7 @@ class SqliteBackend(private val db: Database, private val clock: () -> Long = Sy
         /** The commands that hold your words, by the store they went to. */
         private val KEPT_WORDS = mapOf(
             "chat.json" to "'SendMessage', 'ReplyFromNotification', 'RateMessage', 'MarkAnswered', 'UnmarkAnswered'",
+            // Old command history can still contain answers from before D-203.
             "log.json" to "'RecordCheckIn', 'UndoTidy'",
             "memory.json" to "'UndoTidy'",
         )

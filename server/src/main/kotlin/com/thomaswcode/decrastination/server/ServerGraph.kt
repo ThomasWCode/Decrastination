@@ -35,7 +35,6 @@ import com.thomaswcode.decrastination.felix.Outbox
 import com.thomaswcode.decrastination.felix.PcJob
 import com.thomaswcode.decrastination.felix.Put
 import com.thomaswcode.decrastination.felix.Reach
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Export
@@ -60,9 +59,7 @@ import com.thomaswcode.decrastination.sync.protocol.Action
 import com.thomaswcode.decrastination.sync.protocol.Command
 import com.thomaswcode.decrastination.sync.protocol.CommandBatch
 import com.thomaswcode.decrastination.sync.protocol.Commands
-import com.thomaswcode.decrastination.sync.protocol.EndCheckInFlow
 import com.thomaswcode.decrastination.sync.protocol.Outcome
-import com.thomaswcode.decrastination.sync.protocol.RecordCheckIn
 import com.thomaswcode.decrastination.tasks.ChangeWatcher
 import com.thomaswcode.decrastination.ui.ChatRows
 import com.thomaswcode.decrastination.ui.SetupPage
@@ -74,11 +71,9 @@ import com.thomaswcode.decrastination.views.BackupView
 import com.thomaswcode.decrastination.views.BackupViews
 import com.thomaswcode.decrastination.views.ChatView
 import com.thomaswcode.decrastination.views.ChatViews
-import com.thomaswcode.decrastination.views.CheckInAsk
 import com.thomaswcode.decrastination.views.NoticesView
 import com.thomaswcode.decrastination.views.OwnTaskEdit
 import com.thomaswcode.decrastination.views.PhotoRead
-import com.thomaswcode.decrastination.views.ReviewsView
 import com.thomaswcode.decrastination.views.SettingsView
 import com.thomaswcode.decrastination.views.SettingsViews
 import com.thomaswcode.decrastination.views.SetupView
@@ -91,7 +86,6 @@ import com.thomaswcode.decrastination.views.TaskAsk
 import com.thomaswcode.decrastination.views.TaskAsks
 import com.thomaswcode.decrastination.views.TaskView
 import com.thomaswcode.decrastination.views.TaskViews
-import com.thomaswcode.decrastination.views.WeekView
 import com.thomaswcode.decrastination.views.WorkView
 import com.thomaswcode.decrastination.views.WorkViews
 import java.io.File
@@ -699,8 +693,7 @@ class ServerGraph(
             ServerJob("morning", due = { last, now -> morningDue(last, now) }) {
                 morning({ owners.conversation.forgetExpired() }, { owners.ownTasks.rollWeeks() }, { owners.briefing.run() }, { owners.conversation.pruneFelix() }, look = { owners.lookRound.run() })
             },
-            ServerJob("check-in", due = { last, now -> sundayDue(last, now, stores.settings.value.checkInMin) }) { owners.conversation.remindCheckIn() },
-            ServerJob("review", due = { last, now -> sundayDue(last, now, stores.settings.value.checkInMin + Daily.REVIEW_AFTER_MIN) }) { owners.learning.review(ifDue = true) },
+            ServerJob("maintenance", due = { last, now -> sundayDue(last, now, Daily.MAINTENANCE_MIN) }) { owners.learning.maintain() },
             ServerJob("nightly", due = { _, now -> nights.due(now) }, retryMs = HOUR_MS) { nightly() },
             // What the box, R2 and B2 hold, once a day (6.10.0): what can't be read is said in Settings, never failing the job.
             ServerJob.every("storage", DAY_MS, inMirror = true) { storage.read() },
@@ -962,6 +955,7 @@ class ServerGraph(
         return SettingsViews.of(
             stores.settings.value, stores.tasks.value, stores.school.value, stores.memory.value, usage,
             credentials(), zone, writable = mode == COMMANDS, calls = stores.model.value.calls, pushKey = pushKey.takeIf { pushes.on },
+            tidyAt = stores.log.value.undoableTidy(stores.memory.value.facts)?.at,
         ).copy(storage = StorageRules.view(storage.record(), zone))
     }
 
@@ -1011,23 +1005,6 @@ class ServerGraph(
         )
         val messages = stores.chat.value.messages + stores.chatArchive.recent(Stats.ARCHIVE_READ)
         return StatsViews.of(stores.log.value, stores.learning.value.calibration, stores.school.value, settings, today, period, now, zone, mode == COMMANDS, messages)
-    }
-
-    /** The week's form and the latest review, for the website. */
-    fun week(): WeekView = StatsViews.week(stores.log.value, stores.settings.value, clock.now(), clock.zone(), mode == COMMANDS)
-
-    /** The reviews, for the website. */
-    fun reviews(): ReviewsView = StatsViews.reviews(stores.log.value, stores.memory.value, clock.zone(), mode == COMMANDS)
-
-    /** The week's [ask]ed check-in, as the phone's form keeps it; and, kept, which is what's said whatever comes of the rest, Felix's questions ended and the review set off, on its own time. */
-    suspend fun checkIn(ask: CheckInAsk): Asked {
-        val now = clock.now()
-        val checkIn = CheckIn(ask.week, now, ask.feel, ask.avoided.trim(), ask.inTheWay.trim(), ask.change.trim(), ask.energy.trim())
-        val kept = website(RecordCheckIn(checkIn, now))
-        if (kept.state != Outcome.APPLIED) return Asked(false, kept.why)
-        following(EndCheckInFlow)
-        owners.reviewSoon()
-        return Asked(true)
     }
 
     /** The record as CSV files in a zip, as the phone's Export gives it. */
@@ -1179,7 +1156,7 @@ class ServerGraph(
         private const val SWITCHED = "switch"
 
         /** The jobs at a set time the phone ran itself until the switch, whose last runs it sends with its final seed. */
-        private val PHONES_TODAY = setOf("morning", "check-in", "review")
+        private val PHONES_TODAY = setOf("morning")
 
         private val switchJson = Json { encodeDefaults = true; ignoreUnknownKeys = true }
         private const val TIDY_EVERY_MS = 24 * 3_600_000L

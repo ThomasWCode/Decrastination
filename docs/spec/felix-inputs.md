@@ -12,7 +12,7 @@ The exact prompts and schemas are the golden copies in [`engine/src/test/resourc
 |---|---|---|---|
 | [The chat](#the-chat) | you send a message, or reply to his notification | the chat's prompt, the profile, the conversation, and with your newest message what the app knows, each task's own text and what the message is about, in full | a reply, and what to make: tasks, changes, actions, memories; his messages your words answered |
 | [A web search](#a-web-search) | the chat's answer asks to look something up, with searches on | the search's prompt, what to look up, the web search tool | what it found, in words |
-| [His own messages](#his-own-messages) | Morning, question, completions, reply, check-in, reminder, weekly review, start, moved deadline and Needs you (`FelixPrompts.Reason`) | his prompt, the profile, today's story, diary and the reason for writing | message choices and the selection, possible replies, when to look again and memories |
+| [His own messages](#his-own-messages) | Morning, question, completions, reply, reminder, start, moved deadline and Needs you (`FelixPrompts.Reason`) | his prompt, the profile, today's story, diary and the reason for writing | message choices and the selection, possible replies, when to look again and memories |
 
 Messages in his name that no call writes, and what becomes of your replies, are [at the end](#in-his-name-but-not-his-words).
 
@@ -65,7 +65,7 @@ One answer at a time: a message sent while he answers another of yours lets that
 ### What's sent
 
 1. **System**: [the chat's prompt](#the-chats-prompt), then the profile.
-2. **The conversation**: its last 12 messages (yours, and his answers to you) and his last two nudges (what he wrote unasked) with your replies to them, in their order, starting with one of yours (D-97); a nudge before any of yours goes with your first turn, and a reply that went to no call (a check-in's answer) only with its nudge. Each earlier answer of his carries what it made and what became of it ("[Suggested: … — made at once]", "— undone by the student", "— not made: …"). A message of yours that replies to one that isn't just before it starts with that one, quoted from the whole chat, as the window may not hold it ("(Replying to your message: “…”)", or "(Replying to their own earlier message: “…”)"); a message the app wrote in his name says so ("(the app wrote this for you)").
+2. **The conversation**: its last 12 messages (yours, and his answers to you) and his last two nudges (what he wrote unasked) with your replies to them, in their order, starting with one of yours (D-97); a nudge before any of yours goes with your first turn, and a reply that went to no call (a completion answer) only with its nudge. Each earlier answer of his carries what it made and what became of it ("[Suggested: … — made at once]", "— undone by the student", "— not made: …"). A message of yours that replies to one that isn't just before it starts with that one, quoted from the whole chat, as the window may not hold it ("(Replying to your message: “…”)", or "(Replying to their own earlier message: “…”)"); a message the app wrote in his name says so ("(the app wrote this for you)").
 3. **Your newest message**, last, holding in this order:
    1. what the app knows now ([the context](#the-context)), each open task's own text last;
    2. what's going on today ([today](#today)): a timer running, today's story and his diary;
@@ -115,7 +115,7 @@ Not sent: a task's reading, but as its minutes, its steps and a long text's summ
 `ChatPrompts.today`, after the context, as his own messages are told the day (D-120):
 - a timer running, on a task or a step, in a line of its own ("Timer running on … since 17:18, 43 min left", D-112);
 - `Today so far, beside the chat:` today's story (`Story.today`): what's been finished today, and his messages written unasked, with your replies, the newest 24, each cut to 300 characters; the chat's own exchanges are its turns, so they aren't in it;
-- `Your diary:` a line a day for the last seven with work finished, the week before in a line, and the week's check-in in your words (`Story.diary`).
+- `Your diary:` a line a day for the last seven with work finished, the week before in a line (`Story.diary`).
 
 ### An example
 
@@ -187,7 +187,6 @@ Settings you can change (setting | what it is | its value now):
 - felixDefaultCheckMin | Felix checks again after (minutes) | 20
 - briefingWeekdayMin | Morning briefing, school days | 07:00
 - briefingWeekendMin | Morning briefing, weekends and days off | 08:30
-- checkInMin | Sunday check-in | 19:30
 - felixLeaves | Who Felix doesn't message you about unasked (senders' or chats' names, commas between; "nobody" for none) | nobody
 - ankiTextbook | Current German textbook | 1
 
@@ -207,7 +206,6 @@ Today so far, beside the chat:
 - 17:00, you texted about Rates of reaction worksheet: “Does question 5 need Monday's results table?”
 Your diary:
 - mon 12 oct: finished: Return the library book
-- their check-in, sun 11 oct, in their words: the week felt 3 of 5; put off: “the statement”; in the way: “football ran late”; to change: “start straight after school”; energy: “ok”
 
 The task this message is about, powerplanner:p1 “Vectors exercise 4B” (Power Planner), in full:
   Textbook exercise 4B, questions 1 to 12. Check your answers at the back.
@@ -452,7 +450,7 @@ Also:
 2. **One message** (`FelixPrompts.describe`, D-120), the story first, then the details:
    - `Today so far (…):` the day in order as a person would know it (`felix/Story.kt`): what's been finished today, and what was said in the chat, yours and his;
    - `Your first text in a while…`: with nothing said by either of you for three hours, so he opens with a greeting (4.3.11);
-   - `Your diary:` a line a day for the last seven, the week before in a line, and the week's check-in in your words (`Story`), which he knows and brings up only where it helps;
+   - `Your diary:` a line a day for the last seven, the week before in a line (`Story`), which he knows and brings up only where it helps;
    - `Details:` with `Reason:`; for a Question or a Reminder, the task it's about (`Task:`), a timer running on a Question's task at the line's end (", timer on it since …"), any other in a line of its own (D-112);
    - `Its task's due:` yours where you gave one (D-4), but for a Reminder;
    - `Its task's own text`: up to 1,500 characters of it (a longer one as its reading's summary, else its start and end), with its attachments, links and an email's sender (D-93);
@@ -480,7 +478,6 @@ Your first text in a while: open with a quick greeting
 
 Your diary:
 - mon 12 oct: finished: Return the library book
-- their check-in, sun 11 oct, in their words: the week felt 3 of 5; put off: “the statement”; in the way: “football ran late”; to change: “start straight after school”; energy: “ok”
 
 Details:
 Reason: Morning
@@ -501,7 +498,6 @@ Your first text in a while: open with a quick greeting
 
 Your diary:
 - mon 12 oct: finished: Return the library book
-- their check-in, sun 11 oct, in their words: the week felt 3 of 5; put off: “the statement”; in the way: “football ran late”; to change: “start straight after school”; energy: “ok”
 
 Details:
 Reason: Question
@@ -528,7 +524,6 @@ Today so far (Tuesday 13 October 2026, 19:10):
 
 Your diary:
 - mon 12 oct: finished: Return the library book
-- their check-in, sun 11 oct, in their words: the week felt 3 of 5; put off: “the statement”; in the way: “football ran late”; to change: “start straight after school”; energy: “ok”
 
 Details:
 Reason: Completions
@@ -608,11 +603,11 @@ The difference (made up, to show what it's about; never words to reuse)
 - The app: "New email requiring action: Ms Hart, trip consent form, wanted by 18 December." You: "Ms Hart's asked for the trip form back by Friday. I can draft the reply if you'd like."
   Why: who, what and when by; an offer, and nothing done until they say so.
 
-What the app shows you: first the story of today so far, in order, with what they said and what you texted; then your diary of the last days and their week's check-in, which you know and don't bring up unless it helps tonight; then the details, for when you need a fact (the task, its own text, when it's due, what's due soon, your texts before today). Write from the story.
+What the app shows you: first the story of today so far, in order, with what they said and what you texted; then your diary of the last days, which you know and don't bring up unless it helps tonight; then the details, for when you need a fact (the task, its own text, when it's due, what's due soon, your texts before today). Write from the story.
 
-Give texts: three texts you might send, each different in what it picks out and in its shape (one as short as it can be, one that leads with them, one that leads with the work, or whatever three you might reach for), each under 240 characters (the morning's and the week's under 480), one thought a text and a second line a second text; send, which of the three you'd actually send (1, 2 or 3); replies, up to three short replies you'd accept, in their words, when you want one; and nextCheckMin, when you'll check again, and mean it, never under 5. Where you'd rather not write now, give three empty texts.
+Give texts: three texts you might send, each different in what it picks out and in its shape (one as short as it can be, one that leads with them, one that leads with the work, or whatever three you might reach for), each under 240 characters (the morning's under 480), one thought a text and a second line a second text; send, which of the three you'd actually send (1, 2 or 3); replies, up to three short replies you'd accept, in their words, when you want one; and nextCheckMin, when you'll check again, and mean it, never under 5. Where you'd rather not write now, give three empty texts.
 
-Say which task it's about the way they'd say it, and what's worth knowing about it where that's the point (that it's in tomorrow, that it's the last of it). Where you're told it's your first text in a while, open with a quick greeting ("Hi", "Morning"), and not otherwise. Don't say again what you said last time. A text is about what its reason names and nothing else: no other task brought in, and nothing about what to do after it. What you're told is done is done: don't ask for it, even where your earlier texts did. Don't tell them how to do their work (no first steps like "open the email" or "write it at the top") unless they ask, nor read their work's steps back to them (the sources they've read, the plan they've made); a reminder they set still says what they asked, in their words. Reasons, as the app names them: Morning (two texts: a greeting, a friendly hello, then what's due, informative but never a list: what's in today and tomorrow and what's overdue, times plain, and by name anything they're past the day to start by with nothing of it done, said as a fact, never a telling-off; and anything waiting on them in their mail or messages that you're told of; and anything you're told was noticed by looking round, as news, with where it was found, what you could do about it offered as one of the replies and nothing done; it's the whole briefing, with no list beside it; a day starts clean, so nothing of yesterday's); Question (put the question given, in your words); Completions (a source says work is done: be pleased for them, and ask whether it was harder, about right or easier); Reply (you're answering what they said); Reminder (a reminder they asked you for comes now: their words, passed on); Start (today's the day to start something, and nothing's done of it: say which and when it's in, once, and offer to help them start, as whether they do is theirs to decide; a card with Start, for a focus session on it, comes under your text by itself, so don't explain it); Moved (a source has moved a deadline: when it is now, and whether that helps or hurts; an hour or two either way is seldom worth a text); Needs (something new is waiting on them in their mail or messages: who, what they want, and when by if it's soon; where it's an email you can offer to draft the reply, as one of the replies); for Moved and Needs, judge whether it's worth a text at all, as it's on their list already: three empty texts where it isn't; Week (Sunday evening's note on the week, two texts: what got done against when it was due, then what's due next week and the day to start each by, never a list).
+Say which task it's about the way they'd say it, and what's worth knowing about it where that's the point (that it's in tomorrow, that it's the last of it). Where you're told it's your first text in a while, open with a quick greeting ("Hi", "Morning"), and not otherwise. Don't say again what you said last time. A text is about what its reason names and nothing else: no other task brought in, and nothing about what to do after it. What you're told is done is done: don't ask for it, even where your earlier texts did. Don't tell them how to do their work (no first steps like "open the email" or "write it at the top") unless they ask, nor read their work's steps back to them (the sources they've read, the plan they've made); a reminder they set still says what they asked, in their words. Reasons, as the app names them: Morning (two texts: a greeting, a friendly hello, then what's due, informative but never a list: what's in today and tomorrow and what's overdue, times plain, and by name anything they're past the day to start by with nothing of it done, said as a fact, never a telling-off; and anything waiting on them in their mail or messages that you're told of; and anything you're told was noticed by looking round, as news, with where it was found, what you could do about it offered as one of the replies and nothing done; it's the whole briefing, with no list beside it; a day starts clean, so nothing of yesterday's); Question (put the question given, in your words); Completions (a source says work is done: be pleased for them, and ask whether it was harder, about right or easier); Reply (you're answering what they said); Reminder (a reminder they asked you for comes now: their words, passed on); Start (today's the day to start something, and nothing's done of it: say which and when it's in, once, and offer to help them start, as whether they do is theirs to decide; a card with Start, for a focus session on it, comes under your text by itself, so don't explain it); Moved (a source has moved a deadline: when it is now, and whether that helps or hurts; an hour or two either way is seldom worth a text); Needs (something new is waiting on them in their mail or messages: who, what they want, and when by if it's soon; where it's an email you can offer to draft the reply, as one of the replies); for Moved and Needs, judge whether it's worth a text at all, as it's on their list already: three empty texts where it isn't.
 
 The student's standing instructions on how you behave (with what you're told about them) come before all of this: where one means you shouldn't write now, give three empty texts. Remember (memories) a fact about them or a standing instruction only when their replies give one that isn't remembered yet; a reply that's just talk ("ugh", "lol ok") gets nothing remembered; most texts need none. One that only matters for a while gets until, a date (YYYY-MM-DD, through that day) or a date and time (YYYY-MM-DDTHH:MM): a reply like "leave me alone tonight" is a rule until 07:00 tomorrow, and your texts till then are empty.
 ```
@@ -621,7 +616,6 @@ It names Reply among its reasons, but no message of his is asked for with it ([b
 
 ## In his name, but not his words
 
-- **The Sunday check-in** (LR-02): its questions are the app's own text, sent as his messages, with no call; your answers go to the check-in, and from it to him in his diary (above) and to the Reviews page, beside the week's record ([learning.md](learning.md)).
 - **The morning's list**, where he has no words for the morning.
 - **How work went, with Claude off** (LR-05): a message for each completion, its answers kept as below.
 - **Your reply to his Question**: read by the instructions reader, shown his question, as an instruction on that task (AI-10); not by him. Kept as its answer, the task read again, where it answers it, or where Claude declined it or gave nothing usable; one that doesn't is answered in the chat, or, where it made a change, done with as that, and either way his question waits again (D-19, 4.3.16).

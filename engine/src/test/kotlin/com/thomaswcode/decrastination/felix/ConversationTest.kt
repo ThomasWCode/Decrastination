@@ -42,7 +42,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import okhttp3.mockwebserver.MockResponse
 import com.thomaswcode.decrastination.learn.CheckIn
-import com.thomaswcode.decrastination.learn.Daily
 import com.thomaswcode.decrastination.sync.GmailFinishes
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
@@ -56,7 +55,7 @@ import kotlinx.coroutines.withTimeout
 /**
  * The Conversation's flows (docs/plan_v4/architecture.md §The rules), on temporary stores, his answers read by
  * the real chat reader from a stand-in for Claude's API ([FelixHarness]): an answer's cards made as it
- * comes and undone; a card applied and taken back; the check-in's five questions in the chat; a reply
+ * comes and undone; a card applied and taken back; a reply
  * from his notification, his chips or the chat under the message it answers, routed by what it is;
  * his button's count; and what the app says in his name, each in the chat first and his
  * one notification after.
@@ -274,77 +273,6 @@ class ConversationTest {
     }
 
     @Test
-    fun `the check-in's five questions are asked in the chat one by one, each reply kept under its question, then kept and reviewed`() = runBlocking {
-        conversation.remindCheckIn()
-        fun asked() = his().last()
-        assertEquals(FelixWords.CHECK_IN[0], asked().text)
-        assertEquals(MessageKind.CheckIn to true, asked().kind to asked().byApp)
-        assertEquals((1..5).map(Int::toString), asked().suggestedReplies)
-        assertEquals(asked().id, felix.ports.showing?.replyTo)
-        assertEquals(0, felix.ports.forms)
-        // Not a number: asked again, saying what it wants.
-        assertTrue(conversation.ask("Good", replyTo = asked().id))
-        assertEquals(FelixWords.CHECK_IN_AGAIN + FelixWords.CHECK_IN[0], asked().text)
-        for (answer in listOf("4", "Physics questions", "Football", "Less on Fridays", "Mornings")) assertTrue(conversation.ask(answer, replyTo = asked().id))
-        val checkIn = stores.log.value.checkIns.single()
-        assertEquals(listOf<Any>(4, "Physics questions", "Football", "Less on Fridays", "Mornings"), listOf(checkIn.feel, checkIn.avoided, checkIn.inTheWay, checkIn.change, checkIn.energy))
-        assertNull(stores.chat.value.felix.checkInDraft)
-        assertEquals(FelixWords.CHECK_IN_THANKS, asked().text)
-        assertEquals(1, felix.ports.reviews)
-        // Every question in the chat, answered, each with your reply under it; none of it a call.
-        val messages = stores.chat.value.messages
-        val questions = messages.filter { it.from == Speaker.Felix && it.text != FelixWords.CHECK_IN_THANKS }
-        assertEquals(6, questions.size)
-        for (q in questions) {
-            assertNotNull(q.answeredAt, q.text)
-            assertTrue(messages.any { it.from == Speaker.You && it.replyTo == q.id && it.answeredAt != null }, q.text)
-        }
-        assertEquals(0, felix.server.requestCount)
-        // His notification holds only the thanks: the questions answered left it.
-        assertEquals(listOf(FelixWords.CHECK_IN_THANKS), felix.ports.showing?.lines?.filterNot { it.yours }?.map { it.text })
-    }
-
-    @Test
-    fun `a check-in's answer given while a message of yours waits leaves it waiting, and it's answered after`() = runBlocking {
-        // Claude off: your message waits, saying why.
-        stores.settings.update { it.copy(aiEnabled = false) }
-        assertTrue(conversation.ask("What's due tomorrow?"))
-        felix.settle()
-        conversation.remindCheckIn()
-        val question = his().last()
-        assertTrue(conversation.ask("4", replyTo = question.id))
-        // The "4", answered as it came with its question's kind, doesn't hide what waits.
-        assertEquals(MessageKind.CheckIn, stores.chat.value.messages.last().kind)
-        assertEquals("What's due tomorrow?", stores.chat.value.unanswered?.text)
-        stores.settings.update { it.copy(aiEnabled = true) }
-        felix.answers(felix.chatAnswer("The forces worksheet, due Wednesday."))
-        conversation.answerChat()
-        assertNull(stores.chat.value.unanswered)
-        assertEquals("The forces worksheet, due Wednesday.", stores.chat.value.messages.last { it.from == Speaker.Felix && it.kind == MessageKind.Chat }.text)
-    }
-
-    @Test
-    fun `with his notifications off the check-in is asked in the chat all the same, and the form's reminder says so`() = runBlocking {
-        felix.shown = false
-        conversation.remindCheckIn()
-        assertEquals(MessageKind.CheckIn, his().single().kind)
-        assertEquals(1, felix.ports.forms)
-        assertNull(felix.ports.showing)
-    }
-
-    @Test
-    fun `a week before's check-in questions never finished are settled as a new one starts`() = runBlocking {
-        conversation.remindCheckIn()
-        val old = his().single()
-        // A week on, nothing answered: this week's asked, and last week's question no longer takes an answer.
-        felix.clock.time += 7 * 86_400_000L
-        conversation.remindCheckIn()
-        assertNotNull(stores.chat.value.messages.single { it.id == old.id }.answeredAt)
-        assertEquals(2, his().size)
-        assertNull(his().last().answeredAt)
-    }
-
-    @Test
     fun `a reply from his notification is kept under his message and answered in the chat, the answer his next message`() = runBlocking {
         val his = ChatMessage("r1", Speaker.Felix, "The worksheet's due tomorrow. Still on for tonight?", now - 5 * 60_000L, kind = MessageKind.Question, suggestedReplies = listOf("Yes", "Later"))
         felix.outbox.send(his)
@@ -403,15 +331,12 @@ class ConversationTest {
         felix.settle()
         assertEquals(0, felix.server.requestCount)
         assertNotNull(stores.chat.value.unanswered)
-        // The check-in's reminder, how work went (not kept for his evening question either), and what was kept for it: the server's.
-        conversation.remindCheckIn()
         conversation.askHowItWent(listOf(AssessLater("teams:sheet", "Forces worksheet", now - 3_600_000L)))
         assertEquals(emptyList(), stores.chat.value.felix.assessLater)
         stores.settings.update { it.copy(aiEnabled = false) }
         stores.chat.update { it.copy(felix = it.felix.copy(assessLater = listOf(AssessLater("teams:essay", "Essay", now - 3_600_000L)))) }
         conversation.askKept()
         assertTrue(his().isEmpty())
-        assertEquals(0, felix.ports.forms)
         assertEquals(listOf("teams:essay"), stores.chat.value.felix.assessLater.map { it.taskId })
         // Mirroring again, each is made here as ever.
         felix.byServer = false
@@ -433,22 +358,6 @@ class ConversationTest {
         felix.settle()
         assertEquals(0, felix.server.requestCount, "nothing asked of Claude here")
         assertNotNull(stores.chat.value.unanswered, "the server's to answer, as it finds it unanswered")
-    }
-
-    @Test
-    fun `once the server asks the check-in, the form's reminder is still this phone's where his notification can't show it`() = runBlocking {
-        felix.byServer = true
-        felix.failFast()
-        // His notifications off: nothing's asked here, and the form's reminder goes from here.
-        felix.shown = false
-        conversation.remindCheckIn()
-        assertTrue(his().isEmpty())
-        assertEquals(1, felix.ports.forms)
-        // The week's check-in kept (on the website, say, and pulled): no reminder, his notifications off or not.
-        stores.log.update { it.copy(checkIns = listOf(CheckIn(Daily.checkInWeek(now, Fixtures.LONDON, stores.settings.value.checkInMin), now, 4, "", "", "", ""))) }
-        conversation.remindCheckIn()
-        assertEquals(1, felix.ports.forms)
-        assertTrue(his().isEmpty())
     }
 
     @Test
@@ -537,7 +446,7 @@ class ConversationTest {
         assertFalse("(About the task" in sent)
         assertFalse("The task this message is about" in sent)
         // Answered by it, all the same; a reply you chose (a swipe) takes its subject, as ever.
-        assertFalse("n1" in Replies.awaitingIds(stores.chat.value.messages, checkInUnderWay = false, now = now, zone = felix.clock.zone()))
+        assertFalse("n1" in Replies.awaitingIds(stores.chat.value.messages, now = now, zone = felix.clock.zone()))
         felix.answers(felix.chatAnswer("Fine."))
         assertTrue(conversation.ask("can it wait till seven?", replyTo = "n1"))
         felix.settle()
@@ -563,7 +472,7 @@ class ConversationTest {
         val line = his().last().acts.single()
         assertEquals("Taken as answered: “Starting the worksheet now?”" to null, line.line to line.action)
         assertFalse(line.problem)
-        assertFalse("n1" in Replies.awaitingIds(stores.chat.value.messages, checkInUnderWay = false, now = now, zone = felix.clock.zone()))
+        assertFalse("n1" in Replies.awaitingIds(stores.chat.value.messages, now = now, zone = felix.clock.zone()))
     }
 
     @Test
@@ -668,7 +577,7 @@ class ConversationTest {
     }
 
     @Test
-    fun `marked answered, his messages wait no more, but a check-in's question under way, and their Undo puts them back`() = runBlocking {
+    fun `marked answered, his messages wait no more, and their Undo puts them back`() = runBlocking {
         felix.outbox.send(ChatMessage("n1", Speaker.Felix, "Starting now?", now - 60_000L, kind = MessageKind.Question, suggestedReplies = listOf("Starting")))
         felix.outbox.send(ChatMessage("e1", Speaker.Felix, "Is it questions 1 to 6, or all of them?", now - 30_000L, About(taskId = "teams:sheet"), kind = MessageKind.Question))
         val event = "e1"
@@ -679,12 +588,6 @@ class ConversationTest {
         assertNull(felix.ports.showing)
         conversation.unmarkAnswered(marked)
         assertTrue(his().all { it.answeredAt == null })
-        // The check-in's question waits on it while it's under way.
-        conversation.remindCheckIn()
-        val question = his().last()
-        assertEquals(MessageKind.CheckIn, question.kind)
-        assertEquals(emptySet(), conversation.markAnswered(listOf(question.id)).ids)
-        assertNull(his().last().answeredAt)
     }
 
     @Test
@@ -752,7 +655,7 @@ class ConversationTest {
         assertEquals(MessageKind.Chat, stores.chat.value.unanswered?.kind)
         assertNull(stores.chat.value.unanswered?.replyTo)
         assertNull(stores.chat.value.messages.single { it.id == "q1" }.answeredAt)
-        assertTrue("q1" in Replies.awaitingIds(stores.chat.value.messages, checkInUnderWay = false, now, Fixtures.LONDON))
+        assertTrue("q1" in Replies.awaitingIds(stores.chat.value.messages, now, Fixtures.LONDON))
         assertEquals(1, felix.ports.later)
         assertEquals(emptyList(), answers())
         // Your turn answered in the chat, and his question answered after all: read as its answer, kept with its task, which is read again.
@@ -777,7 +680,7 @@ class ConversationTest {
         assertEquals(MessageKind.Question to null, moved.kind to moved.replyTo)
         assertNotNull(moved.answeredAt)
         assertNull(stores.chat.value.messages.single { it.id == "q2" }.answeredAt)
-        assertTrue("q2" in Replies.awaitingIds(stores.chat.value.messages, checkInUnderWay = false, now, Fixtures.LONDON))
+        assertTrue("q2" in Replies.awaitingIds(stores.chat.value.messages, now, Fixtures.LONDON))
         assertTrue(ChatPrompts.history(stores.chat.value.messages).none { it.id == moved.id })
         // Unread, and no longer replied to, it's back in his notification.
         assertTrue(felix.ports.showing!!.lines.any { it.id == "q2" })
@@ -789,9 +692,6 @@ class ConversationTest {
         // Claude off, so nothing's asked of the stand-in.
         stores.settings.update { it.copy(aiEnabled = false) }
         stores.tasks.update { it.copy(tasks = listOf(sheet)) }
-        // A check-in's answer is no instruction: nothing to read.
-        conversation.remindCheckIn()
-        assertTrue(conversation.replyFromNotification("4", his().last().id))
         assertEquals(0, felix.ports.readLater)
         // His question's: an instruction for Claude to read, as work of its own, as the receiver that took it goes once this returns.
         felix.outbox.send(ChatMessage("q1", Speaker.Felix, "is it questions 1 to 6 or all of it?", now, About(taskId = sheet.id, taskTitle = sheet.title), kind = MessageKind.Question))
@@ -800,8 +700,8 @@ class ConversationTest {
         assertEquals(0, felix.ports.later)
         // That one still waiting to be read (its call failed, say): another answer that makes none reads nothing for it.
         assertEquals(InstructionStatus.Reading, stores.instructions.value.instructions.single().state)
-        conversation.remindCheckIn()
-        assertTrue(conversation.replyFromNotification("3", his().last().id))
+        conversation.askHowItWent(listOf(AssessLater("teams:sheet", "Worksheet", now)))
+        assertTrue(conversation.replyFromNotification("Harder", his().last().id))
         assertEquals(1, felix.ports.readLater)
     }
 
@@ -915,8 +815,8 @@ class ConversationTest {
         stores.settings.update { it.copy(aiEnabled = false) }
         assertTrue(conversation.ask("What's due tomorrow?"))
         felix.settle()
-        conversation.remindCheckIn()
-        assertTrue(conversation.replyFromNotification("4", his().last().id))
+        conversation.askHowItWent(listOf(AssessLater("teams:sheet", "Worksheet", now)))
+        assertTrue(conversation.replyFromNotification("Harder", his().last().id))
         assertEquals(0, felix.ports.later)
         // A turn of the chat from it does.
         felix.outbox.send(ChatMessage("n1", Speaker.Felix, "the worksheet's up at 17:00", now, kind = MessageKind.Question))
@@ -958,18 +858,12 @@ class ConversationTest {
     }
 
     @Test
-    fun `a check-in question from a week long gone, scrolled back to in the archive, is a turn of the chat while this week's is asked`() = runBlocking {
+    fun `a check-in question from a week long gone, scrolled back to in the archive, is a turn of the chat`() = runBlocking {
         stores.settings.update { it.copy(aiEnabled = false) }
-        val old = ChatMessage("c0", Speaker.Felix, FelixWords.CHECK_IN[0], now - 70 * 86_400_000L, kind = MessageKind.CheckIn, byApp = true)
+        val old = ChatMessage("c0", Speaker.Felix, "How was the week?", now - 70 * 86_400_000L, kind = MessageKind.CheckIn, byApp = true)
         felix.stores.chatArchive.update { it.copy(messages = listOf(old)) }
-        conversation.remindCheckIn()
-        val draft = stores.chat.value.felix.checkInDraft
-        assertNotNull(draft)
         assertEquals(Conversation.Asked.Turn, conversation.send("3", replyTo = "c0"))
         felix.settle()
-        // This week's is where it was, its question still waiting for its answer.
-        assertEquals(draft, stores.chat.value.felix.checkInDraft)
-        assertNull(his().last { it.kind == MessageKind.CheckIn }.answeredAt)
     }
 
     @Test

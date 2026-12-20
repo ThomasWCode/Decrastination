@@ -27,6 +27,7 @@ import com.thomaswcode.decrastination.enrich.MemoryTidy
 import com.thomaswcode.decrastination.sync.protocol.DeleteFact
 import com.thomaswcode.decrastination.sync.protocol.DeleteRule
 import com.thomaswcode.decrastination.sync.protocol.Remember
+import com.thomaswcode.decrastination.sync.protocol.UndoTidy
 import kotlinx.coroutines.launch
 
 /**
@@ -37,6 +38,7 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun MemorySection(graph: AppGraph) {
+    val log by graph.log.state.collectAsStateWithLifecycle()
     val memory by graph.memory.state.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     // What's run out let go of as the list opens, so it never shows what he no longer uses.
@@ -61,9 +63,12 @@ fun MemorySection(graph: AppGraph) {
         memory.rules.forEach { r -> Entry(r.text + (Memories.held(r.until, null, { null }, zone)?.let { " ($it)" } ?: ""), "Delete") { scope.launch { graph.act(DeleteRule(r)) } } }
         if (memory.facts.isNotEmpty()) Text("Remembered, newest first", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp))
         memory.facts.asReversed().forEach { f -> Entry("${f.topic}: ${f.text}" + (Memories.held(f.until, f.taskId, titles::get, zone)?.let { " ($it)" } ?: ""), "Delete") { scope.launch { graph.act(DeleteFact(f)) } } }
+        log.undoableTidy(memory.facts)?.let { record ->
+            Entry("Felix tidied his memory", "Undo") { scope.launch { said = graph.act(UndoTidy(record.at)) } }
+        }
         if (memory.facts.isNotEmpty()) {
             val used = Memories.chars(memory.facts) * 100 / Memories.FACT_BUDGET_CHARS
-            Text("$used% of the room for facts used. Past ${(MemoryTidy.DUE_SHARE * 100).toInt()}%, Sunday's review tidies them into fewer lines; past it all, the oldest go.", style = small, color = quiet)
+            Text("$used% of the room for facts used. Past ${(MemoryTidy.DUE_SHARE * 100).toInt()}%, Felix tidies them on Sundays into fewer lines; past it all, the oldest go.", style = small, color = quiet)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(

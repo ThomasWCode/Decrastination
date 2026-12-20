@@ -42,7 +42,7 @@ import com.thomaswcode.decrastination.sync.SyncWorker
 
 /**
  * The app's screens over the chat, its home (D-121): the tasks every source lists, and the
- * stats, opened from the chat's Plan button. Setup, settings and the week's check-in are
+ * stats, opened from the chat's Plan button. Setup and settings are
  * out of the way in the menu, which shows a dot when something there needs you. The launcher's entry
  * still, as the home-screen icon names it: a launcher start hands over to the chat ([Home.start]).
  */
@@ -186,8 +186,6 @@ class MainActivity : ComponentActivity() {
          * The menu (UI-18) on Work's bar and under the chat's own items. The attention mark opens Setup.
          */
         internal val MENU = listOfNotNull(
-            "This week" to CheckInActivity::class.java,
-            "Reviews" to ReviewsActivity::class.java,
             // Files on the box (D-191): from your PC, your emails and you.
             "Files" to FilesActivity::class.java,
             "Settings" to SettingsActivity::class.java,

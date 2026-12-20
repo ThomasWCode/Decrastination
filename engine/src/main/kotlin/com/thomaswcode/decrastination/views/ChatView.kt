@@ -302,10 +302,8 @@ object ChatViews {
     ): ChatView {
         val name = settings.felixName
         val byId = tasks.tasks.associateBy { it.id }
-        val checkIn = chat.felix.checkInDraft != null
-        val awaiting = Replies.awaitingIds(chat.messages, checkIn, now, zone)
-        val markable = Replies.markable(chat.messages, checkIn, awaiting)
-        val turn = Replies.turn(chat.messages, checkIn, now, zone)
+        val awaiting = Replies.awaitingIds(chat.messages, now, zone)
+        val turn = Replies.turn(chat.messages, now, zone)
         val calendarDay = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
 
         fun quote(message: ChatMessage) = ChatQuote(message.id, if (message.from == Speaker.Felix) name else "You", message.said.trim().lineSequence().first())
@@ -313,6 +311,7 @@ object ChatViews {
         // An id fixed by what's been said so far: a press made twice before the page has heard is the one message, one made after it another.
         fun chips(message: ChatMessage): List<ChatChip> {
             val replies = chat.messages.count { it.from == Speaker.You && it.replyTo == message.id }
+            if (Replies.retired(message)) return emptyList()
             return message.suggestedReplies.mapIndexed { index, reply -> ChatChip(reply, SendMessage(reply, id = "${message.id}-chip-$index-$replies", replyTo = message.id)) }
         }
 
@@ -346,7 +345,7 @@ object ChatViews {
             return common.copy(
                 texts = FelixAnswers.texts(message),
                 waiting = message.id in awaiting,
-                mark = MarkAnswered(listOf(message.id)).takeIf { live && message.id in markable },
+                mark = MarkAnswered(listOf(message.id)).takeIf { live && message.id in awaiting },
                 chips = if (live && message.answeredAt == null) chips(message) else emptyList(),
                 ratable = writable,
                 rating = message.rating,
@@ -403,7 +402,7 @@ object ChatViews {
             chips = if (writable) turn.last?.let(::chips).orEmpty() else emptyList(),
             offer = turn.pending?.takeIf { writable && turn.quiet == null }?.let(::quote),
             quiet = turn.quiet?.id?.takeIf { writable },
-            markAll = MarkAnswered(markable.toList()).takeIf { writable && markable.isNotEmpty() },
+            markAll = MarkAnswered(awaiting.toList()).takeIf { writable && awaiting.isNotEmpty() },
             clear = ChatButton("Clear the chat", ClearChat, confirm = "Clear the chat?", detail = CLEAR_DETAIL).takeIf { writable && chat.messages.isNotEmpty() },
             toCheck = changes.map { change(it, byId, zone, now, writable) },
             inUse = instructions.applied.reversed().map { change(it, byId, zone, now, writable) },

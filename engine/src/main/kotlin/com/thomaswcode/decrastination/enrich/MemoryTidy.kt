@@ -12,9 +12,9 @@ import java.util.Locale
 
 /**
  * The weekly tidy of what's remembered (AI-21, Q-51): once the facts with neither an until nor a task
- * ([tidied]) are past [DUE_SHARE] of the room the rest leave them ([due]), the review sends those to the
+ * ([tidied]) are past [DUE_SHARE] of the room the rest leave them ([due]), Sunday maintenance sends those to the
  * model, which rewrites them into fewer, current lines, the rest kept as they are; the
- * before and after are kept with the week's review. Standing instructions are never tidied. Pure:
+ * before and after are kept in the log for Undo. Standing instructions are never tidied. Pure:
  * [MemoryTidier] makes the call.
  */
 object MemoryTidy {

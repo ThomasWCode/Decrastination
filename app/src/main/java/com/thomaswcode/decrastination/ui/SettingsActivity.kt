@@ -335,8 +335,6 @@ class SettingsActivity : ComponentActivity() {
                     NOTIFICATIONS -> item {
                         TimeField("Morning briefing, school days", draft.briefingWeekdayMin, "briefingWeekdayMin") { draft = draft.copy(briefingWeekdayMin = it) }
                         TimeField("Morning briefing, weekends and days off", draft.briefingWeekendMin, "briefingWeekendMin") { draft = draft.copy(briefingWeekendMin = it) }
-                        TimeField("Sunday check-in", draft.checkInMin, "checkInMin") { draft = draft.copy(checkInMin = it) }
-                        Note("The week's record follows the check-in an hour and a half later, answered or not. Those held back by the day's four go with the next briefing.")
                     }
 
                     // This phone's pairing, as Setup has it.
@@ -396,7 +394,7 @@ private val PAGES = listOf(
     Page(CLAUDE, "Claude", "Its key, its cap, how hard it thinks, and this month's cost"),
     Page(SOURCES, "Sources", "Teams, Power Planner, AnkiDroid, Gmail and WhatsApp"),
     Page(CALENDAR, "Calendar", "The calendars read, and the one the app's events go in"),
-    Page(NOTIFICATIONS, "Notifications", "The morning briefing and Sunday's check-in"),
+    Page(NOTIFICATIONS, "Notifications", "The morning briefing"),
     Page(WEBSITE, "The website", "This phone paired with it, and when it last sent"),
     Page(BACKUP, "Backup", "The settings, the log and what's learned, saved or restored"),
     Page(STORAGE, "Storage", "What the box, R2 and B2 hold, beside their free allowances"),
@@ -643,4 +641,3 @@ private fun NightlyBackup(graph: AppGraph, last: Long?, now: Long) {
         }
     }
 }
-

@@ -125,7 +125,7 @@ class ArchitectureTest {
         // through `graph.act`, as the screens' are, or is made inside `whileMirroring`, refused once the phone sends commands.
         val text = sources.getValue("debug/CommandActivity.kt")
         val mirroring = blocks(text, "whileMirroring(")
-        assertTrue(mirroring.size >= 6, "found ${mirroring.size} whileMirroring blocks")
+        assertTrue(mirroring.size >= 5, "found ${mirroring.size} whileMirroring blocks")
         assertTrue("graph.act(" in text, "the debug commands make no action")
         val changes = HELD_UPDATE.findAll(text) + DIRECT.findAll(text) + DEBUG_DIRECT.findAll(text)
         val stray = changes.filter { change -> mirroring.none { change.range.first in it } }
@@ -167,7 +167,7 @@ class ArchitectureTest {
         val HELD_UPDATE = Regex("""(?<![\w.])(?:graph\.(?:stores\.)?|stores\.)?(tasks|settings|session|model|anki|learning|log|instructions|chat|school|memory|felix|writes|needs)\.update\s*[({]""")
 
         /** An owner's change that has an action (D-140): made through the commands, not called. */
-        val DIRECT = Regex("""\.(saveOwnTask|finishOwnTask|reopenOwnTask|deleteOwnTask|addOwnChange|takeBackQuick|applyInstruction|deleteInstruction|rereadInstruction|notSame|answerTimetable|addSchoolDays|deleteSchoolDays|tickBlock|startTimer|stopTimer|replyFromNotification|withdrawQuestion|cancelAnswer|markAnswered|unmarkAnswered|clearChat|applyProposal|undoProposal|discardProposal|undoAct|undoMemory|remember|deleteRule|deleteFact|addNote|deleteNote|endCheckInFlow|noteActivity|recordCheckIn|forgetCalibration|undoTidy)\(|needs\.(dismiss|reopen|askDraft|askSchoolRead)\(|preferences\.change\(|conversation\.(ask|rate|read)\(""")
+        val DIRECT = Regex("""\.(saveOwnTask|finishOwnTask|reopenOwnTask|deleteOwnTask|addOwnChange|takeBackQuick|applyInstruction|deleteInstruction|rereadInstruction|notSame|answerTimetable|addSchoolDays|deleteSchoolDays|tickBlock|startTimer|stopTimer|replyFromNotification|withdrawQuestion|cancelAnswer|markAnswered|unmarkAnswered|clearChat|applyProposal|undoProposal|discardProposal|undoAct|undoMemory|remember|deleteRule|deleteFact|addNote|deleteNote|noteActivity|recordCheckIn|forgetCalibration|undoTidy)\(|needs\.(dismiss|reopen|askDraft|askSchoolRead)\(|preferences\.change\(|conversation\.(ask|rate|read)\(""")
 
         /** The owners' changes the debug commands call that have no action: an instruction written, a task's traces forgotten, the memory tidied, a message sent round the chat's box. */
         val DEBUG_DIRECT = Regex("""\.(addInstruction|forgetAsks|tidyMemory)\(|conversation\.send\(""")

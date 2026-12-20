@@ -74,7 +74,6 @@ import com.thomaswcode.decrastination.ui.OpenTaskActivity
 import com.thomaswcode.decrastination.core.GmailWrites
 import com.thomaswcode.decrastination.ui.minutesChange
 import java.io.File
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDateTime
 import java.util.UUID
@@ -102,8 +101,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * - `open --es task <id>`: opens that task where it lives, as the widget's tap does.
  * - `enrich`: enriches what's new or changed now (the rules, or the model if it's on) and logs
  *   who enriched what.
- * - `briefing`, `check-in`, `review`: the morning briefing, the Sunday check-in's reminder, and
- *   the week's record, now (it learns the calibration from the log as Sunday's does).
+ * - `briefing`: the morning briefing.
  * - `calendar`: refreshes the calendar and reports the event count, latest start day and read permission.
  * - `assess --es task <id>`: asks "how was it?" about that task, as a completion does.
  * - `ai-prompts --ei count 6`: writes `files/ai-prompts.json`, approximate previews with the default year.
@@ -131,7 +129,7 @@ import kotlinx.serialization.json.JsonPrimitive
  *   takes it back), a task's minutes as its sheet sets them. `forget-task --es task own:<id>` leaves no
  *   trace of a test's task of your own: gone, and its completions and question with it.
  * - Test hooks: `offer-teams-sync` (the countdown banner now, whatever the rules), and `clean-up` (this app's
- *   notifications, a delayed Teams sync, and reviews run at other times than Sunday evening, cleared).
+ *   notifications and a delayed Teams sync cleared).
  * - The debug page (the menu's *Debug*, on a debug build) has a button for each command that takes
  *   nothing ([PLAIN]), which starts this activity from inside the app.
  *
@@ -141,7 +139,7 @@ import kotlinx.serialization.json.JsonPrimitive
  * while mirroring ([whileMirroring]), and refused once the phone sends commands, saying what to use
  * instead: a store changed here and not by a command would be this phone's alone, and the server's copy
  * would come back at the next pull (`instruction`, `forget-task`,
- * `memory-tidy`, and `clean-up`'s reviews and `import-credentials`' record of Claude's key).
+ * `memory-tidy`, and `import-credentials`' record of Claude's key).
  *
  * The manifest guards the alias with DUMP, which the adb shell holds and no ordinary app can, so
  * nothing else on the phone can reach these. The activity itself isn't exported: only the app
@@ -273,14 +271,6 @@ class CommandActivity : Activity() {
             "clean-up" -> {
                 // After testing: this app's notifications gone, and no Teams sync left waiting.
                 graph.notifier.cancelAll()
-                // Reviews run from here (any but a Sunday evening's) were tests: dropped. Once the phone sends commands they're the
-                // server's, made by its job, and none is run here.
-                val zone = graph.clock.zone()
-                whileMirroring(graph.sendsCommands(), refused = null) {
-                    graph.log.update { log ->
-                        log.copy(reviews = log.reviews.filter { r -> Instant.ofEpochMilli(r.at).atZone(zone).let { it.dayOfWeek == DayOfWeek.SUNDAY && it.hour * 60 + it.minute >= graph.settings.value.checkInMin } })
-                    }
-                }
                 graph.runtime.update { it.copy(teamsAuto = TeamsAutoSync.State()) }
                 Log.i(TAG, "Cleaned up after testing")
             }
@@ -310,13 +300,8 @@ class CommandActivity : Activity() {
                 Log.i(TAG, "gmail-finishes: ${if (graph.settings.value.gmailFinishes) "on" else "off"}")
             }
             "briefing" -> graph.briefing.run().also { Log.i(TAG, "Briefing posted") }
-            "check-in" -> graph.conversation.remindCheckIn().also { Log.i(TAG, "Check-in reminder posted") }
             // The nightly backup's work, once (AR-07).
             "backup-now" -> Log.i(TAG, "Backup: ${graph.backups.backupNow().name}; last ${graph.runtime.value.lastBackupAt}")
-            "review" -> {
-                graph.learning.review(ifDue = false)
-                Log.i(TAG, "Review: ${graph.log.value.reviews.lastOrNull()?.lines}; calibration ${graph.stores.learning.value.calibration}")
-            }
             "calendar" -> {
                 graph.sync.refreshCalendar()
                 val time = graph.sync.calendarTime
@@ -389,7 +374,7 @@ class CommandActivity : Activity() {
             "felix" -> {
                 val chat = graph.chat.value
                 val state = chat.felix
-                Log.i(TAG, "felix: next check ${state.nextCheckAt?.let { Instant.ofEpochMilli(it).atZone(graph.clock.zone()).toLocalTime() }}, last sent ${state.lastSentAt}, activity ${state.activity.keys}, questions ${state.questions.size}, to ask how it went ${state.assessLater.size}, check-in ${state.checkInDraft?.step}; read to ${chat.readAt}")
+                Log.i(TAG, "felix: next check ${state.nextCheckAt?.let { Instant.ofEpochMilli(it).atZone(graph.clock.zone()).toLocalTime() }}, last sent ${state.lastSentAt}, activity ${state.activity.keys}, questions ${state.questions.size}, to ask how it went ${state.assessLater.size}; read to ${chat.readAt}")
                 ChatHistory.his(chat.messages).takeLast(10).forEach { m ->
                     Log.i(TAG, "felix ${m.kind}${if (m.byApp) " (the app's words)" else ""}: ${m.text.ifBlank { "(silent)" }} ${m.suggestedReplies}${ChatHistory.replyOf(m, chat.messages)?.let { r -> " / reply: ${r.text}" }.orEmpty()}")
                 }
@@ -409,9 +394,9 @@ class CommandActivity : Activity() {
                 m.facts.forEach { Log.i(TAG, "memory fact: ${it.topic}: ${it.text}") }
             }
             // The weekly tidy now, due or not (a paid call), applied as Sunday's would be.
-            "memory-tidy" -> whileMirroring(graph.sendsCommands(), alone(command, "the server tidies what Felix keeps, with Sunday's review")) {
+            "memory-tidy" -> whileMirroring(graph.sendsCommands(), alone(command, "the server tidies what Felix keeps, on Sundays")) {
                 val tidy = graph.learning.tidyMemory(graph.clock.now(), force = true)
-                Log.i(TAG, tidy?.let { "memory-tidy: ${com.thomaswcode.decrastination.learn.Review.tidyLine(it)}" } ?: "memory-tidy: nothing tidied (no facts, Claude held or failed, or no room made)")
+                Log.i(TAG, tidy?.let { "memory-tidy: tidied ${it.before.size} facts into ${it.after.size}" } ?: "memory-tidy: nothing tidied (no facts, Claude held or failed, or no room made)")
             }
             // --es do apply|undo: the last reply's first card applied, or taken back, as its buttons do.
             "chat-card" -> {
@@ -653,7 +638,7 @@ class CommandActivity : Activity() {
         const val IMPORT_FILE = "credentials.import"
 
         /** The commands that take nothing: the debug page's buttons (AR-03). */
-        val PLAIN = listOf("sync", "enrich", "briefing", "review", "calendar", "backup-now")
+        val PLAIN = listOf("sync", "enrich", "briefing", "calendar", "backup-now")
     }
 }
 

@@ -10,7 +10,6 @@ import { SettingsPageView } from "./Settings";
 import { SetupPage } from "./Setup";
 import { StatsPage } from "./Stats";
 import { AsleepPage } from "./Switches";
-import { ReviewsPage, WeekPage } from "./Week";
 import { WorkPage } from "./Work";
 
 /** Where you are, kept in the address so a reload and the back button work. */
@@ -50,8 +49,6 @@ const PAGES = [
   { path: "/work", name: "Work" },
   { path: "/files", name: "Files" },
   { path: "/stats", name: "Stats", group: "group-start" },
-  { path: "/week", name: "This week" },
-  { path: "/reviews", name: "Reviews" },
   { path: "/settings", name: "Settings", group: "group-start last" },
   { path: "/backup", name: "Backup" },
   { path: "/setup", name: "Setup" },
@@ -199,10 +196,6 @@ export function App() {
         <FilesPage />
       ) : url.pathname === "/stats" ? (
         <StatsPage />
-      ) : url.pathname === "/week" ? (
-        <WeekPage />
-      ) : url.pathname === "/reviews" ? (
-        <ReviewsPage />
       ) : url.pathname === "/settings" ? (
         <SettingsPageView />
       ) : url.pathname === "/backup" ? (

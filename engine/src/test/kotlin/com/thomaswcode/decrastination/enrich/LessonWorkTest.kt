@@ -115,8 +115,6 @@ class LessonWorkTest {
         assertEquals(listOf("Essay, due Mon 12 Oct, 08:30", "Cover work, done in today's lesson, not homework"), FelixPrompts.dueSoon(listOf(lesson, essay), monday, LONDON))
         // Nothing to start, so never late and never today's to start.
         assertTrue(WeekNote.lateStarts(listOf(lesson), Calibration(), sunday, LONDON).isEmpty() && WeekNote.startsToday(listOf(lesson), Calibration(), sunday, LONDON).isEmpty())
-        // The week's note says its day, and no day to start by.
-        assertEquals(listOf("Cover work, done in its lesson on Mon 12 Oct, not homework"), WeekNote.ahead(listOf(lesson), Calibration(), LocalDate.parse("2026-10-05"), now, LONDON))
         // The chat's list marks it, with no start-by day, and its step.
         val context = ChatPrompts.context(listOf(lesson, essay), emptyList(), emptyList(), now, LONDON)
         val line = context.lines().single { it.startsWith("- teams:a |") }

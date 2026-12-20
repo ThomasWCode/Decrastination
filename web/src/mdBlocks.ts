@@ -1,5 +1,5 @@
 /**
- * The little of Markdown that Claude's words use (a review's summary has "one small table"): pipe tables, lists,
+ * The little of Markdown that Claude's words use: pipe tables, lists,
  * headings and paragraphs, as blocks. The phone's `MdBlocks.parse` reads the same and is held to the same cases
  * (`fixtures/web/markdown.json`). Anything else is left as the words were written.
  */

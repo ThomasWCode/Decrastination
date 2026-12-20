@@ -12,7 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 
-/** The weekly tidy's call to the model (AI-21), made as the review's is. Off until Claude is switched on. */
+/** The weekly tidy's call to the model (AI-21). Off until Claude is switched on. */
 class MemoryTidier(private val client: AnthropicClient, val model: String = ClaudeEnricher.MODEL, private val profile: Profile.Block = Profile.Block.NONE) {
 
     /** [model]: the model that answered, a fallback's if one did. */

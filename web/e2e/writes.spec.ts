@@ -364,13 +364,9 @@ for (const same of [false, true]) {
 }
 
 for (const scheme of ["light", "dark"] as const) {
-  test(`Week and shared task controls fit a narrow ${scheme} screen`, async ({ page }) => {
+  test(`Shared task controls fit a narrow ${scheme} screen`, async ({ page }) => {
     await page.emulateMedia({ colorScheme: scheme });
     await page.setViewportSize({ width: 375, height: 800 });
-    await page.goto("/week");
-    await expect(page.getByRole("heading", { name: "This week", exact: true })).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    expect(await page.locator(".week-page").evaluate((main) => main.scrollWidth <= main.clientWidth)).toBe(true);
     await page.goto("/work?task=own:seed");
     const sheet = page.getByTestId("task-sheet");
     await sheet.getByRole("button", { name: "Change Takes" }).click();
@@ -401,18 +397,6 @@ test("a step takes a timer of its own", async ({ page }) => {
   await expect(stop).toBeHidden();
 });
 
-test("a check-in that isn't kept says why, with what's typed still there", async ({ page }) => {
-  await page.route("**/api/week/check-in", (route) => route.fulfill({ json: { done: false, said: "A made-up reason" } }));
-  await page.goto("/week");
-  const form = page.getByRole("form", { name: "This week's check-in" });
-  await form.getByRole("group", { name: "How did the week feel?" }).getByRole("button", { name: "2" }).click();
-  await form.getByLabel("What got in the way?").fill("Made-up things");
-  await form.getByRole("button", { name: "Save" }).click();
-  await expect(form.getByRole("status")).toHaveText("A made-up reason");
-  await expect(form.getByLabel("What got in the way?")).toHaveValue("Made-up things");
-  await expect(form.getByRole("button", { name: "Save" })).toBeEnabled();
-});
-
 test("what can't be forgotten says so", async ({ page }) => {
   await page.route("**/api/commands", (route) => route.fulfill({ json: [{ id: "made-up", state: "dropped", why: "A made-up reason", revision: 1 }] }));
   await page.goto("/stats");
@@ -421,7 +405,6 @@ test("what can't be forgotten says so", async ({ page }) => {
   await expect(page.getByRole("status")).toHaveText("A made-up reason");
 });
 
-// Before the check-in: its review learns afresh, which can take a class's figure with it.
 test("what's learned can be forgotten, asking first", async ({ page }) => {
   await page.goto("/stats");
   const forget = page.getByRole("button", { name: "Forget" }).first();
@@ -435,19 +418,6 @@ test("what's learned can be forgotten, asking first", async ({ page }) => {
   await forget.click();
   await asking.getByRole("button", { name: "Forget" }).click();
   await expect(page.getByRole("button", { name: "Forget" })).toHaveCount(before - 1);
-});
-
-test("the week's check-in is kept, and says so", async ({ page }) => {
-  await page.goto("/week");
-  const form = page.getByRole("form", { name: "This week's check-in" });
-  await expect(form.getByRole("button", { name: "Save" })).toBeDisabled();
-  await form.getByRole("group", { name: "How did the week feel?" }).getByRole("button", { name: "4" }).click();
-  await form.getByLabel("What got in the way?").fill("Made-up things");
-  const sent = page.waitForRequest("**/api/week/check-in");
-  await form.getByRole("button", { name: "Save" }).click();
-  expect((await sent).postDataJSON()).toMatchObject({ feel: 4, inTheWay: "Made-up things" });
-  await expect(page.getByText("This week's check-in is done.")).toBeVisible();
-  await expect(form).toBeHidden();
 });
 
 test("the record comes down as a file", async ({ page }) => {

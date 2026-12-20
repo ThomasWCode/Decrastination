@@ -24,12 +24,6 @@ for (const scheme of ["light", "dark"] as const) {
     await page.goto("/stats");
     await page.getByTestId("stat-tile").first().waitFor();
     await page.screenshot({ path: `${folder}/stats-${scheme}.png`, fullPage: false });
-    await page.goto("/week");
-    await page.getByRole("heading", { name: "This week", exact: true }).waitFor();
-    await page.screenshot({ path: `${folder}/week-${scheme}.png` });
-    await page.goto("/reviews");
-    await page.getByTestId("review").first().waitFor();
-    await page.screenshot({ path: `${folder}/reviews-${scheme}.png` });
     await page.goto("/backup");
     await page.getByRole("heading", { name: "Back up" }).waitFor();
     await page.screenshot({ path: `${folder}/backup-${scheme}.png` });

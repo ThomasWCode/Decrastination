@@ -328,12 +328,6 @@ data class UndoMemory(val messageId: String, val index: Int) : Action, Answers<S
     override fun refused(answer: Any?) = answer as? String
 }
 
-@Serializable
-@SerialName("EndCheckInFlow")
-data object EndCheckInFlow : Action, Answers<Unit> {
-    override suspend fun run(owners: Owners) = owners.conversation.endCheckInFlow()
-}
-
 // What Felix keeps.
 
 @Serializable
@@ -410,8 +404,7 @@ data class ChangeSettings(val fields: Map<String, JsonElement>) : Action, Answer
     }
 }
 
-// The week's check-in and its record.
-
+/** A completed form queued offline before D-203. No new client sends this. */
 @Serializable
 @SerialName("RecordCheckIn")
 data class RecordCheckIn(val checkIn: CheckIn, val now: Long) : Action, Answers<Boolean> {

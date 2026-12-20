@@ -188,8 +188,8 @@ class CommandApplierTest {
         send(Command("gone", at, ClearChat))
         assertNull(send(command).undo)
         val undo = Command("tidy", at, UndoTidy(at))
-        assertEquals("That review tidied nothing.", send(undo).said)
-        assertEquals("That review tidied nothing.", send(undo).said)
+        assertEquals("That tidy is no longer on record.", send(undo).said)
+        assertEquals("That tidy is no longer on record.", send(undo).said)
     }
 
     @Test
@@ -324,6 +324,9 @@ class CommandApplierTest {
         assertTrue(graph.stores.log.value.checkIns.isEmpty())
         assertEquals(Outcome.APPLIED, send(Command("first", at, RecordCheckIn(checkIn, at))).state)
         val second = send(Command("second", at, RecordCheckIn(checkIn, at)))
+        assertEquals(listOf(checkIn), graph.stores.log.value.checkIns)
+        assertTrue(graph.stores.log.value.reviews.isEmpty())
+        assertTrue(graph.stores.chat.value.messages.isEmpty())
         assertEquals(Outcome.REFUSED, second.state)
         assertEquals("That week's check-in is done", second.why)
     }
@@ -512,7 +515,7 @@ class CommandApplierTest {
         send(Command("one", at, own("Essay")))
         val before = graph.stores.settings.value
         // Its one good field written, then a value no setting can be read as.
-        val outcome = send(Command("two", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(55), "checkInMin" to JsonPrimitive("not a number")))))
+        val outcome = send(Command("two", at, ChangeSettings(mapOf("felixDefaultCheckMin" to JsonPrimitive(55), "briefingWeekendMin" to JsonPrimitive("not a number")))))
         assertEquals(Outcome.DROPPED, outcome.state)
         assertNotNull(outcome.why)
         assertEquals(before, graph.stores.settings.value)

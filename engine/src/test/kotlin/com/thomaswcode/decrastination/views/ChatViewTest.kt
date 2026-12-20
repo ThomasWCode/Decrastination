@@ -6,8 +6,6 @@ import com.thomaswcode.decrastination.core.Change
 import com.thomaswcode.decrastination.core.ChangeType
 import com.thomaswcode.decrastination.core.ChatMessage
 import com.thomaswcode.decrastination.core.ChatState
-import com.thomaswcode.decrastination.core.CheckInDraft
-import com.thomaswcode.decrastination.core.FelixState
 import com.thomaswcode.decrastination.core.Instruction
 import com.thomaswcode.decrastination.core.InstructionState
 import com.thomaswcode.decrastination.core.InstructionStatus
@@ -197,10 +195,10 @@ class ChatViewTest {
     }
 
     @Test
-    fun `a check-in's question under way can't be marked answered, as the check-in waits on it`() {
+    fun `a historical check-in no longer waits for a reply`() {
         val question = his("q", kind = MessageKind.CheckIn)
-        val shown = view(ChatState(listOf(question), felix = FelixState(checkInDraft = CheckInDraft("2026-W42"))))
-        assertTrue(shown.rows.single().waiting)
+        val shown = view(question.copy(suggestedReplies = listOf("4")))
+        assertFalse(shown.rows.single().waiting)
         assertNull(shown.rows.single().mark)
         assertNull(shown.markAll)
     }

@@ -70,7 +70,7 @@ class ChatScreenStateTest {
 
     @Test
     fun `a question you've answered from his notification isn't where the chat opens, and the archive's rows are marked`() {
-        val answered = his("q", "2026-10-18T17:10").copy(kind = MessageKind.CheckIn, answeredAt = Fixtures.at("2026-10-18T17:11"))
+        val answered = his("q", "2026-10-18T17:10").copy(kind = MessageKind.Question, about = About(taskId = "task"), answeredAt = Fixtures.at("2026-10-18T17:11"))
         val state = ChatState(listOf(answered, his("h2", "2026-10-18T17:20")), readAt = Fixtures.at("2026-10-18T17:00"))
         val screen = ChatScreenState()
         screen.opened(state, opening)
@@ -96,18 +96,18 @@ class ChatScreenStateTest {
     @Test
     fun `a newer nudge of his just above the box lets go the question offered before, with no strip of its own`() {
         val screen = ChatScreenState()
-        screen.offer(ChatMessage("q", Speaker.Felix, "What did you avoid?", 2, kind = MessageKind.CheckIn), checkInUnderWay = true)
+        screen.offer(ChatMessage("q", Speaker.Felix, "Which pages?", 2, kind = MessageKind.Question, about = About(taskId = "task")))
         assertEquals("q" to true, screen.replyingTo?.id to screen.offered)
-        screen.offer(ChatMessage("n", Speaker.Felix, "Starting now?", 3, kind = MessageKind.Question, suggestedReplies = listOf("Starting")), checkInUnderWay = true)
+        screen.offer(ChatMessage("n", Speaker.Felix, "Starting now?", 3, kind = MessageKind.Question, suggestedReplies = listOf("Starting")))
         assertEquals(null to false, screen.replyingTo to screen.offered)
         // One you chose stays chosen.
         val chosen = his("h", "2026-10-18T17:00")
         screen.replyTo(chosen)
-        screen.offer(ChatMessage("n2", Speaker.Felix, "Ten minutes left.", 4, kind = MessageKind.Question, suggestedReplies = listOf("Done")), checkInUnderWay = true)
+        screen.offer(ChatMessage("n2", Speaker.Felix, "Ten minutes left.", 4, kind = MessageKind.Question, suggestedReplies = listOf("Done")))
         assertEquals("h", screen.replyingTo?.id)
         // A nudge further up than the message just above the box is offered as a question is, with its strip.
         val fresh = ChatScreenState()
-        fresh.offer(ChatMessage("n3", Speaker.Felix, "Starting now?", 5, kind = MessageKind.Question, suggestedReplies = listOf("Starting")), checkInUnderWay = false, nudge = true)
+        fresh.offer(ChatMessage("n3", Speaker.Felix, "Starting now?", 5, kind = MessageKind.Question, suggestedReplies = listOf("Starting")), nudge = true)
         assertEquals("n3" to true, fresh.replyingTo?.id to fresh.offered)
     }
 
@@ -118,13 +118,13 @@ class ChatScreenStateTest {
         screen.restored(earlier = 200, replyingTo = target, offered = false)
         assertEquals(200 to "h", screen.earlier to screen.replyingTo?.id)
         // Restored as chosen: his question offered after it doesn't take its place.
-        screen.offer(ChatMessage("q", Speaker.Felix, "What did you avoid?", 2, kind = MessageKind.CheckIn), checkInUnderWay = true)
+        screen.offer(ChatMessage("q", Speaker.Felix, "Which pages?", 2, kind = MessageKind.Question, about = About(taskId = "task")))
         assertEquals("h", screen.replyingTo?.id)
         // Restored as the chat's offer: the next question takes its place once it's answered.
         val offered = ChatScreenState()
-        val first = ChatMessage("q1", Speaker.Felix, "How was the week, 1 to 5?", 1, kind = MessageKind.CheckIn)
+        val first = ChatMessage("q1", Speaker.Felix, "Which exercise?", 1, kind = MessageKind.Question, about = About(taskId = "task"))
         offered.restored(earlier = 0, replyingTo = first, offered = true)
-        offered.offer(ChatMessage("q2", Speaker.Felix, "What did you avoid?", 2, kind = MessageKind.CheckIn), checkInUnderWay = true)
+        offered.offer(ChatMessage("q2", Speaker.Felix, "Which pages?", 2, kind = MessageKind.Question, about = About(taskId = "task")))
         assertEquals("q2", offered.replyingTo?.id)
         // Cleared with the chat: nothing to reply to, no pages.
         offered.cleared()
@@ -150,9 +150,9 @@ class ChatScreenStateTest {
         val asked = ChatScreenState()
         val question = his("q", "2026-10-18T17:30").copy(kind = MessageKind.Question, about = About(taskId = "teams:essay"))
         // (With nothing being restored, it's offered.)
-        assertEquals(question, ChatScreenState().apply { offer(question, checkInUnderWay = false) }.replyingTo)
+        assertEquals(question, ChatScreenState().apply { offer(question) }.replyingTo)
         asked.restoringReply("old")
-        asked.offer(question, checkInUnderWay = false)
+        asked.offer(question)
         asked.restoredReply(old)
         assertEquals(old to false, asked.replyingTo to asked.offered)
         // Let go meanwhile (sent, or the strip's ✕): none.
@@ -325,26 +325,26 @@ class ChatScreenStateTest {
     @Test
     fun `his question still waiting, his last message, is offered to the box, unless you chose another or turned it down`() {
         val screen = ChatScreenState()
-        val question = ChatMessage("q", Speaker.Felix, "What did you avoid, and why?", 1, kind = MessageKind.CheckIn, byApp = true)
-        // Offered while the check-in's under way; its thanks after it isn't a question.
-        screen.offer(question, checkInUnderWay = true)
+        val question = ChatMessage("q", Speaker.Felix, "Which pages?", 1, kind = MessageKind.Question, about = About(taskId = "task"), byApp = true)
+        // A question is offered. A note after it is not.
+        screen.offer(question)
         assertEquals("q", screen.replyingTo?.id)
-        screen.offer(question.copy(id = "thanks", text = "Thanks: the week's review comes next."), checkInUnderWay = false)
+        screen.offer(question.copy(id = "thanks", text = "Thanks.", kind = MessageKind.Note))
         assertNull(screen.replyingTo)
         // A message you chose stays chosen.
         screen.replyTo(his("n", "2026-10-18T17:00"))
-        screen.offer(question, checkInUnderWay = true)
+        screen.offer(question)
         assertEquals("n", screen.replyingTo?.id)
         // Turned down with its ✕: not offered again, but the next question is.
         screen.sent()
-        screen.offer(question, checkInUnderWay = true)
+        screen.offer(question)
         screen.notReplying()
-        screen.offer(question, checkInUnderWay = true)
+        screen.offer(question)
         assertNull(screen.replyingTo)
-        screen.offer(question.copy(id = "q2"), checkInUnderWay = true)
+        screen.offer(question.copy(id = "q2"))
         assertEquals("q2", screen.replyingTo?.id)
         // Answered: let go.
-        screen.offer(question.copy(id = "q2", answeredAt = 5), checkInUnderWay = true)
+        screen.offer(question.copy(id = "q2", answeredAt = 5))
         assertNull(screen.replyingTo)
     }
 

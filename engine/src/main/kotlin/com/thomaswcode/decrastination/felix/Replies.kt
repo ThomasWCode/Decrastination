@@ -13,11 +13,11 @@ import java.time.ZoneId
  * or Reply in the chat, or the box answering his question ([Conversation.ask] with `replyTo`). Pure.
  */
 object Replies {
+    /** Old Sunday messages stay in history without taking replies or appearing as new notifications. */
+    fun retired(message: ChatMessage): Boolean = message.kind == MessageKind.CheckIn || message.kind == MessageKind.Week
+
     /** Where a reply goes. */
     sealed interface Route {
-        /** A check-in's question's answer: kept, and the next asked, with no call. */
-        data object CheckIn : Route
-
         /** A reading's question's answer: an instruction on its task, read by Claude to judge whether it answers it, kept with the task, read again, where it does. */
         data object Question : Route
 
@@ -32,14 +32,12 @@ object Replies {
     }
 
     /**
-     * Whether [message] is a question of his still waiting for its answer: a check-in's while the
-     * check-in is under way ([checkInUnderWay]; its thanks, after it, isn't one), a reading's about a
+     * Whether [message] is a question of his still waiting for its answer: a reading's about a
      * task, how work went. The chat's box answers one that's his last message (D-98),
      * unless a nudge of his with replies of its own is newer ([pending]).
      */
-    fun waiting(message: ChatMessage?, checkInUnderWay: Boolean): Boolean =
+    fun waiting(message: ChatMessage?): Boolean =
         message != null && message.from == Speaker.Felix && message.answeredAt == null && when (message.kind) {
-            MessageKind.CheckIn -> checkInUnderWay
             MessageKind.Question -> message.about.taskId != null
             MessageKind.Completions -> message.asks.isNotEmpty()
             else -> false
@@ -52,7 +50,7 @@ object Replies {
      * (his answers in the chat aren't asks of his), each till a newer message of his is about the same
      * task (or, about none, of the same kind) or its day is over at [now] in [zone]: by then it's had its moment.
      */
-    fun awaitingIds(messages: List<ChatMessage>, checkInUnderWay: Boolean, now: Long, zone: ZoneId): Set<String> {
+    fun awaitingIds(messages: List<ChatMessage>, now: Long, zone: ZoneId): Set<String> {
         val replied = messages.mapNotNullTo(HashSet()) { m -> m.replyTo?.takeIf { m.from == Speaker.You } }
         val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         // A reminder's message is about its reminder: two about one task each wait for their own answer.
@@ -61,8 +59,8 @@ object Replies {
         val newestAbout = HashMap<String, String>()
         messages.forEach { m -> if (m.from == Speaker.Felix && m.text.isNotBlank()) newestAbout[about(m)] = m.id }
         return messages.filter { m ->
-            m.from == Speaker.Felix && m.answeredAt == null && m.id !in replied && (
-                waiting(m, checkInUnderWay) ||
+            m.from == Speaker.Felix && !retired(m) && m.answeredAt == null && m.id !in replied && (
+                waiting(m) ||
                     m.kind != MessageKind.Chat && m.suggestedReplies.isNotEmpty() && newestAbout[about(m)] == m.id &&
                     Instant.ofEpochMilli(m.at).atZone(zone).toLocalDate() == today
                 )
@@ -83,8 +81,8 @@ object Replies {
      * one before it is next: they're answered one by one. Once you've talked to him, one from before that
      * doesn't take your words: it waits, shown so, for its line or a swipe.
      */
-    fun pending(messages: List<ChatMessage>, checkInUnderWay: Boolean, now: Long, zone: ZoneId): ChatMessage? {
-        val awaiting = awaitingIds(messages, checkInUnderWay, now, zone)
+    fun pending(messages: List<ChatMessage>, now: Long, zone: ZoneId): ChatMessage? {
+        val awaiting = awaitingIds(messages, now, zone)
         val turn = messages.indexOfLast { it.from == Speaker.You && it.kind == MessageKind.Chat }
         return messages.drop(turn + 1).lastOrNull { it.id in awaiting }
     }
@@ -97,34 +95,29 @@ object Replies {
     data class Turn(val pending: ChatMessage?, val nudge: Boolean, val quiet: ChatMessage?, val last: ChatMessage?)
 
     /** The chat's [Turn] at [now]. */
-    fun turn(messages: List<ChatMessage>, checkInUnderWay: Boolean, now: Long, zone: ZoneId): Turn {
-        val pending = pending(messages, checkInUnderWay, now, zone)
-        val nudge = pending != null && !waiting(pending, checkInUnderWay)
+    fun turn(messages: List<ChatMessage>, now: Long, zone: ZoneId): Turn {
+        val pending = pending(messages, now, zone)
+        val nudge = pending != null && !waiting(pending)
         val quiet = pending?.takeIf { nudge && it.id == newest(messages)?.id }
-        return Turn(pending, nudge, quiet, pending ?: newest(messages)?.takeIf { it.from == Speaker.Felix && it.answeredAt == null })
+        return Turn(pending, nudge, quiet, pending ?: newest(messages)?.takeIf { it.from == Speaker.Felix && !retired(it) && it.answeredAt == null })
     }
-
-    /** Those of the [awaiting] among [messages] you can mark answered (D-99): all but a check-in's under way, which the check-in waits on. */
-    fun markable(messages: List<ChatMessage>, checkInUnderWay: Boolean, awaiting: Set<String>): Set<String> =
-        messages.filter { it.id in awaiting && !(checkInUnderWay && it.kind == MessageKind.CheckIn) }.mapTo(HashSet()) { it.id }
 
     /**
      * Where [words], your reply to [message], go: a question of his still waiting ([waiting]) takes its
-     * answer (a check-in's, any words; a reading's, any words, read by Claude as an instruction; how work went,
+     * answer (a reading's, any words, read by Claude as an instruction; how work went,
      * one of its three, whatever their case), with no call but a reading's; a reminder of yours not yet answered, *Done* or a
      * snooze; anything else, and any other words, is a turn of the chat, the message it answers told
      * to him.
      */
-    fun route(message: ChatMessage?, words: String, checkInUnderWay: Boolean): Route {
+    fun route(message: ChatMessage?, words: String): Route {
         // A reminder's reply: *Done* or a snooze, whatever their case, while it's unanswered.
         if (message != null && message.from == Speaker.Felix && message.kind == MessageKind.Reminder && message.answeredAt == null) {
             val id = message.reminderId ?: return Route.Chat
             return REMINDER_REPLIES.entries.firstOrNull { it.key.equals(words.trim(), ignoreCase = true) }?.let { Route.Reminder(id, it.value) } ?: Route.Chat
         }
-        if (message == null || !waiting(message, checkInUnderWay)) return Route.Chat
+        if (message == null || !waiting(message)) return Route.Chat
         val said = words.trim()
         return when (message.kind) {
-            MessageKind.CheckIn -> Route.CheckIn
             MessageKind.Question -> Route.Question
             MessageKind.Completions -> Assessment.ANSWERS.firstOrNull { it.first.equals(FelixWords.chip(said), ignoreCase = true) }?.let { Route.Completions(it.second) } ?: Route.Chat
             else -> Route.Chat

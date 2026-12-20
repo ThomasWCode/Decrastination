@@ -1,11 +1,11 @@
 package com.thomaswcode.decrastination.notify
 
 /**
- * The check-in reminder and Claude's alerts share a daily ceiling of [CEILING] (LR-07, D-194).
+ * Claude's alerts have a daily ceiling of [CEILING] (LR-07, D-194).
  * The next morning's briefing posts the rest. Felix's messages are never held.
  */
 object NotifyRules {
-    val CEILINGED = setOf(Channels.WEEKLY, Channels.MODEL)
+    val CEILINGED = setOf(Channels.MODEL)
     const val CEILING = 4
 
     /** The most held at once: the oldest go past it. */

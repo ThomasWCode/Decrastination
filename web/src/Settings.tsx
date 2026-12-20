@@ -1,6 +1,6 @@
 import { useCallback, useState } from "react";
 import { BrowserPush } from "./BrowserPush";
-import { api, saying } from "./api";
+import { api, saying, telling } from "./api";
 import { useLive } from "./live";
 import { Switches } from "./Switches";
 import { useDraftCommand } from "./useDraftCommand";
@@ -295,6 +295,7 @@ function School({ view }: { view: SettingsView }) {
 function Remembered({ view }: { view: SettingsView }) {
   const [rule, setRule] = useState("");
   const draft = useDraftCommand(rule, view.maxRule);
+  const [tidyResult, setTidyResult] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const add = () => {
     if (!draft.ready) return;
@@ -310,6 +311,12 @@ function Remembered({ view }: { view: SettingsView }) {
       <Lines lines={view.rules} says={setSaid} />
       {view.facts.length > 0 ? <h3>Remembered, newest first</h3> : null}
       <Lines lines={view.facts} says={setSaid} />
+      {view.undoTidy ? (
+        <button className="quiet" onClick={() => view.undoTidy && void telling(view.undoTidy).then(setTidyResult)}>
+          Undo memory tidy
+        </button>
+      ) : null}
+      {tidyResult ? <p role="status">{tidyResult}</p> : null}
       {view.factsRoom ? <p className="note">{view.factsRoom}</p> : null}
       {view.canChange ? (
         <form

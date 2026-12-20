@@ -7,20 +7,20 @@ import com.thomaswcode.decrastination.core.Settings
 import com.thomaswcode.decrastination.data.DailyRetry
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
-import java.time.ZonedDateTime
 
 /**
  * The app's own times of day: the morning briefing (07:00 on a school day, 08:30 on any
- * other, D-74), the Sunday check-in's reminder, and the weekly review after it.
+ * other, D-74), and silent Sunday maintenance.
  */
 object Daily {
     /** [now]'s minute of the day where you are. */
     fun minuteOfDay(now: Long, zone: ZoneId): Int = Instant.ofEpochMilli(now).atZone(zone).let { it.hour * 60 + it.minute }
 
     const val ACTION_BRIEFING = "com.thomaswcode.decrastination.action.BRIEFING"
-    const val ACTION_CHECK_IN = "com.thomaswcode.decrastination.action.CHECK_IN"
-    const val ACTION_REVIEW = "com.thomaswcode.decrastination.action.REVIEW"
+    const val ACTION_MAINTENANCE = "com.thomaswcode.decrastination.action.MAINTENANCE"
+    const val MAINTENANCE_MIN = 21 * 60
 
     /**
      * The next morning briefing after [now]: at the school days' time on a school day by [school]'s
@@ -37,33 +37,18 @@ object Daily {
         }
     }
 
-    /** The next Sunday at [minuteOfDay] after [now]; past midnight (a late check-in's review), on the Monday after. */
+    /** The next Sunday at [minuteOfDay], strictly after [now]. */
     fun nextSunday(now: Long, zone: ZoneId, minuteOfDay: Int): Long {
-        // From the Sunday a time past midnight belongs to, so an alarm due tonight isn't moved a week.
-        var day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate().minusDays((minuteOfDay / (24 * 60)).toLong())
-        while (true) {
-            if (day.dayOfWeek == DayOfWeek.SUNDAY) {
-                val at = day.atStartOfDay().plusMinutes(minuteOfDay.toLong()).atZone(zone).toInstant().toEpochMilli()
-                if (at > now) return at
-            }
-            day = day.plusDays(1)
-        }
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val sunday = today.with(DayOfWeek.SUNDAY).atStartOfDay().plusMinutes(minuteOfDay.toLong()).atZone(zone)
+        return (if (sunday.toInstant().toEpochMilli() > now) sunday else sunday.plusWeeks(1)).toInstant().toEpochMilli()
     }
 
-    /** The latest Sunday check-in at or before [now]: still Sunday's, for a review that runs after midnight. */
-    fun lastCheckIn(now: Long, zone: ZoneId, minuteOfDay: Int): Long {
-        var day = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        while (true) {
-            if (day.dayOfWeek == DayOfWeek.SUNDAY) {
-                val at = day.atStartOfDay().plusMinutes(minuteOfDay.toLong()).atZone(zone).toInstant().toEpochMilli()
-                if (at <= now) return at
-            }
-            day = day.minusDays(1)
-        }
+    /** A late job still updates the week that ended on Sunday. */
+    fun maintenanceWeek(now: Long, zone: ZoneId): LocalDate {
+        val next = Instant.ofEpochMilli(nextSunday(now, zone, MAINTENANCE_MIN)).atZone(zone)
+        return next.toLocalDate().minusWeeks(1).with(DayOfWeek.MONDAY)
     }
-
-    /** The review runs this long after the check-in's reminder, with or without the answers. */
-    const val REVIEW_AFTER_MIN = 90
 
     /** Tries after a failed run, [RETRY_MS] apart, before it's left to its next occurrence. */
     const val RETRIES = 3
@@ -75,18 +60,8 @@ object Daily {
         return if (tries > RETRIES) retries - action else retries + (action to DailyRetry(now + RETRY_MS, tries))
     }
 
-    /**
-     * When this phone last ran each job at a set time that's the server's from the switch (D-141), by the server's names: the morning
-     * by the last morning said ([morningAt]), as its alarm notes it before it's made; the check-in's reminder as its alarm noted it
-     * ([ranAt]), made there and then, but one with a try still to come ([retries]), which the server then runs; the review by the last
-     * one made ([reviewedAt]), as its alarm only queues it. So a morning or a review under way or queued at the switch is the server's
-     * to make.
-     */
-    fun ranBeforeSwitch(ranAt: Map<String, Long>, retries: Map<String, DailyRetry>, morningAt: Long?, reviewedAt: Long?): Map<String, Long> = listOfNotNull(
-        morningAt?.let { "morning" to it },
-        ranAt[ACTION_CHECK_IN]?.takeIf { ACTION_CHECK_IN !in retries }?.let { "check-in" to it },
-        reviewedAt?.let { "review" to it },
-    ).toMap()
+    /** Only a briefing already sent counts at the switch. Weekly maintenance checks the totals in the log. */
+    fun ranBeforeSwitch(morningAt: Long?): Map<String, Long> = morningAt?.let { mapOf("morning" to it) }.orEmpty()
 
     /**
      * Where to look for an alarm's next time from: a little before [now], so an alarm Android is
@@ -102,21 +77,4 @@ object Daily {
 
     /** How late an inexact alarm can come: its window, and a little more. */
     private const val LATE_MS = 15 * 60_000L
-
-    /**
-     * The week a check-in made at [now] is about: that of the nearer Sunday check-in, before or
-     * after. Answers given after midnight (a late check-in) or on Monday belong to the week that
-     * ended; those given on Saturday, to the one ending.
-     */
-    fun checkInWeek(now: Long, zone: ZoneId, minuteOfDay: Int): String {
-        val last = lastCheckIn(now, zone, minuteOfDay)
-        val next = nextSunday(now, zone, minuteOfDay)
-        return weekOf(if (now - last <= next - now) last else next, zone)
-    }
-
-    /** "Monday 5 October", the week a check-in is about. */
-    fun weekOf(now: Long, zone: ZoneId): String {
-        val date: ZonedDateTime = Instant.ofEpochMilli(now).atZone(zone)
-        return date.toLocalDate().with(DayOfWeek.MONDAY).toString()
-    }
 }

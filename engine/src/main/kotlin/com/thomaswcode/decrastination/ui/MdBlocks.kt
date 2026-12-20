@@ -1,7 +1,7 @@
 package com.thomaswcode.decrastination.ui
 
 /**
- * The little of Markdown that Claude's words use (a review's summary has "one small table"): pipe tables, lists,
+ * The little of Markdown that Claude's words use: pipe tables, lists,
  * headings and paragraphs, as blocks. The website's `mdBlocks.ts` reads the same and is held to the same cases
  * (`fixtures/web/markdown.json`). Anything else is left as the words were written.
  */

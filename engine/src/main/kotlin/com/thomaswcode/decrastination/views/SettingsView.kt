@@ -14,6 +14,7 @@ import com.thomaswcode.decrastination.enrich.AiUsage
 import com.thomaswcode.decrastination.enrich.ModelEffort
 import com.thomaswcode.decrastination.settings.SettingsChanges
 import com.thomaswcode.decrastination.sync.protocol.Action
+import com.thomaswcode.decrastination.sync.protocol.UndoTidy
 import com.thomaswcode.decrastination.sync.protocol.DeleteFact
 import com.thomaswcode.decrastination.sync.protocol.DeleteHalfDay
 import com.thomaswcode.decrastination.sync.protocol.DeleteNoSchool
@@ -39,6 +40,7 @@ data class SettingsView(
     val rules: List<ListLine>,
     val facts: List<ListLine>,
     val factsRoom: String? = null,
+    val undoTidy: Action? = null,
     val maxRule: Int = Memories.MAX_TEXT,
     val credentials: List<CredentialGroup>,
     /** Whether anything can be changed here: the server applies commands. */
@@ -137,6 +139,7 @@ object SettingsViews {
         writable: Boolean,
         calls: List<CallRecord> = emptyList(),
         pushKey: String? = null,
+        tidyAt: Long? = null,
     ): SettingsView {
         val values = SettingsChanges.values(asked)
         fun field(name: String, label: String, kind: String, min: Int? = null, max: Int? = null, codes: List<String> = emptyList()) =
@@ -187,11 +190,10 @@ object SettingsViews {
             // Claude, the box and R2 switched on or off (D-189): the server's own, read and changed apart from these.
             SettingsPage("switches", SwitchesPage.TITLE, SwitchesPage.SAYS, emptyList()),
             SettingsPage(
-                "notifications", "Notifications", "The morning briefing and Sunday's check-in",
+                "notifications", "Notifications", "The morning briefing",
                 listOf(
                     field("briefingWeekdayMin", "Morning briefing, school days", SettingField.TIME),
                     field("briefingWeekendMin", "Morning briefing, weekends and days off", SettingField.TIME),
-                    field("checkInMin", "Sunday check-in", SettingField.TIME),
                 ),
             ),
         )
@@ -204,6 +206,7 @@ object SettingsViews {
                 val titles = tasks.tasks.associate { it.id to it.title }
                 ListLine("${fact.topic}: ${fact.text}" + (Memories.held(fact.until, fact.taskId, titles::get, zone)?.let { " ($it)" } ?: ""), DeleteFact(fact).takeIf { writable })
             },
+            undoTidy = tidyAt?.takeIf { writable }?.let(::UndoTidy),
             factsRoom = memory.facts.takeIf { it.isNotEmpty() }?.let { "${Memories.chars(it) * 100 / Memories.FACT_BUDGET_CHARS}% of the room for facts used." },
             efforts = ModelEffort.table().map { (effort, jobs) -> "$effort: $jobs" },
             calls = calls.asReversed().map { CallLine(it.at, SetupPage.callLine(it, zone), it.details(zone)) },

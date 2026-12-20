@@ -19,7 +19,6 @@ import com.thomaswcode.decrastination.data.Stores
 import com.thomaswcode.decrastination.enrich.InstructionPrompts
 import com.thomaswcode.decrastination.enrich.KeyProblem
 import com.thomaswcode.decrastination.enrich.ModelGateway
-import com.thomaswcode.decrastination.learn.CheckIn
 import com.thomaswcode.decrastination.learn.EventJudge
 import com.thomaswcode.decrastination.learn.Learning
 import com.thomaswcode.decrastination.notify.NoticeId
@@ -257,8 +256,6 @@ class FelixHarness(
         @Volatile var showing: Outbox.Notice? = null
         @Volatile var readAgain = 0
         @Volatile var schedules = 0
-        @Volatile var reviews = 0
-        @Volatile var forms = 0
         @Volatile var later = 0
 
         override fun show(notice: Outbox.Notice) {
@@ -290,10 +287,6 @@ class FelixHarness(
             schedules++
         }
 
-        override fun review() {
-            reviews++
-        }
-
         override fun answerLater() {
             later++
         }
@@ -303,10 +296,6 @@ class FelixHarness(
 
         override fun readLater() {
             readLater++
-        }
-
-        override fun remindForm() {
-            forms++
         }
 
         /** The tasks opened where they live (G3), in order: each opened. */
@@ -324,7 +313,7 @@ class FelixHarness(
 
     /** Your own tasks and your instructions, as AppGraph keeps them: made, applied and taken back on the stores, the checks left out. */
     inner class Owners : Conversation.Owners {
-        private val learning by lazy { Learning(stores.log, stores.learning, stores.settings, stores.memory, clock, gateway, resets = { 0 }, profile = { _, _ -> conversation.profile() }, forgetExpired = {}) }
+        private val learning by lazy { Learning(stores.log, stores.learning, stores.memory, clock, gateway, resets = { 0 }, profile = { _, _ -> conversation.profile() }, forgetExpired = {}) }
 
         override suspend fun sayPace(task: TaskItem, times: Double): PaceWord = learning.sayPace(task, times)
 
@@ -369,13 +358,6 @@ class FelixHarness(
 
         override suspend fun changeSettings(change: (Settings) -> Settings) {
             stores.settings.update(change)
-        }
-
-        /** The week's check-in on record once a week, by the rule `Learning.recordCheckIn` keeps it by. */
-        override suspend fun recordCheckIn(checkIn: CheckIn, now: Long): Boolean {
-            var added = false
-            stores.log.update { l -> Learning.withCheckIn(l, checkIn, now)?.also { added = true } ?: l }
-            return added
         }
 
         /** The starred emails finished by his done, each coming to [gmailFinish]. */
