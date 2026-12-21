@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Sourced in the deployment directory with the update lock held. The web tag is the only moving pointer.
-registry=ghcr.io/thomaswcode/decrastination
+registry=ghcr.io/werkeln/decrastination
 override=compose.override.yaml
 
 refuse_pair() {
