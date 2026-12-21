@@ -168,7 +168,7 @@ jobs:
       - name: The release tags
         id: names
         run: |
-          name=ghcr.io/thomaswcode/decrastination-web
+          name=ghcr.io/werkeln/decrastination-web
           list="$name:sha-$GITHUB_SHA"
           for tag in ${{ steps.tags.outputs.tags }}; do list="$list,$name:pair-$tag"; done
           echo "web=$list" >> "$GITHUB_OUTPUT"
@@ -181,7 +181,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           build-args: APP_VERSION=${{ steps.tags.outputs.version }}
           push: ${{ env.PUSH == 'true' }}
-          tags: ghcr.io/thomaswcode/decrastination-server:sha-${{ github.sha }}
+          tags: ghcr.io/werkeln/decrastination-server:sha-${{ github.sha }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.tags.outputs.version }}

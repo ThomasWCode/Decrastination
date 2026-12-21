@@ -5,7 +5,7 @@
 # Each service is given only the secrets it uses.
 services:
   server:
-    image: ghcr.io/thomaswcode/decrastination-server:select-a-release
+    image: ghcr.io/werkeln/decrastination-server:select-a-release
     restart: unless-stopped
     environment:
       DOMAIN: ${DOMAIN:?set DOMAIN in .env}
@@ -47,7 +47,7 @@ services:
     stop_grace_period: 30s
 
   web:
-    image: ghcr.io/thomaswcode/decrastination-web:select-a-release
+    image: ghcr.io/werkeln/decrastination-web:select-a-release
     restart: unless-stopped
     user: "1000:1000"
     depends_on:

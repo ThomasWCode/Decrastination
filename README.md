@@ -25,7 +25,7 @@ A personal, sideloaded app for one phone, with its own server and website; its v
 
 ## Build and install
 
-Same toolchain as the [Teams Assignments widget](https://github.com/ThomasWCode/TeamsAssignmentsWidget): Gradle 9.3.1, AGP 9.0.1 with built-in Kotlin 2.2.10, JDK 17, `minSdk` 26, `targetSdk` 36.
+Same toolchain as the [Teams Assignments widget](https://github.com/werkeln/TeamsAssignmentsWidget): Gradle 9.3.1, AGP 9.0.1 with built-in Kotlin 2.2.10, JDK 17, `minSdk` 26, `targetSdk` 36.
 
 ```bash
 ./gradlew testDebugUnitTest lintDebug assembleDebug :server:buildFatJar

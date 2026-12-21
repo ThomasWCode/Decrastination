@@ -3,7 +3,7 @@
 FROM eclipse-temurin:21-jre
 ARG APP_VERSION=dev
 ENV APP_VERSION=$APP_VERSION
-LABEL org.opencontainers.image.source="https://github.com/ThomasWCode/Decrastination"
+LABEL org.opencontainers.image.source="https://github.com/werkeln/Decrastination"
 COPY --chown=1000:1000 server/build/libs/server-all.jar /app/server.jar
 USER 1000:1000
 EXPOSE 8080
